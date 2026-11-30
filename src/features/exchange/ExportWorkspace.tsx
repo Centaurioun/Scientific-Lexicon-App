@@ -164,6 +164,9 @@ export function ExportWorkspace() {
             <Link href="/phrasebank" className="btn" data-testid="nav-phrasebank-link">
               Phrasebank &amp; Editorial
             </Link>
+            <Link href="/writing-qa" className="btn" data-testid="nav-writing-qa-link">
+              Scientific Writing QA
+            </Link>
             <button
               type="button"
               className="btn"

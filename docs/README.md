@@ -41,3 +41,7 @@ WP01 G3 synthetic PASS integrated at `09a505b12db12b5830921120020d3084fe080e8c`.
 
 ## Current checkpoint — WP05 accepted / WP06 start
 [WP03–WP05 final qualification](evaluation/WP05-FINAL-QUALIFICATION.md), [combined handoff](handoffs/WP05-CLOSE-WP06-START.md), [WP06 plan](WP06_SCIENTIFIC_WRITING_QA.md), [design](superpowers/specs/2026-12-01-wp06-scientific-writing-qa-design.md). 222/222 native PASS at 21f8ea6. No WP07. Nonblocking residuals carried to integrated final review after WP07. G4 NOT READY, G5 NOT ESTABLISHED, no release.
+
+## Current checkpoint — WP06 Scientific Writing QA (`Q1–Q9`) implemented (2026-11-30)
+[WP06 acceptance report](evaluation/WP06-ACCEPTANCE.md), [WP06 implementation ledger](handoffs/WP06-IMPLEMENTATION-LEDGER.md), [current state](handoffs/CURRENT-STATE.md). Verdict: **IMPLEMENTED — INDEPENDENT QUALIFICATION PENDING**. Local AI Studio verification PASS (`197/197` unit tests across `52` files, typecheck, production build, local Chromium `s6`×2 and `s5`/`s4`/`s3` E2E & visual review); independent native GitHub Actions CI run (`npm ci`, `npm run test:gate` [`4`], `197` unit tests, `2` prod observations, `32` E2E specs) pending manual owner sync. Stopped strictly before WP07. `D3 DOCX BLOCKED—CONDITIONAL EXCLUDED`; `G4 NOT READY`; `G5 NOT ESTABLISHED`; `G6 NOT APPROVED`.
+
