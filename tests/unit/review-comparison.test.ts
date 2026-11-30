@@ -207,8 +207,9 @@ describe('WP04 F6: Independent-slot comparison & evidence validity review', () =
 
     const proposedGroup = mixedSummary.groups.find((g) => g.operation === 'proposeExpression');
     expect(proposedGroup?.votes).toBe(2);
-    expect(proposedGroup?.evidenceValidity).toBe('supported-by-allowlisted-source');
+    expect(proposedGroup?.evidenceValidity).toBe('mixed-supported-and-unverified');
     expect(proposedGroup?.hasUnverifiedEvidenceClaim).toBe(true);
+    expect(proposedGroup?.matchedEvidenceIds).toHaveLength(1);
     expect(proposedGroup?.disagreementDetected).toBe(true); // abstain + proposeExpression across slots
 
     // Missing slot & contradictory proposals
@@ -240,6 +241,105 @@ describe('WP04 F6: Independent-slot comparison & evidence validity review', () =
     const contraAlt = contraSummary.groups.find((g) => g.text === 'gingival yarık');
     expect(contraAlt?.evidenceValidity).toBe('unverified-claim');
     expect(contraAlt?.disagreementDetected).toBe(true);
+  });
+
+  it('T3: rejects forged/mismatched language, role, referenceUri, and quotedEvidence against allowlisted synthetic evidence candidates', async () => {
+    const snapshot = makeSnapshot();
+    const sel = selectEnrichmentTargets(
+      snapshot,
+      [{ conceptId: 'c-sulcus', expectedConceptRevision: 0 }],
+      'missing-tr',
+    );
+    const evidence = await lookupSyntheticSourceEvidence(snapshot, sel, {
+      sourceId: 'synth-bilingual-lexicon-v1',
+    });
+    const ev = evidence.candidates[0];
+    const { packet } = await buildReviewTaskPacket(sel, {
+      taskId: 'task-t3-forged-evidence',
+      createdAt: TS,
+      slotCount: 3,
+    });
+
+    // 1. Mismatched language (en instead of allowlisted tr)
+    const forgedLang = makeSlotResponse(packet, 'slot-1', 'r-forged-lang', [
+      {
+        operation: 'proposeExpression',
+        targetConceptId: 'c-sulcus',
+        expectedConceptRevision: 0,
+        text: ev.candidateText,
+        language: { kind: 'language', tag: 'en' },
+        role: ev.candidateRole,
+        rationale: 'Forged language with real allowlisted referenceId',
+        evidenceRefs: [
+          {
+            sourceId: ev.sourceId,
+            referenceId: ev.evidenceId,
+            referenceUri: ev.sourceUri,
+            quotedEvidence: ev.evidenceSnippet,
+            note: 'Claims allowlisted ID despite wrong language',
+          },
+        ],
+      },
+    ]);
+
+    // 2. Mismatched role (alternative instead of allowlisted preferred)
+    const forgedRole = makeSlotResponse(packet, 'slot-2', 'r-forged-role', [
+      {
+        operation: 'proposeExpression',
+        targetConceptId: 'c-sulcus',
+        expectedConceptRevision: 0,
+        text: ev.candidateText,
+        language: ev.candidateLanguage,
+        role: 'alternative',
+        rationale: 'Forged role with real allowlisted referenceId',
+        evidenceRefs: [
+          {
+            sourceId: ev.sourceId,
+            referenceId: ev.evidenceId,
+            referenceUri: ev.sourceUri,
+            quotedEvidence: ev.evidenceSnippet,
+            note: 'Claims allowlisted ID despite wrong role',
+          },
+        ],
+      },
+    ]);
+
+    // 3. Mismatched referenceUri & quotedEvidence on otherwise matching text/lang/role
+    const forgedUriAndQuote = makeSlotResponse(packet, 'slot-3', 'r-forged-uri', [
+      {
+        operation: 'proposeExpression',
+        targetConceptId: 'c-sulcus',
+        expectedConceptRevision: 0,
+        text: ev.candidateText,
+        language: ev.candidateLanguage,
+        role: ev.candidateRole,
+        rationale: 'Forged URI and fabricated quote',
+        evidenceRefs: [
+          {
+            sourceId: ev.sourceId,
+            referenceId: ev.evidenceId,
+            referenceUri: 'https://forged.example.invalid/fake-source',
+            quotedEvidence: 'Fabricated quote not present in synthetic fixture',
+            note: 'Forged URI and quote',
+          },
+        ],
+      },
+    ]);
+
+    const summary = buildReviewComparisonSummary({
+      packet,
+      acceptedResponses: [forgedLang, forgedRole, forgedUriAndQuote],
+      rejectedResponseErrors: [],
+      allowlistedEvidenceCandidates: evidence.candidates,
+    });
+
+    expect(summary.groups).toHaveLength(3);
+    for (const g of summary.groups) {
+      expect(g.evidenceValidity).toBe('unverified-claim');
+      expect(g.hasUnverifiedEvidenceClaim).toBe(true);
+      expect(g.matchedEvidenceIds).toEqual([]);
+      expect(g.canAutoAccept).toBe(false);
+    }
   });
 
   it('never merges exact Unicode/case variants (p53 vs P53, İ vs I vs ı) or identical surfaces across distinct target concepts, and rejects duplicate slots', async () => {

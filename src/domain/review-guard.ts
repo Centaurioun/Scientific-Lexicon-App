@@ -32,9 +32,9 @@ export interface DelimitedReviewIntentPayload {
 }
 
 export interface EnrichmentSelectedProposalItem {
-  readonly targetConceptId: string | null;
-  readonly operation: 'addExpression' | 'createConcept';
-  readonly expectedConceptRevision: number | null;
+  readonly targetConceptId: string;
+  readonly operation: 'addExpression';
+  readonly expectedConceptRevision: number;
   readonly text: string;
   readonly language: LanguageUse;
   readonly role: ExpressionRole;

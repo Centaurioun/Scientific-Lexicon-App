@@ -853,13 +853,20 @@ export function EnrichmentWorkspace() {
                               className={
                                 group.evidenceValidity === 'supported-by-allowlisted-source'
                                   ? 'tag tag-accent'
-                                  : group.evidenceValidity === 'unverified-claim'
-                                    ? 'tag tag-danger'
-                                    : 'tag'
+                                  : group.evidenceValidity === 'mixed-supported-and-unverified'
+                                    ? 'tag tag-amber'
+                                    : group.evidenceValidity === 'unverified-claim'
+                                      ? 'tag tag-danger'
+                                      : 'tag'
                               }
                             >
                               {group.evidenceValidity}
                             </span>
+                            {group.unverifiedEvidenceCount > 0 && (
+                              <div className="small muted">
+                                Unverified claim(s): {group.unverifiedEvidenceCount}
+                              </div>
+                            )}
                           </td>
                           <td className="small">
                             {group.slotDetails.map((d) => (

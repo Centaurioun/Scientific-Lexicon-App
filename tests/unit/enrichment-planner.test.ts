@@ -348,4 +348,95 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
       }),
     ).rejects.toThrow(/250/);
   });
+
+  it('T3: rejects createConcept, unknown runtime operations, externally supplied canonical IDs, and out-of-packet target concepts fail-closed', async () => {
+    const snapshot = makeSnapshot(2);
+    const sel = selectEnrichmentTargets(
+      snapshot,
+      [{ conceptId: 'c-sulcus', expectedConceptRevision: 1 }],
+      'missing-tr',
+    );
+    const { packet } = await buildReviewTaskPacket(sel, {
+      taskId: 'task-t3-narrow',
+      createdAt: TS,
+      slotCount: 2,
+    });
+
+    // createConcept must be rejected fail-closed at runtime (narrowed to addExpression only)
+    await expect(
+      buildEnrichmentProposalPlan({
+        snapshot,
+        packet,
+        selectedItems: [
+          {
+            operation: 'createConcept',
+            targetConceptId: null,
+            expectedConceptRevision: null,
+            text: 'forged concept',
+            language: { kind: 'language', tag: 'tr' },
+            role: 'preferred',
+          } as unknown as EnrichmentProposalSelectionItem,
+        ],
+        timestamp: TS,
+      }),
+    ).rejects.toThrow(/addExpression|unsupported/i);
+
+    // Arbitrary unknown operation must be rejected fail-closed at runtime
+    await expect(
+      buildEnrichmentProposalPlan({
+        snapshot,
+        packet,
+        selectedItems: [
+          {
+            operation: 'deleteConcept',
+            targetConceptId: 'c-sulcus',
+            expectedConceptRevision: 1,
+            text: 'forged op',
+            language: { kind: 'language', tag: 'tr' },
+            role: 'preferred',
+          } as unknown as EnrichmentProposalSelectionItem,
+        ],
+        timestamp: TS,
+      }),
+    ).rejects.toThrow(/addExpression|unsupported/i);
+
+    // Externally supplied canonical ID fields on a selection item must be rejected fail-closed
+    await expect(
+      buildEnrichmentProposalPlan({
+        snapshot,
+        packet,
+        selectedItems: [
+          {
+            operation: 'addExpression',
+            targetConceptId: 'c-sulcus',
+            expectedConceptRevision: 1,
+            text: 'dişeti oluğu',
+            language: { kind: 'language', tag: 'tr' },
+            role: 'preferred',
+            expressionId: 'attacker-forged-id',
+          } as unknown as EnrichmentProposalSelectionItem,
+        ],
+        timestamp: TS,
+      }),
+    ).rejects.toThrow(/external|canonical id|forbidden/i);
+
+    // Out-of-packet target concept must be rejected fail-closed
+    await expect(
+      buildEnrichmentProposalPlan({
+        snapshot,
+        packet,
+        selectedItems: [
+          {
+            operation: 'addExpression',
+            targetConceptId: 'c-protected',
+            expectedConceptRevision: 2,
+            text: 'diş plağı yeni',
+            language: { kind: 'language', tag: 'tr' },
+            role: 'alternative',
+          },
+        ],
+        timestamp: TS,
+      }),
+    ).rejects.toThrow(/outside active ReviewTaskPacket/i);
+  });
 });

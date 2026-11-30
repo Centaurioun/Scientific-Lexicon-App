@@ -528,4 +528,158 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
     expect(committedRev).toBe(2);
     expect(mountedCallsAfterUnmount).toBe(0);
   });
+
+  it('T1-controller: resolves authoritative snapshot when upload stages before initial UI snapshot hydration finishes', async () => {
+    const bilingualFixture = APPROVED_SYNTHETIC_IMPORT_FIXTURES.find(
+      (f) => f.id === 'synth-bilingual-dirty-csv-v1',
+    )!;
+    let hydratedSnapshot: LibrarySnapshot | null = null;
+    const authoritativeEmpty = createEmptySnapshot();
+
+    let viewState: DataOperationsViewState = {
+      rawStage: null,
+      mappingSpec: null,
+      rowDecisions: {},
+      plannedImport: null,
+      reviewIntentDigest: null,
+      backupProof: null,
+      preCommitAckChecked: false,
+      applyingImport: false,
+      intakeError: null,
+      intakeNotice: null,
+      planningError: null,
+      commitNotice: null,
+      preCommitBackupNotice: null,
+    };
+
+    const controller = new DataOperationsSessionController({
+      getSnapshot: () => hydratedSnapshot,
+      getViewState: () => viewState,
+      patchViewState: (patch) => {
+        viewState = { ...viewState, ...patch };
+      },
+      readFileTextHook: async () => bilingualFixture.rawText,
+      readAuthoritativeSnapshot: async () => authoritativeEmpty,
+      onSnapshotChanged: async (next) => {
+        if (next) hydratedSnapshot = next;
+      },
+      downloadFile: () => {},
+      applyBatch: async () => ({ status: 'applied', revision: 1 }),
+    });
+
+    // Stage uploaded CSV while UI snapshot is still null (initial /exchange hydration)
+    await controller.stageUploadedFile({
+      name: bilingualFixture.filename,
+      size: bilingualFixture.rawText.length,
+      delimiter: ',',
+      blankLinePolicy: 'skip',
+    });
+
+    expect(viewState.rawStage?.rows).toHaveLength(12);
+    expect(Object.keys(viewState.rowDecisions)).toHaveLength(12);
+    expect(
+      Object.values(viewState.rowDecisions).every((d) => d.action !== 'unresolved'),
+    ).toBe(true);
+  });
+
+  it('T2-controller: aborts before gateway applyBatch dispatch when canceled, cleared, edited, ack-revoked, or unmounted during preparatory validation', async () => {
+    const fixture = APPROVED_SYNTHETIC_IMPORT_FIXTURES.find(
+      (f) => f.id === 'synth-privacy-recovery-drill-csv-v1',
+    )!;
+
+    type InvalidationCase =
+      | 'cancelProposal-same-revision'
+      | 'clearStagingSession'
+      | 'changeRowDecision'
+      | 'revokePreCommitAck'
+      | 'unmount';
+
+    const cases: InvalidationCase[] = [
+      'cancelProposal-same-revision',
+      'clearStagingSession',
+      'changeRowDecision',
+      'revokePreCommitAck',
+      'unmount',
+    ];
+
+    for (const scenario of cases) {
+      const snapshot = makeSnapshot(0);
+      let viewState: DataOperationsViewState = {
+        rawStage: null,
+        mappingSpec: null,
+        rowDecisions: {},
+        plannedImport: null,
+        reviewIntentDigest: null,
+        backupProof: null,
+        preCommitAckChecked: false,
+        applyingImport: false,
+        intakeError: null,
+        intakeNotice: null,
+        planningError: null,
+        commitNotice: null,
+        preCommitBackupNotice: null,
+      };
+
+      let applyCalls = 0;
+      let pauseRead: Deferred<LibrarySnapshot | null> | null = null;
+
+      const controller = new DataOperationsSessionController({
+        getSnapshot: () => snapshot,
+        getViewState: () => viewState,
+        patchViewState: (patch) => {
+          viewState = { ...viewState, ...patch };
+        },
+        readAuthoritativeSnapshot: async () => {
+          if (pauseRead) {
+            const d = pauseRead;
+            pauseRead = null;
+            return d.promise;
+          }
+          return snapshot;
+        },
+        onSnapshotChanged: async () => {},
+        downloadFile: () => {},
+        applyBatch: async () => {
+          applyCalls += 1;
+          return { status: 'applied', revision: 1 };
+        },
+      });
+
+      await controller.stageBuiltInFixture(fixture.id, 'skip');
+      controller.setRowDecision('row-3', { action: 'skip' });
+      await controller.buildProposal();
+      await controller.offerPreCommitBackup();
+      controller.setPreCommitAck(true);
+
+      // Pause preparatory validation inside approveAndApply
+      const activePause = createDeferred<LibrarySnapshot | null>();
+      pauseRead = activePause;
+      const commitPromise = controller.approveAndApply();
+      await Promise.resolve();
+
+      // Mutate / invalidate state BEFORE gateway dispatch
+      if (scenario === 'cancelProposal-same-revision') {
+        controller.cancelProposal();
+      } else if (scenario === 'clearStagingSession') {
+        controller.clearStagingSession();
+      } else if (scenario === 'changeRowDecision') {
+        controller.setRowDecision('row-3', { action: 'create-new-concept' });
+      } else if (scenario === 'revokePreCommitAck') {
+        controller.setPreCommitAck(false);
+      } else if (scenario === 'unmount') {
+        controller.unmount();
+      }
+
+      activePause.resolve(snapshot);
+      await commitPromise;
+
+      expect(applyCalls, `scenario=${scenario} must perform zero gateway dispatch`).toBe(0);
+      if (scenario !== 'unmount') {
+        expect(viewState.applyingImport, `scenario=${scenario} must clear applyingImport`).toBe(
+          false,
+        );
+        expect(viewState.commitNotice, `scenario=${scenario} must not claim committed`).toBeNull();
+      }
+    }
+  });
 });

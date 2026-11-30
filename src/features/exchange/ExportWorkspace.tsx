@@ -161,6 +161,9 @@ export function ExportWorkspace() {
             <Link href="/enrichment" className="btn" data-testid="nav-enrichment-link">
               Source Enrichment
             </Link>
+            <Link href="/phrasebank" className="btn" data-testid="nav-phrasebank-link">
+              Phrasebank &amp; Editorial
+            </Link>
             <button
               type="button"
               className="btn"

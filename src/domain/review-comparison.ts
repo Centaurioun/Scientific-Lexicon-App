@@ -10,6 +10,7 @@ import {
 
 export type EvidenceValidityStatus =
   | 'supported-by-allowlisted-source'
+  | 'mixed-supported-and-unverified'
   | 'unverified-claim'
   | 'none';
 
@@ -41,6 +42,7 @@ export interface ComparisonProposalGroup {
   readonly disagreementDetected: boolean;
   readonly evidenceValidity: EvidenceValidityStatus;
   readonly hasUnverifiedEvidenceClaim: boolean;
+  readonly unverifiedEvidenceCount: number;
   readonly matchedEvidenceIds: readonly string[];
   readonly canAutoAccept: false;
 }
@@ -142,6 +144,7 @@ export function buildReviewComparisonSummary(input: {
     matchedEvidenceIdsSet: Set<string>;
     hasAnyEvidenceRef: boolean;
     hasUnverifiedEvidenceClaim: boolean;
+    unverifiedEvidenceCount: number;
   }
 
   const groupMap = new Map<string, MutableGroup>();
@@ -188,6 +191,7 @@ export function buildReviewComparisonSummary(input: {
           matchedEvidenceIdsSet: new Set(),
           hasAnyEvidenceRef: false,
           hasUnverifiedEvidenceClaim: false,
+          unverifiedEvidenceCount: 0,
         };
         groupMap.set(groupKey, group);
       }
@@ -210,14 +214,33 @@ export function buildReviewComparisonSummary(input: {
       for (const ref of sug.evidenceRefs) {
         group.hasAnyEvidenceRef = true;
         const matched = evidenceBySourceAndId.get(`${ref.sourceId}\u0000${ref.referenceId}`);
+        const exactTextMatches = text === null || (matched !== undefined && matched.candidateText === text);
+        const exactLanguageMatches =
+          language === null ||
+          (matched !== undefined &&
+            formatLanguageUse(matched.candidateLanguage) === formatLanguageUse(language));
+        const exactRoleMatches =
+          role === null || (matched !== undefined && matched.candidateRole === role);
+        const exactUriMatches =
+          ref.referenceUri === undefined ||
+          (matched !== undefined && ref.referenceUri === matched.sourceUri);
+        const exactQuoteMatches =
+          ref.quotedEvidence === undefined ||
+          (matched !== undefined && ref.quotedEvidence === matched.evidenceSnippet);
+
         if (
           matched &&
           matched.targetConceptId === sug.targetConceptId &&
-          (text === null || matched.candidateText === text)
+          exactTextMatches &&
+          exactLanguageMatches &&
+          exactRoleMatches &&
+          exactUriMatches &&
+          exactQuoteMatches
         ) {
           group.matchedEvidenceIdsSet.add(matched.evidenceId);
         } else {
           group.hasUnverifiedEvidenceClaim = true;
+          group.unverifiedEvidenceCount += 1;
         }
       }
     }
@@ -236,11 +259,13 @@ export function buildReviewComparisonSummary(input: {
       const disagreementDetected = altCount > 1;
       const matchedEvidenceIds = Array.from(g.matchedEvidenceIdsSet).sort(compareCodeUnits);
       const evidenceValidity: EvidenceValidityStatus =
-        matchedEvidenceIds.length > 0
-          ? 'supported-by-allowlisted-source'
-          : g.hasAnyEvidenceRef
-            ? 'unverified-claim'
-            : 'none';
+        matchedEvidenceIds.length > 0 && g.hasUnverifiedEvidenceClaim
+          ? 'mixed-supported-and-unverified'
+          : matchedEvidenceIds.length > 0
+            ? 'supported-by-allowlisted-source'
+            : g.hasAnyEvidenceRef
+              ? 'unverified-claim'
+              : 'none';
 
       const slotIds = Array.from(g.slotIdsSet).sort(compareCodeUnits);
       const slotDetails = [...g.slotDetails].sort((a, b) => compareCodeUnits(a.slotId, b.slotId));
@@ -261,6 +286,7 @@ export function buildReviewComparisonSummary(input: {
         disagreementDetected,
         evidenceValidity,
         hasUnverifiedEvidenceClaim: g.hasUnverifiedEvidenceClaim,
+        unverifiedEvidenceCount: g.unverifiedEvidenceCount,
         matchedEvidenceIds,
         canAutoAccept: false,
       };

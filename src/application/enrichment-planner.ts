@@ -29,16 +29,16 @@ export class EnrichmentPlanningError extends Error {
 }
 
 export interface EnrichmentProposalSelectionItem {
-  readonly operation: 'addExpression' | 'createConcept';
-  readonly targetConceptId: string | null;
-  readonly expectedConceptRevision: number | null;
+  readonly operation: 'addExpression';
+  readonly targetConceptId: string;
+  readonly expectedConceptRevision: number;
   readonly text: string;
   readonly language: LanguageUse;
   readonly role: ExpressionRole;
 }
 
 export interface EnrichmentBeforeAfterPreview {
-  readonly operation: 'addExpression' | 'createConcept';
+  readonly operation: 'addExpression';
   readonly targetConceptId: string;
   readonly beforeExpressions: readonly {
     readonly id: string;
@@ -65,6 +65,29 @@ export interface PlannedEnrichmentChange {
 export const ENRICHMENT_PROVENANCE_LIMITATION_DISCLOSURE =
   'Approved enrichment expressions commit with canonical v1 manual provenance (kind: "manual", source: null) and create zero verification assertions. Canonical LibrarySnapshot v1 cannot retain AI model names, reviewer slot tallies, or external source evidence; export the separate Non-Canonical Session Evidence Report if needed.';
 
+const FORBIDDEN_EXTERNAL_ID_KEYS = new Set([
+  'id',
+  'expressionId',
+  'conceptId',
+  'provenanceId',
+  'assertionId',
+  'opId',
+  'batchId',
+]);
+
+function assertNoExternalCanonicalIds(item: unknown): void {
+  if (typeof item !== 'object' || item === null) {
+    throw new EnrichmentPlanningError('Selection item must be a plain object.');
+  }
+  for (const key of Object.keys(item as Record<string, unknown>)) {
+    if (FORBIDDEN_EXTERNAL_ID_KEYS.has(key)) {
+      throw new EnrichmentPlanningError(
+        `Forbidden externally supplied canonical ID field "${key}" rejected fail-closed; TermForge allocates all canonical IDs locally.`,
+      );
+    }
+  }
+}
+
 function allocateUniqueId(
   existingIds: Set<string>,
   idGenerator: () => string,
@@ -81,10 +104,10 @@ function allocateUniqueId(
 }
 
 /**
- * Pure additive enrichment ChangeSet planner (WP04 F7).
- * Produces an immutable `ProposedChange` containing ONLY `addExpression` (preferred)
- * or explicit `createConcept` operations with `kind: 'manual', source: null`,
- * zero assertions, zero response-supplied canonical IDs, and max 250 operations.
+ * Pure additive enrichment ChangeSet planner (WP04 F7 + T3 narrowing).
+ * Produces an immutable `ProposedChange` containing ONLY `addExpression` operations
+ * targeting concepts inside the active ReviewTaskPacket, with `kind: 'manual', source: null`,
+ * zero assertions, zero externally supplied canonical IDs, and max 250 operations.
  */
 export async function buildEnrichmentProposalPlan(params: {
   readonly snapshot: LibrarySnapshot;
@@ -116,7 +139,6 @@ export async function buildEnrichmentProposalPlan(params: {
   const now = params.timestamp ?? new Date().toISOString();
   const idGenerator = params.idGenerator ?? (() => globalThis.crypto.randomUUID());
 
-  const existingConceptIds = new Set(validSnapshot.concepts.map((c) => c.id));
   const existingExprIds = new Set(validSnapshot.expressions.map((e) => e.id));
   const existingProvIds = new Set(validSnapshot.provenance.map((p) => p.id));
   const existingBatchIds = new Set(validSnapshot.batches.map((b) => b.batchId));
@@ -140,159 +162,110 @@ export async function buildEnrichmentProposalPlan(params: {
   const batchSeenConceptSurface = new Set<string>();
 
   for (const item of selectedItems) {
-    if (item.operation === 'addExpression') {
-      if (!item.targetConceptId) {
-        throw new EnrichmentPlanningError('addExpression requires an explicit targetConceptId.');
-      }
-      if (!packetTargetIds.has(item.targetConceptId)) {
-        throw new EnrichmentPlanningError(
-          `Target concept ${item.targetConceptId} is outside active ReviewTaskPacket scope.`,
-        );
-      }
-      const concept = conceptMap.get(item.targetConceptId);
-      if (!concept) {
-        throw new EnrichmentPlanningError(
-          `Target concept ${item.targetConceptId} no longer exists in snapshot.`,
-        );
-      }
-      if (item.expectedConceptRevision !== concept.revision) {
-        throw new EnrichmentPlanningError(
-          `Stale concept ${concept.id} revision: expected ${item.expectedConceptRevision}, current is ${concept.revision}.`,
-        );
-      }
+    assertNoExternalCanonicalIds(item);
+    if ((item as { operation?: unknown }).operation !== 'addExpression') {
+      throw new EnrichmentPlanningError(
+        `Unsupported enrichment operation "${String((item as { operation?: unknown }).operation)}": only "addExpression" against active ReviewTaskPacket targets is permitted.`,
+      );
+    }
 
-      const existingConceptExprs = exprsByConcept.get(concept.id) ?? [];
-      for (const existing of existingConceptExprs) {
-        if (existing.text === item.text) {
-          if (isExpressionProtected(existing, validSnapshot.assertions)) {
-            throw new EnrichmentPlanningError(
-              `Protected duplicate blocked on concept ${concept.id}: expression "${existing.text}" already exists with an active user-confirmed assertion.`,
-            );
-          }
+    if (!item.targetConceptId) {
+      throw new EnrichmentPlanningError('addExpression requires an explicit targetConceptId.');
+    }
+    if (!packetTargetIds.has(item.targetConceptId)) {
+      throw new EnrichmentPlanningError(
+        `Target concept ${item.targetConceptId} is outside active ReviewTaskPacket scope.`,
+      );
+    }
+    const concept = conceptMap.get(item.targetConceptId);
+    if (!concept) {
+      throw new EnrichmentPlanningError(
+        `Target concept ${item.targetConceptId} no longer exists in snapshot.`,
+      );
+    }
+    if (item.expectedConceptRevision !== concept.revision) {
+      throw new EnrichmentPlanningError(
+        `Stale concept ${concept.id} revision: expected ${item.expectedConceptRevision}, current is ${concept.revision}.`,
+      );
+    }
+
+    const existingConceptExprs = exprsByConcept.get(concept.id) ?? [];
+    for (const existing of existingConceptExprs) {
+      if (existing.text === item.text) {
+        if (isExpressionProtected(existing, validSnapshot.assertions)) {
           throw new EnrichmentPlanningError(
-            `Duplicate expression blocked on concept ${concept.id}: exact form "${item.text}" already exists.`,
+            `Protected duplicate blocked on concept ${concept.id}: expression "${existing.text}" already exists with an active user-confirmed assertion.`,
           );
         }
-      }
-
-      const intraKey = `${concept.id}\u0000${item.text}`;
-      if (batchSeenConceptSurface.has(intraKey)) {
         throw new EnrichmentPlanningError(
-          `Duplicate selection in batch: concept ${concept.id} already includes "${item.text}".`,
+          `Duplicate expression blocked on concept ${concept.id}: exact form "${item.text}" already exists.`,
         );
       }
-      batchSeenConceptSurface.add(intraKey);
-
-      const expectedRevForOp = runningConceptRevision.get(concept.id)!;
-      runningConceptRevision.set(concept.id, expectedRevForOp + 1);
-
-      const opId = allocateUniqueId(existingOpIds, idGenerator, 'op');
-      const exprId = allocateUniqueId(existingExprIds, idGenerator, 'expression');
-      const provId = allocateUniqueId(existingProvIds, idGenerator, 'provenance');
-
-      ops.push({
-        kind: 'addExpression',
-        opId,
-        expectedConceptRevision: expectedRevForOp,
-        expression: {
-          id: exprId,
-          conceptId: concept.id,
-          revision: 0,
-          text: item.text,
-          language: item.language,
-          role: item.role,
-          createdAt: now,
-          updatedAt: now,
-        },
-        provenance: {
-          id: provId,
-          expressionId: exprId,
-          kind: 'manual',
-          createdAt: now,
-          source: null,
-        },
-      });
-
-      normalizedSelected.push({
-        operation: 'addExpression',
-        targetConceptId: concept.id,
-        expectedConceptRevision: item.expectedConceptRevision,
-        text: item.text,
-        language: item.language,
-        role: item.role,
-      });
-
-      beforeAfterPreviews.push({
-        operation: 'addExpression',
-        targetConceptId: concept.id,
-        beforeExpressions: existingConceptExprs.map((e) => ({
-          id: e.id,
-          text: e.text,
-          language: formatLanguageUse(e.language),
-          role: e.role,
-          protected: isExpressionProtected(e, validSnapshot.assertions),
-        })),
-        afterExpression: {
-          text: item.text,
-          language: formatLanguageUse(item.language),
-          role: item.role,
-        },
-      });
-    } else {
-      // Explicit authorized manual createConcept path (new canonical ID generated locally)
-      const opId = allocateUniqueId(existingOpIds, idGenerator, 'op');
-      const conceptId = allocateUniqueId(existingConceptIds, idGenerator, 'concept');
-      const exprId = allocateUniqueId(existingExprIds, idGenerator, 'expression');
-      const provId = allocateUniqueId(existingProvIds, idGenerator, 'provenance');
-
-      ops.push({
-        kind: 'createConcept',
-        opId,
-        concept: {
-          id: conceptId,
-          revision: 0,
-          createdAt: now,
-          updatedAt: now,
-        },
-        firstExpression: {
-          id: exprId,
-          conceptId,
-          revision: 0,
-          text: item.text,
-          language: item.language,
-          role: item.role,
-          createdAt: now,
-          updatedAt: now,
-        },
-        provenance: {
-          id: provId,
-          expressionId: exprId,
-          kind: 'manual',
-          createdAt: now,
-          source: null,
-        },
-      });
-
-      normalizedSelected.push({
-        operation: 'createConcept',
-        targetConceptId: null,
-        expectedConceptRevision: null,
-        text: item.text,
-        language: item.language,
-        role: item.role,
-      });
-
-      beforeAfterPreviews.push({
-        operation: 'createConcept',
-        targetConceptId: conceptId,
-        beforeExpressions: [],
-        afterExpression: {
-          text: item.text,
-          language: formatLanguageUse(item.language),
-          role: item.role,
-        },
-      });
     }
+
+    const intraKey = `${concept.id}\u0000${item.text}`;
+    if (batchSeenConceptSurface.has(intraKey)) {
+      throw new EnrichmentPlanningError(
+        `Duplicate selection in batch: concept ${concept.id} already includes "${item.text}".`,
+      );
+    }
+    batchSeenConceptSurface.add(intraKey);
+
+    const expectedRevForOp = runningConceptRevision.get(concept.id)!;
+    runningConceptRevision.set(concept.id, expectedRevForOp + 1);
+
+    const opId = allocateUniqueId(existingOpIds, idGenerator, 'op');
+    const exprId = allocateUniqueId(existingExprIds, idGenerator, 'expression');
+    const provId = allocateUniqueId(existingProvIds, idGenerator, 'provenance');
+
+    ops.push({
+      kind: 'addExpression',
+      opId,
+      expectedConceptRevision: expectedRevForOp,
+      expression: {
+        id: exprId,
+        conceptId: concept.id,
+        revision: 0,
+        text: item.text,
+        language: item.language,
+        role: item.role,
+        createdAt: now,
+        updatedAt: now,
+      },
+      provenance: {
+        id: provId,
+        expressionId: exprId,
+        kind: 'manual',
+        createdAt: now,
+        source: null,
+      },
+    });
+
+    normalizedSelected.push({
+      operation: 'addExpression',
+      targetConceptId: concept.id,
+      expectedConceptRevision: item.expectedConceptRevision,
+      text: item.text,
+      language: item.language,
+      role: item.role,
+    });
+
+    beforeAfterPreviews.push({
+      operation: 'addExpression',
+      targetConceptId: concept.id,
+      beforeExpressions: existingConceptExprs.map((e) => ({
+        id: e.id,
+        text: e.text,
+        language: formatLanguageUse(e.language),
+        role: e.role,
+        protected: isExpressionProtected(e, validSnapshot.assertions),
+      })),
+      afterExpression: {
+        text: item.text,
+        language: formatLanguageUse(item.language),
+        role: item.role,
+      },
+    });
   }
 
   const payload: ChangePayload = {

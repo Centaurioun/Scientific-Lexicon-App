@@ -773,59 +773,136 @@ export class EnrichmentSessionController {
   }
 
   async approveAndApplyCommit(): Promise<void> {
-    if (this.commitInFlightLock) return;
-    const state = this.deps.getViewState();
-    const planned = state.plannedEnrichment;
-    const packet = state.packet;
-    if (!planned || !packet) {
+    if (this.commitInFlightLock || !this.mounted || this.reconciler.isCommitInFlight()) return;
+    const initiatedState = this.deps.getViewState();
+    const initiatedPlanned = initiatedState.plannedEnrichment;
+    const initiatedPacket = initiatedState.packet;
+    const initiatedBackupProof = initiatedState.backupProof;
+    if (!initiatedPlanned || !initiatedPacket) {
       this.safePatch({ actionError: 'No active enrichment proposal to commit.' });
       return;
     }
 
-    // Synchronous lock BEFORE any await prevents duplicate clicks (H2 invariant)
+    // Synchronous lock + generation capture BEFORE any await prevents duplicate clicks
+    // and closes pre-dispatch invalidation races (clear, cancel, selection edit, ack revoke, unmount).
     this.commitInFlightLock = true;
+    const capturedEpoch = this.sessionEpoch;
+    const capturedLookupGen = this.lookupGen;
+    const capturedPacketGen = this.packetGen;
+    const capturedResponseGen = this.responseGen;
+    const capturedPlanGen = this.planGen;
+    const capturedBackupGen = this.backupGen;
+
+    const generationsMatch = (): boolean =>
+      this.mounted &&
+      capturedEpoch === this.sessionEpoch &&
+      capturedLookupGen === this.lookupGen &&
+      capturedPacketGen === this.packetGen &&
+      capturedResponseGen === this.responseGen &&
+      capturedPlanGen === this.planGen &&
+      capturedBackupGen === this.backupGen;
+
     this.safePatch({ applyingCommit: true, actionError: null });
 
     try {
       const authoritativeSnapshot = await this.deps.readAuthoritativeSnapshot();
+      if (!generationsMatch()) {
+        return;
+      }
+
       const actualIntentDigest = authoritativeSnapshot
         ? await computeEnrichmentReviewIntentDigest({
-            taskId: packet.taskId,
-            taskDigest: packet.taskDigest,
+            taskId: initiatedPacket.taskId,
+            taskDigest: initiatedPacket.taskDigest,
             baseLibraryRevision: authoritativeSnapshot.libraryRevision,
             selectedItems: this.getSelectedProposalItems(),
           })
         : null;
 
-      const authCheck = verifyPreCommitCommitAuthorization({
-        plannedProposal: {
-          digest: planned.proposal.digest,
-          batchId: planned.proposal.payload.batchId,
-          baseLibraryRevision: planned.proposal.payload.baseLibraryRevision,
-        },
-        expectedReviewIntentDigest: planned.reviewIntentDigest,
-        actualReviewIntentDigest: actualIntentDigest,
-        authoritativeSnapshot,
-        backupProof: state.backupProof,
-        preCommitAckChecked: state.preCommitAckChecked,
-        freshnessConfirmed: this.freshnessConfirmed,
-      });
-
-      if (!authCheck.ok) {
-        if (
-          authoritativeSnapshot &&
-          authoritativeSnapshot.libraryRevision !== planned.proposal.payload.baseLibraryRevision
-        ) {
-          await this.deps.onSnapshotChanged(authoritativeSnapshot);
+      const verifyLiveDispatchGate = ():
+        | { readonly ok: true; readonly committedProposal: ProposedChange }
+        | { readonly ok: false; readonly contextChanged: boolean; readonly reason: string } => {
+        if (!generationsMatch()) {
+          return {
+            ok: false,
+            contextChanged: true,
+            reason: 'Enrichment session, selection, proposal, or lifecycle changed before dispatch.',
+          };
         }
-        this.safePatch({ actionError: authCheck.reason });
+
+        const liveState = this.deps.getViewState();
+        if (
+          !liveState.plannedEnrichment ||
+          !liveState.packet ||
+          liveState.packet.taskDigest !== initiatedPacket.taskDigest ||
+          liveState.plannedEnrichment.proposal.digest !== initiatedPlanned.proposal.digest ||
+          liveState.plannedEnrichment.proposal.payload.batchId !==
+            initiatedPlanned.proposal.payload.batchId ||
+          liveState.plannedEnrichment.reviewIntentDigest !== initiatedPlanned.reviewIntentDigest
+        ) {
+          return {
+            ok: false,
+            contextChanged: true,
+            reason: 'Enrichment proposal was canceled or replaced before gateway dispatch.',
+          };
+        }
+
+        if (
+          !liveState.backupProof ||
+          !initiatedBackupProof ||
+          liveState.backupProof.backupDigest !== initiatedBackupProof.backupDigest ||
+          liveState.backupProof.proposalDigest !== initiatedPlanned.proposal.digest ||
+          liveState.backupProof.batchId !== initiatedPlanned.proposal.payload.batchId
+        ) {
+          return {
+            ok: false,
+            contextChanged: false,
+            reason:
+              'A validated pre-commit portable backup offer bound to this exact proposal and library revision is required before acknowledgment or commit.',
+          };
+        }
+
+        const authCheck = verifyPreCommitCommitAuthorization({
+          plannedProposal: {
+            digest: liveState.plannedEnrichment.proposal.digest,
+            batchId: liveState.plannedEnrichment.proposal.payload.batchId,
+            baseLibraryRevision: liveState.plannedEnrichment.proposal.payload.baseLibraryRevision,
+          },
+          expectedReviewIntentDigest: liveState.plannedEnrichment.reviewIntentDigest,
+          actualReviewIntentDigest: actualIntentDigest,
+          authoritativeSnapshot,
+          backupProof: liveState.backupProof,
+          preCommitAckChecked: liveState.preCommitAckChecked,
+          freshnessConfirmed: this.freshnessConfirmed,
+        });
+
+        if (!authCheck.ok) {
+          return { ok: false, contextChanged: false, reason: authCheck.reason };
+        }
+
+        return { ok: true, committedProposal: liveState.plannedEnrichment.proposal };
+      };
+
+      const preDispatch = verifyLiveDispatchGate();
+      if (!preDispatch.ok) {
+        if (!preDispatch.contextChanged && this.mounted) {
+          if (
+            authoritativeSnapshot &&
+            authoritativeSnapshot.libraryRevision !==
+              initiatedPlanned.proposal.payload.baseLibraryRevision
+          ) {
+            await this.deps.onSnapshotChanged(authoritativeSnapshot);
+          }
+          if (this.mounted) {
+            this.safePatch({ actionError: preDispatch.reason, applyingCommit: false });
+          }
+        }
         return;
       }
 
       let commitOutcomeNotice: string | null = null;
       let commitOutcomeError: string | null = null;
-      const capturedEpoch = this.sessionEpoch;
-      const committedProposal = planned.proposal;
+      const committedProposal = preDispatch.committedProposal;
 
       await this.reconciler.runCommit({
         proposal: committedProposal,
@@ -839,10 +916,15 @@ export class EnrichmentSessionController {
         },
         isMounted: () => this.mounted,
         applyProposal: async () => {
-          const approval = approveChange(committedProposal);
-          const result = await this.deps.applyBatch(committedProposal, approval);
+          // Synchronous live-state re-verification with zero intervening await before dispatch
+          const liveGate = verifyLiveDispatchGate();
+          if (!liveGate.ok) {
+            return { status: 'invalid', reason: liveGate.reason };
+          }
+          const approval = approveChange(liveGate.committedProposal);
+          const result = await this.deps.applyBatch(liveGate.committedProposal, approval);
           if (result.status === 'applied') {
-            commitOutcomeNotice = `Committed ${committedProposal.payload.ops.length} approved additive enrichment expression(s) atomically at library revision ${result.revision} (provenance kind: "manual", source: null).`;
+            commitOutcomeNotice = `Committed ${liveGate.committedProposal.payload.ops.length} approved additive enrichment expression(s) atomically at library revision ${result.revision} (provenance kind: "manual", source: null).`;
           } else if (result.status === 'replay') {
             commitOutcomeNotice = `Enrichment batch already applied at revision ${result.revision} (idempotent replay).`;
           }

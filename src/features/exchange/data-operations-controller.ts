@@ -205,8 +205,12 @@ export class DataOperationsSessionController {
     this.invalidateReviewAndProposal();
   }
 
-  private applyNewStage(stage: RawDelimitedStage, notice: string): void {
-    const snapshot = this.deps.getSnapshot();
+  private applyNewStage(
+    stage: RawDelimitedStage,
+    notice: string,
+    resolvedSnapshot?: LibrarySnapshot | null,
+  ): void {
+    const snapshot = resolvedSnapshot ?? this.deps.getSnapshot();
     const defaultMapping = createDefaultMappingForStage(stage);
     let suggested: Record<string, StagedRowUserDecision> = {};
     if (snapshot) {
@@ -234,6 +238,17 @@ export class DataOperationsSessionController {
     });
   }
 
+  private async resolveSnapshotForStage(capturedIntakeGen: number): Promise<LibrarySnapshot | null> {
+    let snapshot = this.deps.getSnapshot();
+    if (snapshot) return snapshot;
+    snapshot = await this.deps.readAuthoritativeSnapshot();
+    if (!this.mounted || capturedIntakeGen !== this.intakeGen) return null;
+    if (snapshot) {
+      await this.deps.onSnapshotChanged(snapshot);
+    }
+    return snapshot;
+  }
+
   async stageBuiltInFixture(
     fixtureId: string,
     blankLinePolicy: BlankLinePolicy,
@@ -249,9 +264,12 @@ export class DataOperationsSessionController {
     try {
       const stage = await stageApprovedBuiltInSyntheticFixture(fixtureId, blankLinePolicy);
       if (!this.mounted || capturedIntakeGen !== this.intakeGen) return;
+      const snapshot = await this.resolveSnapshotForStage(capturedIntakeGen);
+      if (!this.mounted || capturedIntakeGen !== this.intakeGen) return;
       this.applyNewStage(
         stage,
         `Staged approved synthetic fixture "${stage.sourceName}" (${stage.rows.length} rows, SHA-256 ${stage.rawByteSha256.slice(0, 16)}…).`,
+        snapshot,
       );
     } catch (error) {
       if (!this.mounted || capturedIntakeGen !== this.intakeGen) return;
@@ -306,9 +324,12 @@ export class DataOperationsSessionController {
       }
 
       if (!this.mounted || capturedIntakeGen !== this.intakeGen) return;
+      const snapshot = await this.resolveSnapshotForStage(capturedIntakeGen);
+      if (!this.mounted || capturedIntakeGen !== this.intakeGen) return;
       this.applyNewStage(
         stage,
         `Verified and staged uploaded synthetic file "${stage.sourceName}" (${stage.rows.length} rows, SHA-256 ${stage.rawByteSha256.slice(0, 16)}…).`,
+        snapshot,
       );
     } catch (error) {
       if (!this.mounted || capturedIntakeGen !== this.intakeGen) return;
@@ -380,9 +401,9 @@ export class DataOperationsSessionController {
     });
   }
 
-  private evaluateCurrentReview() {
+  private evaluateCurrentReview(overrideSnapshot?: LibrarySnapshot | null) {
     const state = this.deps.getViewState();
-    const snapshot = this.deps.getSnapshot();
+    const snapshot = overrideSnapshot ?? this.deps.getSnapshot();
     if (!state.rawStage || !state.mappingSpec || !snapshot) return null;
     try {
       const table = applyStagingMapping(
@@ -596,49 +617,135 @@ export class DataOperationsSessionController {
       return;
     }
 
-    // Acquire synchronous re-entry lock immediately before ANY `await` so concurrent
-    // duplicate clicks in the same microtask turn cannot both enter.
+    // Acquire synchronous re-entry lock and capture initiation context BEFORE ANY `await`
+    // so duplicate clicks and mid-validation invalidations cannot slip through to gateway dispatch.
     this.commitInFlightLock = true;
+    const initiatedState = this.deps.getViewState();
+    const initiatedPlanned = initiatedState.plannedImport;
+    const initiatedIntentDigest = initiatedState.reviewIntentDigest;
+    const initiatedBackupProof = initiatedState.backupProof;
+    const capturedIntakeGen = this.intakeGen;
+    const capturedReviewGen = this.reviewGen;
+    const capturedProposalGen = this.proposalGen;
+    const capturedBackupGen = this.backupGen;
+
+    const generationsMatch = (): boolean =>
+      this.mounted &&
+      capturedIntakeGen === this.intakeGen &&
+      capturedReviewGen === this.reviewGen &&
+      capturedProposalGen === this.proposalGen &&
+      capturedBackupGen === this.backupGen;
+
     this.deps.patchViewState({ applyingImport: true, planningError: null });
 
     try {
-      const state = this.deps.getViewState();
-      const evaluated = this.evaluateCurrentReview();
+      if (!initiatedPlanned || !initiatedIntentDigest) {
+        if (this.mounted) {
+          this.deps.patchViewState({
+            applyingImport: false,
+            preCommitAckChecked: false,
+            planningError: 'No active reviewed proposal is available to commit.',
+          });
+        }
+        return;
+      }
+
+      const authoritativeSnapshot = await this.deps.readAuthoritativeSnapshot();
+      if (!generationsMatch()) {
+        return;
+      }
+
+      const evaluated = this.evaluateCurrentReview(authoritativeSnapshot);
       const actualReviewIntentDigest = evaluated
         ? await computeDelimitedReviewIntentDigest(evaluated.rawStage, evaluated.review)
         : null;
 
-      if (!this.mounted) return;
+      // Final synchronous live-state verification helper with ZERO intervening await before dispatch
+      const verifyLiveDispatchGate = ():
+        | { readonly ok: true; readonly commitProposal: PlannedAdditiveImport }
+        | { readonly ok: false; readonly contextChanged: boolean; readonly reason: string } => {
+        if (!generationsMatch()) {
+          return {
+            ok: false,
+            contextChanged: true,
+            reason: 'Staging session, proposal, or component lifecycle changed before dispatch.',
+          };
+        }
 
-      const auth = verifyPreCommitCommitAuthorization({
-        plannedProposal: state.plannedImport
-          ? {
-              digest: state.plannedImport.proposal.digest,
-              batchId: state.plannedImport.proposal.payload.batchId,
-              baseLibraryRevision: state.plannedImport.proposal.payload.baseLibraryRevision,
-            }
-          : null,
-        expectedReviewIntentDigest: state.reviewIntentDigest,
-        actualReviewIntentDigest,
-        authoritativeSnapshot: evaluated?.snapshot ?? this.deps.getSnapshot(),
-        backupProof: state.backupProof,
-        preCommitAckChecked: state.preCommitAckChecked,
-        freshnessConfirmed: this.reconciler.isFreshnessConfirmed(),
-      });
+        const liveState = this.deps.getViewState();
+        if (
+          !liveState.plannedImport ||
+          liveState.plannedImport.proposal.digest !== initiatedPlanned.proposal.digest ||
+          liveState.plannedImport.proposal.payload.batchId !==
+            initiatedPlanned.proposal.payload.batchId ||
+          liveState.reviewIntentDigest !== initiatedIntentDigest
+        ) {
+          return {
+            ok: false,
+            contextChanged: true,
+            reason: 'Reviewed import proposal was canceled or replaced before gateway dispatch.',
+          };
+        }
 
-      if (!auth.ok) {
-        this.deps.patchViewState({
-          applyingImport: false,
-          preCommitAckChecked: false,
-          planningError: auth.reason,
+        if (
+          !liveState.backupProof ||
+          !initiatedBackupProof ||
+          liveState.backupProof.backupDigest !== initiatedBackupProof.backupDigest ||
+          liveState.backupProof.proposalDigest !== initiatedPlanned.proposal.digest ||
+          liveState.backupProof.batchId !== initiatedPlanned.proposal.payload.batchId
+        ) {
+          return {
+            ok: false,
+            contextChanged: false,
+            reason:
+              'A validated pre-commit portable backup offer bound to this exact proposal and library revision is required before acknowledgment or commit.',
+          };
+        }
+
+        const auth = verifyPreCommitCommitAuthorization({
+          plannedProposal: {
+            digest: liveState.plannedImport.proposal.digest,
+            batchId: liveState.plannedImport.proposal.payload.batchId,
+            baseLibraryRevision: liveState.plannedImport.proposal.payload.baseLibraryRevision,
+          },
+          expectedReviewIntentDigest: liveState.reviewIntentDigest,
+          actualReviewIntentDigest,
+          authoritativeSnapshot,
+          backupProof: liveState.backupProof,
+          preCommitAckChecked: liveState.preCommitAckChecked,
+          freshnessConfirmed: this.reconciler.isFreshnessConfirmed(),
         });
+
+        if (!auth.ok) {
+          return { ok: false, contextChanged: false, reason: auth.reason };
+        }
+
+        return { ok: true, commitProposal: liveState.plannedImport };
+      };
+
+      const preDispatch = verifyLiveDispatchGate();
+      if (!preDispatch.ok) {
+        if (!preDispatch.contextChanged && this.mounted) {
+          if (
+            authoritativeSnapshot &&
+            authoritativeSnapshot.libraryRevision !==
+              initiatedPlanned.proposal.payload.baseLibraryRevision
+          ) {
+            await this.deps.onSnapshotChanged(authoritativeSnapshot);
+          }
+          if (this.mounted) {
+            this.deps.patchViewState({
+              applyingImport: false,
+              preCommitAckChecked: false,
+              planningError: preDispatch.reason,
+            });
+          }
+        }
         return;
       }
 
-      const commitProposal = state.plannedImport!;
-      const expectedIntentDigest = state.reviewIntentDigest!;
-      const capturedBackupProof = state.backupProof!;
-      const capturedContextSeq = this.reviewGen;
+      const commitProposal = preDispatch.commitProposal;
+      const capturedContextSeq = capturedReviewGen;
 
       let commitOutcomeNotice: string | null = null;
       let commitOutcomeError: string | null = null;
@@ -655,27 +762,15 @@ export class DataOperationsSessionController {
         },
         isMounted: () => this.mounted,
         applyProposal: async () => {
-          // Final fail-closed proof verification at gateway boundary before calling approve/apply
-          const gateCheck = verifyPreCommitCommitAuthorization({
-            plannedProposal: {
-              digest: commitProposal.proposal.digest,
-              batchId: commitProposal.proposal.payload.batchId,
-              baseLibraryRevision: commitProposal.proposal.payload.baseLibraryRevision,
-            },
-            expectedReviewIntentDigest: expectedIntentDigest,
-            actualReviewIntentDigest,
-            authoritativeSnapshot: evaluated?.snapshot ?? this.deps.getSnapshot(),
-            backupProof: capturedBackupProof,
-            preCommitAckChecked: true,
-            freshnessConfirmed: this.reconciler.isFreshnessConfirmed(),
-          });
-          if (!gateCheck.ok) {
-            return { status: 'invalid', reason: gateCheck.reason };
+          // Synchronous live-state re-verification immediately prior to gateway dispatch
+          const liveGate = verifyLiveDispatchGate();
+          if (!liveGate.ok) {
+            return { status: 'invalid', reason: liveGate.reason };
           }
-          const approval = approveChange(commitProposal.proposal);
-          const result = await this.deps.applyBatch(commitProposal.proposal, approval);
+          const approval = approveChange(liveGate.commitProposal.proposal);
+          const result = await this.deps.applyBatch(liveGate.commitProposal.proposal, approval);
           if (result.status === 'applied') {
-            commitOutcomeNotice = `Committed reviewed additive import batch (${commitProposal.summary.totalOperations} operations) atomically at library revision ${result.revision}.`;
+            commitOutcomeNotice = `Committed reviewed additive import batch (${liveGate.commitProposal.summary.totalOperations} operations) atomically at library revision ${result.revision}.`;
           } else if (result.status === 'replay') {
             commitOutcomeNotice = `Import batch already recorded at library revision ${result.revision} (idempotent replay).`;
           }

@@ -35,3 +35,6 @@ WP01 G3 synthetic PASS integrated at `09a505b12db12b5830921120020d3084fe080e8c`.
 
 ## Current checkpoint — WP04 native failure / combined WP05 transition
 [WP04 qualification](evaluation/WP04-FINAL-QUALIFICATION.md), [combined handoff](handoffs/WP04-CLOSE-WP05-START.md), [WP05 plan](WP05_PHRASEBANK_EDITORIAL.md), [design](superpowers/specs/2026-12-01-wp05-phrasebank-editorial-design.md). 199/200 native at c0bf5e0; P1 remediation mandatory before P2. No WP06. G4 NOT READY, G5 NOT ESTABLISHED, no release.
+
+## Current checkpoint — WP04 `P1 (T1–T3)` & WP05 Phrasebank & Editorial (`P2–P10`) implemented (2026-11-30)
+[WP05 acceptance & P9 interchange/corpus roadmap](evaluation/WP05-ACCEPTANCE.md), [WP04 transition hardening report](evaluation/WP04-TRANSITION-HARDENING.md), [WP05 implementation ledger](handoffs/WP05-IMPLEMENTATION-LEDGER.md), [current state](handoffs/CURRENT-STATE.md). Verdict: **IMPLEMENTED — INDEPENDENT QUALIFICATION PENDING**. Local AI Studio verification PASS (`185/185` unit tests, typecheck, production build, local Chromium `s5`/`s4`/`s3` E2E & visual review); independent native GitHub Actions CI run (`npm ci`, `npm run test:gate`, `185` unit tests, `31` E2E specs) pending manual owner sync. Stopped strictly before WP06. `D3 DOCX BLOCKED—CONDITIONAL EXCLUDED`; `G4 NOT READY`; `G5 NOT ESTABLISHED`; `G6 NOT APPROVED`.

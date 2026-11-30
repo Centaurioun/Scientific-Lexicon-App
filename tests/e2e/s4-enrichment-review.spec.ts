@@ -169,8 +169,10 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     }
 
     // Zero remote HTTP requests (only local app origin and local blob: download URLs) and zero console errors
+    const appOrigin = new URL(page.url()).origin;
+    expect(appOrigin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(
-      requests.filter((r) => !r.startsWith('http://127.0.0.1:3100') && !r.startsWith('blob:')),
+      requests.filter((r) => !r.startsWith(appOrigin) && !r.startsWith('blob:')),
     ).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });

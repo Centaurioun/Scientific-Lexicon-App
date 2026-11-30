@@ -175,8 +175,10 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
     expect(consoleLogs.join('\n')).not.toContain(
       'SYNTH_UNMAPPED_SECRET_SENTINEL_E8_DO_NOT_PERSIST'
     );
+    const appOrigin = new URL(page.url()).origin;
+    expect(appOrigin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
     expect(
-      requests.filter((r) => !r.startsWith('http://127.0.0.1:3100') && !r.startsWith('blob:'))
+      requests.filter((r) => !r.startsWith(appOrigin) && !r.startsWith('blob:'))
     ).toEqual([]);
   });
 });

@@ -449,4 +449,137 @@ describe('WP04 F9: Privacy, adversarial injection, controller invariants & backu
     expect(matchedGroup?.slotIds.length).toBe(3);
     expect(matchedGroup?.votes).toBe(3);
   });
+
+  it('T2-enrichment-controller: blocks pre-dispatch applyBatch if cleared, canceled (same rev/selection), selection changed, ack revoked, or unmounted during preparatory validation, while preserving already-dispatched commit on unmount', async () => {
+    type InvalidationCase =
+      | 'cancelProposal-same-revision'
+      | 'clearSession'
+      | 'toggleSelection'
+      | 'revokePreCommitAck'
+      | 'unmount';
+
+    const cases: InvalidationCase[] = [
+      'cancelProposal-same-revision',
+      'clearSession',
+      'toggleSelection',
+      'revokePreCommitAck',
+      'unmount',
+    ];
+
+    for (const scenario of cases) {
+      const repo = new FullMemoryRepo(makeSeedSnapshot());
+      let liveSnap: LibrarySnapshot | null = await repo.snapshot();
+      let state: EnrichmentViewState = createInitialEnrichmentViewState();
+      let applyCalls = 0;
+
+      let pausedRead: { resolve: (snap: LibrarySnapshot | null) => void } | null = null;
+      let pauseNextRead = false;
+
+      const controller = new EnrichmentSessionController({
+        getSnapshot: () => liveSnap,
+        getViewState: () => state,
+        patchViewState: (patch) => {
+          state = { ...state, ...patch };
+        },
+        readAuthoritativeSnapshot: async () => {
+          if (pauseNextRead) {
+            pauseNextRead = false;
+            return new Promise<LibrarySnapshot | null>((resolve) => {
+              pausedRead = { resolve };
+            });
+          }
+          return repo.snapshot();
+        },
+        onSnapshotChanged: async (next) => {
+          liveSnap = next ?? (await repo.snapshot());
+        },
+        downloadFile: () => {},
+        applyBatch: async (proposal, approval) => {
+          applyCalls += 1;
+          return repo.apply(proposal, approval);
+        },
+      });
+
+      controller.toggleTargetSelection('c-sulcus', 0);
+      await controller.lookupSyntheticEvidence('synth-bilingual-lexicon-v1');
+      await controller.buildPacket(3);
+      await controller.simulateResponses('consensus-with-source');
+      const groupKey = state.comparisonSummary!.groups[0].groupKey;
+      controller.toggleComparisonGroupSelection(groupKey);
+      await controller.buildEnrichmentProposal();
+      await controller.offerPreCommitBackup();
+      controller.setPreCommitAckChecked(true);
+
+      // Pause preparatory validation right at readAuthoritativeSnapshot inside approveAndApplyCommit
+      pauseNextRead = true;
+      const commitPromise = controller.approveAndApplyCommit();
+      await Promise.resolve();
+
+      if (scenario === 'cancelProposal-same-revision') {
+        controller.cancelProposal();
+      } else if (scenario === 'clearSession') {
+        controller.clearSession();
+      } else if (scenario === 'toggleSelection') {
+        controller.toggleComparisonGroupSelection(groupKey);
+      } else if (scenario === 'revokePreCommitAck') {
+        controller.setPreCommitAckChecked(false);
+      } else if (scenario === 'unmount') {
+        controller.unmount();
+      }
+
+      const pending = pausedRead as { resolve: (snap: LibrarySnapshot | null) => void } | null;
+      pending?.resolve(await repo.snapshot());
+      await commitPromise;
+
+      expect(applyCalls, `enrichment scenario=${scenario} must not dispatch applyBatch`).toBe(0);
+      expect((await repo.snapshot()).libraryRevision).toBe(2);
+      if (scenario !== 'unmount') {
+        expect(state.applyingCommit).toBe(false);
+      }
+    }
+
+    // Already-dispatched enrichment commit MUST still complete cleanly if unmounted after dispatch
+    const repo2 = new FullMemoryRepo(makeSeedSnapshot());
+    let liveSnap2: LibrarySnapshot | null = await repo2.snapshot();
+    let state2: EnrichmentViewState = createInitialEnrichmentViewState();
+    let resolveInFlightApply!: (res: ApplyResult) => void;
+    let dispatched = false;
+
+    const controller2 = new EnrichmentSessionController({
+      getSnapshot: () => liveSnap2,
+      getViewState: () => state2,
+      patchViewState: (patch) => {
+        state2 = { ...state2, ...patch };
+      },
+      readAuthoritativeSnapshot: () => repo2.snapshot(),
+      onSnapshotChanged: async (next) => {
+        liveSnap2 = next ?? (await repo2.snapshot());
+      },
+      downloadFile: () => {},
+      applyBatch: async (proposal, approval) => {
+        dispatched = true;
+        const result = await repo2.apply(proposal, approval);
+        return new Promise<ApplyResult>((resolve) => {
+          resolveInFlightApply = () => resolve(result);
+        });
+      },
+    });
+
+    controller2.toggleTargetSelection('c-sulcus', 0);
+    await controller2.lookupSyntheticEvidence('synth-bilingual-lexicon-v1');
+    await controller2.buildPacket(3);
+    await controller2.simulateResponses('consensus-with-source');
+    controller2.toggleComparisonGroupSelection(state2.comparisonSummary!.groups[0].groupKey);
+    await controller2.buildEnrichmentProposal();
+    await controller2.offerPreCommitBackup();
+    controller2.setPreCommitAckChecked(true);
+
+    const inFlightPromise = controller2.approveAndApplyCommit();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(dispatched).toBe(true);
+    controller2.unmount();
+    resolveInFlightApply({ status: 'applied', revision: 3 });
+    await inFlightPromise;
+    expect((await repo2.snapshot()).libraryRevision).toBe(3);
+  });
 });
