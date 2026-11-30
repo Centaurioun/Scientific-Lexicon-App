@@ -222,3 +222,6 @@ All 8 external terminology sources remain **`BLOCKED—CONDITIONAL EXCLUDED`** (
 1. Owner manually syncs/pushes these local WP04 (`F1–F11`) changes to the GitHub repository (preserving the canonical `package-lock.json` on GitHub).
 2. Execute `.github/workflows/termforge-native-qualification.yml` on GitHub Actions to run native Linux `npm ci`, `npm run test:gate` (`4` tests), `npm run typecheck`, `npm run test` (`164` tests), `npm run build`, and `npm run test:e2e` (`30` tests across `20` specs, including `s3-data-operations.spec.ts` and `s4-enrichment-review.spec.ts`).
 3. Perform independent engineering qualification review on the native CI artifacts before issuing final WP03 H1–H3 closure and WP04 acceptance. **Stop strictly before WP05.**
+
+## Independent native result addendum — 2026-12-01
+Run 46518787729 at `c0bf5e070e13660627771e150b039bcd407a70de`: 199/200 native PASS including two production observations, S4 E2E timeout, overall FAILURE. [Qualification](WP04-FINAL-QUALIFICATION.md) supersedes pending native status only; conditional P1 remediation before WP05. Historical self-review preserved. No independent acceptance yet.
