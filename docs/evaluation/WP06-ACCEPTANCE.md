@@ -55,3 +55,6 @@
 3. **Turkish morphological & inflectional matching:** Intentionally excluded from WP06 (exact surface matching only; Turkish inflected forms such as *"periodontal bağın"* do not match lemma *"periodontal bağ"*). Deferred to WP07 by design.
 4. **Worker offload for maximum-cap (`200k` char) QA scans:** Current bounded synchronous/async main-thread execution completes `60k` chars + `500` expressions in `< 400ms` locally; optional Web Worker offload can be considered during post-WP07 performance review if `200k`-char adversarial inputs approach UI responsiveness budgets.
 5. **Independent native GitHub Actions CI qualification:** Pending manual owner sync/push and rerun of `.github/workflows/termforge-native-qualification.yml` (`4` gate + `197` unit + `2` prod observations + `32` E2E = `235` native checks).
+
+## Superseding independent native qualification — 2026-12-01
+Run 46539954114 at `369c5ac7d013fa9932148d5eb8f75cc42a2eb42e` completed success: 235/235 native checks, all job steps successful. [WP06 final qualification](WP06-FINAL-QUALIFICATION.md) supersedes pending native status; bounded synthetic acceptance only. WP07 authorized via owner prompt; residuals recorded for final integrated review. G4/G5/G6 unchanged.
