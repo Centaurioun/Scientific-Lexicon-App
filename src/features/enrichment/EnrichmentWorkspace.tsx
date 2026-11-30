@@ -41,6 +41,8 @@ function downloadBlobFile(filename: string, content: string, mimeType: string): 
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+const COMPARISON_PAGE_SIZE = 25;
+
 export function EnrichmentWorkspace() {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -50,6 +52,8 @@ export function EnrichmentWorkspace() {
   );
   const [selectedSourceId, setSelectedSourceId] = useState('synth-bilingual-lexicon-v1');
   const [scenario, setScenario] = useState<SyntheticSimulationScenario>('consensus-with-source');
+  const [freshnessConfirmed, setFreshnessConfirmed] = useState(true);
+  const [comparisonPage, setComparisonPage] = useState(1);
 
   const mountedRef = useRef(true);
   const snapshotLoadSeqRef = useRef(0);
@@ -151,18 +155,42 @@ export function EnrichmentWorkspace() {
         const repo = getBrowserLibraryRepository();
         return repo.apply(proposal, approval);
       },
+      onFreshnessChange: (confirmed) => setFreshnessConfirmed(confirmed),
     });
   }
 
+  const reloadFreshSnapshot = useCallback(async (): Promise<LibrarySnapshot | null> => {
+    try {
+      const repo = getBrowserLibraryRepository();
+      const fresh = await listLibrary(repo);
+      await loadSnapshot(fresh);
+      return fresh;
+    } catch {
+      return null;
+    }
+  }, [loadSnapshot]);
+
   useEffect(() => {
     mountedRef.current = true;
-    controllerRef.current?.remount();
+    const ctrl = controllerRef.current;
+    ctrl?.remount();
     void loadSnapshot();
+    const repo = getBrowserLibraryRepository();
+    const unsub = repo.subscribeRevision((notifiedRev) => {
+      if (!ctrl) return;
+      const decision = ctrl.reconciler.observeRevisionNotification(notifiedRev);
+      if (decision.action === 'handle-external-immediately') {
+        void ctrl.reconciler.confirmFreshnessWithSnapshot(reloadFreshSnapshot).then(() => {
+          setFreshnessConfirmed(ctrl.reconciler.isFreshnessConfirmed());
+        });
+      }
+    });
     return () => {
+      unsub();
       mountedRef.current = false;
-      controllerRef.current?.unmount();
+      ctrl?.unmount();
     };
-  }, [loadSnapshot]);
+  }, [loadSnapshot, reloadFreshSnapshot]);
 
   useEffect(() => {
     const rev = snapshot?.libraryRevision ?? null;
@@ -190,19 +218,25 @@ export function EnrichmentWorkspace() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file || !controllerRef.current) return;
-    if (file.size > 262_144) {
-      controllerRef.current.uploadSyntheticResponseBytes(
-        file.name,
-        new Uint8Array(262_145),
-      );
-      return;
-    }
-    const buf = await file.arrayBuffer();
-    await controllerRef.current.uploadSyntheticResponseBytes(
-      file.name,
-      new Uint8Array(buf),
-    );
+    await controllerRef.current.uploadSyntheticResponseFile(file);
   };
+
+  const handleConfirmFreshnessManual = async () => {
+    if (!controllerRef.current) return;
+    await controllerRef.current.reconciler.confirmFreshnessWithSnapshot(reloadFreshSnapshot);
+    setFreshnessConfirmed(controllerRef.current.reconciler.isFreshnessConfirmed());
+  };
+
+  const comparisonGroups = viewState.comparisonSummary?.groups ?? [];
+  const comparisonTotalPages = Math.max(
+    1,
+    Math.ceil(comparisonGroups.length / COMPARISON_PAGE_SIZE),
+  );
+  const safeComparisonPage = Math.min(Math.max(1, comparisonPage), comparisonTotalPages);
+  const pagedComparisonGroups = comparisonGroups.slice(
+    (safeComparisonPage - 1) * COMPARISON_PAGE_SIZE,
+    safeComparisonPage * COMPARISON_PAGE_SIZE,
+  );
 
   const controller = controllerRef.current;
   const storageUnavailable = loading || Boolean(storageError) || !snapshot;
@@ -231,8 +265,19 @@ export function EnrichmentWorkspace() {
             <button
               type="button"
               className="btn"
+              disabled={loading}
+              onClick={() => void loadSnapshot()}
+            >
+              Refresh library
+            </button>
+            <button
+              type="button"
+              className="btn"
               data-testid="enrichment-clear-session-btn"
-              onClick={() => controller.clearSession()}
+              onClick={() => {
+                setComparisonPage(1);
+                controller.clearSession();
+              }}
             >
               Clear session
             </button>
@@ -246,6 +291,24 @@ export function EnrichmentWorkspace() {
           JSON uploads are disabled. Approved changes commit with{' '}
           <code>kind: &quot;manual&quot;, source: null</code> only.
         </div>
+
+        {!freshnessConfirmed && (
+          <div className="banner banner-error" role="alert" data-testid="enrichment-freshness-banner">
+            <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+              <span>
+                <strong>Revision freshness unconfirmed:</strong> Concurrent library updates exceeded
+                automatic drain bounds. Refresh before committing enrichment changes.
+              </span>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => void handleConfirmFreshnessManual()}
+              >
+                Confirm latest revision
+              </button>
+            </div>
+          </div>
+        )}
 
         {storageError && (
           <div className="banner banner-error" role="alert">
@@ -737,7 +800,8 @@ export function EnrichmentWorkspace() {
                     </tr>
                   </thead>
                   <tbody>
-                    {viewState.comparisonSummary.groups.map((group, idx) => {
+                    {pagedComparisonGroups.map((group, idx) => {
+                      const absoluteIdx = (safeComparisonPage - 1) * COMPARISON_PAGE_SIZE + idx;
                       const isAddable = group.operation === 'proposeExpression';
                       const checked = viewState.selectedGroupKeys.includes(group.groupKey);
                       return (
@@ -745,8 +809,8 @@ export function EnrichmentWorkspace() {
                           <td>
                             <input
                               type="checkbox"
-                              aria-label={`Select proposal group ${idx + 1} for ${group.targetConceptId}`}
-                              data-testid={`select-comparison-group-${idx}`}
+                              aria-label={`Select proposal group ${absoluteIdx + 1} for ${group.targetConceptId}`}
+                              data-testid={`select-comparison-group-${absoluteIdx}`}
                               disabled={!isAddable}
                               checked={checked}
                               onChange={() =>
@@ -810,6 +874,33 @@ export function EnrichmentWorkspace() {
                   </tbody>
                 </table>
               </div>
+
+              {comparisonTotalPages > 1 && (
+                <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                  <span className="muted small">
+                    Comparison page {safeComparisonPage} of {comparisonTotalPages} (
+                    {comparisonGroups.length} group(s), {COMPARISON_PAGE_SIZE} per page)
+                  </span>
+                  <div className="row-inline">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={safeComparisonPage <= 1}
+                      onClick={() => setComparisonPage(safeComparisonPage - 1)}
+                    >
+                      Previous comparison page
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={safeComparisonPage >= comparisonTotalPages}
+                      onClick={() => setComparisonPage(safeComparisonPage + 1)}
+                    >
+                      Next comparison page
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </section>
@@ -918,32 +1009,45 @@ export function EnrichmentWorkspace() {
                   </span>
                 </label>
 
-                <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
                   <button
                     type="button"
                     className="btn"
                     data-testid="enrichment-offer-backup-btn"
-                    disabled={viewState.applyingCommit}
+                    disabled={viewState.applyingCommit || !freshnessConfirmed}
                     onClick={() => void controller.offerPreCommitBackup()}
                   >
                     Offer pre-commit portable backup (mandatory)
                   </button>
 
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    data-testid="approve-commit-enrichment-btn"
-                    disabled={
-                      !viewState.backupProof ||
-                      !viewState.preCommitAckChecked ||
-                      viewState.applyingCommit
-                    }
-                    onClick={() => void controller.approveAndApplyCommit()}
-                  >
-                    {viewState.applyingCommit
-                      ? 'Applying atomically…'
-                      : 'Approve & Commit Enrichment'}
-                  </button>
+                  <div className="row-inline">
+                    <button
+                      type="button"
+                      className="btn"
+                      data-testid="cancel-enrichment-proposal-btn"
+                      disabled={viewState.applyingCommit}
+                      onClick={() => controller.cancelProposal()}
+                    >
+                      Cancel proposal
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      data-testid="approve-commit-enrichment-btn"
+                      disabled={
+                        !viewState.backupProof ||
+                        !viewState.preCommitAckChecked ||
+                        viewState.applyingCommit ||
+                        !freshnessConfirmed
+                      }
+                      onClick={() => void controller.approveAndApplyCommit()}
+                    >
+                      {viewState.applyingCommit
+                        ? 'Applying atomically…'
+                        : 'Approve & Commit Enrichment'}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

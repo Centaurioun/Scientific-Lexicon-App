@@ -325,6 +325,12 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
     planBuildDeferreds[0].resolve();
     await buildAPromise;
     expect(viewState.plannedImport?.summary.totalOperations).toBe(2);
+    // Exact operation payload matches reviewed decisions (row-3 skipped term is absent from ops)
+    const opTexts = viewState.plannedImport!.proposal.payload.ops.map((op) =>
+      op.kind === 'createConcept' ? op.firstExpression.text : op.kind === 'addExpression' ? op.expression.text : '',
+    );
+    expect(opTexts).toContain('SYNTH_APPROVED_IMPORT_TERM_E8');
+    expect(opTexts).not.toContain('SYNTH_SKIPPED_STAGED_TERM_E8_DO_NOT_PERSIST');
 
     // 3. Rejecting an invalid file read NEVER leaves an old actionable proposal or backup proof
     await controller.offerPreCommitBackup();
@@ -348,6 +354,20 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
     expect(viewState.plannedImport).toBeNull();
     expect(viewState.backupProof).toBeNull();
     expect(viewState.preCommitAckChecked).toBe(false);
+
+    // 4. Clearing session before an in-flight file read or plan build resolves leaves zero stale stage/proposal
+    const lateUploadPromise = controller.stageUploadedFile({
+      name: fixture.filename,
+      size: fixture.rawText.length,
+      delimiter: ',',
+      blankLinePolicy: 'skip',
+    });
+    await Promise.resolve();
+    controller.clearStagingSession();
+    fileReadDeferreds[1].resolve(fixture.rawText);
+    await lateUploadPromise;
+    expect(viewState.rawStage).toBeNull();
+    expect(viewState.plannedImport).toBeNull();
   });
 
   it('H1+H2-controller: invalidates delayed backup offer after mapping/revision drift, blocks duplicate commit clicks, preserves committed transaction on unmount, and reloads authoritative snapshot on conflict', async () => {
@@ -412,8 +432,38 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
     expect(viewState.backupProof).toBeNull();
     expect(viewState.preCommitAckChecked).toBe(false);
 
-    // 2. Rebuild proposal, offer valid backup, check ack, then test duplicate commit clicks & conflict recovery
+    // 2. Oversized (>16 MiB) authoritative snapshot fails backup offer closed and blocks ack/commit
     useDeferredBackupRead = false;
+    await controller.buildProposal();
+    const oversizedController = new DataOperationsSessionController({
+      getSnapshot: () => currentSnapshot,
+      getViewState: () => viewState,
+      patchViewState: (patch) => {
+        viewState = { ...viewState, ...patch };
+      },
+      readAuthoritativeSnapshot: async () => ({
+        ...currentSnapshot,
+        documents: [
+          {
+            id: 'doc-over',
+            title: 'Oversized',
+            text: 'Z'.repeat(MAX_BACKUP_FILE_BYTES + 256),
+            createdAt: TS,
+          },
+        ],
+      }),
+      onSnapshotChanged: async () => {},
+      downloadFile: () => {},
+      applyBatch: async () => ({ status: 'applied', revision: 1 }),
+    });
+    await oversizedController.offerPreCommitBackup();
+    expect(viewState.backupProof).toBeNull();
+    expect(viewState.preCommitAckChecked).toBe(false);
+    expect(viewState.planningError).toMatch(/16 MiB/i);
+    oversizedController.setPreCommitAck(true);
+    expect(viewState.preCommitAckChecked).toBe(false);
+
+    // 3. Rebuild proposal, offer valid backup, check ack, then test duplicate commit clicks & conflict recovery
     await controller.buildProposal();
     await controller.offerPreCommitBackup();
     expect(viewState.backupProof).not.toBeNull();
@@ -438,7 +488,7 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
     expect(viewState.preCommitAckChecked).toBe(false);
     expect(viewState.planningError).toMatch(/CONFLICT/i);
 
-    // 3. Unmount during an already-authorized commit must not revert the commit or mutate UI after unmount
+    // 4. Unmount during an already-authorized commit must not revert the commit or mutate UI after unmount
     const commitApply2 = createDeferred<ApplyResult>();
     let mountedCallsAfterUnmount = 0;
     let committedRev = -1;

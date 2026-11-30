@@ -115,7 +115,7 @@ export interface EnrichmentControllerDeps {
 
 export class EnrichmentSessionController {
   private readonly deps: EnrichmentControllerDeps;
-  private readonly reconciler: RevisionReconciliationController;
+  readonly reconciler: RevisionReconciliationController;
   private mounted = true;
   private freshnessConfirmed = true;
   private commitInFlightLock = false;
@@ -161,12 +161,10 @@ export class EnrichmentSessionController {
     };
   }
 
-  private invalidateExchangeAndPlan(): Partial<EnrichmentViewState> {
-    this.lookupGen += 1;
+  private invalidatePacketAndDownstream(): Partial<EnrichmentViewState> {
     this.packetGen += 1;
     this.responseGen += 1;
     return {
-      sourceLookup: null,
       packet: null,
       packetJsonText: null,
       packetByteLength: 0,
@@ -181,6 +179,14 @@ export class EnrichmentSessionController {
     };
   }
 
+  private invalidateExchangeAndPlan(): Partial<EnrichmentViewState> {
+    this.lookupGen += 1;
+    return {
+      sourceLookup: null,
+      ...this.invalidatePacketAndDownstream(),
+    };
+  }
+
   clearSession(): void {
     this.sessionEpoch += 1;
     const current = this.deps.getViewState();
@@ -189,6 +195,14 @@ export class EnrichmentSessionController {
       taskKindFilter: current.taskKindFilter,
       activeTaskKind: current.activeTaskKind,
       statusNotice: 'Cleared ephemeral WP04 session evidence, packets, responses, and unapproved plans.',
+    });
+  }
+
+  cancelProposal(): void {
+    this.safePatch({
+      ...this.invalidateDownstreamPlanAndBackup(),
+      actionError: null,
+      statusNotice: 'Canceled unapproved enrichment proposal and cleared pre-commit backup proof.',
     });
   }
 
@@ -238,12 +252,15 @@ export class EnrichmentSessionController {
   }
 
   setTaskKindFilter(taskKindFilter: EnrichmentTaskFilterKind): void {
+    const current = this.deps.getViewState();
     const nextActiveKind: EnrichmentTaskKind =
-      taskKindFilter === 'all' ? this.deps.getViewState().activeTaskKind : taskKindFilter;
+      taskKindFilter === 'all' ? current.activeTaskKind : taskKindFilter;
+    const activeKindChanged = nextActiveKind !== current.activeTaskKind;
     this.safePatch({
       taskKindFilter,
       activeTaskKind: nextActiveKind,
       page: 1,
+      ...(activeKindChanged ? this.invalidateExchangeAndPlan() : {}),
       actionError: null,
     });
   }
@@ -268,7 +285,7 @@ export class EnrichmentSessionController {
     this.safePatch({
       contextMode,
       explicitContextNote: contextMode === 'none' ? '' : this.deps.getViewState().explicitContextNote,
-      ...this.invalidateExchangeAndPlan(),
+      ...this.invalidatePacketAndDownstream(),
       actionError: null,
     });
   }
@@ -276,7 +293,7 @@ export class EnrichmentSessionController {
   setExplicitContextNote(explicitContextNote: string): void {
     this.safePatch({
       explicitContextNote,
-      ...this.invalidateExchangeAndPlan(),
+      ...this.invalidatePacketAndDownstream(),
       actionError: null,
     });
   }
@@ -441,6 +458,68 @@ export class EnrichmentSessionController {
     }
   }
 
+  async uploadSyntheticResponseFile(file: {
+    readonly name: string;
+    readonly size: number;
+    readonly arrayBuffer: () => Promise<ArrayBuffer>;
+  }): Promise<void> {
+    const state = this.deps.getViewState();
+    if (!state.packet) {
+      this.safePatch({ actionError: 'Build a ReviewTaskPacket before staging a response file.' });
+      return;
+    }
+    const epoch = this.sessionEpoch;
+    const reqGen = ++this.responseGen;
+    const packetSnapshot = state.packet;
+    const evidenceCandidates = state.sourceLookup?.candidates ?? [];
+
+    if (file.size > REVIEW_EXCHANGE_LIMITS.maxResponseBytes) {
+      const reason = `Uploaded ReviewResponse "${file.name}" (${file.size} bytes) exceeds 256 KiB (${REVIEW_EXCHANGE_LIMITS.maxResponseBytes} bytes) and was rejected before reading.`;
+      const nextErrors = [...state.rejectedResponseErrors, `${file.name}: ${reason}`];
+      const comparison = buildReviewComparisonSummary({
+        packet: packetSnapshot,
+        acceptedResponses: state.acceptedResponses,
+        rejectedResponseErrors: nextErrors,
+        allowlistedEvidenceCandidates: evidenceCandidates,
+      });
+      this.safePatch({
+        rejectedResponseErrors: nextErrors,
+        comparisonSummary: comparison,
+        actionError: reason,
+      });
+      return;
+    }
+
+    try {
+      const buffer = await file.arrayBuffer();
+      if (!this.mounted || epoch !== this.sessionEpoch || reqGen !== this.responseGen) return;
+      await this.verifyAndStageResponseBytesInternal(
+        file.name,
+        new Uint8Array(buffer),
+        epoch,
+        reqGen,
+        packetSnapshot,
+        evidenceCandidates,
+      );
+    } catch (error) {
+      if (!this.mounted || epoch !== this.sessionEpoch || reqGen !== this.responseGen) return;
+      const reason = error instanceof Error ? error.message : 'Unable to read response file.';
+      const latest = this.deps.getViewState();
+      const nextErrors = [...latest.rejectedResponseErrors, `${file.name}: ${reason}`];
+      const comparison = buildReviewComparisonSummary({
+        packet: packetSnapshot,
+        acceptedResponses: latest.acceptedResponses,
+        rejectedResponseErrors: nextErrors,
+        allowlistedEvidenceCandidates: evidenceCandidates,
+      });
+      this.safePatch({
+        rejectedResponseErrors: nextErrors,
+        comparisonSummary: comparison,
+        actionError: reason,
+      });
+    }
+  }
+
   async uploadSyntheticResponseBytes(filename: string, rawBytes: Uint8Array): Promise<void> {
     const state = this.deps.getViewState();
     if (!state.packet) {
@@ -452,6 +531,25 @@ export class EnrichmentSessionController {
     const packetSnapshot = state.packet;
     const evidenceCandidates = state.sourceLookup?.candidates ?? [];
 
+    await this.verifyAndStageResponseBytesInternal(
+      filename,
+      rawBytes,
+      epoch,
+      reqGen,
+      packetSnapshot,
+      evidenceCandidates,
+    );
+  }
+
+  private async verifyAndStageResponseBytesInternal(
+    filename: string,
+    rawBytes: Uint8Array,
+    epoch: number,
+    reqGen: number,
+    packetSnapshot: ReviewTaskPacketV1,
+    evidenceCandidates: readonly SourceEvidenceCandidate[],
+  ): Promise<void> {
+    const state = this.deps.getViewState();
     try {
       const verified = await verifyUploadedSyntheticResponseBytes(
         rawBytes,
@@ -460,15 +558,16 @@ export class EnrichmentSessionController {
         state.allowlistedDigests,
       );
 
-      const nextAccepted = [...state.acceptedResponses, verified];
+      if (!this.mounted || epoch !== this.sessionEpoch || reqGen !== this.responseGen) return;
+      const latest = this.deps.getViewState();
+      const nextAccepted = [...latest.acceptedResponses, verified];
       const comparison = buildReviewComparisonSummary({
         packet: packetSnapshot,
         acceptedResponses: nextAccepted,
-        rejectedResponseErrors: state.rejectedResponseErrors,
+        rejectedResponseErrors: latest.rejectedResponseErrors,
         allowlistedEvidenceCandidates: evidenceCandidates,
       });
 
-      if (!this.mounted || epoch !== this.sessionEpoch || reqGen !== this.responseGen) return;
       this.safePatch({
         acceptedResponses: nextAccepted,
         comparisonSummary: comparison,
@@ -479,11 +578,12 @@ export class EnrichmentSessionController {
       });
     } catch (error) {
       if (!this.mounted || epoch !== this.sessionEpoch || reqGen !== this.responseGen) return;
+      const latest = this.deps.getViewState();
       const reason = error instanceof Error ? error.message : 'Rejected uploaded response.';
-      const nextErrors = [...state.rejectedResponseErrors, `${filename}: ${reason}`];
+      const nextErrors = [...latest.rejectedResponseErrors, `${filename}: ${reason}`];
       const comparison = buildReviewComparisonSummary({
         packet: packetSnapshot,
-        acceptedResponses: state.acceptedResponses,
+        acceptedResponses: latest.acceptedResponses,
         rejectedResponseErrors: nextErrors,
         allowlistedEvidenceCandidates: evidenceCandidates,
       });

@@ -301,4 +301,152 @@ describe('WP04 F9: Privacy, adversarial injection, controller invariants & backu
     expect(liveSnap?.concepts.some((c) => c.id === 'c-concurrent')).toBe(true);
     expect(liveSnap?.expressions.some((e) => e.text === 'sentetik-gingival sulcus')).toBe(false);
   });
+
+  it('discards canceled async response file reads, rejects oversized files before reading, supports cancelProposal, invalidates on taskKind filter change, and blocks duplicate synchronous commit clicks', async () => {
+    const repo = new FullMemoryRepo(makeSeedSnapshot());
+    let liveSnap: LibrarySnapshot | null = await repo.snapshot();
+    let state: EnrichmentViewState = createInitialEnrichmentViewState();
+    let applyCount = 0;
+    let resolveApply!: (res: ApplyResult) => void;
+
+    const controller = new EnrichmentSessionController({
+      getSnapshot: () => liveSnap,
+      getViewState: () => state,
+      patchViewState: (patch) => {
+        state = { ...state, ...patch };
+      },
+      readAuthoritativeSnapshot: () => repo.snapshot(),
+      onSnapshotChanged: async (next) => {
+        liveSnap = next ?? (await repo.snapshot());
+      },
+      downloadFile: () => {},
+      applyBatch: async (proposal, approval) => {
+        applyCount += 1;
+        const result = await repo.apply(proposal, approval);
+        return new Promise<ApplyResult>((resolve) => {
+          resolveApply = () => resolve(result);
+        });
+      },
+    });
+
+    // 1. Oversized file (> 256 KiB) rejected BEFORE arrayBuffer() is called
+    controller.toggleTargetSelection('c-sulcus', 0);
+    await controller.buildPacket(3);
+    let readInvoked = false;
+    await controller.uploadSyntheticResponseFile({
+      name: 'huge.json',
+      size: 262_145,
+      arrayBuffer: async () => {
+        readInvoked = true;
+        return new ArrayBuffer(0);
+      },
+    });
+    expect(readInvoked).toBe(false);
+    expect(state.actionError).toMatch(/256 KiB|262144/i);
+    expect(state.rejectedResponseErrors.length).toBe(1);
+
+    // 2. Canceled async file read (clearSession while arrayBuffer is pending) produces zero state mutation
+    let resolveRead!: (buf: ArrayBuffer) => void;
+    const pendingUpload = controller.uploadSyntheticResponseFile({
+      name: 'late.json',
+      size: 64,
+      arrayBuffer: () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          resolveRead = resolve;
+        }),
+    });
+    await Promise.resolve();
+    controller.clearSession();
+    resolveRead(new TextEncoder().encode('{"malformed":true}').buffer);
+    await pendingUpload;
+    expect(state.packet).toBeNull();
+    expect(state.acceptedResponses.length).toBe(0);
+    expect(state.rejectedResponseErrors.length).toBe(0);
+    expect(state.actionError).toBeNull();
+
+    // 3. setTaskKindFilter changing activeTaskKind invalidates existing packet/plan
+    controller.toggleTargetSelection('c-sulcus', 0);
+    await controller.buildPacket(3);
+    expect(state.packet).not.toBeNull();
+    controller.setTaskKindFilter('missing-en');
+    expect(state.activeTaskKind).toBe('missing-en');
+    expect(state.packet).toBeNull();
+
+    // 4. cancelProposal clears proposal + backup proof while keeping comparison intact
+    controller.setTaskKindFilter('missing-tr');
+    await controller.buildPacket(3);
+    await controller.simulateResponses('consensus-with-source');
+    controller.toggleComparisonGroupSelection(state.comparisonSummary!.groups[0].groupKey);
+    await controller.buildEnrichmentProposal();
+    await controller.offerPreCommitBackup();
+    expect(state.plannedEnrichment).not.toBeNull();
+    expect(state.backupProof).not.toBeNull();
+
+    controller.cancelProposal();
+    expect(state.plannedEnrichment).toBeNull();
+    expect(state.backupProof).toBeNull();
+    expect(state.preCommitAckChecked).toBe(false);
+    expect(state.comparisonSummary).not.toBeNull();
+
+    // 5. Synchronous duplicate commit clicks execute applyBatch only once
+    await controller.buildEnrichmentProposal();
+    await controller.offerPreCommitBackup();
+    controller.setPreCommitAckChecked(true);
+    const p1 = controller.approveAndApplyCommit();
+    const p2 = controller.approveAndApplyCommit();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(applyCount).toBe(1);
+    resolveApply({ status: 'applied', revision: 3 });
+    await Promise.all([p1, p2]);
+    expect(liveSnap?.libraryRevision).toBe(3);
+  });
+
+  it('preserves Step 2 offline source lookup when editing Step 3 scoped context note while invalidating downstream packet', async () => {
+    const repo = new FullMemoryRepo(makeSeedSnapshot());
+    let liveSnap: LibrarySnapshot | null = await repo.snapshot();
+    let state: EnrichmentViewState = createInitialEnrichmentViewState();
+
+    const controller = new EnrichmentSessionController({
+      getSnapshot: () => liveSnap,
+      getViewState: () => state,
+      patchViewState: (patch) => {
+        state = { ...state, ...patch };
+      },
+      readAuthoritativeSnapshot: () => repo.snapshot(),
+      onSnapshotChanged: async (next) => {
+        liveSnap = next ?? (await repo.snapshot());
+      },
+      downloadFile: () => {},
+      applyBatch: (proposal, approval) => repo.apply(proposal, approval),
+    });
+
+    controller.toggleTargetSelection('c-sulcus', 0);
+    await controller.lookupSyntheticEvidence('synth-bilingual-lexicon-v1');
+    expect(state.sourceLookup?.candidates.some((c) => c.candidateText === 'dişeti oluğu')).toBe(
+      true,
+    );
+
+    // Build an initial packet, then change Step 3 context mode and note
+    await controller.buildPacket(3);
+    expect(state.packet).not.toBeNull();
+
+    controller.setContextMode('explicit-scoped-note');
+    controller.setExplicitContextNote('SENTINEL_SCOPED_NOTE_PRESERVE_SOURCE_LOOKUP');
+
+    // Downstream packet MUST be invalidated, while Step 2 sourceLookup MUST remain intact
+    expect(state.packet).toBeNull();
+    expect(state.sourceLookup?.candidates.some((c) => c.candidateText === 'dişeti oluğu')).toBe(
+      true,
+    );
+
+    await controller.buildPacket(3);
+    await controller.simulateResponses('consensus-with-source');
+    const matchedGroup = state.comparisonSummary?.groups.find(
+      (g) => g.text === 'dişeti oluğu',
+    );
+    expect(matchedGroup).toBeDefined();
+    expect(matchedGroup?.evidenceValidity).toBe('supported-by-allowlisted-source');
+    expect(matchedGroup?.slotIds.length).toBe(3);
+    expect(matchedGroup?.votes).toBe(3);
+  });
 });

@@ -47,7 +47,7 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     await expect(page.getByTestId('f3-source-policy-card')).toContainText(/Disabled under synthetic gate/i);
     await page.getByTestId('f3-source-select').selectOption('synth-bilingual-lexicon-v1');
 
-    // 3. Filter for p53 (shared symbol missing TR) -> select -> look up offline synthetic evidence -> build packet
+    // 3. Filter for p53 (shared symbol missing TR) -> select -> look up offline synthetic evidence -> build packet with scoped sentinel
     await page.getByLabel('Search concept ID or form').fill('p53');
     const firstSelectCheckbox = page.locator('input[data-testid^="select-target-"]').first();
     await firstSelectCheckbox.check();
@@ -56,8 +56,16 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     await page.getByTestId('lookup-source-btn').click();
     await expect(page.getByTestId('f3-source-results')).toContainText('tümör baskılayıcı p53');
 
+    await page.getByLabel('Optional context mode (default none)').selectOption('explicit-scoped-note');
+    await page
+      .getByLabel('Explicit scoped context note')
+      .fill('SENTINEL_WP04_E2E_SCOPED_NOTE_DO_NOT_PERSIST');
+
     await page.getByTestId('build-packet-btn').click();
     await expect(page.getByTestId('f4-packet-preview')).toBeVisible();
+    await expect(page.getByTestId('f4-packet-preview')).toContainText(
+      'SENTINEL_WP04_E2E_SCOPED_NOTE_DO_NOT_PERSIST',
+    );
     await expect(page.getByTestId('download-packet-btn')).toBeDisabled();
     await page.getByTestId('packet-consent-checkbox').check();
     await expect(page.getByTestId('download-packet-btn')).toBeEnabled();
@@ -67,11 +75,14 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     const packetDownload = await packetDownloadPromise;
     expect(packetDownload.suggestedFilename()).toMatch(/termforge-review-packet-.*\.json/i);
 
-    // 4. Reject arbitrary unallowlisted external response upload fail-closed
+    // 4. Reject arbitrary unallowlisted external response upload (with adversarial XSS payload) fail-closed
     await page.getByTestId('upload-response-file-input').setInputFiles({
       name: 'real-external-model.json',
       mimeType: 'application/json',
-      buffer: Buffer.from('{"format":"termforge-review-response","version":1}', 'utf8'),
+      buffer: Buffer.from(
+        '{"format":"termforge-review-response","version":1,"rationale":"<script>window.__xss=1</script>"}',
+        'utf8',
+      ),
     });
     await expect(page.getByTestId('enrichment-error-banner')).toContainText(
       /not in the synthetic fixture allowlist/i,
@@ -87,7 +98,14 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     await page.getByTestId('build-enrichment-proposal-btn').click();
     await expect(page.getByTestId('f7-planned-proposal-panel')).toBeVisible();
 
-    // H1 guard: ack checkbox and commit MUST remain disabled before offering pre-commit backup
+    // Verify Cancel proposal clears unapproved proposal without mutating library
+    await page.getByTestId('cancel-enrichment-proposal-btn').click();
+    await expect(page.getByTestId('f7-planned-proposal-panel')).toHaveCount(0);
+    await expect(page.getByTestId('header-revision')).toHaveText('Rev 1');
+
+    // Rebuild proposal and verify H1 guard: ack checkbox and commit MUST remain disabled before offering pre-commit backup
+    await page.getByTestId('build-enrichment-proposal-btn').click();
+    await expect(page.getByTestId('f7-planned-proposal-panel')).toBeVisible();
     await expect(page.getByTestId('enrichment-backup-required-banner')).toBeVisible();
     await expect(page.getByTestId('enrichment-precommit-ack')).toBeDisabled();
     await expect(page.getByTestId('approve-commit-enrichment-btn')).toBeDisabled();
@@ -104,36 +122,56 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
 
     await expect(page.getByTestId('enrichment-status-banner')).toContainText(/library revision 2/i);
 
-    // 6. Reload verifies ephemeral state cleared and canonical Rev 2 persisted in IndexedDB
+    // 6. Reload verifies ephemeral state cleared, canonical Rev 2 persisted in IndexedDB, and zero storage/URL sentinel leakage
     await page.reload();
     await expect(page.getByTestId('header-revision')).toHaveText('Rev 2');
     await expect(page.getByTestId('f4-packet-preview')).toHaveCount(0);
     await expect(page.getByTestId('f6-comparison-panel')).toHaveCount(0);
 
+    const browserLeakCheck = await page.evaluate(() => ({
+      local: JSON.stringify(window.localStorage),
+      session: JSON.stringify(window.sessionStorage),
+      xssRan: Boolean((window as unknown as { __xss?: unknown }).__xss),
+    }));
+    expect(browserLeakCheck.xssRan).toBe(false);
+    expect(browserLeakCheck.local).not.toContain('SENTINEL_WP04_E2E_SCOPED_NOTE_DO_NOT_PERSIST');
+    expect(browserLeakCheck.session).not.toContain('SENTINEL_WP04_E2E_SCOPED_NOTE_DO_NOT_PERSIST');
+    expect(page.url()).not.toContain('SENTINEL_WP04_E2E_SCOPED_NOTE_DO_NOT_PERSIST');
+
     // 7. Export final portable backup on /exchange and restore cleanly into empty browser context
     await page.goto('/exchange');
     const finalBackupPromise = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Create & download backup' }).click();
+    await page.getByRole('button', { name: /Download complete backup/i }).click();
     const finalBackupDownload = await finalBackupPromise;
     const backupPath = await finalBackupDownload.path();
     expect(backupPath).toBeTruthy();
     const backupContent = await readFile(backupPath!, 'utf8');
+    expect(backupContent).toContain('tümör baskılayıcı p53');
     expect(backupContent).not.toContain('synthetic-local-simulator');
+    expect(backupContent).not.toContain('SENTINEL_WP04_E2E_SCOPED_NOTE_DO_NOT_PERSIST');
 
     const emptyContext = await context.browser()!.newContext();
     try {
       const emptyPage = await emptyContext.newPage();
       await emptyPage.goto('/exchange');
-      await emptyPage.getByLabel('Select backup file (.json)').setInputFiles(backupPath!);
+      await emptyPage.getByLabel(/Select portable backup file/i).setInputFiles({
+        name: 'wp04-post-enrichment-backup.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(backupContent, 'utf8'),
+      });
       await expect(emptyPage.getByTestId('restore-preview')).toContainText(/Rev 2/i);
-      await emptyPage.getByRole('button', { name: 'Approve & restore backup' }).click();
+      await emptyPage.getByRole('button', { name: /Confirm atomic restore/i }).click();
+      await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
       await expect(emptyPage.getByTestId('header-revision')).toHaveText('Rev 2');
+      await expect(emptyPage.getByTestId('export-preview')).toContainText('tümör baskılayıcı p53');
     } finally {
       await emptyContext.close();
     }
 
-    // Zero remote HTTP requests and zero console errors
-    expect(requests.filter((r) => !r.startsWith('http://127.0.0.1:3100'))).toEqual([]);
+    // Zero remote HTTP requests (only local app origin and local blob: download URLs) and zero console errors
+    expect(
+      requests.filter((r) => !r.startsWith('http://127.0.0.1:3100') && !r.startsWith('blob:')),
+    ).toEqual([]);
     expect(consoleErrors).toEqual([]);
   });
 });

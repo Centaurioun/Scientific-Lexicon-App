@@ -49,14 +49,15 @@
 
 - **TDD RED -> GREEN Cycle:**
   - Wrote failing hardening suite `tests/unit/h1-h2-data-operations-hardening.test.ts` and fixed discovered defects (`DataOperationsSessionController.approveAndApply` synchronous lock acquisition before awaiting review-intent digest; `DataOperationsPanel.tsx` React 19 StrictMode `remount()` lifecycle).
-- **Commands Executed After Final `F1` Edits:**
+  - Expanded `h1-h2-data-operations-hardening.test.ts` with exact skipped-row payload exclusion assertions, mid-flight `clearStagingSession()` file-read cancellation, and controller-level `> 16 MiB` backup offer fail-closed checks.
+- **Commands Executed After Final Combined `F1–F11` Edits:**
   - `npm run typecheck`: `0` errors (`PASS`).
-  - `npm run test`: `32` test files / `142` tests (`PASS`), including `4/4` tests in `tests/unit/h1-h2-data-operations-hardening.test.ts` (`H2-unit`, `H1-unit`, `H2-controller`, `H1+H2-controller`).
+  - `npm run test`: `39` test files / `164` tests (`PASS`), including `4/4` tests in `tests/unit/h1-h2-data-operations-hardening.test.ts` (`H2-unit`, `H1-unit`, `H2-controller`, `H1+H2-controller`) and all WP01–WP03 regression suites.
   - `next build` (`compile_applet`): `PASS` (`0` errors).
-- **Live Headless Chromium Verification (`playwright-cli` on `http://127.0.0.1:3000/exchange`):** `PASS` (`0` console/page errors):
+- **Live Headless Chromium Verification (`playwright-cli` on `http://127.0.0.1:3000/exchange`):** `PASS` (`0` console/page errors, `0` external HTTP requests):
   - Confirmed `precommit-ack-checkbox` and `approve-apply-import-btn` remain disabled prior to pre-commit backup offer.
   - Offered Rev 0 pre-commit backup -> ack checkbox enabled.
   - Changed row-3 decision -> proposal preview and backup proof immediately cleared; rebuilt proposal -> old proof did not transfer and ack remained disabled until fresh Rev 0 offer; committed Batch 1 (`2` ops) at library `Rev 1`.
   - Staged Batch 2 (`synth-bilingual-dirty-csv-v1`), rebuilt proposal -> confirmed ack remained disabled at `Rev 1` until fresh `termforge-pre-import-backup-rev1` offer was generated; checked ack and committed Batch 2 (`12` ops) atomically at `Rev 2`, updating Quality Inspector (`VALID`, `Homonyms (1)`).
 - **Native Runner / Pending Verification Disclosure:**
-  - Updated `tests/e2e/s3-data-operations.spec.ts` adds negative H1/H2 assertions and requires fresh Rev 1 backup offer on batch 2. Full native `npm ci` + `npm run test:gate` + full 29+ Playwright `s3-data-operations.spec.ts` runner execution on GitHub Actions remains **PENDING** owner manual push of the combined `H1–H3 + WP04` delivery.
+  - Updated `tests/e2e/s3-data-operations.spec.ts` adds negative H1/H2 assertions and requires fresh Rev 1 backup offer on batch 2. Full native `npm ci` + `npm run test:gate` + full `30`-test Playwright E2E runner execution on GitHub Actions remains **PENDING** owner manual push of the combined `H1–H3 + WP04` delivery (see `docs/evaluation/WP04-ACCEPTANCE.md`).
