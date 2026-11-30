@@ -192,3 +192,7 @@ WP05 exposes `buildWp06EditorialQaPolicy(snapshot, profileId, protectedCanonical
    - Real-browser storage durability, quota-exhaustion recovery, and multi-tab coordination benchmarks are qualified on target desktop workstations;
    - Legal/licensing review clears any third-party phrasebank or terminology corpus pack with explicit attribution manifests.
 3. **Next Authorized Step:** Owner manually syncs/pushes to GitHub and runs `.github/workflows/termforge-native-qualification.yml` for independent native qualification of combined WP04 (`P1` remediation) + WP05 (`P2–P10`). **Stop strictly before WP06.**
+
+
+## 2026-12-01 superseding native qualification
+WP03 H1–H3, WP04 T1–T3 and WP05 bounded synthetic scope accepted at `21f8ea643a5e2fa77044250d1b6908bd5f578eb2`, run 46534490161, 222/222 PASS. See [combined final qualification](WP05-FINAL-QUALIFICATION.md). Historical pending/failure entries preserved. G4/G5/G6 unchanged; no real data or release.

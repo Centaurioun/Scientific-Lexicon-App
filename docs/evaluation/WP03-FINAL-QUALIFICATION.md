@@ -17,3 +17,7 @@ See [F1 focused hardening contract](../WP04_SOURCE_ENRICHMENT_AI.md) and [combin
 
 ## 2026-12-01 native transition update
 H1–H3 implemented and S3 hardened E2E passed in run 46518787729 at `c0bf5e070e13660627771e150b039bcd407a70de` (164/164 unit, 29/30 E2E; S4 failed). Shared pre-dispatch authorization race remains targeted P1 T2 verification. [WP04 qualification](WP04-FINAL-QUALIFICATION.md). Final bounded WP03 closure deferred to repaired combined native evidence; no G4 unlock.
+
+
+## 2026-12-01 superseding native qualification
+WP03 H1–H3, WP04 T1–T3 and WP05 bounded synthetic scope accepted at `21f8ea643a5e2fa77044250d1b6908bd5f578eb2`, run 46534490161, 222/222 PASS. See [combined final qualification](WP05-FINAL-QUALIFICATION.md). Historical pending/failure entries preserved. G4/G5/G6 unchanged; no real data or release.
