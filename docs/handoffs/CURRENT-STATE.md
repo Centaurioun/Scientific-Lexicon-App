@@ -89,3 +89,6 @@ Starting baseline `916dbe7613a47d1e338339dd5475bbd3a849ac36` (`250/250` native P
 
 ## Superseding final bounded engineering checkpoint — 2026-12-01
 WP01–WP07 and R1–R10 complete within tested synthetic scope. Exact application source `1a141d81873609b9a31be4c7504bfb8df7577177`, run 46583341481, 265/265 native PASS. [Final qualification and residuals](../evaluation/FINAL-NATIVE-ENGINEERING-QUALIFICATION.md). No further implementation package authorized. G4 NOT READY; G5 NOT ESTABLISHED; G6 NOT APPROVED; DOCX excluded. Future owner decision and separate gates required.
+
+## Superseding evolution checkpoint — 2026-12-01
+Owner approved three large evolution blocks after TF-RESEARCH-01 at `5168bee28919bb88fdaeb80233d60e4c0bf94d2e`. Historical 265/265 native at 1a141d8 unchanged. [Roadmap](../evolution/ROADMAP.md), [Block 01 execution handoff](EVOLUTION-BLOCK01-START.md). Execute B1-01–10 on owner prompt only; no Block 02/03 or canonical migration, real data, G5 or release approval.

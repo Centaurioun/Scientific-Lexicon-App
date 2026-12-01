@@ -62,3 +62,6 @@ WP01 G3 synthetic PASS integrated at `09a505b12db12b5830921120020d3084fe080e8c`.
 
 ## Final bounded engineering checkpoint — 2026-12-01
 [Final native qualification](evaluation/FINAL-NATIVE-ENGINEERING-QUALIFICATION.md), 265/265 native PASS at 1a141d8; WP01–WP07 + R1–R10 complete within tested synthetic scope, documented residuals. No further package authorized. G4 NOT READY, G5 NOT ESTABLISHED, G6 NOT APPROVED.
+
+## TermForge evolution — three-block plan
+[Roadmap](evolution/ROADMAP.md), [Block 01 handoff](handoffs/EVOLUTION-BLOCK01-START.md). Historical final 265/265 at 1a141d8; research snapshot 5168bee28919bb88fdaeb80233d60e4c0bf94d2e. Block 01 only on owner prompt, no v2 migration until separately authorized. G4/G5/G6 unchanged.
