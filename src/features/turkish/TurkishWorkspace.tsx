@@ -33,15 +33,15 @@ const PAGE_SIZE = 25;
 
 const COPY = {
   tr: {
-    eyebrow: 'TÜRKÇE VE KARMA TERMİNOLOJİ ANALİZİ (WP07)',
+    eyebrow: 'TÜRKÇE VE KARMA TERMİNOLOJİ ANALİZİ (WP07 · B1-05)',
     title: 'Türkçe Analiz ve Aday Keşfi Çalışma Alanı',
     subtitle:
-      'Tarayıcı içi deterministik Türkçe/karma kesin terim eşleştirme, sınırlı çekim eki hipotezleri ve boş sözlükle çalışan aday keşfi. Tüm analizler oturum içi ve salt okunurdur.',
+      'Tarayıcı içi deterministik Türkçe/karma kesin terim eşleştirme, sınırlı çekim eki hipotezleri (tr-morph-v2) ve boş sözlükle çalışan aday keşfi. Tüm analizler oturum içi ve salt okunurdur.',
     backExchange: 'Dışa Aktarım & Kurtarma (/exchange)',
     openLibrary: 'Kanonik Kütüphane (/library)',
     bannerTitle: 'Oturum İçi Danışma Analizi — Kanonik Yazma Yok:',
     bannerBody:
-      'Sınırlı ek tablosu (tr-morph-v1) tam Türkçe biçimbirim çözümleyici (Zemberek/TRmorph) veya POS etiketleyici değildir. Kök tahmini otomatik kütüphaneye yazılmaz ve yenilemede temizlenir (G4 NOT READY · G5 NOT ESTABLISHED · DOCX Dışlandı).',
+      'Sınırlı ek tablosu (tr-morph-v2; 3. tekil iyelik tamlaması hal/çoğul ekleri, korumalı terim salt okunur tanıma ve doğrulanmış ünsüz yumuşaması dahil) tam Türkçe biçimbirim çözümleyici (Zemberek/TRmorph) veya POS etiketleyici değildir. Kök tahmini otomatik kütüphaneye yazılmaz ve yenilemede temizlenir (G4 NOT READY · G5 NOT ESTABLISHED · DOCX Dışlandı).',
     termbaseHeading: 'Kanonik Terim Kaynağı (Salt Okunur)',
     useDemo: 'Sentetik TR/Karma Terimbank Yükle (Oturum)',
     useBrowserLib: 'Tarayıcı Kütüphanesine Dön',
@@ -53,7 +53,7 @@ const COPY = {
     formatMd: 'Markdown (.md — kod/URL dışlanır)',
     formatTxt: 'Düz Metin (.txt)',
     textLabel: 'Türkçe veya Karma Bilimsel Metin (Oturum İçi)',
-    morphToggle: 'Sınırlı Türkçe çekim eki hipotezlerini üret (tr-morph-v1)',
+    morphToggle: 'Sınırlı Türkçe çekim eki hipotezlerini üret (tr-morph-v2)',
     unknownToggle: 'Bilinmeyen yüzey aday keşfini çalıştır (≤5 belirteç, boş sözlükle uyumlu)',
     mixedEnToggle: 'Karma modda İngilizce kesin eşleşmeleri tara',
     runBtn: 'Türkçe Analizi Çalıştır',
@@ -66,15 +66,15 @@ const COPY = {
       'Türkçe veya karma bir bilimsel metin yapıştırın ya da sentetik fikstürü yükleyip analizi çalıştırın. Kesin eşleşmeler, ek hipotezleri ve yeni adaylar ayrı katmanlar halinde sunulur.',
   },
   en: {
-    eyebrow: 'TURKISH & MIXED TERMINOLOGY ANALYSIS (WP07)',
+    eyebrow: 'TURKISH & MIXED TERMINOLOGY ANALYSIS (WP07 · B1-05)',
     title: 'Turkish Analysis & Candidate Discovery Workspace',
     subtitle:
-      'Browser-local deterministic Turkish/mixed exact term matching, bounded suffix hypotheses, and empty-lexicon candidate discovery. Session-only and read-only.',
+      'Browser-local deterministic Turkish/mixed exact term matching, bounded suffix hypotheses (tr-morph-v2), and empty-lexicon candidate discovery. Session-only and read-only.',
     backExchange: 'Export & Recovery (/exchange)',
     openLibrary: 'Canonical Library (/library)',
     bannerTitle: 'Session-Only Advisory Analysis — Zero Canonical Writes:',
     bannerBody:
-      'The bounded suffix table (tr-morph-v1) is NOT a full Turkish morphological analyzer (Zemberek/TRmorph) or POS tagger. Guessed stems never write to IndexedDB and clear on reload (G4 NOT READY · G5 NOT ESTABLISHED · DOCX Excluded).',
+      'The bounded suffix table (tr-morph-v2; including 3sg possessive compound oblique/plural inflections, read-only protected-term recognition, and validated consonant softening) is NOT a full Turkish morphological analyzer (Zemberek/TRmorph) or POS tagger. Guessed stems never write to IndexedDB and clear on reload (G4 NOT READY · G5 NOT ESTABLISHED · DOCX Excluded).',
     termbaseHeading: 'Canonical Termbase Source (Read-Only)',
     useDemo: 'Load Synthetic TR/Mixed Termbase (Session)',
     useBrowserLib: 'Use Browser Canonical Library',
@@ -86,7 +86,7 @@ const COPY = {
     formatMd: 'Markdown (.md — excludes code/URLs)',
     formatTxt: 'Plain Text (.txt)',
     textLabel: 'Turkish or Mixed Scientific Text (Session-Only)',
-    morphToggle: 'Generate bounded Turkish suffix hypotheses (tr-morph-v1)',
+    morphToggle: 'Generate bounded Turkish suffix hypotheses (tr-morph-v2)',
     unknownToggle: 'Run unknown surface candidate discovery (≤5 tokens, empty-lexicon safe)',
     mixedEnToggle: 'Scan English exact registered expressions in Mixed mode',
     runBtn: 'Run Turkish Analysis',
@@ -424,6 +424,21 @@ export function TurkishWorkspace() {
                     onChange={(e) => controller.setIncludeEnglishExactInMixed(e.target.checked)}
                   />
                   <span>{t.mixedEnToggle}</span>
+                </label>
+              )}
+              {state.format === 'markdown' && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    data-testid="tr-enable-academic-md-toggle"
+                    checked={state.enableAcademicMarkupExclusion}
+                    onChange={(e) => controller.setEnableAcademicMarkupExclusion(e.target.checked)}
+                  />
+                  <span>
+                    {locale === 'tr'
+                      ? 'Akademik Markdown dışlama (md-academic-v1 — $...$, $$...$$, [@atıf] ve \\cite/\\ref komutlarını aday keşfinden dışla)'
+                      : 'Opt-in academic Markdown exclusion (md-academic-v1 — exclude $...$, $$...$$, [@cite], and \\cite/\\ref from discovery)'}
+                  </span>
                 </label>
               )}
             </div>

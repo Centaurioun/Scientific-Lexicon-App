@@ -136,10 +136,12 @@ export function discoverMissingFieldTasks(
     const expressions = [...(exprsByConcept.get(concept.id) ?? [])].sort((a, b) =>
       compareCodeUnits(a.id, b.id),
     );
-    const hasEn = expressions.some((e) => languageMatchesFilter(e.language, 'en'));
-    const hasTr = expressions.some((e) => languageMatchesFilter(e.language, 'tr'));
+    const hasEn = expressions.some((e) => e.language.kind === 'language' && e.language.tag === 'en');
+    const hasTr = expressions.some((e) => e.language.kind === 'language' && e.language.tag === 'tr');
+    const hasShared = expressions.some((e) => e.language.kind === 'shared');
     const hasUnspecifiedRole = expressions.some((e) => e.role === 'unspecified');
     const hasUndeterminedLang = expressions.some((e) => e.language.kind === 'undetermined');
+    const isPureSharedConcept = hasShared && !hasEn && !hasTr && !hasUndeterminedLang;
     const hasReviewedCandidate = expressions.some(
       (e) => provenanceKindByExprId.get(e.id) === 'reviewed-candidate',
     );
@@ -148,11 +150,11 @@ export function discoverMissingFieldTasks(
 
     const eligibleKinds: EnrichmentTaskKind[] = [];
     const missingLanguages: ('en' | 'tr')[] = [];
-    if (!hasEn) {
+    if (!hasEn && !isPureSharedConcept) {
       missingLanguages.push('en');
       eligibleKinds.push('missing-en');
     }
-    if (!hasTr) {
+    if (!hasTr && !isPureSharedConcept) {
       missingLanguages.push('tr');
       eligibleKinds.push('missing-tr');
     }

@@ -473,6 +473,51 @@ export function WritingQaWorkspace() {
                 </label>
               ))}
             </div>
+            <div className="row-inline" style={{ marginTop: '0.25rem' }}>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="qa-enable-tr-morph-toggle"
+                  checked={state.enableTurkishMorphologyAdvisories}
+                  onChange={(e) =>
+                    controller.setEnableTurkishMorphologyAdvisories(e.target.checked)
+                  }
+                />
+                <span>
+                  Opt-in Turkish morphology advisories (tr-morph-v2 — recognizes inflected Turkish
+                  compounds, possessives &amp; softening as advisory matches)
+                </span>
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="qa-enable-en-morph-toggle"
+                  checked={state.enableEnglishAdvisoryMorphology}
+                  onChange={(e) =>
+                    controller.setEnableEnglishAdvisoryMorphology(e.target.checked)
+                  }
+                />
+                <span>
+                  Opt-in English inflection &amp; sentence-initial case advisories (en-morph-v1)
+                </span>
+              </label>
+              {state.format === 'markdown' && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    data-testid="qa-enable-academic-md-toggle"
+                    checked={state.enableAcademicMarkupExclusion}
+                    onChange={(e) =>
+                      controller.setEnableAcademicMarkupExclusion(e.target.checked)
+                    }
+                  />
+                  <span>
+                    Opt-in academic Markdown exclusion (md-academic-v1 — excludes math/citations/LaTeX
+                    from prose &amp; terminology while preserving numeric QA access)
+                  </span>
+                </label>
+              )}
+            </div>
           </div>
 
           {/* Optional WP05 Editorial Policy Integration (Single Document Mode) */}

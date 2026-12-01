@@ -40,6 +40,10 @@ import {
 } from '@/application/scientific-candidates';
 import { lookupDictionaryPack } from '@/application/dictionary-lookup';
 import type { DictionaryPack, DictionaryPackSuggestion } from '@/domain/dictionary-pack';
+import {
+  analyzeEnglishAdvisoryInflections,
+  ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION,
+} from '@/application/english-advisory-morphology';
 
 export const MAX_TXT_FILE_BYTES = MAX_TXT_INPUT_BYTES;
 export const MAX_TEXT_UTF16_LENGTH = MAX_TEXT_UTF16_CODE_UNITS;
@@ -209,6 +213,8 @@ export interface AnalyzeTextOptions {
   parsedDocument?: ParsedDocument;
   dictionaryPack?: DictionaryPack | null;
   useDictionaryPackAsDiscoveryHints?: boolean;
+  /** B1-06: Opt-in advisory English plural and sentence-initial capitalization recognition (disabled by default). */
+  enableEnglishAdvisoryMorphology?: boolean;
   onStageTimings?: (timings: ExtractionStageTimings) => void;
 }
 
@@ -249,7 +255,9 @@ export async function analyzeText(
   const algorithmVersion =
     options.candidateGenerator && !options.grammarMode
       ? EXTRACTION_ALGORITHM_VERSION
-      : `${grammarMode}+${MATCH_BOUNDARY_POLICY}`;
+      : options.enableEnglishAdvisoryMorphology
+        ? `${grammarMode}+${MATCH_BOUNDARY_POLICY}+${ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION}`
+        : `${grammarMode}+${MATCH_BOUNDARY_POLICY}`;
 
   const totalStart = performance.now();
   const matchStart = performance.now();
@@ -305,6 +313,34 @@ export async function analyzeText(
 
   for (const occ of knownOccurrences) {
     bySpan.set(`${occ.start}:${occ.end}`, occ);
+  }
+
+  // B1-06: Opt-in English advisory inflection and sentence-initial capitalization recognition
+  if (options.enableEnglishAdvisoryMorphology) {
+    const exactSpanKeys = new Set(bySpan.keys());
+    const enAdvisory = analyzeEnglishAdvisoryInflections({
+      snapshot,
+      text,
+      parsedDocument: options.parsedDocument,
+      exactSpanKeys,
+      occurrenceTracker,
+      signal: options.signal,
+    });
+    for (const hyp of enAdvisory.hypotheses) {
+      const key = `${hyp.start}:${hyp.end}`;
+      if (!bySpan.has(key)) {
+        bySpan.set(key, {
+          id: makeOccurrenceId(hyp.start, hyp.end),
+          start: hyp.start,
+          end: hyp.end,
+          surface: hyp.surface,
+          expressionIds: [...hyp.possibleBaseExpressionIds],
+          conceptIds: [...hyp.possibleBaseConceptIds],
+          state: hyp.ambiguous ? 'ambiguous' : 'possible-new-form',
+          resolvedConceptId: hyp.ambiguous ? null : hyp.resolvedConceptId,
+        });
+      }
+    }
   }
 
   for (const span of candidateSpans) {

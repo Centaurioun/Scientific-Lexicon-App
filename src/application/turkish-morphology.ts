@@ -15,11 +15,13 @@ import {
 import {
   compareTurkishSpans,
   TURKISH_LIMITS,
+  TURKISH_MORPHOLOGY_POLICY_V2,
   TURKISH_MORPHOLOGY_POLICY_VERSION,
   type TurkishAnalysisMode,
   type TurkishExactMatch,
   type TurkishMorphologyAnalysisOption,
   type TurkishMorphologyHypothesis,
+  type TurkishMorphologyPolicyVersion,
   type TurkishUnsupportedNotice,
 } from '@/domain/turkish-analysis';
 import { turkishSurfaceLowercase, type TurkishToken } from './turkish-tokenizer';
@@ -28,9 +30,19 @@ export interface TurkishMorphologyRule {
   readonly ruleId: string;
   readonly suffixText: string;
   readonly suffixChain: readonly string[];
-  readonly vowelGroup: 'back-any' | 'front-any' | 'back-unrounded' | 'back-rounded' | 'front-unrounded' | 'front-rounded';
+  readonly vowelGroup:
+    | 'back-any'
+    | 'front-any'
+    | 'back-unrounded'
+    | 'back-rounded'
+    | 'front-unrounded'
+    | 'front-rounded';
   readonly stemEndsInVowel?: boolean;
   readonly stemEndsInVoiceless?: boolean;
+  readonly startsWithVowel?: boolean;
+  readonly requiresPossessiveCompoundStem?: boolean;
+  readonly requiresStrip3sgPossessiveForPlural?: boolean;
+  readonly minPolicyVersion?: TurkishMorphologyPolicyVersion;
   readonly description: string;
 }
 
@@ -41,6 +53,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'lar',
     suffixChain: ['lar'],
     vowelGroup: 'back-any',
+    startsWithVowel: false,
     description: 'Back-vowel plural -lar',
   },
   {
@@ -48,6 +61,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'ler',
     suffixChain: ['ler'],
     vowelGroup: 'front-any',
+    startsWithVowel: false,
     description: 'Front-vowel plural -ler',
   },
 
@@ -57,6 +71,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'ların',
     suffixChain: ['lar', 'ın'],
     vowelGroup: 'back-any',
+    startsWithVowel: false,
     description: 'Plural -lar + back unrounded genitive -ın',
   },
   {
@@ -64,6 +79,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'lerin',
     suffixChain: ['ler', 'in'],
     vowelGroup: 'front-any',
+    startsWithVowel: false,
     description: 'Plural -ler + front unrounded genitive -in',
   },
   {
@@ -71,6 +87,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'larda',
     suffixChain: ['lar', 'da'],
     vowelGroup: 'back-any',
+    startsWithVowel: false,
     description: 'Plural -lar + locative -da',
   },
   {
@@ -78,6 +95,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'lerde',
     suffixChain: ['ler', 'de'],
     vowelGroup: 'front-any',
+    startsWithVowel: false,
     description: 'Plural -ler + locative -de',
   },
   {
@@ -85,6 +103,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'lardan',
     suffixChain: ['lar', 'dan'],
     vowelGroup: 'back-any',
+    startsWithVowel: false,
     description: 'Plural -lar + ablative -dan',
   },
   {
@@ -92,6 +111,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'lerden',
     suffixChain: ['ler', 'den'],
     vowelGroup: 'front-any',
+    startsWithVowel: false,
     description: 'Plural -ler + ablative -den',
   },
   {
@@ -99,6 +119,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'lara',
     suffixChain: ['lar', 'a'],
     vowelGroup: 'back-any',
+    startsWithVowel: false,
     description: 'Plural -lar + dative -a',
   },
   {
@@ -106,6 +127,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'lere',
     suffixChain: ['ler', 'e'],
     vowelGroup: 'front-any',
+    startsWithVowel: false,
     description: 'Plural -ler + dative -e',
   },
   {
@@ -113,6 +135,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'ları',
     suffixChain: ['lar', 'ı'],
     vowelGroup: 'back-any',
+    startsWithVowel: false,
     description: 'Plural -lar + accusative/3sg -ı',
   },
   {
@@ -120,7 +143,242 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixText: 'leri',
     suffixChain: ['ler', 'i'],
     vowelGroup: 'front-any',
+    startsWithVowel: false,
     description: 'Plural -ler + accusative/3sg -i',
+  },
+
+  // 2b. Possessive compound plural + pronominal-n oblique cases (tr-morph-v2)
+  {
+    ruleId: 'tr-comp-plural-lar-i',
+    suffixText: 'ları',
+    suffixChain: ['lar', 'ı'],
+    vowelGroup: 'back-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural -ları',
+  },
+  {
+    ruleId: 'tr-comp-plural-ler-i',
+    suffixText: 'leri',
+    suffixChain: ['ler', 'i'],
+    vowelGroup: 'front-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural -leri',
+  },
+  {
+    ruleId: 'tr-comp-plural-lar-inda',
+    suffixText: 'larında',
+    suffixChain: ['lar', 'ı', 'nda'],
+    vowelGroup: 'back-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + pronominal-n locative -larında',
+  },
+  {
+    ruleId: 'tr-comp-plural-ler-inde',
+    suffixText: 'lerinde',
+    suffixChain: ['ler', 'i', 'nde'],
+    vowelGroup: 'front-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + pronominal-n locative -lerinde',
+  },
+  {
+    ruleId: 'tr-comp-plural-lar-indan',
+    suffixText: 'larından',
+    suffixChain: ['lar', 'ı', 'ndan'],
+    vowelGroup: 'back-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + pronominal-n ablative -larından',
+  },
+  {
+    ruleId: 'tr-comp-plural-ler-inden',
+    suffixText: 'lerinden',
+    suffixChain: ['ler', 'i', 'nden'],
+    vowelGroup: 'front-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + pronominal-n ablative -lerinden',
+  },
+  {
+    ruleId: 'tr-comp-plural-lar-ina',
+    suffixText: 'larına',
+    suffixChain: ['lar', 'ı', 'na'],
+    vowelGroup: 'back-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + pronominal-n dative -larına',
+  },
+  {
+    ruleId: 'tr-comp-plural-ler-ine',
+    suffixText: 'lerine',
+    suffixChain: ['ler', 'i', 'ne'],
+    vowelGroup: 'front-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + pronominal-n dative -lerine',
+  },
+  {
+    ruleId: 'tr-comp-plural-lar-inin',
+    suffixText: 'larının',
+    suffixChain: ['lar', 'ı', 'nın'],
+    vowelGroup: 'back-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + genitive -larının',
+  },
+  {
+    ruleId: 'tr-comp-plural-ler-inin',
+    suffixText: 'lerinin',
+    suffixChain: ['ler', 'i', 'nin'],
+    vowelGroup: 'front-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + genitive -lerinin',
+  },
+  {
+    ruleId: 'tr-comp-plural-lar-ini',
+    suffixText: 'larını',
+    suffixChain: ['lar', 'ı', 'nı'],
+    vowelGroup: 'back-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + pronominal-n accusative -larını',
+  },
+  {
+    ruleId: 'tr-comp-plural-ler-ini',
+    suffixText: 'lerini',
+    suffixChain: ['ler', 'i', 'ni'],
+    vowelGroup: 'front-any',
+    startsWithVowel: false,
+    requiresStrip3sgPossessiveForPlural: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound plural + pronominal-n accusative -lerini',
+  },
+
+  // 2c. 3sg possessive compound oblique cases with pronominal-n (-nda/-nde, -ndan/-nden, -na/-ne, -nı/-ni/-nu/-nü) (tr-morph-v2)
+  {
+    ruleId: 'tr-poss-loc-nda',
+    suffixText: 'nda',
+    suffixChain: ['nda'],
+    vowelGroup: 'back-any',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound back pronominal-n locative -nda',
+  },
+  {
+    ruleId: 'tr-poss-loc-nde',
+    suffixText: 'nde',
+    suffixChain: ['nde'],
+    vowelGroup: 'front-any',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound front pronominal-n locative -nde',
+  },
+  {
+    ruleId: 'tr-poss-abl-ndan',
+    suffixText: 'ndan',
+    suffixChain: ['ndan'],
+    vowelGroup: 'back-any',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound back pronominal-n ablative -ndan',
+  },
+  {
+    ruleId: 'tr-poss-abl-nden',
+    suffixText: 'nden',
+    suffixChain: ['nden'],
+    vowelGroup: 'front-any',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound front pronominal-n ablative -nden',
+  },
+  {
+    ruleId: 'tr-poss-dat-na',
+    suffixText: 'na',
+    suffixChain: ['na'],
+    vowelGroup: 'back-any',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound back pronominal-n dative -na',
+  },
+  {
+    ruleId: 'tr-poss-dat-ne',
+    suffixText: 'ne',
+    suffixChain: ['ne'],
+    vowelGroup: 'front-any',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound front pronominal-n dative -ne',
+  },
+  {
+    ruleId: 'tr-poss-acc-nı',
+    suffixText: 'nı',
+    suffixChain: ['nı'],
+    vowelGroup: 'back-unrounded',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound back unrounded pronominal-n accusative -nı',
+  },
+  {
+    ruleId: 'tr-poss-acc-ni',
+    suffixText: 'ni',
+    suffixChain: ['ni'],
+    vowelGroup: 'front-unrounded',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound front unrounded pronominal-n accusative -ni',
+  },
+  {
+    ruleId: 'tr-poss-acc-nu',
+    suffixText: 'nu',
+    suffixChain: ['nu'],
+    vowelGroup: 'back-rounded',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound back rounded pronominal-n accusative -nu',
+  },
+  {
+    ruleId: 'tr-poss-acc-nü',
+    suffixText: 'nü',
+    suffixChain: ['nü'],
+    vowelGroup: 'front-rounded',
+    stemEndsInVowel: true,
+    startsWithVowel: false,
+    requiresPossessiveCompoundStem: true,
+    minPolicyVersion: TURKISH_MORPHOLOGY_POLICY_V2,
+    description: '3sg possessive compound front rounded pronominal-n accusative -nü',
   },
 
   // 3. Genitive (-(n)ın/in/un/ün)
@@ -130,6 +388,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['nin'],
     vowelGroup: 'front-unrounded',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem front unrounded genitive -nin',
   },
   {
@@ -138,6 +397,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['nın'],
     vowelGroup: 'back-unrounded',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem back unrounded genitive -nın',
   },
   {
@@ -146,6 +406,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['nun'],
     vowelGroup: 'back-rounded',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem back rounded genitive -nun',
   },
   {
@@ -154,6 +415,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['nün'],
     vowelGroup: 'front-rounded',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem front rounded genitive -nün',
   },
   {
@@ -162,6 +424,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['ın'],
     vowelGroup: 'back-unrounded',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem back unrounded genitive -ın',
   },
   {
@@ -170,6 +433,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['in'],
     vowelGroup: 'front-unrounded',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem front unrounded genitive -in',
   },
   {
@@ -178,6 +442,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['un'],
     vowelGroup: 'back-rounded',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem back rounded genitive -un',
   },
   {
@@ -186,6 +451,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['ün'],
     vowelGroup: 'front-rounded',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem front rounded genitive -ün',
   },
 
@@ -196,6 +462,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['da'],
     vowelGroup: 'back-any',
     stemEndsInVoiceless: false,
+    startsWithVowel: false,
     description: 'Voiced/vowel stem back locative -da',
   },
   {
@@ -204,6 +471,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['de'],
     vowelGroup: 'front-any',
     stemEndsInVoiceless: false,
+    startsWithVowel: false,
     description: 'Voiced/vowel stem front locative -de',
   },
   {
@@ -212,6 +480,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['ta'],
     vowelGroup: 'back-any',
     stemEndsInVoiceless: true,
+    startsWithVowel: false,
     description: 'Voiceless-stem back locative -ta',
   },
   {
@@ -220,6 +489,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['te'],
     vowelGroup: 'front-any',
     stemEndsInVoiceless: true,
+    startsWithVowel: false,
     description: 'Voiceless-stem front locative -te',
   },
 
@@ -230,6 +500,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['dan'],
     vowelGroup: 'back-any',
     stemEndsInVoiceless: false,
+    startsWithVowel: false,
     description: 'Voiced/vowel stem back ablative -dan',
   },
   {
@@ -238,6 +509,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['den'],
     vowelGroup: 'front-any',
     stemEndsInVoiceless: false,
+    startsWithVowel: false,
     description: 'Voiced/vowel stem front ablative -den',
   },
   {
@@ -246,6 +518,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['tan'],
     vowelGroup: 'back-any',
     stemEndsInVoiceless: true,
+    startsWithVowel: false,
     description: 'Voiceless-stem back ablative -tan',
   },
   {
@@ -254,6 +527,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['ten'],
     vowelGroup: 'front-any',
     stemEndsInVoiceless: true,
+    startsWithVowel: false,
     description: 'Voiceless-stem front ablative -ten',
   },
 
@@ -264,6 +538,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['ya'],
     vowelGroup: 'back-any',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem back dative -ya',
   },
   {
@@ -272,6 +547,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['ye'],
     vowelGroup: 'front-any',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem front dative -ye',
   },
   {
@@ -280,6 +556,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['a'],
     vowelGroup: 'back-any',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem back dative -a',
   },
   {
@@ -288,16 +565,18 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['e'],
     vowelGroup: 'front-any',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem front dative -e',
   },
 
-  // 7. Accusative / 3sg possessive (-(s)ı/-(y)ı variants excluded where ambiguous; conservative subset)
+  // 7. Accusative / 3sg possessive
   {
     ruleId: 'tr-acc-yı',
     suffixText: 'yı',
     suffixChain: ['yı'],
     vowelGroup: 'back-unrounded',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem back unrounded accusative -yı',
   },
   {
@@ -306,6 +585,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['yi'],
     vowelGroup: 'front-unrounded',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem front unrounded accusative -yi',
   },
   {
@@ -314,6 +594,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['yu'],
     vowelGroup: 'back-rounded',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem back rounded accusative -yu',
   },
   {
@@ -322,6 +603,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['yü'],
     vowelGroup: 'front-rounded',
     stemEndsInVowel: true,
+    startsWithVowel: false,
     description: 'Vowel-stem front rounded accusative -yü',
   },
   {
@@ -330,6 +612,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['ı'],
     vowelGroup: 'back-unrounded',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem back unrounded accusative/3sg -ı',
   },
   {
@@ -338,6 +621,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['i'],
     vowelGroup: 'front-unrounded',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem front unrounded accusative/3sg -i',
   },
   {
@@ -346,6 +630,7 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['u'],
     vowelGroup: 'back-rounded',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem back rounded accusative/3sg -u',
   },
   {
@@ -354,9 +639,47 @@ export const TR_MORPH_RULES: readonly TurkishMorphologyRule[] = Object.freeze([
     suffixChain: ['ü'],
     vowelGroup: 'front-rounded',
     stemEndsInVowel: false,
+    startsWithVowel: true,
     description: 'Consonant-stem front rounded accusative/3sg -ü',
   },
 ]);
+
+/**
+ * Validated allowlist of Turkish nominal stems that undergo consonant softening
+ * (p -> b, ç -> c, t -> d, k -> ğ/g) before vowel-initial inflectional suffixes.
+ * When a base stem is in this table, vowel-initial suffixes MUST match the softened stem
+ * and unsoftened vowel-initial suffix attachments (e.g. *kapaka) are blocked.
+ * Non-softening stems (e.g. hukuk, tıp without gemination, süt, et) are deliberately omitted.
+ */
+export const VALIDATED_TR_CONSONANT_SOFTENING_STEMS: Readonly<Record<string, string>> =
+  Object.freeze({
+    ilaç: 'ilac',
+    kemik: 'kemiğ',
+    kapak: 'kapağ',
+    ayak: 'ayağ',
+    kulak: 'kulağ',
+    bacak: 'bacağ',
+    parmak: 'parmağ',
+    yanak: 'yanağ',
+    dudak: 'dudağ',
+    damak: 'damağ',
+    böbrek: 'böbreğ',
+    yürek: 'yüreğ',
+    bebek: 'bebeğ',
+    köpek: 'köpeğ',
+    odak: 'odağ',
+    yatak: 'yatağ',
+    kabuk: 'kabuğ',
+    bozukluk: 'bozukluğ',
+    hastalık: 'hastalığ',
+    bağışıklık: 'bağışıklığ',
+    duyarlılık: 'duyarlılığ',
+    kısıtlılık: 'kısıtlılığ',
+    kanıt: 'kanıd',
+    geçit: 'geçid',
+    kesit: 'kesid',
+    renk: 'reng',
+  });
 
 const VOWELS = new Set(['a', 'e', 'ı', 'i', 'o', 'ö', 'u', 'ü']);
 const BACK_VOWELS = new Set(['a', 'ı', 'o', 'u']);
@@ -366,6 +689,7 @@ const BACK_ROUNDED = new Set(['o', 'u']);
 const FRONT_UNROUNDED = new Set(['e', 'i']);
 const FRONT_ROUNDED = new Set(['ö', 'ü']);
 const VOICELESS_CONSONANTS = new Set(['f', 's', 't', 'k', 'ç', 'ş', 'h', 'p']);
+const POSSESSIVE_3SG_VOWELS = new Set(['ı', 'i', 'u', 'ü']);
 const PURE_TR_LEXICAL_TOKEN_RE = /^[A-Za-zÇĞIİÖŞÜçğıöşü]{2,}$/;
 
 interface StemPhonology {
@@ -435,11 +759,54 @@ function ruleMatchesStem(
     : 'front-back-verified';
 }
 
+type StemVariantKind =
+  | 'direct'
+  | 'softened-before-vowel'
+  | 'compound-stripped-3sg-for-plural';
+
 interface IndexedMorphBase {
   readonly expr: Expression;
+  readonly protectedByAssertion: boolean;
   readonly prefixLower: readonly string[];
   readonly lastToken: string;
   readonly lastTokenLower: string;
+  readonly stemKeyLower: string;
+  readonly stemVariantKind: StemVariantKind;
+  readonly requiresSofteningBeforeVowel: boolean;
+  readonly isPossessive3sgEnding: boolean;
+}
+
+/**
+ * Strips the 3sg possessive marker -(s)I from the head noun of a multiword Turkish noun compound
+ * (e.g. "bağışıklık sistemi" -> "sistem", "hücre kültürü" -> "kültür", "diş minesi" -> "mine")
+ * so plural compound inflections ("bağışıklık sistemleri", "hücre kültürlerinde") can be recognized.
+ */
+function deriveStrippedPossessiveCompoundStem(
+  lastTokenLower: string,
+  tokenCount: number,
+): string | null {
+  if (tokenCount < 2 || lastTokenLower.length < 4) return null;
+  if (
+    lastTokenLower.endsWith('sı') ||
+    lastTokenLower.endsWith('si') ||
+    lastTokenLower.endsWith('su') ||
+    lastTokenLower.endsWith('sü')
+  ) {
+    const candidate = lastTokenLower.slice(0, -2);
+    const phon = inspectStemPhonology(candidate);
+    if (phon && phon.endsInVowel) {
+      return candidate;
+    }
+  }
+  const lastChar = lastTokenLower[lastTokenLower.length - 1];
+  if (POSSESSIVE_3SG_VOWELS.has(lastChar)) {
+    const candidate = lastTokenLower.slice(0, -1);
+    const phon = inspectStemPhonology(candidate);
+    if (phon && !phon.endsInVowel) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 export function selectBoundedTurkishExpressions(
@@ -482,11 +849,23 @@ export function selectBoundedTurkishExpressions(
 function buildMorphologyIndex(
   expressions: readonly Expression[],
   assertions: LibrarySnapshot['assertions'],
+  policyVersion: TurkishMorphologyPolicyVersion,
 ): Map<string, IndexedMorphBase[]> {
   const index = new Map<string, IndexedMorphBase[]>();
+  const isV2 = policyVersion === TURKISH_MORPHOLOGY_POLICY_V2;
+
+  const addEntry = (key: string, entry: IndexedMorphBase) => {
+    const list = index.get(key) ?? [];
+    list.push(entry);
+    index.set(key, list);
+  };
+
   for (const expr of expressions) {
     if (expr.language.kind !== 'language' || expr.language.tag !== 'tr') continue;
-    if (isExpressionProtected(expr, assertions)) continue;
+    const isProtected = isExpressionProtected(expr, assertions);
+    // In legacy tr-morph-v1, protected expressions were skipped; in tr-morph-v2, protected
+    // Turkish expressions participate in read-only morphology recognition with protectedByAssertion=true.
+    if (!isV2 && isProtected) continue;
 
     const parts = expr.text.trim().split(/\s+/).filter(Boolean);
     if (parts.length === 0 || parts.length > TURKISH_LIMITS.maxTokenNgramWidth) continue;
@@ -500,14 +879,55 @@ function buildMorphologyIndex(
     if (!inspectStemPhonology(lastTokenLower)) continue;
 
     const prefixLower = parts.slice(0, -1).map((p) => turkishSurfaceLowercase(p));
-    const list = index.get(lastTokenLower) ?? [];
-    list.push({
+    const softenedStem = isV2 ? VALIDATED_TR_CONSONANT_SOFTENING_STEMS[lastTokenLower] : undefined;
+    const lastChar = lastTokenLower[lastTokenLower.length - 1];
+    const isPossessive3sgEnding = POSSESSIVE_3SG_VOWELS.has(lastChar);
+
+    addEntry(lastTokenLower, {
       expr,
+      protectedByAssertion: isProtected,
       prefixLower,
       lastToken,
       lastTokenLower,
+      stemKeyLower: lastTokenLower,
+      stemVariantKind: 'direct',
+      requiresSofteningBeforeVowel: Boolean(softenedStem),
+      isPossessive3sgEnding,
     });
-    index.set(lastTokenLower, list);
+
+    if (isV2 && softenedStem) {
+      addEntry(softenedStem, {
+        expr,
+        protectedByAssertion: isProtected,
+        prefixLower,
+        lastToken,
+        lastTokenLower,
+        stemKeyLower: softenedStem,
+        stemVariantKind: 'softened-before-vowel',
+        requiresSofteningBeforeVowel: false,
+        isPossessive3sgEnding: false,
+      });
+    }
+
+    if (isV2) {
+      const strippedPluralStem = deriveStrippedPossessiveCompoundStem(
+        lastTokenLower,
+        parts.length,
+      );
+      if (strippedPluralStem) {
+        addEntry(strippedPluralStem, {
+          expr,
+          protectedByAssertion: isProtected,
+          prefixLower,
+          lastToken,
+          lastTokenLower,
+          stemKeyLower: strippedPluralStem,
+          stemVariantKind: 'compound-stripped-3sg-for-plural',
+          requiresSofteningBeforeVowel: false,
+          isPossessive3sgEnding: false,
+        });
+      }
+    }
   }
   return index;
 }
@@ -534,6 +954,7 @@ export interface AnalyzeTurkishMorphologyInput {
   readonly mode: TurkishAnalysisMode;
   readonly includeMorphologyHypotheses: boolean;
   readonly includeEnglishExactInMixed: boolean;
+  readonly morphologyPolicyVersion?: TurkishMorphologyPolicyVersion;
   readonly selectedExpressionIds?: readonly string[] | null;
   readonly maxOccurrences: number;
   readonly occurrenceTracker?: OccurrenceLimitTracker;
@@ -542,6 +963,7 @@ export interface AnalyzeTurkishMorphologyInput {
 
 export interface AnalyzeTurkishMorphologyOutput {
   readonly matcherVersion: string;
+  readonly morphologyPolicyVersion: TurkishMorphologyPolicyVersion;
   readonly selectedExpressionCount: number;
   readonly excludedExpressionCount: number;
   readonly exactMatches: readonly TurkishExactMatch[];
@@ -557,6 +979,10 @@ export async function analyzeTurkishMorphologyAndExact(
   if (input.signal?.aborted) {
     throw new DOMException('Turkish morphology analysis aborted.', 'AbortError');
   }
+
+  const policyVersion: TurkishMorphologyPolicyVersion =
+    input.morphologyPolicyVersion ?? TURKISH_MORPHOLOGY_POLICY_VERSION;
+  const isV2 = policyVersion === TURKISH_MORPHOLOGY_POLICY_V2;
 
   const { selected, excludedCount } = selectBoundedTurkishExpressions(
     input.snapshot,
@@ -657,7 +1083,7 @@ export async function analyzeTurkishMorphologyAndExact(
 
   const morphologyHypotheses: TurkishMorphologyHypothesis[] = [];
   const morphIndex = input.includeMorphologyHypotheses
-    ? buildMorphologyIndex(selected, input.snapshot.assertions)
+    ? buildMorphologyIndex(selected, input.snapshot.assertions, policyVersion)
     : new Map<string, IndexedMorphBase[]>();
 
   if (input.includeMorphologyHypotheses && morphIndex.size === 0) {
@@ -667,7 +1093,7 @@ export async function analyzeTurkishMorphologyAndExact(
       end: null,
       surface: null,
       message:
-        'No eligible unprotected Turkish lexical expressions were present in scope for morphology hypotheses.',
+        'No eligible Turkish lexical expressions were present in scope for morphology hypotheses.',
     });
   }
 
@@ -702,11 +1128,15 @@ export async function analyzeTurkishMorphologyAndExact(
           start: number;
           end: number;
           analyses: TurkishMorphologyAnalysisOption[];
+          hasProtectedBase: boolean;
         }
       >();
 
       const lowerWord = tok.lowerSurface;
       for (const rule of TR_MORPH_RULES) {
+        if (rule.minPolicyVersion === TURKISH_MORPHOLOGY_POLICY_V2 && !isV2) {
+          continue;
+        }
         scanOps += 1;
         if (scanOps > TURKISH_LIMITS.maxScanOpsBudget) {
           incomplete = true;
@@ -731,6 +1161,37 @@ export async function analyzeTurkishMorphologyAndExact(
         if (!harmonyCheck) continue;
 
         for (const base of candidates) {
+          // Enforce stem variant constraints:
+          // 1. Softened stem variants ONLY accept vowel-initial suffixes
+          if (base.stemVariantKind === 'softened-before-vowel' && !rule.startsWithVowel) {
+            continue;
+          }
+          // 2. Direct stems that require consonant softening before vowels MUST NOT accept unsoftened vowel-initial suffixes (e.g. *kapaka blocked)
+          if (
+            base.stemVariantKind === 'direct' &&
+            base.requiresSofteningBeforeVowel &&
+            rule.startsWithVowel
+          ) {
+            continue;
+          }
+          // 3. Stripped 3sg possessive compound stems ONLY accept compound plural rules (-lArI / -lArIndA / etc.)
+          if (
+            base.stemVariantKind === 'compound-stripped-3sg-for-plural' &&
+            !rule.requiresStrip3sgPossessiveForPlural
+          ) {
+            continue;
+          }
+          if (
+            rule.requiresStrip3sgPossessiveForPlural &&
+            base.stemVariantKind !== 'compound-stripped-3sg-for-plural'
+          ) {
+            continue;
+          }
+          // 4. Pronominal-n oblique compound rules (-nda/-nde, -ndan/-nden, -na/-ne, -nı/-ni/-nu/-nü) ONLY apply to stems ending in 3sg possessive vowel -(s)ı/i/u/ü
+          if (rule.requiresPossessiveCompoundStem && !base.isPossessive3sgEnding) {
+            continue;
+          }
+
           const prefixLen = base.prefixLower.length;
           if (tokIdx - prefixLen < 0) continue;
 
@@ -755,6 +1216,7 @@ export async function analyzeTurkishMorphologyAndExact(
             start: spanStart,
             end: tok.end,
             analyses: [],
+            hasProtectedBase: false,
           };
           existing.analyses.push({
             baseExpressionId: base.expr.id,
@@ -766,6 +1228,9 @@ export async function analyzeTurkishMorphologyAndExact(
             ruleId: rule.ruleId,
             harmonyCheck,
           });
+          if (base.protectedByAssertion) {
+            existing.hasProtectedBase = true;
+          }
           matchesForSpan.set(spanKey, existing);
         }
       }
@@ -817,16 +1282,19 @@ export async function analyzeTurkishMorphologyAndExact(
           sentenceId: tok.sentenceId,
           evidenceKind: 'conservative-suffix-hypothesis',
           advisoryOnly: true,
-          policyVersion: TURKISH_MORPHOLOGY_POLICY_VERSION,
+          policyVersion,
           exactRegisteredOverlap: Boolean(exactOverlap),
           exactRegisteredExpressionIds: exactOverlap ? [...exactOverlap.expressionIds] : [],
           possibleBaseExpressionIds: uniqueExprIds,
           possibleBaseConceptIds: uniqueConceptIds,
           analyses: sortedAnalyses,
           ambiguous,
+          protectedByAssertion: group.hasProtectedBase,
           rationale: exactOverlap
             ? `Exact canonical form already registered on this span; advisory suffix hypothesis also aligns with ${primaryRuleSummary}. Exact identity is preserved.`
-            : `Conservative advisory suffix hypothesis: "${rawSurface}" aligns with registered base ${primaryRuleSummary}.`,
+            : group.hasProtectedBase
+              ? `Conservative advisory suffix hypothesis: "${rawSurface}" aligns with protected user-confirmed base ${primaryRuleSummary} (read-only recognition; protected base is never auto-rewritten).`
+              : `Conservative advisory suffix hypothesis: "${rawSurface}" aligns with registered base ${primaryRuleSummary}.`,
         });
       }
 
@@ -838,6 +1306,7 @@ export async function analyzeTurkishMorphologyAndExact(
 
   return {
     matcherVersion: AHOCORASICK_TABLE_ADAPTER_VERSION,
+    morphologyPolicyVersion: policyVersion,
     selectedExpressionCount: selected.length,
     excludedExpressionCount: excludedCount,
     exactMatches,

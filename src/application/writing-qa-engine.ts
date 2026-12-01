@@ -7,6 +7,8 @@ import {
 import {
   parseQaDocument,
   runTerminologyQaCheck,
+  scanProtectedCanonicalCoverage,
+  type ProtectedCoverageLimits,
 } from '@/application/writing-qa-terminology';
 import { analyzeTurkishMorphologyAndExact } from '@/application/turkish-morphology';
 import { tokenizeTurkishDocument } from '@/application/turkish-tokenizer';
@@ -18,6 +20,7 @@ import {
   parseQaAuditResult,
   parseQaFinding,
   WRITING_QA_ENGINE_VERSION,
+  WRITING_QA_LIMITS,
   WRITING_QA_NO_SCORE_DISCLOSURE,
   WRITING_QA_SCHEMA_VERSION,
   type QaAuditRequest,
@@ -27,6 +30,7 @@ import {
   type QaFinding,
   type QaGlossaryEntry,
   type QaPhraseReference,
+  type QaProtectedCoverage,
 } from '@/domain/writing-qa';
 
 export interface RunScientificWritingQaInput {
@@ -35,8 +39,14 @@ export interface RunScientificWritingQaInput {
   readonly policy: LoadedWp06EditorialPolicy | null;
   readonly auditedAt?: string;
   readonly signal?: AbortSignal;
-  /** Optional WP07 bridge; disabled by default to keep WP06 outputs unchanged. */
+  /** Optional WP07/B1-05 bridge; disabled by default to keep WP06 outputs unchanged. */
   readonly enableTurkishMorphologyAdvisories?: boolean;
+  /** Optional B1-06/B1-07 English advisory morphology; disabled by default. */
+  readonly enableEnglishAdvisoryMorphology?: boolean;
+  /** Optional B1-09 academic Markdown exclusion (md-academic-v1); disabled by default. */
+  readonly enableAcademicMarkupExclusion?: boolean;
+  /** Optional B1-02 protected coverage budget override for fail-closed verification. */
+  readonly protectedCoverageLimits?: Partial<ProtectedCoverageLimits>;
 }
 
 const DEFAULT_LIMITATIONS: readonly string[] = Object.freeze([
@@ -65,26 +75,77 @@ export async function runScientificWritingQaAudit(
   let phraseReferences: readonly QaPhraseReference[] = [];
   let selectedExpressionCount = 0;
   let excludedExpressionCount = 0;
-  let parserVersion = req.format === 'markdown' ? 'md-conservative-v1' : 'txt-utf8-v1';
+  let parserVersion =
+    req.format === 'markdown'
+      ? input.enableAcademicMarkupExclusion
+        ? 'md-academic-v1'
+        : 'md-conservative-v1'
+      : 'txt-utf8-v1';
   let matcherVersion = AHOCORASICK_TABLE_ADAPTER_VERSION;
   let incomplete = false;
   let incompleteReason: string | null = null;
+  let protectedCoverage: QaProtectedCoverage = {
+    status: input.snapshot ? 'complete' : 'unavailable',
+    protectedExpressionCount: 0,
+    protectedSpanCount: 0,
+    maxProtectedExpressions:
+      input.protectedCoverageLimits?.maxProtectedExpressions ??
+      WRITING_QA_LIMITS.maxProtectedExpressions,
+    maxProtectedSpanOccurrences:
+      input.protectedCoverageLimits?.maxProtectedSpanOccurrences ??
+      WRITING_QA_LIMITS.maxProtectedSpanOccurrences,
+    reason: input.snapshot
+      ? null
+      : 'Canonical terminology library snapshot is unavailable; protected user-confirmed expression coverage cannot be verified.',
+  };
 
   const remainingBudget = (): number => Math.max(0, req.maxFindings - allFindings.length);
 
   if (req.mode === 'single-document') {
     const text = req.singleText ?? '';
-    const parsedDocument = parseQaDocument(text, req.format);
+    const parsedDocument = parseQaDocument(text, req.format, {
+      enableAcademicMarkupExclusion: input.enableAcademicMarkupExclusion,
+    });
     parserVersion = parsedDocument.parserVersion;
 
     const wantTermOcc = enabled.has('terminology-occurrences');
     const wantTermCons = enabled.has('terminology-consistency');
-    let protectedSpans: readonly { start: number; end: number; expressionIds: readonly string[] }[] =
-      [];
+    const wantEditorial = enabled.has('editorial-policy');
+    const wantPhrase = enabled.has('phrase-consistency');
 
-    // 1. Terminology & consistency check (also computes protectedSpans for editorial guard)
-    if (input.snapshot && (wantTermOcc || wantTermCons || enabled.has('editorial-policy') || enabled.has('phrase-consistency'))) {
-      const termBudget = wantTermOcc || wantTermCons ? Math.max(1, remainingBudget()) : req.maxFindings;
+    // B1-02: Always run independent protected canonical coverage scan regardless of whether
+    // terminology checks are enabled or whether protected expressions fall beyond the 1,000 cap.
+    const protScan = await scanProtectedCanonicalCoverage({
+      snapshot: input.snapshot,
+      text,
+      parsedDocument,
+      language: req.sourceLanguage,
+      limits: input.protectedCoverageLimits,
+      signal: input.signal,
+    });
+    protectedCoverage = {
+      status: protScan.status,
+      protectedExpressionCount: protScan.protectedExpressionCount,
+      protectedSpanCount: protScan.protectedSpanCount,
+      maxProtectedExpressions: protScan.maxProtectedExpressions,
+      maxProtectedSpanOccurrences: protScan.maxProtectedSpanOccurrences,
+      reason: protScan.reason,
+    };
+    const protectedSpans = protScan.protectedSpans;
+
+    if (protScan.status === 'incomplete') {
+      incomplete = true;
+      incompleteReason = protScan.reason;
+    } else if (protScan.status === 'unavailable' && wantEditorial && input.policy !== null) {
+      incomplete = true;
+      incompleteReason =
+        protScan.reason ??
+        'Protected canonical expression coverage is unavailable while editorial rules are active; replacement suggestions are suppressed fail-closed.';
+    }
+
+    // 1. Terminology & consistency check
+    if (input.snapshot && (wantTermOcc || wantTermCons)) {
+      const termBudget = Math.max(1, remainingBudget());
       const termOut = await runTerminologyQaCheck({
         snapshot: input.snapshot,
         text,
@@ -98,30 +159,34 @@ export async function runScientificWritingQaAudit(
         parsedDocument,
         enableOccurrences: wantTermOcc,
         enableConsistency: wantTermCons,
+        enableEnglishAdvisoryMorphology: input.enableEnglishAdvisoryMorphology,
+        precomputedProtectedCoverage: protScan,
+        protectedCoverageLimits: input.protectedCoverageLimits,
         signal: input.signal,
       });
-      protectedSpans = termOut.protectedSpans;
       selectedExpressionCount = termOut.selectedExpressionCount;
       excludedExpressionCount = termOut.excludedExpressionCount;
       matcherVersion = termOut.matcherVersion;
       scopedGlossary = termOut.scopedGlossary;
 
-      if (wantTermOcc || wantTermCons) {
-        allFindings.push(...termOut.findings);
-        if (termOut.incomplete) {
-          incomplete = true;
-          incompleteReason = termOut.incompleteReason;
-        }
+      allFindings.push(...termOut.findings);
+      if (termOut.incomplete) {
+        incomplete = true;
+        incompleteReason = incompleteReason ?? termOut.incompleteReason;
       }
 
       const occCount = termOut.findings.filter(
         (f) =>
           f.kind === 'protected-expression-review' ||
           f.kind === 'ambiguous-homonym' ||
-          f.kind === 'nonpreferred-variant-use',
+          f.kind === 'nonpreferred-variant-use' ||
+          f.kind === 'english-morphology-advisory',
       ).length;
       const consCount = termOut.findings.filter(
-        (f) => f.kind === 'inconsistent-concept-variants' || f.kind === 'advisory-case-mismatch',
+        (f) =>
+          f.kind === 'inconsistent-concept-variants' ||
+          f.kind === 'advisory-case-mismatch' ||
+          f.kind === 'abbreviation-used-before-expansion',
       ).length;
 
       coverage.push({
@@ -140,6 +205,19 @@ export async function runScientificWritingQaAudit(
           ? `Checked variant consistency across ${scopedGlossary.length} observed concept(s) and conservative pure-ASCII capitalization.`
           : 'Check disabled by user.',
       });
+    } else if (input.snapshot) {
+      coverage.push({
+        checkId: 'terminology-occurrences',
+        status: 'skipped',
+        findingCount: 0,
+        summary: `Check disabled by user (independent protected-term guard scanned ${protScan.protectedExpressionCount} active user-confirmed expression(s), ${protectedSpans.length} protected span(s)).`,
+      });
+      coverage.push({
+        checkId: 'terminology-consistency',
+        status: 'skipped',
+        findingCount: 0,
+        summary: 'Check disabled by user.',
+      });
     } else {
       coverage.push({
         checkId: 'terminology-occurrences',
@@ -156,9 +234,6 @@ export async function runScientificWritingQaAudit(
     }
 
     // 2. Editorial Policy & Phrasebank QA
-    const wantEditorial = enabled.has('editorial-policy');
-    const wantPhrase = enabled.has('phrase-consistency');
-
     if (input.policy && (wantEditorial || wantPhrase)) {
       const budgetLeft = remainingBudget();
       if (budgetLeft <= 0) {
@@ -188,6 +263,7 @@ export async function runScientificWritingQaAudit(
           side: 'single',
           segmentId: null,
           protectedSpans,
+          protectedCoverageStatus: protScan.status,
           enableEditorial: wantEditorial,
           enablePhraseCheck: wantPhrase,
           maxFindings: budgetLeft,
@@ -202,13 +278,18 @@ export async function runScientificWritingQaAudit(
 
         const edCount = edOut.findings.filter((f) => f.category === 'editorial').length;
         const phrCount = edOut.findings.filter((f) => f.category === 'phrasebank').length;
+        const edStatus = !wantEditorial
+          ? 'skipped'
+          : edOut.incomplete || protScan.status !== 'complete'
+            ? 'incomplete'
+            : 'executed';
 
         coverage.push({
           checkId: 'editorial-policy',
-          status: !wantEditorial ? 'skipped' : edOut.incomplete ? 'incomplete' : 'executed',
+          status: edStatus,
           findingCount: wantEditorial ? edCount : 0,
           summary: wantEditorial
-            ? `Profile "${input.policy.profileName}": applied ${edOut.appliedRuleCount} scoped literal rule(s), skipped ${edOut.skippedRuleCount} out-of-scope rule(s), ${input.policy.conflicts.length} conflict(s) surfaced.`
+            ? `Profile "${input.policy.profileName}": applied ${edOut.appliedRuleCount} scoped literal rule(s), skipped ${edOut.skippedRuleCount} out-of-scope rule(s), ${input.policy.conflicts.length} conflict(s) surfaced (protected guard: ${protScan.status}).`
             : 'Check disabled by user.',
         });
         coverage.push({
@@ -339,6 +420,9 @@ export async function runScientificWritingQaAudit(
       selectedExpressionIds: req.selectedExpressionIds,
       enableBilingualTerminology: wantBiTerm && input.snapshot !== null,
       enableSurfaceChecks: wantBiSurface,
+      enableTurkishMorphologyAdvisories: input.enableTurkishMorphologyAdvisories,
+      enableEnglishAdvisoryMorphology: input.enableEnglishAdvisoryMorphology,
+      enableAcademicMarkupExclusion: input.enableAcademicMarkupExclusion,
       maxFindings: req.maxFindings,
       signal: input.signal,
     });
@@ -444,6 +528,7 @@ export async function runScientificWritingQaAudit(
     findingBudget: req.maxFindings,
     incomplete,
     incompleteReason,
+    protectedCoverage,
     coverage,
     findings: allFindings,
     scopedGlossary,

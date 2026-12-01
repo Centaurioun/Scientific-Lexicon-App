@@ -48,3 +48,44 @@ test('changing source text clears previous run results and disables old candidat
   await expect(page.getByTestId('candidate-row')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create concept' })).toHaveCount(0);
 });
+
+test('stages multiple candidates into the session curation cart with optional retainDocument first, commits atomically, and reconciles working view without stale lockout (B1-03)', async ({
+  page,
+}) => {
+  await page.goto('/extraction');
+  await page
+    .getByLabel('English scientific source text')
+    .fill('Periodontal ligament stem cells express TNF-α and CD4+ markers.');
+  await page.getByRole('button', { name: 'Analyze locally' }).click();
+
+  await expect(page.getByTestId('candidate-row').first()).toBeVisible();
+
+  // Stage two candidates into the session curation cart
+  const tnfRow = page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' }).first();
+  await tnfRow.getByTestId('stage-concept-btn').click();
+  const cd4Row = page.getByTestId('candidate-row').filter({ hasText: 'CD4+' }).first();
+  await cd4Row.getByTestId('stage-concept-btn').click();
+
+  await expect(page.getByTestId('curation-cart-row')).toHaveCount(2);
+
+  // Enable optional source retention in the same atomic batch
+  await page.getByLabel('Source title for local retention').fill('B1-03 Batch Retained Source');
+  await page
+    .getByLabel(/I explicitly consent to retain this source text locally in browser IndexedDB/i)
+    .check();
+  await page.getByTestId('cart-include-retain-checkbox').check();
+
+  await page.getByTestId('propose-staged-cart-btn').click();
+  await expect(page.getByRole('dialog', { name: 'Review and approve change' })).toBeVisible();
+  await page.getByRole('button', { name: 'Approve and save' }).click();
+
+  // One atomic batch commit advanced Rev 0 -> Rev 1 with 1 retained document + 2 concepts
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 1');
+  await expect(page.getByTestId('curation-cart-row')).toHaveCount(0);
+
+  // Working view is automatically reconciled to Rev 1 (no stale lockout!) and TNF-α is immediately known-form
+  await page.getByRole('tab', { name: /Known forms/i }).click();
+  await expect(page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' })).toBeVisible();
+  await expect(page.getByTestId('candidate-row').filter({ hasText: 'CD4+' })).toBeVisible();
+});
+

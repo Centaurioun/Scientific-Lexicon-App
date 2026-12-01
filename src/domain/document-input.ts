@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const TXT_PARSER_VERSION = 'txt-utf8-v1';
 export const MARKDOWN_PARSER_VERSION = 'md-conservative-v1';
+export const ACADEMIC_MARKDOWN_PARSER_VERSION = 'md-academic-v1';
 
 export const DocumentFormatSchema = z.enum(['txt', 'markdown', 'docx']);
 export type DocumentFormat = z.infer<typeof DocumentFormatSchema>;
@@ -34,6 +35,10 @@ export const ExcludedRangeReasonSchema = z.enum([
   'link-destination',
   'table-separator',
   'markup-syntax',
+  'math-inline',
+  'math-block',
+  'academic-citation',
+  'latex-command',
 ]);
 export type ExcludedRangeReason = z.infer<typeof ExcludedRangeReasonSchema>;
 
@@ -158,3 +163,35 @@ export function isSpanEligibleInDocument(
 
   return true;
 }
+
+/**
+ * B1-09: Distinguishes candidate/prose exclusions from numeric/statistical QA evidence.
+ * Inline and display math spans ('math-inline', 'math-block') remain accessible to numeric
+ * and statistical QA checks (e.g., p-values, sample sizes, units) while code fences, inline
+ * code, link destinations, table separators, citations, and LaTeX reference commands remain excluded.
+ */
+export function isSpanEligibleForNumericOrStatisticalQa(
+  start: number,
+  end: number,
+  doc: ParsedDocument,
+): boolean {
+  if (start < 0 || end <= start || end > doc.text.length) return false;
+
+  if (doc.sections.length > 0) {
+    const secIndex = findContainingSectionIndex(start, end, doc.sections);
+    if (secIndex === -1) return false;
+    if (doc.sections[secIndex].kind === 'code') return false;
+  }
+
+  for (const ex of doc.excludedRanges) {
+    if (ex.end <= start) continue;
+    if (ex.start >= end) break;
+    if (ex.reason === 'math-inline' || ex.reason === 'math-block') {
+      continue;
+    }
+    return false;
+  }
+
+  return true;
+}
+

@@ -3,6 +3,7 @@ import {
   AHOCORASICK_TABLE_ADAPTER_VERSION,
   AhoCorasickRegisteredMatcher,
 } from '@/adapters/matching/registered-matcher';
+import { analyzeEnglishAdvisoryInflections } from '@/application/english-advisory-morphology';
 import {
   isSpanEligibleInDocument,
   TXT_PARSER_VERSION,
@@ -27,6 +28,7 @@ import {
   type QaFinding,
   type QaGlossaryEntry,
   type QaLanguage,
+  type QaProtectedCoverage,
   type QaSectionScope,
   type QaSide,
 } from '@/domain/writing-qa';
@@ -37,14 +39,27 @@ export interface ProtectedSpanRange {
   readonly expressionIds: readonly string[];
 }
 
+export interface ProtectedCoverageLimits {
+  readonly maxProtectedExpressions: number;
+  readonly maxProtectedSpanOccurrences: number;
+}
+
+export interface ProtectedCoverageScanResult extends QaProtectedCoverage {
+  readonly protectedSpans: readonly ProtectedSpanRange[];
+}
+
 export interface SelectedExpressionsResult {
   readonly selected: readonly Expression[];
   readonly excludedExpressionCount: number;
 }
 
-export function parseQaDocument(text: string, format: QaDocumentFormat): ParsedDocument {
+export function parseQaDocument(
+  text: string,
+  format: QaDocumentFormat,
+  options: { readonly enableAcademicMarkupExclusion?: boolean } = {},
+): ParsedDocument {
   if (format === 'markdown') {
-    return parseMarkdownDocument(text);
+    return parseMarkdownDocument(text, options);
   }
   return validateParsedDocument({
     format: 'txt',
@@ -69,23 +84,70 @@ export function selectBoundedCanonicalExpressions(
   snapshot: LibrarySnapshot,
   selectedExpressionIds?: readonly string[] | null,
 ): SelectedExpressionsResult {
-  let pool: Expression[];
   if (selectedExpressionIds && selectedExpressionIds.length > 0) {
     const allowed = new Set(selectedExpressionIds);
-    pool = snapshot.expressions.filter((e) => allowed.has(e.id));
-  } else {
-    pool = [...snapshot.expressions];
-  }
-  pool.sort((a, b) => compareCodeUnits(a.id, b.id));
-  if (pool.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
+    const pool = snapshot.expressions
+      .filter((e) => allowed.has(e.id))
+      .sort((a, b) => compareCodeUnits(a.id, b.id));
+    if (pool.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
+      return {
+        selected: pool,
+        excludedExpressionCount: 0,
+      };
+    }
     return {
-      selected: pool,
+      selected: pool.slice(0, WRITING_QA_LIMITS.maxSelectedExpressions),
+      excludedExpressionCount: pool.length - WRITING_QA_LIMITS.maxSelectedExpressions,
+    };
+  }
+
+  const allSorted = [...snapshot.expressions].sort((a, b) => compareCodeUnits(a.id, b.id));
+  if (allSorted.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
+    return {
+      selected: allSorted,
       excludedExpressionCount: 0,
     };
   }
+
+  // B1-04: Concept-coherent selection when the library exceeds maxSelectedExpressions.
+  // Prioritize concepts that have active user-confirmed expressions first, then remaining concepts
+  // in deterministic code-unit order, keeping each concept's EN/TR/sibling expressions together.
+  const exprsByConcept = new Map<string, Expression[]>();
+  const protectedConceptIds = new Set<string>();
+  for (const expr of allSorted) {
+    const list = exprsByConcept.get(expr.conceptId) ?? [];
+    list.push(expr);
+    exprsByConcept.set(expr.conceptId, list);
+    if (isExpressionProtected(expr, snapshot.assertions)) {
+      protectedConceptIds.add(expr.conceptId);
+    }
+  }
+
+  const conceptIds = Array.from(exprsByConcept.keys()).sort((a, b) => {
+    const aProt = protectedConceptIds.has(a);
+    const bProt = protectedConceptIds.has(b);
+    if (aProt !== bProt) return aProt ? -1 : 1;
+    return compareCodeUnits(a, b);
+  });
+
+  const selected: Expression[] = [];
+  for (const cid of conceptIds) {
+    const group = exprsByConcept.get(cid) ?? [];
+    if (selected.length + group.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
+      selected.push(...group);
+    } else if (selected.length < WRITING_QA_LIMITS.maxSelectedExpressions) {
+      const remaining = WRITING_QA_LIMITS.maxSelectedExpressions - selected.length;
+      selected.push(...group.slice(0, remaining));
+      break;
+    } else {
+      break;
+    }
+  }
+
+  selected.sort((a, b) => compareCodeUnits(a.id, b.id));
   return {
-    selected: pool.slice(0, WRITING_QA_LIMITS.maxSelectedExpressions),
-    excludedExpressionCount: pool.length - WRITING_QA_LIMITS.maxSelectedExpressions,
+    selected,
+    excludedExpressionCount: allSorted.length - selected.length,
   };
 }
 
@@ -110,6 +172,119 @@ function expressionMatchesLanguage(expr: Expression, language: QaLanguage): bool
   if (expr.language.kind === 'shared') return true;
   if (language === 'undetermined') return false;
   return expr.language.kind === 'language' && expr.language.tag === language;
+}
+
+function protectedExpressionRelevantToLanguage(expr: Expression, language: QaLanguage): boolean {
+  if (expr.language.kind === 'shared') return true;
+  if (language === 'undetermined') return true;
+  return expr.language.kind === 'language' && expr.language.tag === language;
+}
+
+/**
+ * B1-02: Independent read-only protected canonical expression scanner.
+ * Scans all active verified (`user-confirmed`) expressions relevant to the document/segment language
+ * independently of `selectedExpressionIds`, the 1,000-expression general terminology cap, or whether
+ * `terminology-occurrences` check is enabled.
+ */
+export async function scanProtectedCanonicalCoverage(input: {
+  readonly snapshot: LibrarySnapshot | null;
+  readonly text: string;
+  readonly parsedDocument: ParsedDocument;
+  readonly language: QaLanguage;
+  readonly limits?: Partial<ProtectedCoverageLimits>;
+  readonly signal?: AbortSignal;
+}): Promise<ProtectedCoverageScanResult> {
+  if (input.signal?.aborted) {
+    throw new DOMException('Protected canonical coverage scan aborted.', 'AbortError');
+  }
+
+  const maxProtectedExpressions =
+    input.limits?.maxProtectedExpressions ?? WRITING_QA_LIMITS.maxProtectedExpressions;
+  const maxProtectedSpanOccurrences =
+    input.limits?.maxProtectedSpanOccurrences ?? WRITING_QA_LIMITS.maxProtectedSpanOccurrences;
+
+  if (!input.snapshot) {
+    return {
+      status: 'unavailable',
+      protectedExpressionCount: 0,
+      protectedSpanCount: 0,
+      maxProtectedExpressions,
+      maxProtectedSpanOccurrences,
+      reason:
+        'Canonical terminology library snapshot is unavailable; protected user-confirmed expression coverage cannot be verified.',
+      protectedSpans: [],
+    };
+  }
+
+  const protectedExpressions = input.snapshot.expressions
+    .filter(
+      (expr) =>
+        isExpressionProtected(expr, input.snapshot!.assertions) &&
+        protectedExpressionRelevantToLanguage(expr, input.language),
+    )
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
+
+  if (protectedExpressions.length > maxProtectedExpressions) {
+    return {
+      status: 'incomplete',
+      protectedExpressionCount: protectedExpressions.length,
+      protectedSpanCount: 0,
+      maxProtectedExpressions,
+      maxProtectedSpanOccurrences,
+      reason: `Active user-confirmed protected expressions (${protectedExpressions.length.toLocaleString('en-US')}) exceed bounded protected-guard budget (${maxProtectedExpressions.toLocaleString('en-US')}); replacement suggestions are suppressed fail-closed.`,
+      protectedSpans: [],
+    };
+  }
+
+  if (protectedExpressions.length === 0 || input.text.length === 0) {
+    return {
+      status: 'complete',
+      protectedExpressionCount: protectedExpressions.length,
+      protectedSpanCount: 0,
+      maxProtectedExpressions,
+      maxProtectedSpanOccurrences,
+      reason: null,
+      protectedSpans: [],
+    };
+  }
+
+  const matcher = new AhoCorasickRegisteredMatcher();
+  const tracker = new OccurrenceLimitTracker(maxProtectedSpanOccurrences);
+
+  try {
+    const occs = await matcher.match(input.text, protectedExpressions, {
+      parsedDocument: input.parsedDocument,
+      occurrenceTracker: tracker,
+      signal: input.signal,
+    });
+    const protectedSpans: ProtectedSpanRange[] = occs.map((occ) => ({
+      start: occ.start,
+      end: occ.end,
+      expressionIds: [...occ.expressionIds].sort(compareCodeUnits),
+    }));
+    return {
+      status: 'complete',
+      protectedExpressionCount: protectedExpressions.length,
+      protectedSpanCount: protectedSpans.length,
+      maxProtectedExpressions,
+      maxProtectedSpanOccurrences,
+      reason: null,
+      protectedSpans,
+    };
+  } catch (err) {
+    if (err instanceof OccurrenceLimitExceededError) {
+      return {
+        status: 'incomplete',
+        protectedExpressionCount: protectedExpressions.length,
+        protectedSpanCount: 0,
+        maxProtectedExpressions,
+        maxProtectedSpanOccurrences,
+        reason: `Protected expression occurrence scan exceeded bounded limit (${maxProtectedSpanOccurrences.toLocaleString('en-US')} spans); replacement suggestions are suppressed fail-closed.`,
+        protectedSpans: [],
+      };
+    }
+    throw err;
+  }
 }
 
 function findUnambiguousPreferredForm(
@@ -185,6 +360,10 @@ export interface TerminologyQaInput {
   readonly parsedDocument?: ParsedDocument;
   readonly enableOccurrences?: boolean;
   readonly enableConsistency?: boolean;
+  /** B1-06: Opt-in advisory English plural and sentence-initial capitalization recognition (disabled by default). */
+  readonly enableEnglishAdvisoryMorphology?: boolean;
+  readonly precomputedProtectedCoverage?: ProtectedCoverageScanResult;
+  readonly protectedCoverageLimits?: Partial<ProtectedCoverageLimits>;
   readonly signal?: AbortSignal;
 }
 
@@ -196,6 +375,7 @@ export interface TerminologyQaOutput {
   readonly excludedExpressionCount: number;
   readonly occurrences: readonly Occurrence[];
   readonly protectedSpans: readonly ProtectedSpanRange[];
+  readonly protectedCoverage: ProtectedCoverageScanResult;
   readonly findings: readonly QaFinding[];
   readonly scopedGlossary: readonly QaGlossaryEntry[];
   readonly incomplete: boolean;
@@ -214,6 +394,17 @@ export async function runTerminologyQaCheck(
     input.snapshot,
     input.selectedExpressionIds,
   );
+
+  const protectedCoverage =
+    input.precomputedProtectedCoverage ??
+    (await scanProtectedCanonicalCoverage({
+      snapshot: input.snapshot,
+      text: input.text,
+      parsedDocument,
+      language: input.language,
+      limits: input.protectedCoverageLimits,
+      signal: input.signal,
+    }));
 
   const exprById = new Map<string, Expression>();
   const exprsByConcept = new Map<string, Expression[]>();
@@ -237,8 +428,8 @@ export async function runTerminologyQaCheck(
   const tracker = new OccurrenceLimitTracker(occurrenceLimit);
 
   let occurrences: Occurrence[] = [];
-  let incomplete = false;
-  let incompleteReason: string | null = null;
+  let incomplete = protectedCoverage.status !== 'complete';
+  let incompleteReason: string | null = protectedCoverage.reason;
 
   if (selected.length > 0 && input.text.length > 0) {
     try {
@@ -250,7 +441,9 @@ export async function runTerminologyQaCheck(
     } catch (err) {
       if (err instanceof OccurrenceLimitExceededError) {
         incomplete = true;
-        incompleteReason = `Terminology occurrence scan exceeded bounded limit (${occurrenceLimit.toLocaleString('en-US')} spans).`;
+        incompleteReason =
+          incompleteReason ??
+          `Terminology occurrence scan exceeded bounded limit (${occurrenceLimit.toLocaleString('en-US')} spans).`;
         occurrences = [];
       } else {
         throw err;
@@ -258,17 +451,8 @@ export async function runTerminologyQaCheck(
     }
   }
 
-  const protectedSpans: ProtectedSpanRange[] = [];
-  for (const occ of occurrences) {
-    const matchedProtectedIds = occ.expressionIds.filter((id) => protectedExprIds.has(id));
-    if (matchedProtectedIds.length > 0) {
-      protectedSpans.push({
-        start: occ.start,
-        end: occ.end,
-        expressionIds: matchedProtectedIds,
-      });
-    }
-  }
+  const protectedSpans: readonly ProtectedSpanRange[] = protectedCoverage.protectedSpans;
+  const suppressReplacementsForIncompleteGuard = protectedCoverage.status !== 'complete';
 
   const findings: QaFinding[] = [];
   const pushFinding = (candidate: QaFinding): boolean => {
@@ -381,15 +565,16 @@ export async function runTerminologyQaCheck(
 
     if (!hasPreferredMatch && hasNonPreferredOrAlt) {
       const conceptExprs = exprsByConcept.get(resolvedConceptId) ?? [];
-      const preferredSuggestion = isProt
-        ? null
-        : findUnambiguousPreferredForm(
-            resolvedConceptId,
-            matchedExprs,
-            conceptExprs,
-            input.language,
-            occ.surface,
-          );
+      const preferredSuggestion =
+        isProt || suppressReplacementsForIncompleteGuard
+          ? null
+          : findUnambiguousPreferredForm(
+              resolvedConceptId,
+              matchedExprs,
+              conceptExprs,
+              input.language,
+              occ.surface,
+            );
       const roles = Array.from(new Set(matchedExprs.map((e) => e.role)))
         .sort(compareCodeUnits)
         .join('/');
@@ -416,9 +601,11 @@ export async function runTerminologyQaCheck(
           suggestedForm: preferredSuggestion,
           rationale: isProt
             ? `Canonical ${roles} variant "${occ.surface}" is protected by an active user-confirmed assertion; review manually without automated replacement.`
-            : preferredSuggestion
-              ? `Canonical ${roles} variant "${occ.surface}" observed; unambiguous preferred form in scope is "${preferredSuggestion}".`
-              : `Canonical ${roles} variant "${occ.surface}" observed; no single unambiguous preferred replacement is available in this language scope.`,
+            : suppressReplacementsForIncompleteGuard
+              ? `Canonical ${roles} variant "${occ.surface}" observed; replacement suggestion is suppressed fail-closed because protected canonical expression coverage is ${protectedCoverage.status}.`
+              : preferredSuggestion
+                ? `Canonical ${roles} variant "${occ.surface}" observed; unambiguous preferred form in scope is "${preferredSuggestion}".`
+                : `Canonical ${roles} variant "${occ.surface}" observed; no single unambiguous preferred replacement is available in this language scope.`,
         }),
       );
       if (!ok) break;
@@ -451,15 +638,16 @@ export async function runTerminologyQaCheck(
       const anchorExprs = anchor.expressionIds
         .map((id) => exprById.get(id))
         .filter((e): e is Expression => e !== undefined);
-      const preferredSuggestion = isProt
-        ? null
-        : findUnambiguousPreferredForm(
-            conceptId,
-            anchorExprs,
-            conceptExprs,
-            input.language,
-            anchor.surface,
-          );
+      const preferredSuggestion =
+        isProt || suppressReplacementsForIncompleteGuard
+          ? null
+          : findUnambiguousPreferredForm(
+              conceptId,
+              anchorExprs,
+              conceptExprs,
+              input.language,
+              anchor.surface,
+            );
       const spanFields = makeSpanFields(anchor.start, anchor.end, anchor.surface);
 
       const ok = pushFinding(
@@ -488,6 +676,158 @@ export async function runTerminologyQaCheck(
         }),
       );
       if (!ok) break;
+    }
+
+    // B1-07: First-mention abbreviation / acronym check before expansion
+    for (const conceptId of sortedConceptIds) {
+      if (incomplete) break;
+      if (conceptAmbiguous.has(conceptId)) continue;
+      const bucket = resolvedConceptBuckets.get(conceptId) ?? [];
+      if (bucket.length < 2) continue;
+
+      const conceptExprs = exprsByConcept.get(conceptId) ?? [];
+      const preferredInLang = conceptExprs.filter(
+        (e) => e.role === 'preferred' && expressionMatchesLanguage(e, input.language),
+      );
+      const uniquePreferredTexts = Array.from(new Set(preferredInLang.map((e) => e.text))).sort(
+        compareCodeUnits,
+      );
+      if (uniquePreferredTexts.length !== 1) continue;
+      const preferredFullForm = uniquePreferredTexts[0];
+
+      let earliestAbbrOcc: Occurrence | null = null;
+      let earliestFullOcc: Occurrence | null = null;
+
+      for (const occ of bucket) {
+        const matchedExprs = occ.expressionIds
+          .map((id) => exprById.get(id))
+          .filter((e): e is Expression => e !== undefined);
+        const isAbbr = matchedExprs.some(
+          (e) =>
+            (e.role === 'abbreviation' || e.role === 'acronym') &&
+            e.text.length < preferredFullForm.length,
+        );
+        const isFull = matchedExprs.some(
+          (e) => e.role === 'preferred' && e.text === preferredFullForm,
+        );
+        if (isAbbr && (!earliestAbbrOcc || occ.start < earliestAbbrOcc.start)) {
+          earliestAbbrOcc = occ;
+        }
+        if (isFull && (!earliestFullOcc || occ.start < earliestFullOcc.start)) {
+          earliestFullOcc = occ;
+        }
+      }
+
+      if (earliestAbbrOcc && earliestFullOcc && earliestAbbrOcc.start < earliestFullOcc.start) {
+        const isProt = overlapsProtectedSpan(
+          earliestAbbrOcc.start,
+          earliestAbbrOcc.end,
+          protectedSpans,
+        );
+        const spanFields = makeSpanFields(
+          earliestAbbrOcc.start,
+          earliestAbbrOcc.end,
+          earliestAbbrOcc.surface,
+        );
+        const ok = pushFinding(
+          parseQaFinding({
+            key: `term-abbr-order:${input.segmentId ?? 'doc'}:${input.side}:${conceptId}:${earliestAbbrOcc.start}:${earliestAbbrOcc.end}`,
+            category: 'terminology',
+            kind: 'abbreviation-used-before-expansion',
+            severity: 'advisory',
+            advisoryOnly: true,
+            autoRewriteForbidden: true,
+            side: input.side,
+            segmentId: input.segmentId,
+            section: input.section,
+            ...spanFields,
+            missingSpanReason: null,
+            observedSurface: earliestAbbrOcc.surface,
+            conceptIds: [conceptId],
+            expressionIds: [...earliestAbbrOcc.expressionIds],
+            ruleIds: [],
+            phraseIds: [],
+            protectedOverlap: isProt,
+            suggestedForm: null,
+            rationale: `Abbreviation/acronym "${earliestAbbrOcc.surface}" (offset ${earliestAbbrOcc.start}) appears before the first occurrence of its preferred full form "${preferredFullForm}" (offset ${earliestFullOcc.start}) in the same document.`,
+          }),
+        );
+        if (!ok) break;
+      }
+    }
+  }
+
+  // B1-06: Opt-in English advisory inflection and sentence-initial capitalization recognition
+  if (
+    input.enableEnglishAdvisoryMorphology === true &&
+    !incomplete &&
+    input.text.length > 0 &&
+    input.language !== 'tr'
+  ) {
+    const exactSpanKeys = new Set(occurrences.map((o) => `${o.start}:${o.end}`));
+    const enAdvisory = analyzeEnglishAdvisoryInflections({
+      snapshot: input.snapshot,
+      text: input.text,
+      parsedDocument,
+      selectedExpressions: selected,
+      exactSpanKeys,
+      signal: input.signal,
+    });
+    if (enAdvisory.incomplete) {
+      incomplete = true;
+      incompleteReason = incompleteReason ?? enAdvisory.incompleteReason;
+    } else {
+      for (const hyp of enAdvisory.hypotheses) {
+        const synthOcc: Occurrence = {
+          id: hyp.id,
+          start: hyp.start,
+          end: hyp.end,
+          surface: hyp.surface,
+          expressionIds: [...hyp.possibleBaseExpressionIds],
+          conceptIds: [...hyp.possibleBaseConceptIds],
+          state: hyp.ambiguous ? 'ambiguous' : 'possible-new-form',
+          resolvedConceptId: hyp.ambiguous ? null : hyp.resolvedConceptId,
+        };
+        occurrences.push(synthOcc);
+        for (const cid of hyp.possibleBaseConceptIds) {
+          const list = conceptObservedOccurrences.get(cid) ?? [];
+          list.push(synthOcc);
+          conceptObservedOccurrences.set(cid, list);
+          if (hyp.ambiguous) {
+            conceptAmbiguous.add(cid);
+          }
+        }
+        if (enableOccurrences) {
+          const isProt =
+            hyp.protectedByAssertion ||
+            overlapsProtectedSpan(hyp.start, hyp.end, protectedSpans);
+          const spanFields = makeSpanFields(hyp.start, hyp.end, hyp.surface);
+          const ok = pushFinding(
+            parseQaFinding({
+              key: `${hyp.ambiguous ? 'en-morph-hom' : 'en-morph'}:${input.segmentId ?? 'doc'}:${input.side}:${hyp.start}:${hyp.end}`,
+              category: 'terminology',
+              kind: hyp.ambiguous ? 'ambiguous-homonym' : 'english-morphology-advisory',
+              severity: hyp.ambiguous ? 'warning' : 'info',
+              advisoryOnly: true,
+              autoRewriteForbidden: true,
+              side: input.side,
+              segmentId: input.segmentId,
+              section: input.section,
+              ...spanFields,
+              missingSpanReason: null,
+              observedSurface: hyp.surface,
+              conceptIds: [...hyp.possibleBaseConceptIds],
+              expressionIds: [...hyp.possibleBaseExpressionIds],
+              ruleIds: [],
+              phraseIds: [],
+              protectedOverlap: isProt,
+              suggestedForm: null,
+              rationale: hyp.rationale,
+            }),
+          );
+          if (!ok) break;
+        }
+      }
     }
   }
 
@@ -554,7 +894,7 @@ export async function runTerminologyQaCheck(
             ruleIds: [],
             phraseIds: [],
             protectedOverlap: false,
-            suggestedForm: expr.text,
+            suggestedForm: suppressReplacementsForIncompleteGuard ? null : expr.text,
             rationale: `Pure-ASCII capitalization difference detected: "${observed}" differs in case from registered expression "${expr.text}" (Turkish/symbolic forms are never silently folded).`,
           }),
         );
@@ -600,6 +940,7 @@ export async function runTerminologyQaCheck(
     excludedExpressionCount,
     occurrences,
     protectedSpans,
+    protectedCoverage,
     findings,
     scopedGlossary,
     incomplete,

@@ -1,6 +1,12 @@
 import {
   AHOCORASICK_TABLE_ADAPTER_VERSION,
 } from '@/adapters/matching/registered-matcher';
+import { analyzeTurkishMorphologyAndExact } from '@/application/turkish-morphology';
+import {
+  tokenizeTurkishDocument,
+  turkishSurfaceLowercase,
+  type TurkishToken,
+} from '@/application/turkish-tokenizer';
 import {
   overlapsProtectedSpan,
   parseQaDocument,
@@ -8,7 +14,11 @@ import {
   selectBoundedCanonicalExpressions,
   type ProtectedSpanRange,
 } from '@/application/writing-qa-terminology';
-import { isSpanEligibleInDocument, type ParsedDocument } from '@/domain/document-input';
+import {
+  isSpanEligibleForNumericOrStatisticalQa,
+  isSpanEligibleInDocument,
+  type ParsedDocument,
+} from '@/domain/document-input';
 import {
   compareCodeUnits,
   formatLanguageUse,
@@ -37,6 +47,12 @@ export interface BilingualQaInput {
   readonly selectedExpressionIds?: readonly string[] | null;
   readonly enableBilingualTerminology: boolean;
   readonly enableSurfaceChecks: boolean;
+  /** B1-07: Opt-in advisory Turkish morphology (tr-morph-v2) and Turkish sentence-initial case matching in Paired EN/TR mode. */
+  readonly enableTurkishMorphologyAdvisories?: boolean;
+  /** B1-06/B1-07: Opt-in advisory English morphology (en-morph-v1) in Paired EN/TR mode. */
+  readonly enableEnglishAdvisoryMorphology?: boolean;
+  /** B1-09: Opt-in academic Markdown dialect exclusion (md-academic-v1). */
+  readonly enableAcademicMarkupExclusion?: boolean;
   readonly maxFindings: number;
   readonly signal?: AbortSignal;
 }
@@ -49,6 +65,7 @@ export interface BilingualQaOutput {
   readonly findings: readonly QaFinding[];
   readonly scopedGlossary: readonly QaGlossaryEntry[];
   readonly localizedNumericEquivalencesObserved: number;
+  readonly protectedCoverageComplete?: boolean;
   readonly incomplete: boolean;
   readonly incompleteReason: string | null;
 }
@@ -103,7 +120,7 @@ function extractNumericTokens(
   while ((m = NUMERIC_CANDIDATE_RE.exec(text)) !== null) {
     const start = m.index;
     const end = start + m[0].length;
-    if (!isSpanEligibleInDocument(start, end, parsedDoc)) continue;
+    if (!isSpanEligibleForNumericOrStatisticalQa(start, end, parsedDoc)) continue;
     // Skip numbers inside placeholders
     if (placeholderTokens.some((p) => start >= p.start && end <= p.end)) continue;
     // Skip numbers glued to letters/identifiers (e.g. p53, HLA-B27, CD4+)
@@ -153,6 +170,86 @@ interface CrossSegmentUse {
   readonly protectedOverlap: boolean;
 }
 
+interface BilingualAdvisoryTargetMatch {
+  readonly conceptId: string;
+  readonly start: number;
+  readonly end: number;
+  readonly surface: string;
+  readonly expressionIds: readonly string[];
+  readonly protectedOverlap: boolean;
+  readonly rationale: string;
+  readonly isMorphInflected: boolean;
+}
+
+function findTurkishCaseInsensitiveLexicalMatches(input: {
+  readonly text: string;
+  readonly tokens: readonly TurkishToken[];
+  readonly expressions: readonly Expression[];
+  readonly assertions: LibrarySnapshot['assertions'];
+  readonly exactSpanKeys: ReadonlySet<string>;
+}): BilingualAdvisoryTargetMatch[] {
+  const results: BilingualAdvisoryTargetMatch[] = [];
+  const trExprs = input.expressions.filter((e) => {
+    if (e.language.kind !== 'language' || e.language.tag !== 'tr') return false;
+    const parts = e.text.trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0 || parts.length > 8) return false;
+    // Never fold ALL-CAPS acronyms or symbols with digits
+    return parts.every(
+      (p) => /^[\p{L}\p{M}]+$/u.test(p) && !/^[A-ZÇĞIİÖŞÜ]+$/.test(p),
+    );
+  });
+
+  if (trExprs.length === 0 || input.tokens.length === 0) return results;
+
+  for (const expr of trExprs) {
+    const partsLower = expr.text
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((p) => turkishSurfaceLowercase(p));
+    const len = partsLower.length;
+    const isProtected = isExpressionProtected(expr, input.assertions);
+
+    for (let i = 0; i <= input.tokens.length - len; i += 1) {
+      const firstTok = input.tokens[i];
+      const lastTok = input.tokens[i + len - 1];
+      if (
+        firstTok.sectionIndex !== lastTok.sectionIndex ||
+        firstTok.sentenceId !== lastTok.sentenceId
+      ) {
+        continue;
+      }
+      let ok = true;
+      for (let k = 0; k < len; k += 1) {
+        const tok = input.tokens[i + k];
+        if (tok.isSymbolOrAcronym || tok.lowerSurface !== partsLower[k]) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok) continue;
+
+      const start = firstTok.start;
+      const end = lastTok.end;
+      if (input.exactSpanKeys.has(`${start}:${end}`)) continue;
+      const surface = input.text.slice(start, end);
+      if (surface === expr.text) continue;
+
+      results.push({
+        conceptId: expr.conceptId,
+        start,
+        end,
+        surface,
+        expressionIds: [expr.id],
+        protectedOverlap: isProtected,
+        rationale: `Turkish case-normalized surface "${surface}" aligns with registered base "${expr.text}".`,
+        isMorphInflected: false,
+      });
+    }
+  }
+  return results;
+}
+
 export async function runBilingualConsistencyQaCheck(
   input: BilingualQaInput,
 ): Promise<BilingualQaOutput> {
@@ -185,6 +282,7 @@ export async function runBilingualConsistencyQaCheck(
   let incomplete = false;
   let incompleteReason: string | null = null;
   let localizedNumericEquivalencesObserved = 0;
+  let protectedCoverageComplete = true;
 
   const pushFinding = (candidate: QaFinding): boolean => {
     if (findings.length >= input.maxFindings) {
@@ -226,8 +324,12 @@ export async function runBilingualConsistencyQaCheck(
     }
     if (incomplete) break;
 
-    const sourceDoc = parseQaDocument(seg.sourceText, input.format);
-    const targetDoc = parseQaDocument(seg.targetText, input.format);
+    const sourceDoc = parseQaDocument(seg.sourceText, input.format, {
+      enableAcademicMarkupExclusion: input.enableAcademicMarkupExclusion,
+    });
+    const targetDoc = parseQaDocument(seg.targetText, input.format, {
+      enableAcademicMarkupExclusion: input.enableAcademicMarkupExclusion,
+    });
     parserVersion = sourceDoc.parserVersion;
 
     // 1. Bilingual Terminology Consistency
@@ -274,6 +376,8 @@ export async function runBilingualConsistencyQaCheck(
           parsedDocument: sourceDoc,
           enableOccurrences: false,
           enableConsistency: false,
+          enableEnglishAdvisoryMorphology:
+            input.enableEnglishAdvisoryMorphology === true && input.sourceLanguage === 'en',
           signal: input.signal,
         });
         if (srcOut.incomplete) {
@@ -295,6 +399,8 @@ export async function runBilingualConsistencyQaCheck(
           parsedDocument: targetDoc,
           enableOccurrences: false,
           enableConsistency: false,
+          enableEnglishAdvisoryMorphology:
+            input.enableEnglishAdvisoryMorphology === true && input.targetLanguage === 'en',
           signal: input.signal,
         });
         if (tgtOut.incomplete) {
@@ -305,9 +411,16 @@ export async function runBilingualConsistencyQaCheck(
 
         const srcProtected: readonly ProtectedSpanRange[] = srcOut.protectedSpans;
         const tgtProtected: readonly ProtectedSpanRange[] = tgtOut.protectedSpans;
+        if (
+          srcOut.protectedCoverage.status !== 'complete' ||
+          tgtOut.protectedCoverage.status !== 'complete'
+        ) {
+          protectedCoverageComplete = false;
+        }
 
         const sourceConceptIds = new Set<string>();
         const targetConceptIds = new Set<string>();
+        const targetInflectedMatchesByConcept = new Map<string, BilingualAdvisoryTargetMatch>();
 
         for (const occ of srcOut.occurrences) {
           const isAmbig = occ.state === 'ambiguous' || occ.conceptIds.length > 1;
@@ -336,18 +449,129 @@ export async function runBilingualConsistencyQaCheck(
             recordGlossary(cid, occ.surface, isAmbig);
           }
           if (!isAmbig && occ.resolvedConceptId) {
-            targetConceptIds.add(occ.resolvedConceptId);
-            const list = crossSegmentTargetUses.get(occ.resolvedConceptId) ?? [];
-            list.push({
-              segmentId: seg.id,
-              section: seg.section,
-              start: occ.start,
-              end: occ.end,
-              surface: occ.surface,
-              expressionIds: occ.expressionIds,
-              protectedOverlap: overlapsProtectedSpan(occ.start, occ.end, tgtProtected),
+            if (occ.state === 'possible-new-form') {
+              // English advisory morphology match on target side
+              if (!targetInflectedMatchesByConcept.has(occ.resolvedConceptId)) {
+                targetInflectedMatchesByConcept.set(occ.resolvedConceptId, {
+                  conceptId: occ.resolvedConceptId,
+                  start: occ.start,
+                  end: occ.end,
+                  surface: occ.surface,
+                  expressionIds: occ.expressionIds,
+                  protectedOverlap: overlapsProtectedSpan(occ.start, occ.end, tgtProtected),
+                  rationale: `Target surface "${occ.surface}" aligns with registered English base form via advisory morphology (en-morph-v1).`,
+                  isMorphInflected: true,
+                });
+              }
+            } else {
+              targetConceptIds.add(occ.resolvedConceptId);
+              const list = crossSegmentTargetUses.get(occ.resolvedConceptId) ?? [];
+              list.push({
+                segmentId: seg.id,
+                section: seg.section,
+                start: occ.start,
+                end: occ.end,
+                surface: occ.surface,
+                expressionIds: occ.expressionIds,
+                protectedOverlap: overlapsProtectedSpan(occ.start, occ.end, tgtProtected),
+              });
+              crossSegmentTargetUses.set(occ.resolvedConceptId, list);
+            }
+          }
+        }
+
+        // B1-07: Opt-in Turkish morphology (tr-morph-v2) and Turkish sentence-initial case matching in Bilingual QA
+        if (input.enableTurkishMorphologyAdvisories === true) {
+          if (input.targetLanguage === 'tr' && seg.targetText.trim().length > 0) {
+            const trTok = tokenizeTurkishDocument(targetDoc, { signal: input.signal });
+            const trMorph = await analyzeTurkishMorphologyAndExact({
+              snapshot: input.snapshot,
+              parsedDocument: targetDoc,
+              tokens: trTok.tokens,
+              mode: 'tr',
+              includeMorphologyHypotheses: true,
+              includeEnglishExactInMixed: false,
+              selectedExpressionIds: input.selectedExpressionIds,
+              maxOccurrences: Math.max(100, input.maxFindings),
+              signal: input.signal,
             });
-            crossSegmentTargetUses.set(occ.resolvedConceptId, list);
+            for (const hyp of trMorph.morphologyHypotheses) {
+              if (hyp.exactRegisteredOverlap) continue;
+              const isAmbig = hyp.possibleBaseConceptIds.length > 1;
+              for (const cid of hyp.possibleBaseConceptIds) {
+                recordGlossary(cid, hyp.surface, isAmbig);
+              }
+              if (!isAmbig && hyp.possibleBaseConceptIds.length === 1) {
+                const cid = hyp.possibleBaseConceptIds[0];
+                if (!targetInflectedMatchesByConcept.has(cid)) {
+                  targetInflectedMatchesByConcept.set(cid, {
+                    conceptId: cid,
+                    start: hyp.start,
+                    end: hyp.end,
+                    surface: hyp.surface,
+                    expressionIds: hyp.possibleBaseExpressionIds,
+                    protectedOverlap:
+                      hyp.protectedByAssertion ||
+                      overlapsProtectedSpan(hyp.start, hyp.end, tgtProtected),
+                    rationale: hyp.rationale,
+                    isMorphInflected: true,
+                  });
+                }
+              }
+            }
+            const exactTargetSpanKeys = new Set(
+              tgtOut.occurrences.map((o) => `${o.start}:${o.end}`),
+            );
+            const caseMatches = findTurkishCaseInsensitiveLexicalMatches({
+              text: seg.targetText,
+              tokens: trTok.tokens,
+              expressions: selected,
+              assertions: input.snapshot.assertions,
+              exactSpanKeys: exactTargetSpanKeys,
+            });
+            for (const cm of caseMatches) {
+              recordGlossary(cm.conceptId, cm.surface, false);
+              targetConceptIds.add(cm.conceptId);
+            }
+          }
+
+          if (input.sourceLanguage === 'tr' && seg.sourceText.trim().length > 0) {
+            const trTok = tokenizeTurkishDocument(sourceDoc, { signal: input.signal });
+            const trMorph = await analyzeTurkishMorphologyAndExact({
+              snapshot: input.snapshot,
+              parsedDocument: sourceDoc,
+              tokens: trTok.tokens,
+              mode: 'tr',
+              includeMorphologyHypotheses: true,
+              includeEnglishExactInMixed: false,
+              selectedExpressionIds: input.selectedExpressionIds,
+              maxOccurrences: Math.max(100, input.maxFindings),
+              signal: input.signal,
+            });
+            for (const hyp of trMorph.morphologyHypotheses) {
+              if (hyp.exactRegisteredOverlap) continue;
+              const isAmbig = hyp.possibleBaseConceptIds.length > 1;
+              for (const cid of hyp.possibleBaseConceptIds) {
+                recordGlossary(cid, hyp.surface, isAmbig);
+              }
+              if (!isAmbig && hyp.possibleBaseConceptIds.length === 1) {
+                sourceConceptIds.add(hyp.possibleBaseConceptIds[0]);
+              }
+            }
+            const exactSourceSpanKeys = new Set(
+              srcOut.occurrences.map((o) => `${o.start}:${o.end}`),
+            );
+            const caseMatches = findTurkishCaseInsensitiveLexicalMatches({
+              text: seg.sourceText,
+              tokens: trTok.tokens,
+              expressions: selected,
+              assertions: input.snapshot.assertions,
+              exactSpanKeys: exactSourceSpanKeys,
+            });
+            for (const cm of caseMatches) {
+              recordGlossary(cm.conceptId, cm.surface, false);
+              sourceConceptIds.add(cm.conceptId);
+            }
           }
         }
 
@@ -407,6 +631,44 @@ export async function runBilingualConsistencyQaCheck(
             continue;
           }
 
+          // B1-07: Check whether an advisory inflected target hypothesis matched this concept
+          const inflectedTarget = targetInflectedMatchesByConcept.get(cid);
+          if (inflectedTarget) {
+            const combinedExprIds = Array.from(
+              new Set([...occ.expressionIds, ...inflectedTarget.expressionIds]),
+            ).sort(compareCodeUnits);
+            const ok = pushFinding(
+              parseQaFinding({
+                key: `bi-inflected-tgt:${seg.id}:${cid}:${occ.start}:${occ.end}:${inflectedTarget.start}:${inflectedTarget.end}`,
+                category: 'bilingual',
+                kind: 'bilingual-possible-inflected-target',
+                severity: 'info',
+                advisoryOnly: true,
+                autoRewriteForbidden: true,
+                side: 'pair',
+                segmentId: seg.id,
+                section: seg.section,
+                sourceSpan: { start: occ.start, end: occ.end, surface: occ.surface },
+                targetSpan: {
+                  start: inflectedTarget.start,
+                  end: inflectedTarget.end,
+                  surface: inflectedTarget.surface,
+                },
+                missingSpanReason: null,
+                observedSurface: `${occ.surface} ↔ ${inflectedTarget.surface}`,
+                conceptIds: [cid],
+                expressionIds: combinedExprIds,
+                ruleIds: [],
+                phraseIds: [],
+                protectedOverlap: isProt || inflectedTarget.protectedOverlap,
+                suggestedForm: null,
+                rationale: `Source concept ${cid} ("${occ.surface}") aligns with inflected target surface "${inflectedTarget.surface}" via read-only advisory morphology (${inflectedTarget.rationale}).`,
+              }),
+            );
+            if (!ok) break;
+            continue;
+          }
+
           const conceptExprs = exprsByConcept.get(cid) ?? [];
           const targetLangExprs = getExpressionsForLanguage(conceptExprs, input.targetLanguage);
           const hasSharedExpr = conceptExprs.some((e) => e.language.kind === 'shared');
@@ -443,10 +705,45 @@ export async function runBilingualConsistencyQaCheck(
             continue;
           }
 
-          // Registered target-language forms exist, yet none matched on target side
-          const preferredTarget = isProt
-            ? null
-            : getUnambiguousPreferredForLanguage(conceptExprs, input.targetLanguage);
+          // B1-04: If any registered target-language expression for this concept was excluded from the
+          // active scan scope (e.g. via selectedExpressionIds or the 1,000-expression cap), emit
+          // bilingual-cannot-assess instead of a false bilingual-missing-target-term warning.
+          const selectedIdSet = new Set(selected.map((e) => e.id));
+          const hasExcludedTargetExpr = targetLangExprs.some((e) => !selectedIdSet.has(e.id));
+          if (hasExcludedTargetExpr) {
+            const ok = pushFinding(
+              parseQaFinding({
+                key: `bi-cannot-scope:${seg.id}:${cid}:${occ.start}:${occ.end}`,
+                category: 'bilingual',
+                kind: 'bilingual-cannot-assess',
+                severity: 'info',
+                advisoryOnly: true,
+                autoRewriteForbidden: true,
+                side: 'source',
+                segmentId: seg.id,
+                section: seg.section,
+                sourceSpan: { start: occ.start, end: occ.end, surface: occ.surface },
+                targetSpan: null,
+                missingSpanReason: null,
+                observedSurface: occ.surface,
+                conceptIds: [cid],
+                expressionIds: [...occ.expressionIds],
+                ruleIds: [],
+                phraseIds: [],
+                protectedOverlap: isProt,
+                suggestedForm: null,
+                rationale: `Concept ${cid} ("${occ.surface}") has registered "${input.targetLanguage}" expressions that were excluded from the active scan scope; bilingual equivalence cannot be assessed without full concept scope.`,
+              }),
+            );
+            if (!ok) break;
+            continue;
+          }
+
+          // Registered target-language forms exist and were all in active scan scope, yet none matched on target side
+          const preferredTarget =
+            isProt || !protectedCoverageComplete
+              ? null
+              : getUnambiguousPreferredForLanguage(conceptExprs, input.targetLanguage);
 
           missingSourceCandidates.push({
             conceptId: cid,
@@ -781,9 +1078,10 @@ export async function runBilingualConsistencyQaCheck(
       const firstSurface = uses[0].surface;
       const secondary = uses.find((u) => u.surface !== firstSurface) ?? uses[0];
       const conceptExprs = exprsByConcept.get(cid) ?? [];
-      const preferredForm = secondary.protectedOverlap
-        ? null
-        : getUnambiguousPreferredForLanguage(conceptExprs, lang);
+      const preferredForm =
+        secondary.protectedOverlap || !protectedCoverageComplete
+          ? null
+          : getUnambiguousPreferredForLanguage(conceptExprs, lang);
       const suggestedForm =
         preferredForm && preferredForm !== secondary.surface ? preferredForm : null;
 
@@ -862,6 +1160,7 @@ export async function runBilingualConsistencyQaCheck(
     findings,
     scopedGlossary,
     localizedNumericEquivalencesObserved,
+    protectedCoverageComplete,
     incomplete,
     incompleteReason,
   };

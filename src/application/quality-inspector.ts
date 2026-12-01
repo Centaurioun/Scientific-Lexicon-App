@@ -1,4 +1,5 @@
 import {
+  compareCodeUnits,
   parseLibrarySnapshot,
   type ExpressionRole,
   type LibrarySnapshot,
@@ -6,10 +7,11 @@ import {
 
 export const QUALITY_INSPECTOR_PAGE_SIZE = 50;
 
+const FORMULA_TRIGGER_REGEX = /^[ \t\r\n]*[=+\-@\t\r\n]/;
+
 export function hasFormulaLeadingChar(text: string): boolean {
   if (!text) return false;
-  const first = text[0];
-  return first === '=' || first === '+' || first === '-' || first === '@' || first === '\t' || first === '\r';
+  return FORMULA_TRIGGER_REGEX.test(text);
 }
 
 export type ConceptCoverageFlag =
@@ -47,6 +49,7 @@ export interface ConceptCoverageItem {
   expressionCount: number;
   enCount: number;
   trCount: number;
+  sharedCount: number;
   undeterminedCount: number;
   preferredCount: number;
   flags: ConceptCoverageFlag[];
@@ -231,16 +234,16 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
         text: entry.text,
         language: entry.language,
         role: entry.role,
-        expressionIds: [...entry.expressionIds].sort(),
+        expressionIds: [...entry.expressionIds].sort(compareCodeUnits),
       });
     }
   }
   exactSameConceptDuplicates.sort(
     (a, b) =>
-      a.conceptId.localeCompare(b.conceptId) ||
-      a.text.localeCompare(b.text) ||
-      a.language.localeCompare(b.language) ||
-      a.role.localeCompare(b.role)
+      compareCodeUnits(a.conceptId, b.conceptId) ||
+      compareCodeUnits(a.text, b.text) ||
+      compareCodeUnits(a.language, b.language) ||
+      compareCodeUnits(a.role, b.role)
   );
 
   const homonymGroups: HomonymGroupItem[] = [];
@@ -248,19 +251,20 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     if (group.conceptIds.size > 1) {
       homonymGroups.push({
         surface,
-        conceptIds: [...group.conceptIds].sort(),
+        conceptIds: [...group.conceptIds].sort(compareCodeUnits),
         expressionCount: group.expressionCount,
         isError: false,
       });
     }
   }
-  homonymGroups.sort((a, b) => a.surface.localeCompare(b.surface));
+  homonymGroups.sort((a, b) => compareCodeUnits(a.surface, b.surface));
 
   const conceptCoverageItems: ConceptCoverageItem[] = [];
   for (const concept of snapshot.concepts) {
     const exprs = expressionsByConcept.get(concept.id) ?? [];
     let enCount = 0;
     let trCount = 0;
+    let sharedCount = 0;
     let undeterminedCount = 0;
     let preferredCount = 0;
 
@@ -268,6 +272,7 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
       const langKey = getLanguageKey(expr.language);
       if (langKey === 'en') enCount += 1;
       else if (langKey === 'tr') trCount += 1;
+      else if (langKey === 'shared') sharedCount += 1;
       else undeterminedCount += 1;
 
       if (expr.role === 'preferred') {
@@ -275,14 +280,17 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
       }
     }
 
+    const isPureSharedConcept =
+      sharedCount > 0 && enCount === 0 && trCount === 0 && undeterminedCount === 0;
+
     const flags: ConceptCoverageFlag[] = [];
     if (exprs.length === 0) {
       flags.push('EMPTY_CONCEPT');
     }
-    if (enCount === 0) {
+    if (enCount === 0 && !isPureSharedConcept) {
       flags.push('MISSING_EN_EXPRESSION');
     }
-    if (trCount === 0) {
+    if (trCount === 0 && !isPureSharedConcept) {
       flags.push('MISSING_TR_EXPRESSION');
     }
     if (preferredCount === 0) {
@@ -295,15 +303,16 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
         expressionCount: exprs.length,
         enCount,
         trCount,
+        sharedCount,
         undeterminedCount,
         preferredCount,
         flags,
       });
     }
   }
-  conceptCoverageItems.sort((a, b) => a.conceptId.localeCompare(b.conceptId));
+  conceptCoverageItems.sort((a, b) => compareCodeUnits(a.conceptId, b.conceptId));
 
-  expressionAdvisoryItems.sort((a, b) => a.expressionId.localeCompare(b.expressionId));
+  expressionAdvisoryItems.sort((a, b) => compareCodeUnits(a.expressionId, b.expressionId));
 
   const protectedExpressionItems: ProtectedExpressionItem[] = [];
   for (const assertion of snapshot.assertions) {
@@ -321,7 +330,10 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
       }
     }
   }
-  protectedExpressionItems.sort((a, b) => a.expressionId.localeCompare(b.expressionId));
+  protectedExpressionItems.sort((a, b) =>
+    compareCodeUnits(a.expressionId, b.expressionId) ||
+    compareCodeUnits(a.assertionId, b.assertionId)
+  );
 
   return {
     libraryRevision: snapshot.libraryRevision,

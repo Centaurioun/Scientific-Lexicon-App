@@ -10,6 +10,8 @@ export interface RankingControlsProps {
   inputFormat: Exclude<DocumentFormat, 'docx'>;
   rankMode: RankMode;
   groupedView: boolean;
+  enableEnglishAdvisoryMorphology?: boolean;
+  enableAcademicMarkupExclusion?: boolean;
   dictionaryPack: DictionaryPack | null;
   usePackAsHints: boolean;
   packError: string | null;
@@ -18,6 +20,8 @@ export interface RankingControlsProps {
   onInputFormatChange: (format: Exclude<DocumentFormat, 'docx'>) => void;
   onRankModeChange: (mode: RankMode) => void;
   onGroupedViewChange: (grouped: boolean) => void;
+  onEnableEnglishAdvisoryMorphologyChange?: (enabled: boolean) => void;
+  onEnableAcademicMarkupExclusionChange?: (enabled: boolean) => void;
   onDictionaryPackUpload: (file: File) => void;
   onClearDictionaryPack: () => void;
   onUsePackAsHintsChange: (enabled: boolean) => void;
@@ -28,6 +32,8 @@ export function RankingControls({
   inputFormat,
   rankMode,
   groupedView,
+  enableEnglishAdvisoryMorphology = false,
+  enableAcademicMarkupExclusion = false,
   dictionaryPack,
   usePackAsHints,
   packError,
@@ -36,6 +42,8 @@ export function RankingControls({
   onInputFormatChange,
   onRankModeChange,
   onGroupedViewChange,
+  onEnableEnglishAdvisoryMorphologyChange,
+  onEnableAcademicMarkupExclusionChange,
   onDictionaryPackUpload,
   onClearDictionaryPack,
   onUsePackAsHintsChange,
@@ -126,6 +134,43 @@ export function RankingControls({
           review actions; never merges distinct concepts)
         </span>
       </label>
+
+      {onEnableEnglishAdvisoryMorphologyChange && (
+        <label className="checkbox-row">
+          <input
+            id="english-advisory-morphology-toggle"
+            data-testid="english-advisory-morphology-toggle"
+            type="checkbox"
+            checked={enableEnglishAdvisoryMorphology}
+            disabled={disabled}
+            onChange={(event) => onEnableEnglishAdvisoryMorphologyChange(event.target.checked)}
+          />
+          <span>
+            Opt-in advisory English plural &amp; sentence-initial capitalization recognition
+            (en-morph-v1; surfaces regular -s/-es/-ies→-y and sentence-initial forms as{' '}
+            <code>possible-new-form</code>; never folds p53/P53, CD4+/CD4++, or symbols)
+          </span>
+        </label>
+      )}
+
+      {onEnableAcademicMarkupExclusionChange && inputFormat === 'markdown' && (
+        <label className="checkbox-row">
+          <input
+            id="academic-markdown-exclusion-toggle"
+            data-testid="academic-markdown-exclusion-toggle"
+            type="checkbox"
+            checked={enableAcademicMarkupExclusion}
+            disabled={disabled}
+            onChange={(event) => onEnableAcademicMarkupExclusionChange(event.target.checked)}
+          />
+          <span>
+            Opt-in academic Markdown exclusion (md-academic-v1; excludes inline/display math{' '}
+            <code>$...$</code> / <code>$$...$$</code>, Pandoc citations <code>[@key]</code>, and
+            bounded LaTeX <code>\cite&#123;...&#125;</code> / <code>\ref&#123;...&#125;</code> while
+            preserving currency and exact UTF-16 offsets)
+          </span>
+        </label>
+      )}
 
       <div
         className="stack-sm"

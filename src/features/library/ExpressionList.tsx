@@ -157,10 +157,19 @@ export function ExpressionList({
 
   // Group filtered expressions by conceptId in deterministic concept order
   const expressionsByConcept = new Map<string, Expression[]>();
+  const filteredIdSet = new Set<string>();
   for (const expr of filteredExpressions) {
+    filteredIdSet.add(expr.id);
     const list = expressionsByConcept.get(expr.conceptId) ?? [];
     list.push(expr);
     expressionsByConcept.set(expr.conceptId, list);
+  }
+
+  const allExpressionsByConcept = new Map<string, Expression[]>();
+  for (const expr of snapshot.expressions) {
+    const list = allExpressionsByConcept.get(expr.conceptId) ?? [];
+    list.push(expr);
+    allExpressionsByConcept.set(expr.conceptId, list);
   }
 
   const orderedConcepts = snapshot.concepts.filter((c) => expressionsByConcept.has(c.id));
@@ -169,6 +178,8 @@ export function ExpressionList({
     <div className="concept-list">
       {orderedConcepts.map((concept) => {
         const exprs = expressionsByConcept.get(concept.id) ?? [];
+        const allConceptExprs = allExpressionsByConcept.get(concept.id) ?? exprs;
+        const siblingExprs = allConceptExprs.filter((e) => !filteredIdSet.has(e.id));
         const isSelected = selectedConceptId === concept.id;
         return (
           <article
@@ -183,6 +194,7 @@ export function ExpressionList({
                   <span className="tag tag-mono">rev {concept.revision}</span>
                   <span className="muted small">
                     {exprs.length} {exprs.length === 1 ? 'expression' : 'expressions'}
+                    {siblingExprs.length > 0 ? ` (+${siblingExprs.length} sibling in concept)` : ''}
                   </span>
                 </div>
               </div>
@@ -274,6 +286,53 @@ export function ExpressionList({
                                 Confirm
                               </button>
                             )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {siblingExprs.map((sib) => {
+                    const sibAssertions = assertionsByExpr.get(sib.id) ?? [];
+                    const protectedFlag = isExpressionProtected(sib, sibAssertions);
+                    return (
+                      <tr
+                        key={sib.id}
+                        data-testid="sibling-expression-row"
+                        style={{ opacity: 0.78 }}
+                      >
+                        <td>
+                          <div className="row-inline">
+                            <span>{sib.text}</span>
+                            <span className="tag tag-mono">sibling context</span>
+                          </div>
+                          <div className="mono muted small">r{sib.revision}</div>
+                        </td>
+                        <td>
+                          <span className="tag tag-mono">{formatLanguageUse(sib.language)}</span>
+                        </td>
+                        <td>
+                          <span className="tag">{sib.role}</span>
+                        </td>
+                        <td>
+                          <div className="row-inline">
+                            {protectedFlag ? (
+                              <span className="tag tag-accent">user-confirmed</span>
+                            ) : (
+                              <span className="tag tag-amber">unasserted</span>
+                            )}
+                          </div>
+                        </td>
+                        <td>
+                          <div className="actions-nowrap">
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => onEditExpression(sib)}
+                              disabled={disabled}
+                              aria-label={`Edit expression ${sib.text}`}
+                            >
+                              Edit
+                            </button>
                           </div>
                         </td>
                       </tr>

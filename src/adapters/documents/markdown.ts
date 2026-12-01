@@ -1,10 +1,16 @@
 import {
+  ACADEMIC_MARKDOWN_PARSER_VERSION,
   MARKDOWN_PARSER_VERSION,
   validateParsedDocument,
   type DocumentSection,
   type ExcludedRange,
   type ParsedDocument,
 } from '@/domain/document-input';
+
+export interface ParseMarkdownOptions {
+  /** B1-09: Opt-in academic Markdown dialect excluding inline/display math, Pandoc citations, and bounded LaTeX commands. */
+  readonly enableAcademicMarkupExclusion?: boolean;
+}
 
 interface LineSlice {
   start: number;
@@ -37,6 +43,22 @@ const LIST_ITEM_RE = /^\s{0,3}(?:[-*+]|\d{1,9}[.)])\s+/;
 const TABLE_SEP_RE = /^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$/;
 const REF_LINK_DEF_RE = /^\s{0,3}\[[^\]]+\]:\s+\S+/;
 const RAW_HTML_TAG_RE = /<\/?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?\/?>/;
+
+const CURRENCY_AFTER_DOLLAR_RE = /^\d+(?:[.,]\d+)*(?:[kKmMbB])?(?=[ \t,.;:)!?\]]|$)/;
+const PANDOC_CITATION_INNER_RE = /(?:^|[\s;,\-(])@[A-Za-z0-9_][A-Za-z0-9_:.#$%&\-+?<>~/]*/;
+const UNCLOSED_PANDOC_CITATION_START_RE = /^\s*-?\s*@[A-Za-z0-9_]/;
+const LATEX_ACADEMIC_CMD_RE = /^\\(cite[A-Za-z]*|ref|eqref|autoref|nameref|pageref|label)\b/;
+const LATEX_ENV_CMD_RE = /^\\(?:begin|end)\{[^}\r\n]+\}/;
+
+function findLineEnd(text: string, from: number, blockEnd: number): number {
+  let idx = from;
+  while (idx < blockEnd) {
+    const ch = text[idx];
+    if (ch === '\n' || ch === '\r') return idx;
+    idx += 1;
+  }
+  return blockEnd;
+}
 
 function matchOpeningFence(line: string): { fenceChar: string; fenceLen: number; info: string } | null {
   const m = FENCE_OPEN_RE.exec(line);
@@ -83,8 +105,9 @@ function normalizeExcludedRanges(ranges: ExcludedRange[]): ExcludedRange[] {
 
 /**
  * Scans inline Markdown constructs within a non-code block range [blockStart, blockEnd)
- * to exclude inline code spans (`...`) and link/image URL destinations `](url)` while
- * preserving exact UTF-16 offsets into the immutable analyzed text.
+ * to exclude inline code spans (`...`) and link/image URL destinations `](url)` (plus
+ * opt-in academic math, Pandoc citations, and bounded LaTeX commands in md-academic-v1)
+ * while preserving exact UTF-16 offsets into the immutable analyzed text.
  */
 function scanInlineExclusions(
   text: string,
@@ -92,10 +115,80 @@ function scanInlineExclusions(
   blockEnd: number,
   excluded: ExcludedRange[],
   warnings: Set<string>,
+  options: ParseMarkdownOptions = {},
 ): void {
+  const enableAcademic = Boolean(options.enableAcademicMarkupExclusion);
   let i = blockStart;
   while (i < blockEnd) {
     const ch = text[i];
+
+    // B1-09: Check bounded LaTeX commands (\cite{...}, \ref{...}, etc.) BEFORE generic backslash escape
+    // because in CommonMark only ASCII punctuation can be backslash-escaped, whereas \cite starts with a letter.
+    if (enableAcademic && ch === '\\' && i + 1 < blockEnd && /[A-Za-z]/.test(text[i + 1])) {
+      const lineEnd = findLineEnd(text, i, blockEnd);
+      const headSlice = text.slice(i, Math.min(lineEnd, i + 64));
+      const envMatch = LATEX_ENV_CMD_RE.exec(headSlice);
+      if (envMatch) {
+        warnings.add(
+          'Unsupported LaTeX environment command (\\begin/\\end) detected; full LaTeX parsing is out of scope.',
+        );
+        excluded.push({
+          start: i,
+          end: i + envMatch[0].length,
+          reason: 'latex-command',
+        });
+        i += envMatch[0].length;
+        continue;
+      }
+
+      const cmdMatch = LATEX_ACADEMIC_CMD_RE.exec(headSlice);
+      if (cmdMatch) {
+        let cursor = i + cmdMatch[0].length;
+        // Optional short [...] prenote/postnote on the same line
+        if (cursor < lineEnd && text[cursor] === '[') {
+          const optClose = text.indexOf(']', cursor + 1);
+          if (optClose !== -1 && optClose < lineEnd && optClose - cursor <= 128) {
+            cursor = optClose + 1;
+          }
+        }
+        if (cursor < lineEnd && text[cursor] === '{') {
+          let j = cursor + 1;
+          let closeBrace = -1;
+          let hasNestedBrace = false;
+          const limit = Math.min(lineEnd, cursor + 256);
+          while (j < limit) {
+            if (text[j] === '\\' && j + 1 < limit) {
+              j += 2;
+              continue;
+            }
+            if (text[j] === '{') {
+              hasNestedBrace = true;
+              break;
+            }
+            if (text[j] === '}') {
+              closeBrace = j;
+              break;
+            }
+            j += 1;
+          }
+          if (closeBrace !== -1 && !hasNestedBrace) {
+            excluded.push({
+              start: i,
+              end: closeBrace + 1,
+              reason: 'latex-command',
+            });
+            i = closeBrace + 1;
+            continue;
+          } else {
+            warnings.add(
+              'Unsupported nested or unclosed LaTeX command detected; analyzed conservatively as literal text without full LaTeX parsing.',
+            );
+            i += cmdMatch[0].length;
+            continue;
+          }
+        }
+      }
+    }
 
     // Escaped character: skip next code unit literally
     if (ch === '\\' && i + 1 < blockEnd) {
@@ -137,6 +230,141 @@ function scanInlineExclusions(
           'Unclosed inline backtick delimiter detected; analyzed conservatively as literal text.',
         );
         i += tickLen;
+        continue;
+      }
+    }
+
+    // B1-09: Display math ($$...$$) and inline math ($...$)
+    if (enableAcademic && ch === '$') {
+      // Display math $$...$$
+      if (i + 1 < blockEnd && text[i + 1] === '$') {
+        const limit = Math.min(blockEnd, i + 4096);
+        let j = i + 2;
+        let closePos = -1;
+        while (j + 1 < limit) {
+          if (text[j] === '\\' && j + 1 < limit) {
+            j += 2;
+            continue;
+          }
+          if (text[j] === '$' && text[j + 1] === '$') {
+            closePos = j;
+            break;
+          }
+          j += 1;
+        }
+        if (closePos !== -1 && closePos > i + 2) {
+          excluded.push({
+            start: i,
+            end: closePos + 2,
+            reason: 'math-block',
+          });
+          i = closePos + 2;
+          continue;
+        } else {
+          warnings.add(
+            'Unclosed display math delimiter ($$) detected; analyzed conservatively as literal text without excluding surrounding prose.',
+          );
+          i += 2;
+          continue;
+        }
+      }
+
+      // Single $ inline math vs literal currency ($50, $75)
+      const lineEnd = findLineEnd(text, i, blockEnd);
+      if (i + 1 >= lineEnd || /[ \t\r\n]/.test(text[i + 1])) {
+        i += 1;
+        continue;
+      }
+      const afterDollar = text.slice(i + 1, Math.min(lineEnd, i + 32));
+      if (CURRENCY_AFTER_DOLLAR_RE.test(afterDollar)) {
+        i += 1;
+        continue;
+      }
+
+      const limit = Math.min(lineEnd, i + 512);
+      let j = i + 1;
+      let closePos = -1;
+      while (j < limit) {
+        if (text[j] === '\\' && j + 1 < limit) {
+          j += 2;
+          continue;
+        }
+        if (text[j] === '$') {
+          if (j + 1 < limit && text[j + 1] === '$') {
+            break;
+          }
+          const prevIsSpace = /[ \t]/.test(text[j - 1]);
+          const nextIsDigit = j + 1 < lineEnd && /[0-9]/.test(text[j + 1]);
+          if (!prevIsSpace && !nextIsDigit) {
+            closePos = j;
+            break;
+          }
+        }
+        j += 1;
+      }
+
+      if (closePos !== -1) {
+        excluded.push({
+          start: i,
+          end: closePos + 1,
+          reason: 'math-inline',
+        });
+        i = closePos + 1;
+        continue;
+      } else {
+        warnings.add(
+          'Unclosed inline math delimiter ($) detected; analyzed conservatively as literal text without excluding surrounding prose.',
+        );
+        i += 1;
+        continue;
+      }
+    }
+
+    // B1-09: Pandoc / Quarto academic citation brackets [@key1; @key2]
+    if (enableAcademic && ch === '[') {
+      const lineEnd = findLineEnd(text, i, blockEnd);
+      const limit = Math.min(lineEnd, i + 512);
+      let j = i + 1;
+      let closeBracket = -1;
+      let nestedBracket = false;
+      while (j < limit) {
+        if (text[j] === '\\' && j + 1 < limit) {
+          j += 2;
+          continue;
+        }
+        if (text[j] === '[') {
+          nestedBracket = true;
+          break;
+        }
+        if (text[j] === ']') {
+          closeBracket = j;
+          break;
+        }
+        j += 1;
+      }
+      if (
+        closeBracket !== -1 &&
+        !nestedBracket &&
+        !(closeBracket + 1 < blockEnd && text[closeBracket + 1] === '(')
+      ) {
+        const inner = text.slice(i + 1, closeBracket);
+        if (PANDOC_CITATION_INNER_RE.test(inner)) {
+          excluded.push({
+            start: i,
+            end: closeBracket + 1,
+            reason: 'academic-citation',
+          });
+          i = closeBracket + 1;
+          continue;
+        }
+      } else if (
+        closeBracket === -1 &&
+        UNCLOSED_PANDOC_CITATION_START_RE.test(text.slice(i + 1, Math.min(lineEnd, i + 32)))
+      ) {
+        warnings.add(
+          'Unclosed academic citation bracket ([@...]) detected; analyzed conservatively as literal text without excluding surrounding prose.',
+        );
+        i += 1;
         continue;
       }
     }
@@ -188,10 +416,13 @@ function scanInlineExclusions(
 }
 
 /**
- * Conservative dependency-free Markdown structural parser (md-conservative-v1).
+ * Conservative dependency-free Markdown structural parser (md-conservative-v1, or opt-in md-academic-v1).
  * Preserves immutable literal analyzed text so all UTF-16 offsets are exact and never fabricated.
  */
-export function parseMarkdownDocument(text: string): ParsedDocument {
+export function parseMarkdownDocument(
+  text: string,
+  options: ParseMarkdownOptions = {},
+): ParsedDocument {
   const lines = splitLinesWithOffsets(text);
   const sections: DocumentSection[] = [];
   const excluded: ExcludedRange[] = [];
@@ -260,7 +491,7 @@ export function parseMarkdownDocument(text: string): ParsedDocument {
         kind: 'heading',
         label: label ? `H${level}: ${label.slice(0, 48)}` : `H${level}`,
       });
-      scanInlineExclusions(text, line.start, line.end, excluded, warnings);
+      scanInlineExclusions(text, line.start, line.end, excluded, warnings, options);
       i += 1;
       continue;
     }
@@ -309,9 +540,9 @@ export function parseMarkdownDocument(text: string): ParsedDocument {
       });
 
       // Scan inline exclusions per table row (skipping separator row)
-      scanInlineExclusions(text, line.start, line.end, excluded, warnings);
+      scanInlineExclusions(text, line.start, line.end, excluded, warnings, options);
       for (let r = i + 2; r < j; r += 1) {
-        scanInlineExclusions(text, lines[r].start, lines[r].end, excluded, warnings);
+        scanInlineExclusions(text, lines[r].start, lines[r].end, excluded, warnings, options);
       }
 
       i = j;
@@ -326,7 +557,7 @@ export function parseMarkdownDocument(text: string): ParsedDocument {
         kind: 'list',
         label: 'List item',
       });
-      scanInlineExclusions(text, line.start, line.end, excluded, warnings);
+      scanInlineExclusions(text, line.start, line.end, excluded, warnings, options);
       i += 1;
       continue;
     }
@@ -354,14 +585,16 @@ export function parseMarkdownDocument(text: string): ParsedDocument {
       end: paraEnd,
       kind: 'paragraph',
     });
-    scanInlineExclusions(text, paraStart, paraEnd, excluded, warnings);
+    scanInlineExclusions(text, paraStart, paraEnd, excluded, warnings, options);
     i = j;
   }
 
   return validateParsedDocument({
     format: 'markdown',
     text,
-    parserVersion: MARKDOWN_PARSER_VERSION,
+    parserVersion: options.enableAcademicMarkupExclusion
+      ? ACADEMIC_MARKDOWN_PARSER_VERSION
+      : MARKDOWN_PARSER_VERSION,
     sections,
     excludedRanges: normalizeExcludedRanges(excluded),
     warnings: Array.from(warnings),

@@ -65,3 +65,7 @@ WP01 G3 synthetic PASS integrated at `09a505b12db12b5830921120020d3084fe080e8c`.
 
 ## TermForge evolution — three-block plan
 [Roadmap](evolution/ROADMAP.md), [Block 01 handoff](handoffs/EVOLUTION-BLOCK01-START.md). Historical final 265/265 at 1a141d8; research snapshot 5168bee28919bb88fdaeb80233d60e4c0bf94d2e. Block 01 only on owner prompt, no v2 migration until separately authorized. G4/G5/G6 unchanged.
+
+## Current checkpoint — TermForge 2.0 Evolution Block 01 (`B1-01`–`B1-10`) implemented locally (2026-12-01)
+[Block 01 Acceptance & Handoff Report](evaluation/BLOCK01-ACCEPTANCE.md), [Block 01 Synthetic Evaluation](evaluation/BLOCK01-SYNTHETIC-EVALUATION.md), [Block 01 Implementation Ledger](handoffs/BLOCK01-IMPLEMENTATION-LEDGER.md), [Current State](handoffs/CURRENT-STATE.md). Verdict: **`IMPLEMENTED — INDEPENDENT QUALIFICATION PENDING`**. Local AI Studio verification PASS (`252/252` unit tests across `72` files, `0` typecheck errors, production `next build` PASS, frozen `dev`/`eval` synthetic comparison + 5k scale observation PASS, and live `playwright-cli` cross-workspace desktop/mobile + privacy audit PASS with `0` console/page/network errors); independent native Linux GitHub Actions CI run (`npm ci`, `npm run test:gate`, `252` unit tests, `35` E2E specs, `2` production observations) pending manual owner sync. Stopped cleanly after Block 01 (Block 02/03 NOT started). `D3 DOCX EXCLUDED`; `G4 NOT READY`; `G5 NOT ESTABLISHED`; `G6 NOT APPROVED`.
+

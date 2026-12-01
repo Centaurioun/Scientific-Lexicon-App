@@ -458,7 +458,9 @@ export function combineAndRankTurkishSpans(input: {
       unknownCandidateId: b.unknown?.id ?? null,
       occurrenceCountInDoc: surfaceCounts.get(turkishSurfaceLowercase(b.surface)) ?? 1,
       ambiguous: Boolean(b.exactMatch?.ambiguous || b.morphology?.ambiguous),
-      protectedByAssertion: Boolean(b.exactMatch?.protectedByAssertion),
+      protectedByAssertion: Boolean(
+        b.exactMatch?.protectedByAssertion || b.morphology?.protectedByAssertion,
+      ),
       rationale: rationaleParts.join(' '),
     });
   }

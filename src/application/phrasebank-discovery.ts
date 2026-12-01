@@ -366,12 +366,37 @@ export function extractBoundedLocalNgramCandidates(
   }
 
   const allEntries = Array.from(candidateMap.values());
-  const allSurfaces = allEntries.map((e) => e.surface);
+  const allTokenArrays = allEntries.map((e) => ({
+    surface: e.surface,
+    tokens: e.surface.split(/\s+/).filter(Boolean),
+  }));
+
+  const isStrictTokenSubsequence = (
+    shortTokens: readonly string[],
+    longTokens: readonly string[],
+  ): boolean => {
+    if (shortTokens.length === 0 || longTokens.length <= shortTokens.length) return false;
+    const maxStart = longTokens.length - shortTokens.length;
+    for (let i = 0; i <= maxStart; i += 1) {
+      let match = true;
+      for (let j = 0; j < shortTokens.length; j += 1) {
+        if (longTokens[i + j] !== shortTokens[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) return true;
+    }
+    return false;
+  };
 
   const sorted: LocalNgramCandidate[] = allEntries
     .map((entry): LocalNgramCandidate => {
-      const nestedInsideLonger = allSurfaces.some(
-        (other) => other.length > entry.surface.length && other.includes(entry.surface),
+      const entryTokens = entry.surface.split(/\s+/).filter(Boolean);
+      const nestedInsideLonger = allTokenArrays.some(
+        (other) =>
+          other.tokens.length > entryTokens.length &&
+          isStrictTokenSubsequence(entryTokens, other.tokens),
       );
       return {
         surface: entry.surface,

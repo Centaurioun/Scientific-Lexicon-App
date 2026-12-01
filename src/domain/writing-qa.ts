@@ -21,6 +21,8 @@ export const WRITING_QA_LIMITS = Object.freeze({
   maxInputUtf8Bytes: 2_097_152,
   maxPairedSegments: 100,
   maxSelectedExpressions: 1_000,
+  maxProtectedExpressions: 10_000,
+  maxProtectedSpanOccurrences: 10_000,
   maxLiteralRules: 250,
   maxPreferredVariants: 3_000,
   defaultMaxFindings: 5_000,
@@ -92,7 +94,10 @@ export const QaFindingKindSchema = z.enum([
   'bilingual-cannot-assess',
   'bilingual-numeric-surface-diff',
   'bilingual-placeholder-diff',
+  'bilingual-possible-inflected-target',
   'turkish-morphology-advisory',
+  'english-morphology-advisory',
+  'abbreviation-used-before-expansion',
 ]);
 export type QaFindingKind = z.infer<typeof QaFindingKindSchema>;
 
@@ -289,7 +294,10 @@ const NO_SUGGESTION_KINDS: ReadonlySet<QaFindingKind> = new Set([
   'ambiguous-homonym',
   'editorial-conflict-suppressed',
   'bilingual-cannot-assess',
+  'bilingual-possible-inflected-target',
   'turkish-morphology-advisory',
+  'english-morphology-advisory',
+  'abbreviation-used-before-expansion',
 ]);
 
 export const QaFindingSchema = z
@@ -434,6 +442,25 @@ export const QaRuleConflictSchema = z
   .strict();
 export type QaRuleConflict = z.infer<typeof QaRuleConflictSchema>;
 
+export const QaProtectedCoverageStatusSchema = z.enum([
+  'complete',
+  'incomplete',
+  'unavailable',
+]);
+export type QaProtectedCoverageStatus = z.infer<typeof QaProtectedCoverageStatusSchema>;
+
+export const QaProtectedCoverageSchema = z
+  .object({
+    status: QaProtectedCoverageStatusSchema,
+    protectedExpressionCount: z.number().int().min(0),
+    protectedSpanCount: z.number().int().min(0),
+    maxProtectedExpressions: z.number().int().min(1),
+    maxProtectedSpanOccurrences: z.number().int().min(1),
+    reason: NonBlankTextSchema.nullable(),
+  })
+  .strict();
+export type QaProtectedCoverage = z.infer<typeof QaProtectedCoverageSchema>;
+
 export const QaAuditResultSchema = z
   .object({
     schemaVersion: z.literal(WRITING_QA_SCHEMA_VERSION),
@@ -456,6 +483,7 @@ export const QaAuditResultSchema = z
     findingBudget: z.number().int().min(1).max(WRITING_QA_LIMITS.hardMaxFindings),
     incomplete: z.boolean(),
     incompleteReason: NonBlankTextSchema.nullable(),
+    protectedCoverage: QaProtectedCoverageSchema.optional(),
     coverage: z.array(QaCheckCoverageSchema),
     findings: z.array(QaFindingSchema),
     scopedGlossary: z.array(QaGlossaryEntrySchema),

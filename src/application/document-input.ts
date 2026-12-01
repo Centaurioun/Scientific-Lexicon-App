@@ -63,11 +63,12 @@ export function parseDocumentText(
   text: string,
   format: 'txt' | 'markdown',
   inputLimits: ProcessingLimits = DEFAULT_PROCESSING_LIMITS,
+  options: { readonly enableAcademicMarkupExclusion?: boolean } = {},
 ): ParsedDocument {
   const limits = parseProcessingLimits(inputLimits);
   validateInputText(text, limits);
   if (format === 'markdown') {
-    return parseMarkdownDocument(text);
+    return parseMarkdownDocument(text, options);
   }
   return parsePlainTextDocument(text);
 }
@@ -81,6 +82,7 @@ export async function readDocument(
   file: ReadableDocumentFile,
   inputLimits: ProcessingLimits = DEFAULT_PROCESSING_LIMITS,
   signal?: AbortSignal,
+  options: { readonly enableAcademicMarkupExclusion?: boolean } = {},
 ): Promise<ParsedDocument> {
   throwIfAborted(signal);
   const limits = parseProcessingLimits(inputLimits);
@@ -131,5 +133,5 @@ export async function readDocument(
   }
 
   throwIfAborted(signal);
-  return parseDocumentText(decoded, format, limits);
+  return parseDocumentText(decoded, format, limits, options);
 }

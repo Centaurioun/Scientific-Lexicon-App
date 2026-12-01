@@ -1,3 +1,4 @@
+import { turkishSurfaceLowercase } from '@/application/turkish-tokenizer';
 import { deepFreeze } from '@/domain/changes';
 import type {
   EditorialProfileLocale,
@@ -80,16 +81,28 @@ function scopesOverlap(a: EditorialRuleScope, b: EditorialRuleScope): boolean {
   return a === 'all' || b === 'all' || a === b;
 }
 
+function normalizeLiteralForComparison(target: string, languageLabel: string): string {
+  const nfc = target.normalize('NFC');
+  if (languageLabel === 'tr') {
+    return turkishSurfaceLowercase(nfc);
+  }
+  return nfc.toLowerCase();
+}
+
 function literalsCollide(
   targetA: string,
   caseSensitiveA: boolean,
   targetB: string,
   caseSensitiveB: boolean,
+  languageLabel: string,
 ): boolean {
   if (caseSensitiveA && caseSensitiveB) {
     return targetA === targetB;
   }
-  return targetA.toLowerCase() === targetB.toLowerCase();
+  return (
+    normalizeLiteralForComparison(targetA, languageLabel) ===
+    normalizeLiteralForComparison(targetB, languageLabel)
+  );
 }
 
 /**
@@ -142,7 +155,13 @@ export function detectEditorialRuleConflicts(
       if (
         a.kind === 'preferred-form' &&
         b.kind === 'preferred-form' &&
-        literalsCollide(a.literalTarget, a.caseSensitive, b.literalTarget, b.caseSensitive)
+        literalsCollide(
+          a.literalTarget,
+          a.caseSensitive,
+          b.literalTarget,
+          b.caseSensitive,
+          langA,
+        )
       ) {
         if (a.preferredReplacement !== b.preferredReplacement) {
           pushConflict(
@@ -171,6 +190,7 @@ export function detectEditorialRuleConflicts(
             pref.caseSensitive,
             avoid.literalTarget,
             avoid.caseSensitive,
+            langA,
           )
         ) {
           pushConflict(
@@ -187,6 +207,7 @@ export function detectEditorialRuleConflicts(
             pref.caseSensitive,
             avoid.literalTarget,
             avoid.caseSensitive,
+            langA,
           )
         ) {
           pushConflict(
@@ -212,7 +233,13 @@ export function detectEditorialRuleConflicts(
       // 3. Same kind & colliding literal target in overlapping scope
       if (
         a.kind === b.kind &&
-        literalsCollide(a.literalTarget, a.caseSensitive, b.literalTarget, b.caseSensitive)
+        literalsCollide(
+          a.literalTarget,
+          a.caseSensitive,
+          b.literalTarget,
+          b.caseSensitive,
+          langA,
+        )
       ) {
         pushConflict(
           'duplicate-rule-target',

@@ -49,6 +49,9 @@ export interface WritingQaControllerState {
   readonly policyWorkspace: PhraseEditorialWorkspaceSnapshot | null;
   readonly selectedPolicyProfileId: string | null;
   readonly loadedPolicy: LoadedWp06EditorialPolicy | null;
+  readonly enableTurkishMorphologyAdvisories: boolean;
+  readonly enableEnglishAdvisoryMorphology: boolean;
+  readonly enableAcademicMarkupExclusion: boolean;
   readonly result: QaAuditResult | null;
   readonly selectedFindingKey: string | null;
 }
@@ -92,6 +95,9 @@ export class WritingQaSessionController {
       policyWorkspace: null,
       selectedPolicyProfileId: null,
       loadedPolicy: null,
+      enableTurkishMorphologyAdvisories: false,
+      enableEnglishAdvisoryMorphology: false,
+      enableAcademicMarkupExclusion: false,
       result: null,
       selectedFindingKey: null,
     };
@@ -236,6 +242,18 @@ export class WritingQaSessionController {
   setSelectedFindingKey(key: string | null): void {
     this.state = { ...this.state, selectedFindingKey: key };
     this.emit();
+  }
+
+  setEnableTurkishMorphologyAdvisories(enabled: boolean): void {
+    this.invalidateResult({ enableTurkishMorphologyAdvisories: enabled });
+  }
+
+  setEnableEnglishAdvisoryMorphology(enabled: boolean): void {
+    this.invalidateResult({ enableEnglishAdvisoryMorphology: enabled });
+  }
+
+  setEnableAcademicMarkupExclusion(enabled: boolean): void {
+    this.invalidateResult({ enableAcademicMarkupExclusion: enabled });
   }
 
   loadSyntheticSingleMarkdownFixture(): void {
@@ -450,6 +468,9 @@ export class WritingQaSessionController {
         },
         snapshot: snap,
         policy: pol,
+        enableTurkishMorphologyAdvisories: this.state.enableTurkishMorphologyAdvisories,
+        enableEnglishAdvisoryMorphology: this.state.enableEnglishAdvisoryMorphology,
+        enableAcademicMarkupExclusion: this.state.enableAcademicMarkupExclusion,
         signal: abortController.signal,
       });
 

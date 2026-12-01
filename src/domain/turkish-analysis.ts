@@ -12,9 +12,17 @@ import {
 
 export const TURKISH_ANALYSIS_SCHEMA_VERSION = 1 as const;
 export const TURKISH_ANALYSIS_ENGINE_VERSION = 'turkish-analysis-v1' as const;
-export const TURKISH_MORPHOLOGY_POLICY_VERSION = 'tr-morph-v1' as const;
+export const TURKISH_MORPHOLOGY_POLICY_V1 = 'tr-morph-v1' as const;
+export const TURKISH_MORPHOLOGY_POLICY_V2 = 'tr-morph-v2' as const;
+export const TURKISH_MORPHOLOGY_POLICY_VERSION = TURKISH_MORPHOLOGY_POLICY_V2;
 export const TURKISH_DISCOVERY_POLICY_VERSION = 'tr-surface-ngram-v1' as const;
 export const TURKISH_REPORT_FORMAT = 'termforge-turkish-analysis-report' as const;
+
+export const TurkishMorphologyPolicyVersionSchema = z.enum([
+  TURKISH_MORPHOLOGY_POLICY_V1,
+  TURKISH_MORPHOLOGY_POLICY_V2,
+]);
+export type TurkishMorphologyPolicyVersion = z.infer<typeof TurkishMorphologyPolicyVersionSchema>;
 
 export const TURKISH_NO_ACCURACY_CLAIM_DISCLOSURE =
   'Sınırlı deterministik Türkçe ek/yüzey buluşsal analizi; tam Türkçe biçimbirim çözümleyici, kök bulucu, POS etiketleyici veya bilimsel doğruluk ölçütü değildir (G4 NOT READY, G5 NOT ESTABLISHED).' as const;
@@ -112,6 +120,8 @@ export const TurkishAnalysisRequestSchema = z
     includeMorphologyHypotheses: z.boolean(),
     includeUnknownDiscovery: z.boolean(),
     includeEnglishExactInMixed: z.boolean(),
+    morphologyPolicyVersion: TurkishMorphologyPolicyVersionSchema.optional(),
+    enableAcademicMarkupExclusion: z.boolean().optional(),
     libraryRevision: RevisionSchema.nullable(),
     selectedExpressionIds: z
       .array(OpaqueIdSchema)
@@ -157,6 +167,8 @@ export function parseTurkishAnalysisRequest(input: unknown): TurkishAnalysisRequ
 
 export async function computeTurkishInputDigest(request: TurkishAnalysisRequest): Promise<string> {
   const normalized = parseTurkishAnalysisRequest(request);
+  const resolvedPolicy =
+    normalized.morphologyPolicyVersion ?? TURKISH_MORPHOLOGY_POLICY_VERSION;
   return digest({
     schemaVersion: normalized.schemaVersion,
     mode: normalized.mode,
@@ -165,6 +177,9 @@ export async function computeTurkishInputDigest(request: TurkishAnalysisRequest)
     includeMorphologyHypotheses: normalized.includeMorphologyHypotheses,
     includeUnknownDiscovery: normalized.includeUnknownDiscovery,
     includeEnglishExactInMixed: normalized.includeEnglishExactInMixed,
+    ...(resolvedPolicy !== TURKISH_MORPHOLOGY_POLICY_V2
+      ? { morphologyPolicyVersion: resolvedPolicy }
+      : {}),
     libraryRevision: normalized.libraryRevision,
     selectedExpressionIds: normalized.selectedExpressionIds
       ? [...normalized.selectedExpressionIds].sort(compareCodeUnits)
@@ -207,7 +222,7 @@ export const TurkishMorphologyAnalysisOptionSchema = z
     baseText: NonBlankTextSchema,
     inflectedLastToken: NonBlankTextSchema,
     baseLastToken: NonBlankTextSchema,
-    suffixChain: z.array(NonBlankTextSchema).min(1).max(2),
+    suffixChain: z.array(NonBlankTextSchema).min(1).max(3),
     ruleId: NonBlankTextSchema,
     harmonyCheck: z.enum(['front-back-verified', 'consonant-buffer-verified']),
   })
@@ -226,13 +241,14 @@ export const TurkishMorphologyHypothesisSchema = z
     sentenceId: z.number().int().min(0),
     evidenceKind: z.literal('conservative-suffix-hypothesis'),
     advisoryOnly: z.literal(true),
-    policyVersion: z.literal(TURKISH_MORPHOLOGY_POLICY_VERSION),
+    policyVersion: TurkishMorphologyPolicyVersionSchema,
     exactRegisteredOverlap: z.boolean(),
     exactRegisteredExpressionIds: z.array(OpaqueIdSchema),
     possibleBaseExpressionIds: z.array(OpaqueIdSchema).min(1),
     possibleBaseConceptIds: z.array(OpaqueIdSchema).min(1),
     analyses: z.array(TurkishMorphologyAnalysisOptionSchema).min(1),
     ambiguous: z.boolean(),
+    protectedByAssertion: z.boolean().optional(),
     rationale: NonBlankTextSchema,
   })
   .strict()
@@ -360,7 +376,7 @@ export const TurkishAnalysisResultSchema = z
     engineVersion: z.literal(TURKISH_ANALYSIS_ENGINE_VERSION),
     parserVersion: NonBlankTextSchema,
     matcherVersion: NonBlankTextSchema,
-    morphologyPolicyVersion: z.literal(TURKISH_MORPHOLOGY_POLICY_VERSION),
+    morphologyPolicyVersion: TurkishMorphologyPolicyVersionSchema,
     discoveryPolicyVersion: z.literal(TURKISH_DISCOVERY_POLICY_VERSION),
     analyzedAt: UtcIsoTimestampSchema,
     mode: TurkishAnalysisModeSchema,

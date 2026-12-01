@@ -10,6 +10,7 @@ export interface RetainedRunMeta {
 export interface PendingProposalEntry {
   proposal: ProposedChange;
   retainMeta: RetainedRunMeta | null;
+  stagedItemIds?: readonly string[];
 }
 
 export interface ProposalGuardInput {
@@ -125,6 +126,7 @@ export interface RunCommitCallbacks {
   clearPendingIfBatchMatches: (batchId: string) => void;
   invalidateStalePendingProposal: (reason: string) => void;
   attachRetainedRunLink: (meta: RetainedRunMeta) => void;
+  onOwnCommitReconciled?: (latestSnapshot: LibrarySnapshot) => Promise<void> | void;
   setStatusNotice: (message: string | null) => void;
   setAnalysisError: (message: string | null) => void;
 }
@@ -445,6 +447,9 @@ export class RevisionReconciliationController {
 
       // Publish final commit status notice without hiding legitimate committed transactions.
       if (ctx.isMounted() && isCommittedResult && committedRevision !== null) {
+        if (this.freshnessConfirmed && !viewStaleAfterCommit && latestSnapshot !== null) {
+          await ctx.onOwnCommitReconciled?.(latestSnapshot);
+        }
         const latestRev = latestSnapshot?.libraryRevision ?? committedRevision;
         if (!this.freshnessConfirmed && this.pendingHighWaterRevision !== null) {
           ctx.setStatusNotice(

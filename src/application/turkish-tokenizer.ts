@@ -105,9 +105,10 @@ export function turkishSurfaceLowercase(input: string): string {
 export function parseTurkishDocument(
   text: string,
   format: TurkishDocumentFormat,
+  options: { readonly enableAcademicMarkupExclusion?: boolean } = {},
 ): ParsedDocument {
   if (format === 'markdown') {
-    return parseMarkdownDocument(text);
+    return parseMarkdownDocument(text, options);
   }
 
   // Split TXT into paragraphs at blank lines while keeping exact UTF-16 offsets

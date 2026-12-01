@@ -5,6 +5,18 @@ import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-
 import { BrowserLocalNlpEngine } from '@/adapters/nlp/wink-engine';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
+  addCartItem,
+  buildCurationCartProposalPayload,
+  createEmptyCurationCart,
+  MAX_CURATION_CART_OPS,
+  reconcileCurationCartAfterOwnCommit,
+  reconcileExtractionRunAfterOwnCommit,
+  removeCartItem,
+  updateCartItem,
+  type CurationCartItemPatch,
+  type CurationCartState,
+} from '@/application/curation-cart';
+import {
   analyzeText,
   selectCandidates,
 } from '@/application/extraction';
@@ -31,7 +43,13 @@ import {
   type ProcessingLimits,
 } from '@/domain/processing-limits';
 import type { RankMode } from '@/domain/ranking';
-import type { LibrarySnapshot, Occurrence } from '@/domain/schema';
+import {
+  formatLanguageUse,
+  type ExpressionRole,
+  type LanguageUse,
+  type LibrarySnapshot,
+  type Occurrence,
+} from '@/domain/schema';
 import { CandidateTable } from './CandidateTable';
 import {
   clearSessionDictionaryPack,
@@ -43,7 +61,9 @@ import { RankingControls } from './RankingControls';
 import { readProcessingLimits, writeProcessingLimits } from './processing-limits-store';
 import {
   clearSessionExtractionRun,
+  getSessionCurationCart,
   getSessionExtractionRun,
+  setSessionCurationCart,
   setSessionExtractionRun,
 } from './session-run-store';
 import {
@@ -82,6 +102,8 @@ export function ExtractionWorkspace() {
   const [inputFormat, setInputFormat] = useState<Exclude<DocumentFormat, 'docx'>>('txt');
   const [rankMode, setRankMode] = useState<RankMode>('source-order');
   const [groupedView, setGroupedView] = useState(false);
+  const [enableEnglishAdvisoryMorphology, setEnableEnglishAdvisoryMorphology] = useState(false);
+  const [enableAcademicMarkupExclusion, setEnableAcademicMarkupExclusion] = useState(false);
   const [dictionaryPack, setDictionaryPack] = useState<DictionaryPack | null>(() =>
     getSessionDictionaryPack(),
   );
@@ -97,6 +119,10 @@ export function ExtractionWorkspace() {
   const [retentionTitle, setRetentionTitle] = useState('');
   const [retentionConsent, setRetentionConsent] = useState(false);
   const [retainedRunLink, setRetainedRunLink] = useState<RetainedRunMeta | null>(null);
+  const [curationCart, setCurationCart] = useState<CurationCartState | null>(() =>
+    getSessionCurationCart(),
+  );
+  const [includeRetainInCart, setIncludeRetainInCart] = useState(false);
 
   const [pendingEntry, setPendingEntry] = useState<PendingProposalEntry | null>(null);
   const [applying, setApplying] = useState(false);
@@ -111,10 +137,14 @@ export function ExtractionWorkspace() {
   const packUploadSeqRef = useRef(0);
   const snapshotLoadSeqRef = useRef(0);
   const activeRunIdRef = useRef<string | null>(run?.id ?? null);
+  const runRef = useRef<ExtractionRun | null>(run);
+  const curationCartRef = useRef<CurationCartState | null>(curationCart);
   const pendingEntryRef = useRef<PendingProposalEntry | null>(pendingEntry);
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   activeRunIdRef.current = run?.id ?? null;
+  runRef.current = run;
+  curationCartRef.current = curationCart;
   pendingEntryRef.current = pendingEntry;
 
   if (!nlpRef.current) {
@@ -218,6 +248,8 @@ export function ExtractionWorkspace() {
 
     if (run) {
       setRun(null);
+      setCurationCart(null);
+      setIncludeRetainInCart(false);
       clearSessionExtractionRun();
       setSelectedOccurrenceId(null);
       setRejectedIds(new Set());
@@ -232,6 +264,8 @@ export function ExtractionWorkspace() {
     requestSeqRef.current += 1;
     setAnalyzing(false);
     setRun(null);
+    setCurationCart(null);
+    setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
     setRejectedIds(new Set());
@@ -306,6 +340,26 @@ export function ExtractionWorkspace() {
     setUsePackAsHints(enabled);
   };
 
+  const handleEnableEnglishAdvisoryMorphologyChange = (enabled: boolean) => {
+    clearActiveRunForPolicyChange();
+    setEnableEnglishAdvisoryMorphology(enabled);
+    setStatusNotice(
+      enabled
+        ? 'Opt-in English advisory morphology (en-morph-v1) enabled. Analyze again to surface regular plurals and sentence-initial capitalizations as possible-new-form.'
+        : 'Opt-in English advisory morphology disabled (exact registered matching only).',
+    );
+  };
+
+  const handleEnableAcademicMarkupExclusionChange = (enabled: boolean) => {
+    clearActiveRunForPolicyChange();
+    setEnableAcademicMarkupExclusion(enabled);
+    setStatusNotice(
+      enabled
+        ? 'Opt-in academic Markdown exclusion (md-academic-v1) enabled. Analyze again to exclude inline/display math, Pandoc citations, and bounded LaTeX commands.'
+        : 'Opt-in academic Markdown exclusion disabled (standard md-conservative-v1).',
+    );
+  };
+
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -330,7 +384,9 @@ export function ExtractionWorkspace() {
 
     const loadSeq = ++requestSeqRef.current;
     try {
-      const parsedDoc = await readDocument(file, processingLimits);
+      const parsedDoc = await readDocument(file, processingLimits, undefined, {
+        enableAcademicMarkupExclusion,
+      });
       if (!mountedRef.current || loadSeq !== requestSeqRef.current) return;
       const nextFormat: Exclude<DocumentFormat, 'docx'> =
         parsedDoc.format === 'markdown' ? 'markdown' : 'txt';
@@ -358,6 +414,8 @@ export function ExtractionWorkspace() {
     setAnalysisError(null);
     setStatusNotice(null);
     setRun(null);
+    setCurationCart(null);
+    setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
     setRejectedIds(new Set());
@@ -366,7 +424,9 @@ export function ExtractionWorkspace() {
     setRetainedRunLink(null);
 
     try {
-      const parsedDoc = parseDocumentText(sourceText, inputFormat, processingLimits);
+      const parsedDoc = parseDocumentText(sourceText, inputFormat, processingLimits, {
+        enableAcademicMarkupExclusion,
+      });
       const result = await analyzeText(
         parsedDoc.text,
         snapshot,
@@ -381,6 +441,7 @@ export function ExtractionWorkspace() {
           parsedDocument: parsedDoc,
           dictionaryPack,
           useDictionaryPackAsDiscoveryHints: Boolean(dictionaryPack && usePackAsHints),
+          enableEnglishAdvisoryMorphology,
         },
       );
 
@@ -389,8 +450,15 @@ export function ExtractionWorkspace() {
         return;
       }
 
+      const emptyCart = await createEmptyCurationCart(result);
+      if (seq !== requestSeqRef.current || controller.signal.aborted) {
+        return;
+      }
+
       setRun(result);
       setSessionExtractionRun(result);
+      setCurationCart(emptyCart);
+      setSessionCurationCart(emptyCart);
       setSelectedOccurrenceId(result.occurrences[0]?.id ?? null);
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
@@ -424,6 +492,8 @@ export function ExtractionWorkspace() {
     handleCancelAnalysis();
     setSourceText('');
     setRun(null);
+    setCurationCart(null);
+    setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
     setRejectedIds(new Set());
@@ -497,6 +567,7 @@ export function ExtractionWorkspace() {
   const openProposal = async (
     payload: ChangePayload,
     retainMeta: RetainedRunMeta | null = null,
+    stagedItemIds?: readonly string[],
   ) => {
     if (!snapshot || reconcilerRef.current?.isCommitInFlight()) return;
     if (reconcilerRef.current && !reconcilerRef.current.isFreshnessConfirmed()) {
@@ -522,7 +593,7 @@ export function ExtractionWorkspace() {
       ) {
         return;
       }
-      setPendingEntry({ proposal, retainMeta });
+      setPendingEntry({ proposal, retainMeta, ...(stagedItemIds ? { stagedItemIds } : {}) });
     } catch (error) {
       if (
         !shouldApplyProposalResult({
@@ -551,6 +622,126 @@ export function ExtractionWorkspace() {
       start: occ.start,
       end: occ.end,
     };
+  };
+
+  const stagedSurfacesSet = useMemo(() => {
+    if (!curationCart) return new Set<string>();
+    return new Set(curationCart.items.map((item) => item.surface));
+  }, [curationCart]);
+
+  const handleStageCreateConcept = async (occ: Occurrence) => {
+    if (!run || !snapshot) return;
+    setAnalysisError(null);
+    setStatusNotice(null);
+    try {
+      const baseCart =
+        curationCart && curationCart.forRunId === run.id
+          ? curationCart
+          : await createEmptyCurationCart(run);
+      const nextCart = addCartItem(
+        baseCart,
+        {
+          kind: 'createConcept',
+          occurrenceId: occ.id,
+          start: occ.start,
+          end: occ.end,
+          surface: occ.surface,
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+        },
+        includeRetainInCart,
+      );
+      setCurationCart(nextCart);
+      setSessionCurationCart(nextCart);
+      setStatusNotice(
+        `Staged new concept "${occ.surface}" in session curation cart (${nextCart.items.length} staged item${nextCart.items.length === 1 ? '' : 's'}).`,
+      );
+    } catch (error) {
+      setAnalysisError(error instanceof Error ? error.message : 'Unable to stage candidate in curation cart.');
+    }
+  };
+
+  const handleStageLinkToConcept = async (occ: Occurrence, conceptId: string) => {
+    if (!run || !snapshot) return;
+    setAnalysisError(null);
+    setStatusNotice(null);
+    try {
+      const baseCart =
+        curationCart && curationCart.forRunId === run.id
+          ? curationCart
+          : await createEmptyCurationCart(run);
+      const nextCart = addCartItem(
+        baseCart,
+        {
+          kind: 'addExpression',
+          occurrenceId: occ.id,
+          start: occ.start,
+          end: occ.end,
+          surface: occ.surface,
+          targetConceptId: conceptId,
+          language: { kind: 'language', tag: 'en' },
+          role: 'alternative',
+        },
+        includeRetainInCart,
+      );
+      setCurationCart(nextCart);
+      setSessionCurationCart(nextCart);
+      setStatusNotice(
+        `Staged linked form "${occ.surface}" → concept ${conceptId.slice(0, 8)} in session curation cart (${nextCart.items.length} staged item${nextCart.items.length === 1 ? '' : 's'}).`,
+      );
+    } catch (error) {
+      setAnalysisError(error instanceof Error ? error.message : 'Unable to stage linked form in curation cart.');
+    }
+  };
+
+  const handleUpdateCartItem = (itemId: string, patch: CurationCartItemPatch) => {
+    if (!curationCart) return;
+    setAnalysisError(null);
+    try {
+      const nextCart = updateCartItem(curationCart, itemId, patch);
+      setCurationCart(nextCart);
+      setSessionCurationCart(nextCart);
+    } catch (error) {
+      setAnalysisError(error instanceof Error ? error.message : 'Unable to update staged cart item.');
+    }
+  };
+
+  const handleRemoveCartItem = (itemId: string) => {
+    if (!curationCart) return;
+    setAnalysisError(null);
+    const nextCart = removeCartItem(curationCart, itemId);
+    setCurationCart(nextCart);
+    setSessionCurationCart(nextCart);
+  };
+
+  const handleClearCurationCart = async () => {
+    if (!run) return;
+    setAnalysisError(null);
+    const emptyCart = await createEmptyCurationCart(run);
+    setCurationCart(emptyCart);
+    setSessionCurationCart(emptyCart);
+    setIncludeRetainInCart(false);
+    setStatusNotice('Cleared staged curation cart.');
+  };
+
+  const handleProposeStagedCart = async () => {
+    if (!snapshot || !run || !curationCart) return;
+    setAnalysisError(null);
+    setStatusNotice(null);
+    try {
+      const built = buildCurationCartProposalPayload({
+        cart: curationCart,
+        run,
+        snapshot,
+        existingRetainedRunLink: retainedRunLink,
+        includeRetainDocument: includeRetainInCart,
+        retentionTitle,
+        retentionConsent,
+      });
+      await openProposal(built.payload, built.retainMeta, built.stagedItemIds);
+    } catch (error) {
+      setAnalysisError(error instanceof Error ? error.message : 'Unable to build staged batch proposal.');
+    }
   };
 
   const handleCreateConceptFromOcc = async (occ: Occurrence) => {
@@ -724,6 +915,7 @@ export function ExtractionWorkspace() {
     const reconciler = reconcilerRef.current;
     if (!entry || !reconciler || reconciler.isCommitInFlight()) return;
     const commitContextSeq = requestSeqRef.current;
+    const capturedRunId = activeRunIdRef.current;
 
     await reconciler.runCommit({
       proposal: entry.proposal,
@@ -760,6 +952,52 @@ export function ExtractionWorkspace() {
         setStatusNotice(reason);
       },
       attachRetainedRunLink: (meta) => setRetainedRunLink(meta),
+      onOwnCommitReconciled: async (latestSnapshot) => {
+        const currentRun = runRef.current;
+        if (
+          !mountedRef.current ||
+          !currentRun ||
+          !matcherRef.current ||
+          currentRun.id !== capturedRunId ||
+          commitContextSeq !== requestSeqRef.current
+        ) {
+          return;
+        }
+        try {
+          const reconciledRun = await reconcileExtractionRunAfterOwnCommit({
+            run: currentRun,
+            nextSnapshot: latestSnapshot,
+            matcher: matcherRef.current,
+            limits: processingLimits,
+            sessionResolvedMap,
+          });
+          if (
+            !mountedRef.current ||
+            runRef.current?.id !== currentRun.id ||
+            commitContextSeq !== requestSeqRef.current
+          ) {
+            return;
+          }
+          setRun(reconciledRun);
+          setSessionExtractionRun(reconciledRun);
+
+          const currentCart = curationCartRef.current;
+          if (currentCart && currentCart.forRunId === currentRun.id) {
+            const reconciledCart = reconcileCurationCartAfterOwnCommit(
+              currentCart,
+              latestSnapshot,
+              entry.stagedItemIds ?? [],
+            );
+            setCurationCart(reconciledCart);
+            setSessionCurationCart(reconciledCart);
+            if (entry.retainMeta) {
+              setIncludeRetainInCart(false);
+            }
+          }
+        } catch {
+          // If post-commit working-view matching exceeds bounds, fail closed by leaving run at old revision
+        }
+      },
       setStatusNotice: (msg) => setStatusNotice(msg),
       setAnalysisError: (msg) => setAnalysisError(msg),
     });
@@ -841,6 +1079,8 @@ export function ExtractionWorkspace() {
           inputFormat={inputFormat}
           rankMode={rankMode}
           groupedView={groupedView}
+          enableEnglishAdvisoryMorphology={enableEnglishAdvisoryMorphology}
+          enableAcademicMarkupExclusion={enableAcademicMarkupExclusion}
           dictionaryPack={dictionaryPack}
           usePackAsHints={usePackAsHints}
           packError={packError}
@@ -849,6 +1089,8 @@ export function ExtractionWorkspace() {
           onInputFormatChange={handleInputFormatChange}
           onRankModeChange={(nextRank) => setRankMode(nextRank)}
           onGroupedViewChange={(grouped) => setGroupedView(grouped)}
+          onEnableEnglishAdvisoryMorphologyChange={handleEnableEnglishAdvisoryMorphologyChange}
+          onEnableAcademicMarkupExclusionChange={handleEnableAcademicMarkupExclusionChange}
           onDictionaryPackUpload={(file) => void handleDictionaryPackUpload(file)}
           onClearDictionaryPack={handleClearDictionaryPack}
           onUsePackAsHintsChange={handleUsePackAsHintsChange}
@@ -1023,9 +1265,11 @@ export function ExtractionWorkspace() {
                   <CandidateTable
                     occurrences={visibleOccurrences}
                     snapshot={snapshot}
+                    sourceText={run.text}
                     selectedOccurrenceId={selectedOccurrenceId}
                     rejectedIds={rejectedIds}
                     sessionResolvedMap={sessionResolvedMap}
+                    stagedSurfaces={stagedSurfacesSet}
                     staleWarning={runIsStale}
                     evidenceBySpan={run.evidenceBySpan}
                     packSuggestionsBySpan={run.packSuggestionsBySpan}
@@ -1035,12 +1279,195 @@ export function ExtractionWorkspace() {
                     onSelectOccurrence={(id) => setSelectedOccurrenceId(id)}
                     onCreateConcept={(occ) => void handleCreateConceptFromOcc(occ)}
                     onLinkToConcept={(occ, cid) => void handleLinkToConcept(occ, cid)}
+                    onStageCreateConcept={(occ) => void handleStageCreateConcept(occ)}
+                    onStageLinkToConcept={(occ, cid) => void handleStageLinkToConcept(occ, cid)}
                     onResolveAmbiguous={handleResolveAmbiguous}
                     onRejectSession={handleRejectSession}
                   />
                 )}
               </section>
             </div>
+
+            {/* B1-03: Session Staged Curation Cart */}
+            <section
+              className="panel stack-md"
+              aria-labelledby="staged-curation-cart-heading"
+              data-testid="staged-curation-cart-panel"
+            >
+              <div className="panel-header" style={{ marginBottom: 0 }}>
+                <div>
+                  <p className="status-label">STAGED CURATION CART (SESSION BATCH REVIEW)</p>
+                  <h2 id="staged-curation-cart-heading">
+                    Batch candidate curation ({curationCart?.items.length ?? 0} / {MAX_CURATION_CART_OPS} ops)
+                  </h2>
+                  <p className="muted small">
+                    Stage multiple candidate concepts and linked forms across occurrences, optionally
+                    include local source retention in the same atomic transaction, and review all
+                    operations in a single gateway proposal.
+                  </p>
+                </div>
+                <div className="row-inline">
+                  <span className="tag tag-mono" data-testid="cart-rev-badge">
+                    Base Rev {curationCart?.baseLibraryRevision ?? run.libraryRevision}
+                  </span>
+                  {retainedRunLink && retainedRunLink.forRunId === run.id && (
+                    <span className="tag tag-indigo" data-testid="active-retained-link-badge">
+                      Linked to retained source {retainedRunLink.documentId.slice(0, 8)}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {(!curationCart || curationCart.items.length === 0) ? (
+                <p className="muted small" style={{ margin: 0 }}>
+                  No candidates staged yet. Use <strong>Stage concept</strong> or{' '}
+                  <strong>Stage link</strong> in the candidate table above to queue multiple operations
+                  into a single review batch, or use <strong>Create concept</strong> /{' '}
+                  <strong>Link form</strong> for immediate single-item proposals.
+                </p>
+              ) : (
+                <>
+                  <div className="table-wrap">
+                    <table className="data-table" data-testid="curation-cart-table">
+                      <thead>
+                        <tr>
+                          <th>Action</th>
+                          <th>Surface &amp; Span</th>
+                          <th>Language</th>
+                          <th>Role</th>
+                          <th>Target Concept</th>
+                          <th>Remove</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {curationCart.items.map((item) => (
+                          <tr key={item.itemId} data-testid="curation-cart-row">
+                            <td>
+                              <span
+                                className={
+                                  item.kind === 'createConcept' ? 'tag tag-accent' : 'tag tag-indigo'
+                                }
+                              >
+                                {item.kind === 'createConcept' ? 'Create concept' : 'Add expression'}
+                              </span>
+                            </td>
+                            <td>
+                              <strong>{item.surface}</strong>
+                              <div className="mono muted small">
+                                [{item.start}, {item.end})
+                              </div>
+                            </td>
+                            <td>
+                              <select
+                                aria-label={`Language for staged ${item.surface}`}
+                                className="select"
+                                style={{ width: 'auto', padding: '0.25rem 0.45rem', fontSize: '0.78rem' }}
+                                value={formatLanguageUse(item.language)}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  const nextLang: LanguageUse =
+                                    val === 'shared'
+                                      ? { kind: 'shared' }
+                                      : val === 'tr'
+                                        ? { kind: 'language', tag: 'tr' }
+                                        : { kind: 'language', tag: 'en' };
+                                  handleUpdateCartItem(item.itemId, { language: nextLang });
+                                }}
+                              >
+                                <option value="en">en</option>
+                                <option value="tr">tr</option>
+                                <option value="shared">shared</option>
+                              </select>
+                            </td>
+                            <td>
+                              <select
+                                aria-label={`Role for staged ${item.surface}`}
+                                className="select"
+                                style={{ width: 'auto', padding: '0.25rem 0.45rem', fontSize: '0.78rem' }}
+                                value={item.role}
+                                onChange={(e) =>
+                                  handleUpdateCartItem(item.itemId, {
+                                    role: e.target.value as ExpressionRole,
+                                  })
+                                }
+                              >
+                                <option value="preferred">preferred</option>
+                                <option value="alternative">alternative</option>
+                                <option value="abbreviation">abbreviation</option>
+                                <option value="acronym">acronym</option>
+                                <option value="hidden-search-equivalent">
+                                  hidden-search-equivalent
+                                </option>
+                              </select>
+                            </td>
+                            <td className="mono small">
+                              {item.kind === 'createConcept'
+                                ? 'New concept'
+                                : item.targetConceptId.slice(0, 8)}
+                            </td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                data-testid="remove-cart-item-btn"
+                                onClick={() => handleRemoveCartItem(item.itemId)}
+                              >
+                                Remove
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {(!retainedRunLink || retainedRunLink.forRunId !== run.id) && (
+                    <label className="checkbox-row">
+                      <input
+                        type="checkbox"
+                        data-testid="cart-include-retain-checkbox"
+                        checked={includeRetainInCart}
+                        onChange={(e) => setIncludeRetainInCart(e.target.checked)}
+                        disabled={runIsStale}
+                      />
+                      <span>
+                        Include local source retention (<code>retainDocument</code>) as the first
+                        operation in this batch and attach span provenance to all staged items
+                        (requires B5 title and consent below).
+                      </span>
+                    </label>
+                  )}
+
+                  <div className="row-inline">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      data-testid="propose-staged-cart-btn"
+                      disabled={
+                        runIsStale ||
+                        applying ||
+                        curationCart.items.length === 0 ||
+                        (includeRetainInCart &&
+                          (!retentionConsent || retentionTitle.trim().length === 0))
+                      }
+                      onClick={() => void handleProposeStagedCart()}
+                    >
+                      Propose staged batch (
+                      {curationCart.items.length + (includeRetainInCart ? 1 : 0)} ops)
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      data-testid="clear-staged-cart-btn"
+                      disabled={applying}
+                      onClick={() => void handleClearCurationCart()}
+                    >
+                      Clear cart
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
 
             {/* B5: Explicit Source Retention Opt-in */}
             <section className="panel stack-md" aria-labelledby="retention-opt-in-heading">

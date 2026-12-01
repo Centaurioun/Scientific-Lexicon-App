@@ -23,9 +23,11 @@ const MAX_DISPLAY_NESTED_CONTAINERS = 6;
 interface CandidateTableProps {
   occurrences: readonly Occurrence[];
   snapshot: LibrarySnapshot;
+  sourceText?: string;
   selectedOccurrenceId: string | null;
   rejectedIds: ReadonlySet<string>;
   sessionResolvedMap: ReadonlyMap<string, string>;
+  stagedSurfaces?: ReadonlySet<string>;
   staleWarning: boolean;
   evidenceBySpan?: ReadonlyMap<string, CandidateEvidence>;
   packSuggestionsBySpan?: ReadonlyMap<string, DictionaryPackSuggestion[]>;
@@ -35,8 +37,25 @@ interface CandidateTableProps {
   onSelectOccurrence: (occurrenceId: string) => void;
   onCreateConcept: (occ: Occurrence) => void;
   onLinkToConcept: (occ: Occurrence, conceptId: string) => void;
+  onStageCreateConcept?: (occ: Occurrence) => void;
+  onStageLinkToConcept?: (occ: Occurrence, conceptId: string) => void;
   onResolveAmbiguous: (occ: Occurrence, conceptId: string) => void;
   onRejectSession: (occ: Occurrence) => void;
+}
+
+function buildBoundedOccurrenceSnippet(
+  sourceText: string | undefined,
+  start: number,
+  end: number,
+  windowChars = 36,
+): { prefix: string; surface: string; suffix: string } | null {
+  if (!sourceText || start < 0 || end <= start || end > sourceText.length) return null;
+  const from = Math.max(0, start - windowChars);
+  const to = Math.min(sourceText.length, end + windowChars);
+  const prefix = `${from > 0 ? '…' : ''}${sourceText.slice(from, start).replace(/\s+/g, ' ')}`;
+  const surface = sourceText.slice(start, end);
+  const suffix = `${sourceText.slice(end, to).replace(/\s+/g, ' ')}${to < sourceText.length ? '…' : ''}`;
+  return { prefix, surface, suffix };
 }
 
 function stateBadgeClass(state: Occurrence['state']): string {
@@ -239,9 +258,11 @@ function RankedGroupCard({
 export function CandidateTable({
   occurrences,
   snapshot,
+  sourceText,
   selectedOccurrenceId,
   rejectedIds,
   sessionResolvedMap,
+  stagedSurfaces,
   staleWarning,
   evidenceBySpan,
   packSuggestionsBySpan,
@@ -251,6 +272,8 @@ export function CandidateTable({
   onSelectOccurrence,
   onCreateConcept,
   onLinkToConcept,
+  onStageCreateConcept,
+  onStageLinkToConcept,
   onResolveAmbiguous,
   onRejectSession,
 }: CandidateTableProps) {
@@ -409,6 +432,21 @@ export function CandidateTable({
           <div className="mono muted small">
             [{occ.start}, {occ.end})
           </div>
+          {sourceText && (() => {
+            const snippet = buildBoundedOccurrenceSnippet(sourceText, occ.start, occ.end);
+            if (!snippet) return null;
+            return (
+              <div
+                className="small muted"
+                data-testid="occurrence-context-snippet"
+                style={{ marginTop: '0.2rem', fontSize: '0.76rem' }}
+              >
+                <span>{snippet.prefix}</span>
+                <strong style={{ color: 'var(--ink)' }}>{snippet.surface}</strong>
+                <span>{snippet.suffix}</span>
+              </div>
+            );
+          })()}
           {evidence && evidence.reasons.length > 0 && (
             <div className="row-inline" style={{ marginTop: '0.3rem', flexWrap: 'wrap', gap: '0.25rem' }}>
               {evidence.reasons.map((tag) => (
@@ -438,6 +476,11 @@ export function CandidateTable({
         <td>
           <div className="stack-sm">
             <span className={stateBadgeClass(occ.state)}>{occ.state}</span>
+            {stagedSurfaces?.has(occ.surface) && (
+              <span className="tag tag-indigo" data-testid="staged-cart-badge">
+                staged in cart
+              </span>
+            )}
             {isRejected && <span className="tag tag-danger">rejected (session)</span>}
             {sessionResolvedId && (
               <span className="tag tag-accent">
@@ -507,6 +550,18 @@ export function CandidateTable({
                 Create concept
               </button>
 
+              {onStageCreateConcept && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  data-testid="stage-concept-btn"
+                  disabled={staleWarning}
+                  onClick={() => onStageCreateConcept(occ)}
+                >
+                  Stage concept
+                </button>
+              )}
+
               <button
                 type="button"
                 className="btn btn-sm"
@@ -524,6 +579,19 @@ export function CandidateTable({
                   onClick={() => onLinkToConcept(occ, effectiveLinkConceptId)}
                 >
                   Link form
+                </button>
+              )}
+
+              {snapshot.concepts.length > 0 && onStageLinkToConcept && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  data-testid="stage-link-btn"
+                  disabled={staleWarning || !effectiveLinkConceptId}
+                  title={`Stage linking "${occ.surface}" to ${effectiveLinkConceptLabel}`}
+                  onClick={() => onStageLinkToConcept(occ, effectiveLinkConceptId)}
+                >
+                  Stage link
                 </button>
               )}
             </div>

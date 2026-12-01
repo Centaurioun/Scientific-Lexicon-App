@@ -3,6 +3,7 @@ import {
   type Wp06LiteralRuleProjection,
   type Wp06PreferredVariantProjection,
 } from '@/application/editorial-profiles';
+import { turkishSurfaceLowercase } from '@/application/turkish-tokenizer';
 import {
   overlapsProtectedSpan,
   type ProtectedSpanRange,
@@ -25,6 +26,7 @@ import {
   type QaFindingKind,
   type QaLanguage,
   type QaPhraseReference,
+  type QaProtectedCoverageStatus,
   type QaRuleConflict,
   type QaSectionScope,
   type QaSide,
@@ -53,6 +55,162 @@ const PURE_ASCII_PATTERN = /^[\x20-\x7E]+$/;
 
 function toAsciiLower(str: string): string {
   return str.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
+}
+
+function buildTurkishLowerWithExactLength(str: string): string {
+  return turkishSurfaceLowercase(str);
+}
+
+interface DetectedSectionRange {
+  readonly start: number;
+  readonly end: number;
+  readonly section: QaSectionScope;
+}
+
+function mapHeadingTextToSectionScope(headingText: string): QaSectionScope {
+  const cleaned = turkishSurfaceLowercase(
+    headingText
+      .trim()
+      .replace(/^#+\s*/, '')
+      .replace(/^\d+(?:[.)]\d+)*[.)]?\s*/, '')
+      .replace(/[:.]+$/, '')
+      .trim(),
+  );
+
+  if (
+    cleaned === 'abstract' ||
+    cleaned === 'summary' ||
+    cleaned === 'özet' ||
+    cleaned === 'ozet'
+  ) {
+    return 'abstract';
+  }
+  if (
+    cleaned === 'introduction' ||
+    cleaned === 'background' ||
+    cleaned === 'giriş' ||
+    cleaned === 'giris' ||
+    cleaned.startsWith('introduction ') ||
+    cleaned.startsWith('giriş ')
+  ) {
+    return 'introduction';
+  }
+  if (
+    cleaned === 'methods' ||
+    cleaned === 'method' ||
+    cleaned === 'materials and methods' ||
+    cleaned === 'methodology' ||
+    cleaned === 'statistical methods' ||
+    cleaned === 'yöntem' ||
+    cleaned === 'yontem' ||
+    cleaned === 'yöntemler' ||
+    cleaned === 'gereç ve yöntem' ||
+    cleaned === 'materyal ve metot' ||
+    cleaned.startsWith('methods ') ||
+    cleaned.startsWith('yöntem ')
+  ) {
+    return 'methods';
+  }
+  if (
+    cleaned === 'results' ||
+    cleaned === 'findings' ||
+    cleaned === 'bulgular' ||
+    cleaned === 'sonuçlar ve bulgular' ||
+    cleaned.startsWith('results ') ||
+    cleaned.startsWith('bulgular ')
+  ) {
+    return 'results';
+  }
+  if (
+    cleaned === 'discussion' ||
+    cleaned === 'tartışma' ||
+    cleaned === 'tartisma' ||
+    cleaned.startsWith('discussion ') ||
+    cleaned.startsWith('tartışma ')
+  ) {
+    return 'discussion';
+  }
+  if (
+    cleaned === 'conclusion' ||
+    cleaned === 'conclusions' ||
+    cleaned === 'sonuç' ||
+    cleaned === 'sonuc' ||
+    cleaned === 'sonuçlar' ||
+    cleaned.startsWith('conclusion ') ||
+    cleaned.startsWith('sonuç ')
+  ) {
+    return 'conclusion';
+  }
+  if (
+    cleaned === 'acknowledgments' ||
+    cleaned === 'acknowledgements' ||
+    cleaned === 'teşekkür' ||
+    cleaned === 'tesekkur'
+  ) {
+    return 'acknowledgments';
+  }
+  if (
+    cleaned === 'references' ||
+    cleaned === 'bibliography' ||
+    cleaned === 'kaynaklar' ||
+    cleaned === 'kaynakça'
+  ) {
+    return 'references';
+  }
+  if (cleaned === 'title' || cleaned === 'başlık') {
+    return 'title';
+  }
+  return 'unknown';
+}
+
+function segmentMarkdownByHeadings(
+  text: string,
+  parsedDocument: ParsedDocument,
+): readonly DetectedSectionRange[] {
+  if (parsedDocument.format !== 'markdown') {
+    return [{ start: 0, end: text.length, section: 'unknown' }];
+  }
+  const headingSections = parsedDocument.sections.filter((s) => s.kind === 'heading');
+  if (headingSections.length === 0) {
+    return [{ start: 0, end: text.length, section: 'unknown' }];
+  }
+
+  const ranges: DetectedSectionRange[] = [];
+  if (headingSections[0].start > 0) {
+    ranges.push({
+      start: 0,
+      end: headingSections[0].start,
+      section: 'unknown',
+    });
+  }
+
+  for (let i = 0; i < headingSections.length; i += 1) {
+    const h = headingSections[i];
+    const nextStart =
+      i + 1 < headingSections.length ? headingSections[i + 1].start : text.length;
+    const rawHeading = text.slice(h.start, h.end);
+    const sectionScope = mapHeadingTextToSectionScope(rawHeading);
+    ranges.push({
+      start: h.start,
+      end: nextStart,
+      section: sectionScope,
+    });
+  }
+
+  return ranges;
+}
+
+function findSectionForOffset(
+  offset: number,
+  ranges: readonly DetectedSectionRange[],
+  fallback: QaSectionScope,
+): QaSectionScope {
+  for (const r of ranges) {
+    if (offset >= r.start && offset < r.end) {
+      return r.section;
+    }
+  }
+  return fallback;
 }
 
 function mapPhraseSectionToQaScope(section: string): QaSectionScope {
@@ -215,6 +373,7 @@ export interface EditorialAndPhraseQaInput {
   readonly side: QaSide;
   readonly segmentId: string | null;
   readonly protectedSpans: readonly ProtectedSpanRange[];
+  readonly protectedCoverageStatus?: QaProtectedCoverageStatus;
   readonly enableEditorial: boolean;
   readonly enablePhraseCheck: boolean;
   readonly maxFindings: number;
@@ -236,6 +395,10 @@ export async function runEditorialAndPhraseQaCheck(
   if (input.signal?.aborted) {
     throw new DOMException('Writing QA editorial check aborted.', 'AbortError');
   }
+
+  const protectedCoverageStatus: QaProtectedCoverageStatus =
+    input.protectedCoverageStatus ?? 'complete';
+  const suppressReplacementsForIncompleteGuard = protectedCoverageStatus !== 'complete';
 
   const findings: QaFinding[] = [];
   let incomplete = false;
@@ -265,12 +428,30 @@ export async function runEditorialAndPhraseQaCheck(
   let skippedRuleCount = 0;
 
   if (input.enableEditorial && input.text.length > 0) {
+    const isWholeManuscriptMarkdown =
+      input.section === 'all' && input.parsedDocument.format === 'markdown';
+    const sectionRanges = isWholeManuscriptMarkdown
+      ? segmentMarkdownByHeadings(input.text, input.parsedDocument)
+      : [{ start: 0, end: input.text.length, section: input.section }];
+    const detectedSectionsInDoc = new Set<QaSectionScope>(
+      sectionRanges.map((r) => r.section).filter((s) => s !== 'unknown' && s !== 'all'),
+    );
+
     const applicableRules: Wp06LiteralRuleProjection[] = [];
     for (const rule of input.policy.literalRules) {
-      if (
-        ruleMatchesLanguage(rule.language, input.language) &&
-        ruleMatchesSection(rule.scopeSection, input.section)
-      ) {
+      if (!ruleMatchesLanguage(rule.language, input.language)) {
+        skippedRuleCount += 1;
+        continue;
+      }
+      if (isWholeManuscriptMarkdown) {
+        if (rule.scopeSection === 'all') {
+          applicableRules.push(rule);
+        } else if (detectedSectionsInDoc.has(rule.scopeSection as QaSectionScope)) {
+          applicableRules.push(rule);
+        } else {
+          skippedRuleCount += 1;
+        }
+      } else if (ruleMatchesSection(rule.scopeSection, input.section)) {
         applicableRules.push(rule);
       } else {
         skippedRuleCount += 1;
@@ -280,11 +461,19 @@ export async function runEditorialAndPhraseQaCheck(
 
     const conflictedSet = new Set(input.policy.conflictedRuleIds);
     const asciiLowerText = toAsciiLower(input.text);
+    const turkishLowerText =
+      input.language === 'tr' ? buildTurkishLowerWithExactLength(input.text) : null;
 
     // Collect rule hits per span so overlapping contradictory rules are deterministically suppressed
     const hitsBySpan = new Map<
       string,
-      { start: number; end: number; surface: string; rules: Wp06LiteralRuleProjection[] }
+      {
+        start: number;
+        end: number;
+        surface: string;
+        section: QaSectionScope;
+        rules: Wp06LiteralRuleProjection[];
+      }
     >();
 
     for (const rule of applicableRules) {
@@ -293,12 +482,31 @@ export async function runEditorialAndPhraseQaCheck(
       }
       if (rule.literalTarget.length === 0) continue;
 
+      const isTurkishCaseInsensitive =
+        !rule.caseSensitive &&
+        (rule.language === 'tr' || input.language === 'tr') &&
+        turkishLowerText !== null &&
+        turkishLowerText.length === input.text.length;
+
       const useAsciiInsensitive =
         !rule.caseSensitive &&
+        !isTurkishCaseInsensitive &&
         input.language !== 'tr' &&
         PURE_ASCII_PATTERN.test(rule.literalTarget);
-      const haystack = useAsciiInsensitive ? asciiLowerText : input.text;
-      const needle = useAsciiInsensitive ? toAsciiLower(rule.literalTarget) : rule.literalTarget;
+
+      let haystack = input.text;
+      let needle = rule.literalTarget;
+
+      if (isTurkishCaseInsensitive && turkishLowerText !== null) {
+        const loweredNeedle = buildTurkishLowerWithExactLength(rule.literalTarget);
+        if (loweredNeedle.length === rule.literalTarget.length) {
+          haystack = turkishLowerText;
+          needle = loweredNeedle;
+        }
+      } else if (useAsciiInsensitive) {
+        haystack = asciiLowerText;
+        needle = toAsciiLower(rule.literalTarget);
+      }
 
       let searchFrom = 0;
       while (searchFrom < haystack.length) {
@@ -316,8 +524,25 @@ export async function runEditorialAndPhraseQaCheck(
         searchFrom = idx + 1;
 
         if (!isSpanEligibleInDocument(idx, end, input.parsedDocument)) continue;
-        const boundary = checkScientificBoundary(input.text, idx, end);
+        const rawSlice = input.text.slice(idx, end);
+        const leadWs = rawSlice.length - rawSlice.trimStart().length;
+        const trailWs = rawSlice.length - rawSlice.trimEnd().length;
+        const boundStart = leadWs + trailWs < rawSlice.length ? idx + leadWs : idx;
+        const boundEnd = leadWs + trailWs < rawSlice.length ? end - trailWs : end;
+        const boundary = checkScientificBoundary(input.text, boundStart, boundEnd);
         if (!boundary.allowed || boundary.provisionalHyphen) continue;
+
+        // Enforce section range when running Whole Manuscript Markdown segmentation
+        const spanSection = isWholeManuscriptMarkdown
+          ? findSectionForOffset(idx, sectionRanges, 'unknown')
+          : input.section;
+        if (
+          isWholeManuscriptMarkdown &&
+          rule.scopeSection !== 'all' &&
+          rule.scopeSection !== spanSection
+        ) {
+          continue;
+        }
 
         const observed = input.text.slice(idx, end);
         // For preferred-form / case-policy / abbreviation-policy, skip if text already equals or starts with preferredReplacement (e.g. "et al." vs "et al")
@@ -337,9 +562,12 @@ export async function runEditorialAndPhraseQaCheck(
           start: idx,
           end,
           surface: observed,
+          section: isWholeManuscriptMarkdown && spanSection !== 'unknown' ? spanSection : input.section,
           rules: [],
         };
-        bucket.rules.push(rule);
+        if (!bucket.rules.some((r) => r.ruleId === rule.ruleId)) {
+          bucket.rules.push(rule);
+        }
         hitsBySpan.set(spanKey, bucket);
       }
       if (incomplete) break;
@@ -376,7 +604,7 @@ export async function runEditorialAndPhraseQaCheck(
             autoRewriteForbidden: true,
             side: input.side,
             segmentId: input.segmentId,
-            section: input.section,
+            section: hit.section,
             ...spanFields,
             missingSpanReason: null,
             observedSurface: hit.surface,
@@ -396,12 +624,15 @@ export async function runEditorialAndPhraseQaCheck(
       for (const rule of hit.rules) {
         const findingKind = mapRuleKindToFindingKind(rule.kind);
         const rawSuggested = rule.kind === 'avoid-form' ? null : rule.preferredReplacement;
-        const suggestedForm = isProt ? null : rawSuggested;
+        const suggestedForm =
+          isProt || suppressReplacementsForIncompleteGuard ? null : rawSuggested;
         const rationale = isProt
           ? `Editorial rule "${rule.ruleId}" (${rule.kind}) matched "${hit.surface}", which overlaps a protected user-confirmed canonical expression; replacement suggestion is suppressed.`
-          : suggestedForm
-            ? `Editorial profile "${input.policy.profileName}" (${rule.kind}): ${rule.rationale} Advisory preference: "${suggestedForm}".`
-            : `Editorial profile "${input.policy.profileName}" (${rule.kind}): ${rule.rationale}`;
+          : suppressReplacementsForIncompleteGuard
+            ? `Editorial rule "${rule.ruleId}" (${rule.kind}) matched "${hit.surface}"; replacement suggestion is suppressed fail-closed because protected canonical expression coverage is ${protectedCoverageStatus}.`
+            : suggestedForm
+              ? `Editorial profile "${input.policy.profileName}" (${rule.kind}): ${rule.rationale} Advisory preference: "${suggestedForm}".`
+              : `Editorial profile "${input.policy.profileName}" (${rule.kind}): ${rule.rationale}`;
 
         const ok = pushFinding(
           parseQaFinding({
@@ -413,7 +644,7 @@ export async function runEditorialAndPhraseQaCheck(
             autoRewriteForbidden: true,
             side: input.side,
             segmentId: input.segmentId,
-            section: input.section,
+            section: hit.section,
             ...spanFields,
             missingSpanReason: null,
             observedSurface: hit.surface,

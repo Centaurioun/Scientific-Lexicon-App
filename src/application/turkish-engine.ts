@@ -56,7 +56,9 @@ export async function runTurkishAnalysis(
   const inputDigest = await computeTurkishInputDigest(req);
   const analyzedAt = input.analyzedAt ?? new Date().toISOString();
 
-  const parsedDocument = parseTurkishDocument(req.text, req.format);
+  const parsedDocument = parseTurkishDocument(req.text, req.format, {
+    enableAcademicMarkupExclusion: req.enableAcademicMarkupExclusion,
+  });
   const tokOut = tokenizeTurkishDocument(parsedDocument, {
     maxTokens: TURKISH_LIMITS.maxTokensScanned,
     signal: input.signal,
@@ -84,6 +86,9 @@ export async function runTurkishAnalysis(
     Awaited<ReturnType<typeof analyzeTurkishMorphologyAndExact>>['unsupportedNotices'][number]
   > = [];
 
+  const resolvedMorphologyPolicyVersion =
+    req.morphologyPolicyVersion ?? TURKISH_MORPHOLOGY_POLICY_VERSION;
+
   if (input.snapshot && !incomplete) {
     const morphOut = await analyzeTurkishMorphologyAndExact({
       snapshot: input.snapshot,
@@ -92,6 +97,7 @@ export async function runTurkishAnalysis(
       mode: req.mode,
       includeMorphologyHypotheses: req.includeMorphologyHypotheses,
       includeEnglishExactInMixed: req.includeEnglishExactInMixed,
+      morphologyPolicyVersion: resolvedMorphologyPolicyVersion,
       selectedExpressionIds: req.selectedExpressionIds,
       maxOccurrences: req.maxOccurrences,
       occurrenceTracker: tracker,
@@ -264,7 +270,7 @@ export async function runTurkishAnalysis(
     engineVersion: TURKISH_ANALYSIS_ENGINE_VERSION,
     parserVersion: parsedDocument.parserVersion,
     matcherVersion,
-    morphologyPolicyVersion: TURKISH_MORPHOLOGY_POLICY_VERSION,
+    morphologyPolicyVersion: resolvedMorphologyPolicyVersion,
     discoveryPolicyVersion: TURKISH_DISCOVERY_POLICY_VERSION,
     analyzedAt,
     mode: req.mode,

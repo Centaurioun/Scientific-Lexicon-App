@@ -28,6 +28,7 @@ export interface TurkishControllerState {
   readonly includeMorphologyHypotheses: boolean;
   readonly includeUnknownDiscovery: boolean;
   readonly includeEnglishExactInMixed: boolean;
+  readonly enableAcademicMarkupExclusion: boolean;
   readonly maxOccurrences: number;
   readonly usingSyntheticDemoSnapshot: boolean;
   readonly canonicalSnapshot: LibrarySnapshot | null;
@@ -52,6 +53,7 @@ export class TurkishSessionController {
       includeMorphologyHypotheses: true,
       includeUnknownDiscovery: true,
       includeEnglishExactInMixed: true,
+      enableAcademicMarkupExclusion: false,
       maxOccurrences: TURKISH_LIMITS.defaultMaxOccurrences,
       usingSyntheticDemoSnapshot: false,
       canonicalSnapshot: null,
@@ -161,6 +163,10 @@ export class TurkishSessionController {
     this.invalidateResult({ includeEnglishExactInMixed: enabled });
   }
 
+  setEnableAcademicMarkupExclusion(enabled: boolean): void {
+    this.invalidateResult({ enableAcademicMarkupExclusion: enabled });
+  }
+
   setMaxOccurrences(maxOccurrences: number): void {
     this.invalidateResult({ maxOccurrences });
   }
@@ -223,6 +229,9 @@ export class TurkishSessionController {
           includeMorphologyHypotheses: this.state.includeMorphologyHypotheses,
           includeUnknownDiscovery: this.state.includeUnknownDiscovery,
           includeEnglishExactInMixed: this.state.includeEnglishExactInMixed,
+          ...(this.state.enableAcademicMarkupExclusion
+            ? { enableAcademicMarkupExclusion: true }
+            : {}),
           libraryRevision: snap?.libraryRevision ?? null,
           selectedExpressionIds: null,
           maxOccurrences: this.state.maxOccurrences,
