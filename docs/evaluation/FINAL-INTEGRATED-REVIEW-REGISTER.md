@@ -28,3 +28,6 @@
 
 - **Baseline Protection:** All consolidated items above are recorded for future prioritization only. Zero speculative refactors were triggered across WP01–WP06 accepted code during WP07.
 - **No Release or Real-Data Authorization:** `D3 DOCX EXCLUDED`, `G4 NOT READY`, `G5 NOT ESTABLISHED`, `G6 NOT APPROVED`.
+
+## Owner-authorized execution checkpoint — 2026-12-01
+[WP07 final qualification](WP07-FINAL-QUALIFICATION.md) at `916dbe7613a47d1e338339dd5475bbd3a849ac36`, 250/250 native PASS. FIR-01 updated observation: WP07 5k 35126.7ms, max RAF 32498.7ms, 10k 4929.6ms. Repeated anomaly, cause unestablished. [R1–R10 execution](../FINAL_INTEGRATED_REVIEW_HARDENING.md) now authorized by owner's combined prompt. Original matrix historical; builder must append per-item evidence/disposition and explicit residuals. No G4/G5/G6 unlock.
