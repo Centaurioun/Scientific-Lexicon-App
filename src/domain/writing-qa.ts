@@ -92,6 +92,7 @@ export const QaFindingKindSchema = z.enum([
   'bilingual-cannot-assess',
   'bilingual-numeric-surface-diff',
   'bilingual-placeholder-diff',
+  'turkish-morphology-advisory',
 ]);
 export type QaFindingKind = z.infer<typeof QaFindingKindSchema>;
 
@@ -288,6 +289,7 @@ const NO_SUGGESTION_KINDS: ReadonlySet<QaFindingKind> = new Set([
   'ambiguous-homonym',
   'editorial-conflict-suppressed',
   'bilingual-cannot-assess',
+  'turkish-morphology-advisory',
 ]);
 
 export const QaFindingSchema = z

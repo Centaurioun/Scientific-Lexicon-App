@@ -167,6 +167,9 @@ export function ExportWorkspace() {
             <Link href="/writing-qa" className="btn" data-testid="nav-writing-qa-link">
               Scientific Writing QA
             </Link>
+            <Link href="/turkish" className="btn" data-testid="nav-turkish-link">
+              Türkçe Analiz (TR)
+            </Link>
             <button
               type="button"
               className="btn"

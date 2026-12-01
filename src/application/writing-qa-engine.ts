@@ -8,12 +8,15 @@ import {
   parseQaDocument,
   runTerminologyQaCheck,
 } from '@/application/writing-qa-terminology';
+import { analyzeTurkishMorphologyAndExact } from '@/application/turkish-morphology';
+import { tokenizeTurkishDocument } from '@/application/turkish-tokenizer';
 import type { LibrarySnapshot } from '@/domain/schema';
 import {
   compareQaFindings,
   computeAuditInputDigest,
   parseQaAuditRequest,
   parseQaAuditResult,
+  parseQaFinding,
   WRITING_QA_ENGINE_VERSION,
   WRITING_QA_NO_SCORE_DISCLOSURE,
   WRITING_QA_SCHEMA_VERSION,
@@ -32,6 +35,8 @@ export interface RunScientificWritingQaInput {
   readonly policy: LoadedWp06EditorialPolicy | null;
   readonly auditedAt?: string;
   readonly signal?: AbortSignal;
+  /** Optional WP07 bridge; disabled by default to keep WP06 outputs unchanged. */
+  readonly enableTurkishMorphologyAdvisories?: boolean;
 }
 
 const DEFAULT_LIMITATIONS: readonly string[] = Object.freeze([
@@ -246,6 +251,66 @@ export async function runScientificWritingQaAudit(
       findingCount: 0,
       summary: 'Only applicable in Paired EN/TR Consistency mode.',
     });
+
+    // Optional explicitly enabled WP07 Turkish morphology advisory hints (bounded, info-only, null suggestedForm)
+    if (
+      input.enableTurkishMorphologyAdvisories === true &&
+      input.snapshot !== null &&
+      !incomplete &&
+      (req.sourceLanguage === 'tr' || req.sourceLanguage === 'undetermined')
+    ) {
+      const budgetLeft = remainingBudget();
+      if (budgetLeft > 0) {
+        const trTok = tokenizeTurkishDocument(parsedDocument, {
+          signal: input.signal,
+        });
+        const trMorph = await analyzeTurkishMorphologyAndExact({
+          snapshot: input.snapshot,
+          parsedDocument,
+          tokens: trTok.tokens,
+          mode: 'tr',
+          includeMorphologyHypotheses: true,
+          includeEnglishExactInMixed: false,
+          selectedExpressionIds: req.selectedExpressionIds,
+          maxOccurrences: budgetLeft,
+          signal: input.signal,
+        });
+        for (const hyp of trMorph.morphologyHypotheses) {
+          if (remainingBudget() <= 0) {
+            incomplete = true;
+            incompleteReason =
+              incompleteReason ??
+              `Findings budget (${req.maxFindings.toLocaleString('en-US')}) exhausted during optional Turkish morphology advisories.`;
+            break;
+          }
+          if (hyp.exactRegisteredOverlap) continue;
+          allFindings.push(
+            parseQaFinding({
+              key: `tr-morph:${hyp.start}:${hyp.end}`,
+              category: 'terminology',
+              kind: 'turkish-morphology-advisory',
+              severity: 'info',
+              advisoryOnly: true,
+              autoRewriteForbidden: true,
+              side: 'single',
+              segmentId: null,
+              section: req.declaredSection,
+              sourceSpan: { start: hyp.start, end: hyp.end, surface: hyp.surface },
+              targetSpan: null,
+              missingSpanReason: null,
+              observedSurface: hyp.surface,
+              conceptIds: [...hyp.possibleBaseConceptIds],
+              expressionIds: [...hyp.possibleBaseExpressionIds],
+              ruleIds: [],
+              phraseIds: [],
+              protectedOverlap: false,
+              suggestedForm: null,
+              rationale: hyp.rationale,
+            }),
+          );
+        }
+      }
+    }
   } else {
     // Bilingual pair mode
     const wantBiTerm = enabled.has('bilingual-terminology');
