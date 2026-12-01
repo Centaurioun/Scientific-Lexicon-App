@@ -144,3 +144,7 @@ The consolidated Final Integrated Review & Hardening (`R1`–`R10`) audited the 
    - **G4 Real Data:** Requires permanent non-disposable origin, manual workstation reboot/`navigator.storage.persist()`/disk-quota/backup drills (checklist in `docs/evaluation/G4-REAL-DATA-READINESS.md`).
    - **G5 Scientific Accuracy:** Requires independent expert holdout study (`docs/evaluation/G5-SCIENTIFIC-HOLDOUT-PROTOCOL.md`).
    - **G6 Release & Formats/Providers:** `D3 DOCX`, `TBX/TMX/XML` interchange, Zemberek/TRmorph `G1`, legal/rights clearance (`TDK`/`TÜBA`/`TBT`/`R34`), and desktop/sync/i18n remain blocked/deferred.
+
+
+## Independent final native qualification — 2026-12-01
+Run 46583341481 at `1a141d81873609b9a31be4c7504bfb8df7577177`: 265/265 native PASS; 18/18 steps successful. [Final native engineering qualification](FINAL-NATIVE-ENGINEERING-QUALIFICATION.md) supersedes pending-native status, narrows claims and records residuals (saved policy journey gap, phrasebank capacity and possible stale save completion, source window and grouped-scale limits). Bounded tested synthetic engineering scope accepted; G4/G5/G6 unchanged. No further implementation cycle authorized by this record.

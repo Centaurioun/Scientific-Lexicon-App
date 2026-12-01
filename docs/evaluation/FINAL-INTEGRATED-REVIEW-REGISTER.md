@@ -52,3 +52,7 @@ Full investigation, reproduction, fix implementation, counterbalanced production
 | **FIR-10** | **DEFERRED–OWNER/EXTERNAL GATE** | Node 20 workflow deprecation warning on `.github/workflows/termforge-native-qualification.yml` remains nonblocking; workflow kept intact per baseline freeze rule. |
 | **FIR-11** | **DEFERRED–OWNER/EXTERNAL GATE (Blocked)** | `D3 DOCX`, unqualified `TBX/TMX/XML`, live external sources/AI, rights/license clearances, `G4`, `G5`, and `G6` remain blocked/unapproved. AI Studio Bun container omits `package-lock.json` (`test:gate` `1/4` locally vs `4/4` native CI). |
 
+
+
+## Independent final native qualification — 2026-12-01
+Run 46583341481 at `1a141d81873609b9a31be4c7504bfb8df7577177`: 265/265 native PASS; 18/18 steps successful. [Final native engineering qualification](FINAL-NATIVE-ENGINEERING-QUALIFICATION.md) supersedes pending-native status, narrows claims and records residuals (saved policy journey gap, phrasebank capacity and possible stale save completion, source window and grouped-scale limits). Bounded tested synthetic engineering scope accepted; G4/G5/G6 unchanged. No further implementation cycle authorized by this record.
