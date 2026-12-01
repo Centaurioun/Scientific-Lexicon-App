@@ -17,3 +17,7 @@
   - Authored authoritative `docs/evolution/CANONICAL-V2-CONTRACT.md` defining strict v1 vs. v2 discrimination, generation + monotonic revision + replay identity, all 12 v2 collections, all 18 reviewed operations, same-DB physical IndexedDB `1 -> 2` upgrade procedure, separate durable phrasebank workspace, safe non-empty backup/recovery matrix, and producer map.
   - Extracted frozen exact v1 schema & backup digest validator into `src/domain/schema-v1.ts` (zero change to historical canonical JSON / SHA-256 algorithm).
   - Created frozen synthetic legacy v1 populated, empty, and malicious fixture set in `src/domain/block02-legacy-v1-fixtures.ts` (concepts, homonyms `"PD"`, Unicode/emoji offsets, active assertions, retained source + run + exact span pointers, multi-batch audit history, and 5 hostile variants).
+
+
+### ChatGPT continuation checkpoint — B2-02 partial, unverified
+AI Studio partial main 0345ac99dfcbd4d0bff1e01b5f32a1353f434f5b already contains domain v2 and v1 compatibility foundation but active persistence and consumers are not migrated. Added isolated physical migration helper and browser regression source on a dedicated branch, not activated. Native runtime unavailable (git DNS / missing exact dependencies); tests written but not executed. See [Codex continuation](BLOCK02-A-CODEX-CONTINUATION.md). B2-02 NOT COMPLETE, no merge/qualification, owner defers CI to Block 03.
