@@ -381,6 +381,12 @@ export function PhrasebankWorkspace() {
               type="button"
               className="btn btn-primary"
               data-testid="save-portable-workspace-btn"
+              disabled={!state.portableBudget.portableSaveable}
+              title={
+                state.portableBudget.portableSaveable
+                  ? undefined
+                  : 'Session exceeds the 200,000-char / 2 MiB portable JSON save limit'
+              }
               onClick={() => void handleSavePortable()}
             >
               Save portable workspace JSON
@@ -469,7 +475,41 @@ export function PhrasebankWorkspace() {
             </strong>
             <span>canonical library (isolated)</span>
           </div>
+          <div className="metric-chip" data-testid="phrasebank-portable-budget">
+            <strong>
+              {state.portableBudget.estimatedChars.toLocaleString('en-US')} /{' '}
+              {state.portableBudget.maxPortableChars.toLocaleString('en-US')} chars
+            </strong>
+            <span>
+              {state.portableBudget.portableSaveable
+                ? `portable save OK (${state.portableBudget.utilizationPercent}%)`
+                : 'exceeds portable cap'}
+            </span>
+          </div>
         </div>
+
+        {(state.portableBudget.approachingLimit || !state.portableBudget.portableSaveable) && (
+          <div
+            className={state.portableBudget.portableSaveable ? 'banner banner-warning' : 'banner banner-error'}
+            role={state.portableBudget.portableSaveable ? 'status' : 'alert'}
+            data-testid="phrasebank-portable-limit-warning"
+            style={{ marginBottom: 0 }}
+          >
+            <strong>
+              {state.portableBudget.portableSaveable
+                ? 'Approaching portable save limit:'
+                : 'Portable JSON save limit exceeded (fail-closed):'}
+            </strong>{' '}
+            In-session state permits up to {PHRASEBANK_LIMITS.maxPhrases.toLocaleString('en-US')}{' '}
+            phrases / {PHRASEBANK_LIMITS.maxVariants.toLocaleString('en-US')} variants, whereas
+            portable workspace JSON files are capped at{' '}
+            {state.portableBudget.maxPortableChars.toLocaleString('en-US')} UTF-16 chars / 2 MiB
+            (current estimate: {state.portableBudget.estimatedChars.toLocaleString('en-US')} chars).{' '}
+            {state.portableBudget.portableSaveable
+              ? 'Save a portable workspace JSON or trim/archive entries before crossing 200,000 chars.'
+              : 'Portable JSON saving is blocked to prevent oversized files; CSV/Markdown/TXT presentation export and session clearing remain available.'}
+          </div>
+        )}
 
         {state.error && (
           <div className="banner banner-error" role="alert" data-testid="phrasebank-error">
@@ -1692,6 +1732,7 @@ export function PhrasebankWorkspace() {
                 <button
                   type="button"
                   className="btn btn-primary"
+                  disabled={!state.portableBudget.portableSaveable}
                   onClick={() => void handleSavePortable()}
                 >
                   Save portable workspace JSON

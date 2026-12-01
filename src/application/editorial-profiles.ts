@@ -289,16 +289,20 @@ export function buildWp06EditorialQaPolicy(
 
   const phraseMap = new Map(snapshot.phrases.map((p) => [p.id, p]));
   const preferredVariants: Wp06PreferredVariantProjection[] = snapshot.variants
-    .filter((v) => v.role === 'preferred')
-    .map((v) => {
+    .filter((v) => {
+      if (v.role !== 'preferred') return false;
       const phrase = phraseMap.get(v.phraseId);
+      return Boolean(phrase && !phrase.archived);
+    })
+    .map((v) => {
+      const phrase = phraseMap.get(v.phraseId)!;
       return {
         phraseId: v.phraseId,
         variantId: v.id,
         text: v.text,
         language: formatLanguageUse(v.language),
-        section: phrase?.section ?? 'general',
-        rhetoricalFunction: phrase?.rhetoricalFunction ?? 'general-hedging',
+        section: phrase.section,
+        rhetoricalFunction: phrase.rhetoricalFunction,
       };
     })
     .sort((a, b) => compareCodeUnits(a.variantId, b.variantId));

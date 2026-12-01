@@ -160,6 +160,7 @@ export function ExtractionWorkspace() {
     void loadSnapshot();
     const repo = getBrowserLibraryRepository();
     const unsub = repo.subscribeRevision((revision) => {
+      if (!mountedRef.current) return;
       const decision = reconcilerRef.current!.observeRevisionNotification(revision);
       if (decision.action === 'defer') {
         return;
@@ -273,7 +274,9 @@ export function ExtractionWorkspace() {
     setPackError(null);
     try {
       const validated = await readDictionaryPackFile(file);
-      if (contextSeq !== requestSeqRef.current || uploadSeq !== packUploadSeqRef.current) return;
+      if (!mountedRef.current || contextSeq !== requestSeqRef.current || uploadSeq !== packUploadSeqRef.current) {
+        return;
+      }
       clearActiveRunForPolicyChange();
       setDictionaryPack(validated);
       setSessionDictionaryPack(validated);
@@ -281,7 +284,9 @@ export function ExtractionWorkspace() {
         `Loaded session-only dictionary pack "${validated.name}" (${validated.entries.length} entries; read-only, never writes library).`,
       );
     } catch (error) {
-      if (contextSeq !== requestSeqRef.current || uploadSeq !== packUploadSeqRef.current) return;
+      if (!mountedRef.current || contextSeq !== requestSeqRef.current || uploadSeq !== packUploadSeqRef.current) {
+        return;
+      }
       setPackError(error instanceof Error ? error.message : 'Unable to validate dictionary pack.');
     }
   };
@@ -493,7 +498,7 @@ export function ExtractionWorkspace() {
     payload: ChangePayload,
     retainMeta: RetainedRunMeta | null = null,
   ) => {
-    if (!snapshot) return;
+    if (!snapshot || reconcilerRef.current?.isCommitInFlight()) return;
     if (reconcilerRef.current && !reconcilerRef.current.isFreshnessConfirmed()) {
       setAnalysisError(
         `STALE: Authoritative revision freshness is not confirmed (pending revision high-water mark: Rev ${reconcilerRef.current.getPendingHighWaterRevision() ?? 'unknown'}). Reload latest snapshot before proposing changes.`,

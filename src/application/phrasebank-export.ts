@@ -31,7 +31,7 @@ export interface PhrasebankPresentationExportResult {
  */
 function escapeCsvCellSafe(value: string | null | undefined): string {
   const raw = value ?? '';
-  const formulaSafe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  const formulaSafe = /^[ \t\r\n]*[=+\-@\t\r\n]/.test(raw) ? `'${raw}` : raw;
   return `"${formulaSafe.replace(/"/g, '""')}"`;
 }
 

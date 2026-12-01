@@ -294,9 +294,13 @@ export class TurkishSessionController {
 
   dispose(): void {
     this.disposed = true;
+    this.runToken += 1;
     if (this.activeAbort) {
       this.activeAbort.abort();
       this.activeAbort = null;
+    }
+    if (this.state.status === 'running') {
+      this.state = { ...this.state, status: 'idle' };
     }
     this.listeners.clear();
   }

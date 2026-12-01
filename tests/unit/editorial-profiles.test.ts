@@ -164,4 +164,66 @@ describe('WP05 P5: Declarative editorial profiles, literal rule conflict inspect
     expect(policy.protectedCanonicalSurfaces).toEqual(['gingival sulcus', 'p53']);
     expect(Object.isFrozen(policy)).toBe(true);
   });
+
+  it('excludes preferred variants belonging to archived phrases from buildWp06EditorialQaPolicy projection (FIR-03)', () => {
+    const ws = makeConflictWorkspace();
+    const withArchived: PhraseEditorialWorkspaceSnapshot = {
+      ...ws,
+      phrases: [
+        {
+          id: 'phr-active',
+          revision: 0,
+          kind: 'phrase',
+          section: 'methods',
+          rhetoricalFunction: 'methods-analysis',
+          register: 'formal-academic',
+          equivalenceKind: 'unpaired',
+          relatedCanonicalConceptIds: [],
+          archived: false,
+          sourceMarker: 'user-authored',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'phr-archived',
+          revision: 1,
+          kind: 'phrase',
+          section: 'methods',
+          rhetoricalFunction: 'methods-analysis',
+          register: 'formal-academic',
+          equivalenceKind: 'unpaired',
+          relatedCanonicalConceptIds: [],
+          archived: true,
+          sourceMarker: 'user-authored',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      variants: [
+        {
+          id: 'var-active',
+          phraseId: 'phr-active',
+          revision: 0,
+          text: 'Samples were analyzed identically.',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'var-archived',
+          phraseId: 'phr-archived',
+          revision: 0,
+          text: 'Archived phrasing must not project.',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+    };
+
+    const policy = buildWp06EditorialQaPolicy(withArchived, 'prof-test');
+    expect(policy.preferredVariants.map((v) => v.variantId)).toEqual(['var-active']);
+  });
 });

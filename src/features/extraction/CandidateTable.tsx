@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatCandidateReason,
   type CandidateEvidence,
@@ -9,6 +9,13 @@ import {
 import type { DictionaryPackSuggestion } from '@/domain/dictionary-pack';
 import type { RankedCandidate, RankMode } from '@/domain/ranking';
 import type { LibrarySnapshot, Occurrence } from '@/domain/schema';
+import {
+  DEFAULT_CANDIDATE_PAGE_SIZE,
+  DEFAULT_GROUP_OCCURRENCE_PAGE_SIZE,
+  DEFAULT_GROUP_PAGE_SIZE,
+  findPageForIndex,
+  paginateItems,
+} from './pagination';
 
 const MAX_DISPLAY_PACK_ENTRIES = 5;
 const MAX_DISPLAY_NESTED_CONTAINERS = 6;
@@ -62,6 +69,173 @@ function formatBoundedNestedSurfaces(surfaces: readonly string[]): string {
   return `${head} (+${surfaces.length - MAX_DISPLAY_NESTED_CONTAINERS} more)`;
 }
 
+function PaginationBar({
+  testId,
+  label,
+  page,
+  totalPages,
+  totalItems,
+  startIndex,
+  endIndex,
+  onPageChange,
+}: {
+  testId: string;
+  label: string;
+  page: number;
+  totalPages: number;
+  totalItems: number;
+  startIndex: number;
+  endIndex: number;
+  onPageChange: (nextPage: number) => void;
+}) {
+  if (totalPages <= 1) return null;
+  return (
+    <nav
+      className="row-inline"
+      aria-label={label}
+      data-testid={testId}
+      style={{
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '0.5rem',
+        padding: '0.45rem 0.7rem',
+        background: 'var(--paper)',
+        border: '1px solid var(--line)',
+        borderRadius: '0.5rem',
+      }}
+    >
+      <span className="small muted mono">
+        Showing {(startIndex + 1).toLocaleString('en-US')}–{endIndex.toLocaleString('en-US')} of{' '}
+        {totalItems.toLocaleString('en-US')} (Page {page.toLocaleString('en-US')} of{' '}
+        {totalPages.toLocaleString('en-US')})
+      </span>
+      <div className="row-inline" style={{ gap: '0.35rem' }}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={page <= 1}
+          onClick={() => onPageChange(1)}
+        >
+          First
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={page <= 1}
+          onClick={() => onPageChange(Math.max(1, page - 1))}
+        >
+          Previous
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+        >
+          Next
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(totalPages)}
+        >
+          Last
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+function RankedGroupCard({
+  item,
+  groupOccurrences,
+  rankMode,
+  selectedOccurrenceId,
+  renderOccurrenceRow,
+}: {
+  item: RankedCandidate;
+  groupOccurrences: Occurrence[];
+  rankMode: RankMode;
+  selectedOccurrenceId: string | null;
+  renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
+}) {
+  const [occPage, setOccPage] = useState(1);
+  const prevSelectedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedOccurrenceId || selectedOccurrenceId === prevSelectedRef.current) {
+      prevSelectedRef.current = selectedOccurrenceId;
+      return;
+    }
+    prevSelectedRef.current = selectedOccurrenceId;
+    const idx = groupOccurrences.findIndex((o) => o.id === selectedOccurrenceId);
+    if (idx !== -1) {
+      setOccPage(findPageForIndex(idx, DEFAULT_GROUP_OCCURRENCE_PAGE_SIZE, groupOccurrences.length));
+    }
+  }, [selectedOccurrenceId, groupOccurrences]);
+
+  const occSlice = paginateItems(groupOccurrences, occPage, DEFAULT_GROUP_OCCURRENCE_PAGE_SIZE);
+
+  return (
+    <article className="concept-card" data-testid="ranked-group-card">
+      <div className="concept-card-header">
+        <div className="stack-sm">
+          <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+            <strong>{item.group.surface}</strong>
+            <span className={stateBadgeClass(item.group.state)}>{item.group.state}</span>
+            <span className="tag tag-mono">f={item.features.frequency}</span>
+            <span className="tag tag-mono">n={item.features.tokenCount}</span>
+            {rankMode === 'c-value' &&
+              (item.unigramGroup ? (
+                <span className="tag tag-amber">Unigram (raw frequency only)</span>
+              ) : (
+                <span className="tag tag-indigo">
+                  C-value: {item.score?.toFixed(3)}
+                </span>
+              ))}
+          </div>
+          <div className="small muted mono">
+            {item.features.formulaDescription}: {item.features.formulaDetails}
+            {item.features.nestedContainerSurfaces.length > 0
+              ? ` · nested in: ${formatBoundedNestedSurfaces(item.features.nestedContainerSurfaces)}`
+              : ''}
+          </div>
+        </div>
+      </div>
+
+      {occSlice.totalPages > 1 && (
+        <div style={{ marginBottom: '0.5rem' }}>
+          <PaginationBar
+            testId="group-occurrences-pagination"
+            label={`Occurrences for ${item.group.surface}`}
+            page={occSlice.page}
+            totalPages={occSlice.totalPages}
+            totalItems={occSlice.totalItems}
+            startIndex={occSlice.startIndex}
+            endIndex={occSlice.endIndex}
+            onPageChange={setOccPage}
+          />
+        </div>
+      )}
+
+      <div className="table-wrap" style={{ overflowX: 'auto' }}>
+        <table className="data-table" style={{ tableLayout: 'auto', width: '100%' }}>
+          <thead>
+            <tr>
+              <th style={{ width: '34%' }}>Span &amp; Evidence</th>
+              <th style={{ width: '18%' }}>State</th>
+              <th style={{ width: '22%' }}>Links</th>
+              <th style={{ width: '26%' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>{occSlice.items.map(renderOccurrenceRow)}</tbody>
+        </table>
+      </div>
+    </article>
+  );
+}
+
 export function CandidateTable({
   occurrences,
   snapshot,
@@ -82,6 +256,9 @@ export function CandidateTable({
 }: CandidateTableProps) {
   const [selectedLinkConceptId, setSelectedLinkConceptId] = useState<string>('');
   const [resolveTargetByOcc, setResolveTargetByOcc] = useState<Record<string, string>>({});
+  const [flatPage, setFlatPage] = useState<number>(1);
+  const [groupPage, setGroupPage] = useState<number>(1);
+  const prevSelectedIdRef = useRef<string | null>(selectedOccurrenceId);
 
   // Precompute concept display labels in O(concepts + expressions) instead of per-row O(C * E).
   const conceptLabelById = useMemo(() => {
@@ -141,6 +318,53 @@ export function CandidateTable({
         .filter((o): o is Occurrence => Boolean(o)),
     );
   }, [occurrences, rankMode, rankedGroups, occById]);
+
+  const visibleGroups = useMemo(() => {
+    if (!groupedView || rankedGroups.length === 0) return [];
+    const list: Array<{ item: RankedCandidate; occurrences: Occurrence[] }> = [];
+    for (const item of rankedGroups) {
+      const groupOccurrences = item.group.occurrenceIds
+        .map((id) => occById.get(id))
+        .filter((o): o is Occurrence => Boolean(o));
+      if (groupOccurrences.length > 0) {
+        list.push({ item, occurrences: groupOccurrences });
+      }
+    }
+    return list;
+  }, [groupedView, rankedGroups, occById]);
+
+  // Reset to page 1 when rank mode, grouped toggle, or result set identity changes
+  const firstOccId = orderedOccurrences[0]?.id ?? '';
+  const occCount = orderedOccurrences.length;
+  useEffect(() => {
+    setFlatPage(1);
+    setGroupPage(1);
+  }, [rankMode, groupedView, occCount, firstOccId]);
+
+  // Jump deterministically to the page containing an externally selected occurrence
+  useEffect(() => {
+    if (!selectedOccurrenceId || selectedOccurrenceId === prevSelectedIdRef.current) {
+      prevSelectedIdRef.current = selectedOccurrenceId;
+      return;
+    }
+    prevSelectedIdRef.current = selectedOccurrenceId;
+
+    const flatIdx = orderedOccurrences.findIndex((o) => o.id === selectedOccurrenceId);
+    if (flatIdx !== -1) {
+      setFlatPage(
+        findPageForIndex(flatIdx, DEFAULT_CANDIDATE_PAGE_SIZE, orderedOccurrences.length),
+      );
+    }
+
+    if (visibleGroups.length > 0) {
+      const grpIdx = visibleGroups.findIndex((entry) =>
+        entry.occurrences.some((o) => o.id === selectedOccurrenceId),
+      );
+      if (grpIdx !== -1) {
+        setGroupPage(findPageForIndex(grpIdx, DEFAULT_GROUP_PAGE_SIZE, visibleGroups.length));
+      }
+    }
+  }, [selectedOccurrenceId, orderedOccurrences, visibleGroups]);
 
   if (occurrences.length === 0) {
     return (
@@ -373,70 +597,60 @@ export function CandidateTable({
       </div>
     ) : null;
 
-  if (groupedView && rankedGroups.length > 0) {
+  if (groupedView && visibleGroups.length > 0) {
+    const groupSlice = paginateItems(visibleGroups, groupPage, DEFAULT_GROUP_PAGE_SIZE);
     return (
       <div className="stack-md" data-testid="grouped-candidate-list">
         {sharedLinkTargetBar}
-        {rankedGroups.map((item) => {
-          const groupOccurrences = item.group.occurrenceIds
-            .map((id) => occById.get(id))
-            .filter((o): o is Occurrence => Boolean(o));
-          if (groupOccurrences.length === 0) return null;
-
-          return (
-            <article
-              key={item.group.key}
-              className="concept-card"
-              data-testid="ranked-group-card"
-            >
-              <div className="concept-card-header">
-                <div className="stack-sm">
-                  <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-                    <strong>{item.group.surface}</strong>
-                    <span className={stateBadgeClass(item.group.state)}>{item.group.state}</span>
-                    <span className="tag tag-mono">f={item.features.frequency}</span>
-                    <span className="tag tag-mono">n={item.features.tokenCount}</span>
-                    {rankMode === 'c-value' &&
-                      (item.unigramGroup ? (
-                        <span className="tag tag-amber">Unigram (raw frequency only)</span>
-                      ) : (
-                        <span className="tag tag-indigo">
-                          C-value: {item.score?.toFixed(3)}
-                        </span>
-                      ))}
-                  </div>
-                  <div className="small muted mono">
-                    {item.features.formulaDescription}: {item.features.formulaDetails}
-                    {item.features.nestedContainerSurfaces.length > 0
-                      ? ` · nested in: ${formatBoundedNestedSurfaces(item.features.nestedContainerSurfaces)}`
-                      : ''}
-                  </div>
-                </div>
-              </div>
-
-              <div className="table-wrap" style={{ overflowX: 'auto' }}>
-                <table className="data-table" style={{ tableLayout: 'auto', width: '100%' }}>
-                  <thead>
-                    <tr>
-                      <th style={{ width: '34%' }}>Span &amp; Evidence</th>
-                      <th style={{ width: '18%' }}>State</th>
-                      <th style={{ width: '22%' }}>Links</th>
-                      <th style={{ width: '26%' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>{groupOccurrences.map(renderOccurrenceRow)}</tbody>
-                </table>
-              </div>
-            </article>
-          );
-        })}
+        <PaginationBar
+          testId="group-pagination"
+          label="Ranked candidate groups pagination"
+          page={groupSlice.page}
+          totalPages={groupSlice.totalPages}
+          totalItems={groupSlice.totalItems}
+          startIndex={groupSlice.startIndex}
+          endIndex={groupSlice.endIndex}
+          onPageChange={setGroupPage}
+        />
+        {groupSlice.items.map((entry) => (
+          <RankedGroupCard
+            key={entry.item.group.key}
+            item={entry.item}
+            groupOccurrences={entry.occurrences}
+            rankMode={rankMode}
+            selectedOccurrenceId={selectedOccurrenceId}
+            renderOccurrenceRow={renderOccurrenceRow}
+          />
+        ))}
+        <PaginationBar
+          testId="group-pagination-bottom"
+          label="Ranked candidate groups bottom pagination"
+          page={groupSlice.page}
+          totalPages={groupSlice.totalPages}
+          totalItems={groupSlice.totalItems}
+          startIndex={groupSlice.startIndex}
+          endIndex={groupSlice.endIndex}
+          onPageChange={setGroupPage}
+        />
       </div>
     );
   }
 
+  const flatSlice = paginateItems(orderedOccurrences, flatPage, DEFAULT_CANDIDATE_PAGE_SIZE);
+
   return (
     <div className="stack-sm">
       {sharedLinkTargetBar}
+      <PaginationBar
+        testId="candidate-pagination"
+        label="Candidate occurrences pagination"
+        page={flatSlice.page}
+        totalPages={flatSlice.totalPages}
+        totalItems={flatSlice.totalItems}
+        startIndex={flatSlice.startIndex}
+        endIndex={flatSlice.endIndex}
+        onPageChange={setFlatPage}
+      />
       <div className="table-wrap">
         <table className="data-table">
           <thead>
@@ -447,9 +661,19 @@ export function CandidateTable({
               <th>Explicit Review Actions</th>
             </tr>
           </thead>
-          <tbody>{orderedOccurrences.map(renderOccurrenceRow)}</tbody>
+          <tbody>{flatSlice.items.map(renderOccurrenceRow)}</tbody>
         </table>
       </div>
+      <PaginationBar
+        testId="candidate-pagination-bottom"
+        label="Candidate occurrences bottom pagination"
+        page={flatSlice.page}
+        totalPages={flatSlice.totalPages}
+        totalItems={flatSlice.totalItems}
+        startIndex={flatSlice.startIndex}
+        endIndex={flatSlice.endIndex}
+        onPageChange={setFlatPage}
+      />
     </div>
   );
 }

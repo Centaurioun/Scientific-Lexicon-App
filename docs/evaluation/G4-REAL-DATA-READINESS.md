@@ -80,3 +80,20 @@ Run 46058256556 at `e9f91a3b816b999599f19172cdcd84fd9f9cda23` passed 173/173 tes
 - **Criterion 9 Backup Safeguard (H1/H2 Fix Implemented Locally):** In WP04 `F1` (`src/domain/review-guard.ts`, `src/features/exchange/data-operations-controller.ts`, `src/features/exchange/DataOperationsPanel.tsx`), pre-commit backup acknowledgment is now fail-closed: it cannot be enabled or applied without a validated `<= 16 MiB` `PreCommitBackupProof` bound to the exact reviewed proposal digest, batch ID, canonical review-intent digest (covering ordered row/target/group/skip decisions, mapping, parse policy, and base library revision), and current authoritative snapshot revision. Final independent Criterion 9 closure requires native GitHub Actions CI verification on the combined delivery.
 - **Criterion 8 Capacity Boundary Distinction:** The `10,000`-expression (`6,398,153` bytes, `~6.10 MiB`) and `50,000`-expression (`> 16 MiB` fail-closed) measurements in `tests/unit/g4-operational-probes.test.ts` are specific to those fixed-template short-expression synthetic fixtures without retained documents; real-world byte sizes vary significantly with average expression length, metadata, audit history, and retained source documents, so those numbers do **not** constitute a universal expression-count capacity guarantee.
 
+---
+
+## Final Integrated Review & Hardening Addendum — 2026-12-01
+
+- **G4 Verdict Remains: `NOT READY / BLOCKED FOR REAL PERSONAL TERMINOLOGY OR MANUSCRIPTS`**
+- **Scope Verified Locally (`R1`–`R10`):**
+  - Cross-workspace end-to-end journey (`tests/e2e/r8-integrated-journey.spec.ts`) verified Rev `0 → 4` canonical mutations, session-only WP05/WP06/WP07 read-only isolation, `0` external HTTP requests, and bit-identical empty-context SHA-256 restore alongside separate portable phrasebank reopen.
+  - Cross-controller concurrency (`FIR-02`), CSV formula neutralization (`FIR-05`), Phrasebank portable capacity visibility (`FIR-04`), and archived variant policy filtering (`FIR-03`) are hardened and regression-tested.
+- **Reproducible Manual Workstation G4 Checklist (Owner Must Execute Outside Ephemeral CI / Preview):**
+  1. **Permanent Non-Disposable Origin:** Deploy or serve TermForge on a dedicated fixed origin (never an ephemeral preview hostname). Record exact URL and confirm IndexedDB origin matches across sessions.
+  2. **Storage Persistence Grant:** Open `/exchange`, inspect `BackupPanel`, click **Request persistent storage**, verify `navigator.storage.persisted()` returns `true` and record `navigator.storage.estimate()` baseline.
+  3. **Browser Process Close & Full OS Reboot Durability:** Create a synthetic multi-revision library (`>= Rev 2`), download SHA-256 portable backup, quit the browser completely, reboot the workstation OS, reopen the exact origin, and confirm revision, counts, and SHA-256 backup parity.
+  4. **Real Quota Pressure & Denied Storage Check:** Exercise low-disk/storage-pressure behavior in a disposable test profile and confirm fail-closed errors without silent in-memory fallback or partial commits.
+  5. **Independent Profile Restore Drill:** Open a separate clean browser profile on the workstation, import the SHA-256 portable `.json` backup via **Empty-Target Atomic Restore**, and confirm exact canonical JSON + SHA-256 parity.
+  6. **Future Schema Migration Copy Check:** Before deploying any future Dexie `version(2)` migration on real data, run the upgrade against a cloned backup copy with an open second tab and verify `versionchange`/`blocked` handling cleanly.
+  7. **Independent Source & Legal Clearance (`G4` + `G6`):** Verify explicit copyright/license clearance for any non-synthetic corpus or terminology source prior to disabling the SHA-256 synthetic intake allowlist.
+

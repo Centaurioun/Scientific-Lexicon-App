@@ -922,8 +922,8 @@ export function TurkishWorkspace() {
                 <h3>{locale === 'tr' ? 'Yerel Danışma Raporu Dışa Aktarım' : 'Local Advisory Report Export'}</h3>
                 <p className="muted small">
                   {locale === 'tr'
-                    ? 'Varsayılan rapor tam ham girdi metnini içermez; yalnızca meta veriler, kapsam bilgileri ve gözlenen yüzey/hipotez satırlarını dışa aktarır. Kanonik yedeklerle uyumlu değildir.'
-                    : 'Default reports exclude raw source text and emit only metadata, coverage, and observed surface/hypothesis rows. Incompatible with canonical backups.'}
+                    ? 'Varsayılan rapor tam ham girdi metnini ve çevresel bağlamı dışlar; ancak yakalanan eşleşen yüzey dizilerini (observedSurface), gerekçeleri ve hipotez satırlarını içerir. Kanonik yedeklerle uyumlu değildir.'
+                    : 'Default reports omit full raw source text and surrounding context, while still including matched surface substrings (observedSurface), rationales, and morphology/discovery rows. Incompatible with canonical backups.'}
                 </p>
 
                 <div className="stack-sm">

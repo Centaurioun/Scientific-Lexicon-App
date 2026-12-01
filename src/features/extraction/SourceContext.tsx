@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatCandidateReason,
   type CandidateEvidence,
@@ -8,6 +8,12 @@ import {
 import type { DictionaryPackSuggestion } from '@/domain/dictionary-pack';
 import type { ParsedDocument } from '@/domain/document-input';
 import type { Occurrence } from '@/domain/schema';
+import {
+  buildSegmentPages,
+  DEFAULT_SOURCE_CONTEXT_MAX_CHARS,
+  DEFAULT_SOURCE_CONTEXT_MAX_SEGMENTS,
+  findSegmentPageForOccurrence,
+} from './pagination';
 
 interface SourceContextProps {
   text: string;
@@ -23,6 +29,9 @@ interface TextSegment {
   key: string;
   text: string;
   occurrence: Occurrence | null;
+  occurrenceId: string | null;
+  start: number;
+  end: number;
 }
 
 /**
@@ -37,7 +46,16 @@ function buildDisplaySegments(
   selectedId: string | null,
 ): TextSegment[] {
   if (occurrences.length === 0) {
-    return [{ key: 'plain-0', text, occurrence: null }];
+    return [
+      {
+        key: 'plain-0',
+        text,
+        occurrence: null,
+        occurrenceId: null,
+        start: 0,
+        end: text.length,
+      },
+    ];
   }
 
   const selected = selectedId ? occurrences.find((o) => o.id === selectedId) ?? null : null;
@@ -80,12 +98,18 @@ function buildDisplaySegments(
         key: `plain-${cursor}`,
         text: text.slice(cursor, occ.start),
         occurrence: null,
+        occurrenceId: null,
+        start: cursor,
+        end: occ.start,
       });
     }
     segments.push({
       key: occ.id,
       text: text.slice(occ.start, occ.end),
       occurrence: occ,
+      occurrenceId: occ.id,
+      start: occ.start,
+      end: occ.end,
     });
     cursor = occ.end;
   }
@@ -95,6 +119,9 @@ function buildDisplaySegments(
       key: `plain-${cursor}`,
       text: text.slice(cursor),
       occurrence: null,
+      occurrenceId: null,
+      start: cursor,
+      end: text.length,
     });
   }
 
@@ -124,10 +151,42 @@ export const SourceContext = memo(function SourceContext({
     () => buildDisplaySegments(text, occurrences, selectedOccurrenceId),
     [text, occurrences, selectedOccurrenceId],
   );
+  const pages = useMemo(
+    () =>
+      buildSegmentPages(
+        segments,
+        DEFAULT_SOURCE_CONTEXT_MAX_SEGMENTS,
+        DEFAULT_SOURCE_CONTEXT_MAX_CHARS,
+      ),
+    [segments],
+  );
   const active = useMemo(
     () => (selectedOccurrenceId ? occurrences.find((o) => o.id === selectedOccurrenceId) ?? null : null),
     [occurrences, selectedOccurrenceId],
   );
+
+  const [chunkPage, setChunkPage] = useState(1);
+  const prevSelectedRef = useRef<string | null>(selectedOccurrenceId);
+
+  useEffect(() => {
+    setChunkPage(1);
+  }, [text, occurrences.length]);
+
+  useEffect(() => {
+    if (!selectedOccurrenceId || selectedOccurrenceId === prevSelectedRef.current) {
+      prevSelectedRef.current = selectedOccurrenceId;
+      return;
+    }
+    prevSelectedRef.current = selectedOccurrenceId;
+    if (active) {
+      setChunkPage(findSegmentPageForOccurrence(pages, active));
+    }
+  }, [selectedOccurrenceId, active, pages]);
+
+  const safeChunkPage = Math.min(pages.length, Math.max(1, chunkPage));
+  const currentChunk = pages[safeChunkPage - 1] ?? pages[0]!;
+  const activePageNumber = active ? findSegmentPageForOccurrence(pages, active) : null;
+
   const activeKey = active ? `${active.start}:${active.end}` : null;
   const activeEvidence = activeKey ? evidenceBySpan?.get(activeKey) : undefined;
   const activePackSuggestions = activeKey ? packSuggestionsBySpan?.get(activeKey) ?? [] : [];
@@ -170,8 +229,57 @@ export const SourceContext = memo(function SourceContext({
         </div>
       )}
 
+      {pages.length > 1 && (
+        <nav
+          className="row-inline"
+          aria-label="Annotated source text windows"
+          data-testid="source-context-pagination"
+          style={{
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.45rem',
+            padding: '0.4rem 0.65rem',
+            background: 'var(--paper)',
+            border: '1px solid var(--line)',
+            borderRadius: '0.5rem',
+          }}
+        >
+          <span className="small muted mono">
+            Window {safeChunkPage} / {pages.length} · UTF-16 [{currentChunk.startOffset.toLocaleString('en-US')},{' '}
+            {currentChunk.endOffset.toLocaleString('en-US')}) of {text.length.toLocaleString('en-US')}
+          </span>
+          <div className="row-inline" style={{ gap: '0.3rem' }}>
+            {activePageNumber !== null && activePageNumber !== safeChunkPage && (
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                onClick={() => setChunkPage(activePageNumber)}
+              >
+                Jump to selected
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={safeChunkPage <= 1}
+              onClick={() => setChunkPage((p) => Math.max(1, p - 1))}
+            >
+              Prev window
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={safeChunkPage >= pages.length}
+              onClick={() => setChunkPage((p) => Math.min(pages.length, p + 1))}
+            >
+              Next window
+            </button>
+          </div>
+        </nav>
+      )}
+
       <div className="source-context-box" data-testid="source-context">
-        {segments.map((seg) =>
+        {currentChunk.segments.map((seg) =>
           seg.occurrence ? (
             <button
               key={seg.key}

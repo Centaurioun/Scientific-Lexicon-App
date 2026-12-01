@@ -30,7 +30,7 @@ export interface ExportedWritingQaReport {
   readonly byteLength: number;
 }
 
-const FORMULA_TRIGGER_RE = /^[=+\-@\t\r]/;
+const FORMULA_TRIGGER_RE = /^[ \t\r\n]*[=+\-@\t\r\n]/;
 
 export function escapeCsvCellFormulaSafe(raw: string): string {
   const safe = FORMULA_TRIGGER_RE.test(raw) ? `'${raw}` : raw;
@@ -258,11 +258,11 @@ export function exportWritingQaReport(
       mdLines.push(
         `- **[${f.severity.toUpperCase()}] \`${f.kind}\`** (${f.category}${f.segmentId ? ` · ${f.segmentId}` : ''}${spanDesc ? ` · ${spanDesc}` : ''})${f.protectedOverlap ? ' · **PROTECTED**' : ''}`,
       );
-      mdLines.push(`  - Surface: \`${f.observedSurface.replace(/`/g, '\\`')}\``);
+      mdLines.push(`  - Surface: \`${f.observedSurface.replace(/`/g, '\\`').replace(/[\r\n]+/g, ' ')}\``);
       mdLines.push(
-        `  - Advisory Suggestion: ${f.suggestedForm ? `\`${f.suggestedForm.replace(/`/g, '\\`')}\`` : '_None (disallowed or unavailable)_'}`,
+        `  - Advisory Suggestion: ${f.suggestedForm ? `\`${f.suggestedForm.replace(/`/g, '\\`').replace(/[\r\n]+/g, ' ')}\`` : '_None (disallowed or unavailable)_'}`,
       );
-      mdLines.push(`  - Rationale: ${f.rationale}`);
+      mdLines.push(`  - Rationale: ${f.rationale.replace(/[\r\n]+/g, ' ')}`);
       if (input.includeExcerpts) {
         const ex = resolveFindingExcerpts(f, input.singleText, segmentMap);
         if (ex.sourceExcerpt) mdLines.push(`  - Source Excerpt: "${ex.sourceExcerpt}"`);

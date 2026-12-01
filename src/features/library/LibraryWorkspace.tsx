@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   applyChange,
@@ -25,6 +25,11 @@ import {
 } from '@/domain/schema';
 import { ConceptEditor, type EditorMode } from './ConceptEditor';
 import { ExpressionList } from './ExpressionList';
+import {
+  LibraryMutationGuard,
+  shouldApplyLibraryProposal,
+  shouldApplyLibrarySnapshot,
+} from './library-guards';
 
 type LanguageFilter = LibraryLanguageFilter;
 
@@ -48,27 +53,87 @@ export function LibraryWorkspace() {
   const [pendingProposal, setPendingProposal] = useState<ProposedChange | null>(null);
   const [applying, setApplying] = useState(false);
 
+  const mountedRef = useRef(true);
+  const snapshotLoadSeqRef = useRef(0);
+  const proposalSeqRef = useRef(0);
+  const snapshotRef = useRef<LibrarySnapshot | null>(null);
+  const pendingProposalRef = useRef<ProposedChange | null>(null);
+  const mutationGuardRef = useRef(new LibraryMutationGuard());
+  const selfApplyingRevisionRef = useRef(false);
+
+  pendingProposalRef.current = pendingProposal;
+
   const loadSnapshot = useCallback(async () => {
-    setLoading(true);
-    setStorageError(null);
+    const loadSeq = ++snapshotLoadSeqRef.current;
+    if (mountedRef.current) {
+      setLoading(true);
+      setStorageError(null);
+    }
     try {
       const repo = getBrowserLibraryRepository();
       const loaded = await listLibrary(repo);
+      if (
+        !shouldApplyLibrarySnapshot({
+          mounted: mountedRef.current,
+          capturedSeq: loadSeq,
+          currentSeq: snapshotLoadSeqRef.current,
+        })
+      ) {
+        return;
+      }
+      snapshotRef.current = loaded;
       setSnapshot(loaded);
+      const openPending = pendingProposalRef.current;
+      if (openPending && openPending.payload.baseLibraryRevision !== loaded.libraryRevision) {
+        proposalSeqRef.current += 1;
+        setPendingProposal(null);
+        setActionError(
+          `STALE: Library moved to revision ${loaded.libraryRevision}; open change proposal targeting revision ${openPending.payload.baseLibraryRevision} was invalidated.`,
+        );
+      }
     } catch (error) {
+      if (
+        !shouldApplyLibrarySnapshot({
+          mounted: mountedRef.current,
+          capturedSeq: loadSeq,
+          currentSeq: snapshotLoadSeqRef.current,
+        })
+      ) {
+        return;
+      }
       const message =
         error instanceof Error
           ? error.message
           : 'Unable to open browser-local IndexedDB storage.';
       setStorageError(message);
+      snapshotRef.current = null;
       setSnapshot(null);
     } finally {
-      setLoading(false);
+      if (
+        shouldApplyLibrarySnapshot({
+          mounted: mountedRef.current,
+          capturedSeq: loadSeq,
+          currentSeq: snapshotLoadSeqRef.current,
+        })
+      ) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     void loadSnapshot();
+    const repo = getBrowserLibraryRepository();
+    const unsub = repo.subscribeRevision(() => {
+      if (!mountedRef.current || selfApplyingRevisionRef.current) return;
+      proposalSeqRef.current += 1;
+      void loadSnapshot();
+    });
+    return () => {
+      mountedRef.current = false;
+      unsub();
+    };
   }, [loadSnapshot]);
 
   // Honor read-only deep navigation /library?concept=<conceptId> from Extraction workbench
@@ -102,15 +167,29 @@ export function LibraryWorkspace() {
   }, [snapshot, selectedConceptId]);
 
   const handlePropose = async (payload: ChangePayload) => {
-    if (!snapshot) return;
+    if (!snapshot || mutationGuardRef.current.isApplying()) return;
+    const proposalSeq = ++proposalSeqRef.current;
+    const capturedRevision = snapshot.libraryRevision;
     setActionError(null);
     setStatusNotice(null);
     const proposal = await proposeChange(snapshot, payload);
+    if (
+      !shouldApplyLibraryProposal({
+        mounted: mountedRef.current,
+        applying: mutationGuardRef.current.isApplying(),
+        capturedSeq: proposalSeq,
+        currentSeq: proposalSeqRef.current,
+        capturedRevision,
+        currentRevision: snapshotRef.current?.libraryRevision ?? null,
+      })
+    ) {
+      return;
+    }
     setPendingProposal(proposal);
   };
 
   const handleAssertExpression = async (expression: Expression) => {
-    if (!snapshot) return;
+    if (!snapshot || mutationGuardRef.current.isApplying()) return;
     setActionError(null);
     setStatusNotice(null);
     const now = new Date().toISOString();
@@ -139,24 +218,31 @@ export function LibraryWorkspace() {
         ],
       });
     } catch (error) {
+      if (!mountedRef.current) return;
       setActionError(error instanceof Error ? error.message : 'Unable to propose assertion.');
     }
   };
 
   const handleApproveAndSave = async () => {
-    if (!pendingProposal) return;
+    const proposalToCommit = pendingProposal;
+    if (!proposalToCommit || !mutationGuardRef.current.tryAcquireApply()) return;
+    selfApplyingRevisionRef.current = true;
+    proposalSeqRef.current += 1;
     setApplying(true);
     setActionError(null);
     setStatusNotice(null);
     try {
       const repo = getBrowserLibraryRepository();
-      const approval = approveChange(pendingProposal);
-      const result = await applyChange(repo, pendingProposal, approval);
+      const approval = approveChange(proposalToCommit);
+      const result = await applyChange(repo, proposalToCommit, approval);
+
+      if (!mountedRef.current) return;
 
       if (result.status === 'applied' || result.status === 'replay') {
         setPendingProposal(null);
         setEditorMode({ kind: 'idle' });
         await loadSnapshot();
+        if (!mountedRef.current) return;
         setStatusNotice(
           result.status === 'applied'
             ? `Saved approved change locally (library revision ${result.revision}).`
@@ -164,15 +250,24 @@ export function LibraryWorkspace() {
         );
       } else {
         setPendingProposal(null);
+        if (result.status === 'conflict') {
+          await loadSnapshot();
+          if (!mountedRef.current) return;
+        }
         setActionError(`${result.status.toUpperCase()}: ${result.reason}`);
       }
     } catch (error) {
+      if (!mountedRef.current) return;
       setPendingProposal(null);
       setActionError(
         error instanceof Error ? error.message : 'Unexpected error while saving approved change.',
       );
     } finally {
-      setApplying(false);
+      selfApplyingRevisionRef.current = false;
+      mutationGuardRef.current.releaseApply();
+      if (mountedRef.current) {
+        setApplying(false);
+      }
     }
   };
 

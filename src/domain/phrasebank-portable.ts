@@ -121,6 +121,56 @@ export async function serializePhraseEditorialPortableWorkspace(
   });
 }
 
+export interface PortableWorkspaceBudget {
+  readonly estimatedChars: number;
+  readonly maxPortableChars: number;
+  readonly estimatedBytes: number;
+  readonly maxPortableBytes: number;
+  readonly utilizationPercent: number;
+  readonly approachingLimit: boolean;
+  readonly portableSaveable: boolean;
+}
+
+const BUDGET_ESTIMATE_TIMESTAMP = '2026-01-01T00:00:00.000Z';
+const BUDGET_ESTIMATE_DIGEST = '0'.repeat(64);
+const SHARED_TEXT_ENCODER = new TextEncoder();
+
+/**
+ * Synchronously measures how closely a valid PhraseEditorialWorkspaceSnapshot
+ * approaches the portable JSON workspace file limits (200,000 chars / 2 MiB)
+ * without silently truncating or modifying entity capacity rules.
+ */
+export function measurePhraseEditorialPortableBudget(
+  snapshot: PhraseEditorialWorkspaceSnapshot,
+): PortableWorkspaceBudget {
+  const skeletonJson = canonicalJson({
+    format: PHRASE_EDITORIAL_PORTABLE_FORMAT,
+    version: PHRASE_EDITORIAL_PORTABLE_VERSION,
+    exportedAt: BUDGET_ESTIMATE_TIMESTAMP,
+    syntheticOnly: true,
+    integrityDisclosure: PHRASE_EDITORIAL_INTEGRITY_DISCLOSURE,
+    snapshot,
+    digest: BUDGET_ESTIMATE_DIGEST,
+  });
+  const estimatedChars = skeletonJson.length;
+  const estimatedBytes = SHARED_TEXT_ENCODER.encode(skeletonJson).byteLength;
+  const charRatio = estimatedChars / PHRASEBANK_LIMITS.maxPortableChars;
+  const byteRatio = estimatedBytes / PHRASEBANK_LIMITS.maxPortableBytes;
+  const maxRatio = Math.max(charRatio, byteRatio);
+
+  return deepFreeze({
+    estimatedChars,
+    maxPortableChars: PHRASEBANK_LIMITS.maxPortableChars,
+    estimatedBytes,
+    maxPortableBytes: PHRASEBANK_LIMITS.maxPortableBytes,
+    utilizationPercent: Math.round(maxRatio * 100),
+    approachingLimit: maxRatio >= 0.8,
+    portableSaveable:
+      estimatedChars <= PHRASEBANK_LIMITS.maxPortableChars &&
+      estimatedBytes <= PHRASEBANK_LIMITS.maxPortableBytes,
+  });
+}
+
 export async function parseAndVerifyPhraseEditorialPortableBytes(
   rawBytes: Uint8Array,
 ): Promise<PhraseEditorialPortableEnvelope> {

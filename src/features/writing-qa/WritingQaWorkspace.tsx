@@ -228,7 +228,8 @@ export function WritingQaWorkspace() {
     setPolicyError(null);
     setPolicyStatusNotice(null);
     try {
-      await controller.loadSyntheticWp05EditorialSample();
+      const applied = await controller.loadSyntheticWp05EditorialSample();
+      if (!applied) return;
       setPolicyStatusNotice(
         'Loaded WP05 synthetic phrasebank & editorial policy workspace (session-only, read-only).',
       );
@@ -244,7 +245,8 @@ export function WritingQaWorkspace() {
     setPolicyError(null);
     setPolicyStatusNotice(null);
     try {
-      await controller.loadPortablePolicyFile(file, policyUploadConsent);
+      const applied = await controller.loadPortablePolicyFile(file, policyUploadConsent);
+      if (!applied) return;
       setPolicyStatusNotice(
         `Verified and loaded WP05 portable policy "${file.name}" (session-only, SHA-256 verified).`,
       );
@@ -260,7 +262,7 @@ export function WritingQaWorkspace() {
       const exported = controller.buildExport(format, includeExcerpts, syntheticExcerptConsent);
       triggerBrowserDownload(exported.content, exported.filename, exported.mimeType);
       setExportNotice(
-        `Advisory QA report "${exported.filename}" offered for download (${exported.byteLength.toLocaleString('en-US')} bytes, ${includeExcerpts ? 'with bounded excerpts' : 'metadata & findings only — full source omitted'}).`,
+        `Advisory QA report "${exported.filename}" offered for download (${exported.byteLength.toLocaleString('en-US')} bytes, ${includeExcerpts ? 'with bounded excerpts' : 'matched substrings & findings included — full source omitted'}).`,
       );
     } catch (err) {
       setExportError(err instanceof Error ? err.message : 'Failed to generate advisory report.');
@@ -1233,11 +1235,13 @@ export function WritingQaWorkspace() {
             {resultTab === 'export' && (
               <div className="stack-md" data-testid="qa-export-panel">
                 <div className="banner banner-info" style={{ marginBottom: 0 }}>
-                  <strong>Privacy-first advisory report export:</strong> By default, exports
-                  include <strong>only</strong> structured metadata, check coverage, and finding
-                  records — full manuscript source text is omitted. Advisory JSON reports use
-                  format <code>termforge-writing-qa-report</code> v1 and are intentionally
-                  incompatible with canonical Library backups.
+                  <strong>Privacy-first advisory report export:</strong> By default, exports omit
+                  full manuscript source text and unrequested surrounding context, while still
+                  including <strong>matched surface substrings</strong> (
+                  <code>observedSurface</code>), advisory suggestions, rationales, and scoped
+                  glossary terms for emitted findings. Advisory JSON reports use format{' '}
+                  <code>termforge-writing-qa-report</code> v1 and are intentionally incompatible
+                  with canonical Library backups.
                 </div>
 
                 <div className="stack-sm">

@@ -25,7 +25,7 @@ export interface ExportedTurkishReport {
   readonly byteLength: number;
 }
 
-const FORMULA_TRIGGER_RE = /^[=+\-@\t\r]/;
+const FORMULA_TRIGGER_RE = /^[ \t\r\n]*[=+\-@\t\r\n]/;
 
 export function escapeTurkishCsvCell(raw: string): string {
   const safe = FORMULA_TRIGGER_RE.test(raw) ? `'${raw}` : raw;
@@ -215,8 +215,8 @@ export function exportTurkishAnalysisReport(
     '',
     ...input.result.combinedSpans.map((item) => {
       const linesOut = [
-        `- **[\`${item.primaryKind}\`]** \`${item.surface.replace(/`/g, '\\`')}\` ([${item.start}, ${item.end})${item.ambiguous ? ' · BELİRSİZ' : ''}${item.protectedByAssertion ? ' · KORUMALI' : ''})`,
-        `  - Gerekçe: ${item.rationale}`,
+        `- **[\`${item.primaryKind}\`]** \`${item.surface.replace(/`/g, '\\`').replace(/[\r\n]+/g, ' ')}\` ([${item.start}, ${item.end})${item.ambiguous ? ' · BELİRSİZ' : ''}${item.protectedByAssertion ? ' · KORUMALI' : ''})`,
+        `  - Gerekçe: ${item.rationale.replace(/[\r\n]+/g, ' ')}`,
       ];
       if (input.includeExcerpts) {
         linesOut.push(`  - Kesit: "${buildExcerpt(input.rawText, item.start, item.end)}"`);

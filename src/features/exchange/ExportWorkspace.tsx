@@ -55,6 +55,7 @@ export function ExportWorkspace() {
 
   const mountedRef = useRef(true);
   const snapshotLoadSeqRef = useRef(0);
+  const loadedRevisionRef = useRef<number | null>(null);
 
   const sessionRun = getSessionExtractionRun();
 
@@ -68,6 +69,7 @@ export function ExportWorkspace() {
           currentLoadSeq: snapshotLoadSeqRef.current,
         })
       ) {
+        loadedRevisionRef.current = providedSnapshot.libraryRevision;
         setSnapshot(providedSnapshot);
         setStorageError(null);
         setLoading(false);
@@ -88,6 +90,7 @@ export function ExportWorkspace() {
           currentLoadSeq: snapshotLoadSeqRef.current,
         })
       ) {
+        loadedRevisionRef.current = loaded.libraryRevision;
         setSnapshot(loaded);
       }
     } catch (error) {
@@ -98,6 +101,7 @@ export function ExportWorkspace() {
           currentLoadSeq: snapshotLoadSeqRef.current,
         })
       ) {
+        loadedRevisionRef.current = null;
         setStorageError(
           error instanceof Error ? error.message : 'Unable to open browser IndexedDB library.',
         );
@@ -119,8 +123,16 @@ export function ExportWorkspace() {
   useEffect(() => {
     mountedRef.current = true;
     void loadSnapshot();
+    const repo = getBrowserLibraryRepository();
+    const unsub = repo.subscribeRevision((revision) => {
+      if (!mountedRef.current) return;
+      if (revision !== loadedRevisionRef.current) {
+        void loadSnapshot();
+      }
+    });
     return () => {
       mountedRef.current = false;
+      unsub();
     };
   }, [loadSnapshot]);
 

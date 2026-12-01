@@ -32,10 +32,12 @@ import {
   type VariantRole,
 } from '@/domain/phrasebank';
 import {
+  measurePhraseEditorialPortableBudget,
   parseAndVerifyPhraseEditorialPortableBytes,
   planPortableWorkspaceReopen,
   serializePhraseEditorialPortableWorkspace,
   type PhraseEditorialPortableEnvelope,
+  type PortableWorkspaceBudget,
   type SerializedPortablePhraseWorkspace,
 } from '@/domain/phrasebank-portable';
 import { buildSyntheticPhraseEditorialSample } from '@/domain/synthetic-phrasebank-sample';
@@ -55,6 +57,7 @@ export interface StagedPortableWorkspace {
 
 export interface PhrasebankControllerState {
   readonly workspace: PhraseEditorialWorkspaceSnapshot;
+  readonly portableBudget: PortableWorkspaceBudget;
   readonly sampleLoaded: boolean;
   readonly pendingProposal: ProposedPhraseEditorialChange | null;
   readonly proposingBusy: boolean;
@@ -156,8 +159,10 @@ export class PhrasebankSessionController {
     this.onStateChange = deps.onStateChange;
     this.nowIso = deps.nowIso ?? (() => new Date().toISOString());
     this.generateId = deps.generateId ?? defaultGenerateId;
+    const initialWorkspace = createEmptyPhraseEditorialWorkspace();
     this.state = {
-      workspace: createEmptyPhraseEditorialWorkspace(),
+      workspace: initialWorkspace,
+      portableBudget: measurePhraseEditorialPortableBudget(initialWorkspace),
       sampleLoaded: false,
       pendingProposal: null,
       proposingBusy: false,
@@ -189,7 +194,12 @@ export class PhrasebankSessionController {
 
   private setState(patch: Partial<PhrasebankControllerState>): void {
     if (!this.mounted) return;
-    this.state = { ...this.state, ...patch };
+    const nextWorkspace = patch.workspace ?? this.state.workspace;
+    const portableBudget =
+      patch.workspace !== undefined
+        ? measurePhraseEditorialPortableBudget(nextWorkspace)
+        : this.state.portableBudget;
+    this.state = { ...this.state, ...patch, portableBudget };
     this.onStateChange?.(this.state);
   }
 

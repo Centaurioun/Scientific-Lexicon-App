@@ -70,6 +70,8 @@ export class WritingQaSessionController {
   private listeners = new Set<() => void>();
   private activeAbort: AbortController | null = null;
   private runToken = 0;
+  private policyEpoch = 0;
+  private sessionEpoch = 0;
   private disposed = false;
 
   constructor() {
@@ -259,37 +261,62 @@ export class WritingQaSessionController {
     });
   }
 
-  async loadSyntheticWp05EditorialSample(): Promise<void> {
+  async loadSyntheticWp05EditorialSample(): Promise<boolean> {
+    if (this.disposed) return false;
+    const mySessionEpoch = this.sessionEpoch;
+    const myPolicyEpoch = ++this.policyEpoch;
     const workspace = buildSyntheticPhraseEditorialSample();
     const firstProfile = workspace.profiles.find((p) => p.active) ?? workspace.profiles[0] ?? null;
     const loadedPolicy = firstProfile
       ? await loadWp06PolicyFromWorkspace(workspace, firstProfile.id)
       : null;
-    if (this.disposed) return;
+    if (
+      this.disposed ||
+      mySessionEpoch !== this.sessionEpoch ||
+      myPolicyEpoch !== this.policyEpoch
+    ) {
+      return false;
+    }
     this.invalidateResult({
       policyWorkspace: workspace,
       selectedPolicyProfileId: firstProfile?.id ?? null,
       loadedPolicy,
     });
+    return true;
   }
 
-  async selectPolicyProfile(profileId: string | null): Promise<void> {
-    if (!profileId || !this.state.policyWorkspace) {
+  async selectPolicyProfile(profileId: string | null): Promise<boolean> {
+    if (this.disposed) return false;
+    const mySessionEpoch = this.sessionEpoch;
+    const myPolicyEpoch = ++this.policyEpoch;
+    const workspace = this.state.policyWorkspace;
+    if (!profileId || !workspace) {
       this.invalidateResult({
         selectedPolicyProfileId: null,
         loadedPolicy: null,
       });
-      return;
+      return true;
     }
-    const loadedPolicy = await loadWp06PolicyFromWorkspace(this.state.policyWorkspace, profileId);
-    if (this.disposed) return;
+    const loadedPolicy = await loadWp06PolicyFromWorkspace(workspace, profileId);
+    if (
+      this.disposed ||
+      mySessionEpoch !== this.sessionEpoch ||
+      myPolicyEpoch !== this.policyEpoch ||
+      this.state.policyWorkspace !== workspace
+    ) {
+      return false;
+    }
     this.invalidateResult({
       selectedPolicyProfileId: profileId,
       loadedPolicy,
     });
+    return true;
   }
 
-  async loadPortablePolicyFile(file: File, syntheticConsentChecked: boolean): Promise<void> {
+  async loadPortablePolicyFile(file: File, syntheticConsentChecked: boolean): Promise<boolean> {
+    if (this.disposed) return false;
+    const mySessionEpoch = this.sessionEpoch;
+    const myPolicyEpoch = ++this.policyEpoch;
     if (!syntheticConsentChecked) {
       throw new Error(
         'Confirm synthetic-only consent (G4 NOT READY) before loading a WP05 portable editorial policy file.',
@@ -301,23 +328,49 @@ export class WritingQaSessionController {
         `Portable policy file "${file.name}" (${file.size.toLocaleString('en-US')} bytes) exceeds the 2 MiB (${WRITING_QA_LIMITS.maxPortablePolicyBytes.toLocaleString('en-US')} bytes) limit and was rejected before reading.`,
       );
     }
-    const rawBuffer = await file.arrayBuffer();
-    const bytes = new Uint8Array(rawBuffer);
-    const verified = await parseAndVerifyPhraseEditorialPortableBytes(bytes);
-    const firstProfile =
-      verified.snapshot.profiles.find((p) => p.active) ?? verified.snapshot.profiles[0] ?? null;
-    const loadedPolicy = firstProfile
-      ? await loadWp06PolicyFromPortableBytes(bytes, firstProfile.id)
-      : null;
-    if (this.disposed) return;
-    this.invalidateResult({
-      policyWorkspace: verified.snapshot,
-      selectedPolicyProfileId: firstProfile?.id ?? null,
-      loadedPolicy,
-    });
+    try {
+      const rawBuffer = await file.arrayBuffer();
+      if (
+        this.disposed ||
+        mySessionEpoch !== this.sessionEpoch ||
+        myPolicyEpoch !== this.policyEpoch
+      ) {
+        return false;
+      }
+      const bytes = new Uint8Array(rawBuffer);
+      const verified = await parseAndVerifyPhraseEditorialPortableBytes(bytes);
+      const firstProfile =
+        verified.snapshot.profiles.find((p) => p.active) ?? verified.snapshot.profiles[0] ?? null;
+      const loadedPolicy = firstProfile
+        ? await loadWp06PolicyFromPortableBytes(bytes, firstProfile.id)
+        : null;
+      if (
+        this.disposed ||
+        mySessionEpoch !== this.sessionEpoch ||
+        myPolicyEpoch !== this.policyEpoch
+      ) {
+        return false;
+      }
+      this.invalidateResult({
+        policyWorkspace: verified.snapshot,
+        selectedPolicyProfileId: firstProfile?.id ?? null,
+        loadedPolicy,
+      });
+      return true;
+    } catch (err) {
+      if (
+        this.disposed ||
+        mySessionEpoch !== this.sessionEpoch ||
+        myPolicyEpoch !== this.policyEpoch
+      ) {
+        return false;
+      }
+      throw err;
+    }
   }
 
   clearPolicy(): void {
+    this.policyEpoch += 1;
     this.invalidateResult({
       policyWorkspace: null,
       selectedPolicyProfileId: null,
@@ -326,6 +379,8 @@ export class WritingQaSessionController {
   }
 
   clearSession(browserSnapshot: LibrarySnapshot | null): void {
+    this.sessionEpoch += 1;
+    this.policyEpoch += 1;
     this.invalidateResult({
       singleText: '',
       pairedSegments: [],
@@ -461,9 +516,15 @@ export class WritingQaSessionController {
 
   dispose(): void {
     this.disposed = true;
+    this.runToken += 1;
+    this.policyEpoch += 1;
+    this.sessionEpoch += 1;
     if (this.activeAbort) {
       this.activeAbort.abort();
       this.activeAbort = null;
+    }
+    if (this.state.status === 'running') {
+      this.state = { ...this.state, status: 'idle' };
     }
     this.listeners.clear();
   }

@@ -36,9 +36,13 @@ test('the default 5,000 occurrence ceiling renders a complete bounded synthetic 
   await expect(page.getByTestId('occurrence-total')).toHaveText('5000', { timeout: 60_000 });
   const analysisMs = Date.now() - startedAt;
   const rowRenderStartedAt = Date.now();
-  await expect(page.getByTestId('candidate-row')).toHaveCount(5_000, { timeout: 60_000 });
+  await expect(page.getByTestId('candidate-row')).toHaveCount(100, { timeout: 60_000 });
   const rowRenderMs = Date.now() - rowRenderStartedAt;
-  console.info(`Synthetic 5,000-occurrence UI: analysis ${analysisMs} ms; 5,000 rows visible ${rowRenderMs} ms after count update`);
+  await expect(page.getByTestId('candidate-pagination')).toContainText('Showing 1–100 of 5,000 (Page 1 of 50)');
+  await page.getByTestId('candidate-pagination').getByRole('button', { name: 'Last' }).click();
+  await expect(page.getByTestId('candidate-pagination')).toContainText('Showing 4,901–5,000 of 5,000 (Page 50 of 50)');
+  await expect(page.getByTestId('candidate-row').last()).toContainText('CD4+');
+  console.info(`Synthetic 5,000-occurrence UI: analysis ${analysisMs} ms; first 100 paginated rows visible ${rowRenderMs} ms after count update`);
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 });
 
@@ -54,9 +58,13 @@ test('the provisional 10,000 hard ceiling is configurable and renders without tr
   await expect(page.getByTestId('occurrence-total')).toHaveText('10000', { timeout: 90_000 });
   const analysisMs = Date.now() - startedAt;
   const rowRenderStartedAt = Date.now();
-  await expect(page.getByTestId('candidate-row')).toHaveCount(10_000, { timeout: 90_000 });
+  await expect(page.getByTestId('candidate-row')).toHaveCount(100, { timeout: 90_000 });
   const rowRenderMs = Date.now() - rowRenderStartedAt;
-  console.info(`Synthetic 10,000-occurrence UI: analysis ${analysisMs} ms; 10,000 rows visible ${rowRenderMs} ms after count update`);
+  await expect(page.getByTestId('candidate-pagination')).toContainText('Showing 1–100 of 10,000 (Page 1 of 100)');
+  await page.getByTestId('candidate-pagination').getByRole('button', { name: 'Last' }).click();
+  await expect(page.getByTestId('candidate-pagination')).toContainText('Showing 9,901–10,000 of 10,000 (Page 100 of 100)');
+  await expect(page.getByTestId('candidate-row').last()).toContainText('CD4+');
+  console.info(`Synthetic 10,000-occurrence UI: analysis ${analysisMs} ms; first 100 paginated rows visible ${rowRenderMs} ms after count update`);
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 });
 

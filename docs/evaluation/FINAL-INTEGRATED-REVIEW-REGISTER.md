@@ -31,3 +31,24 @@
 
 ## Owner-authorized execution checkpoint — 2026-12-01
 [WP07 final qualification](WP07-FINAL-QUALIFICATION.md) at `916dbe7613a47d1e338339dd5475bbd3a849ac36`, 250/250 native PASS. FIR-01 updated observation: WP07 5k 35126.7ms, max RAF 32498.7ms, 10k 4929.6ms. Repeated anomaly, cause unestablished. [R1–R10 execution](../FINAL_INTEGRATED_REVIEW_HARDENING.md) now authorized by owner's combined prompt. Original matrix historical; builder must append per-item evidence/disposition and explicit residuals. No G4/G5/G6 unlock.
+
+---
+
+## 3. Final Integrated Review & Hardening Dispositions (`R1`–`R10`, 2026-12-01)
+
+Full investigation, reproduction, fix implementation, counterbalanced production profiling, browser audit, and local regression evidence are recorded in [Final Integrated Review Report](FINAL-INTEGRATED-REVIEW-REPORT.md). Verdict: **`HARDENED — INDEPENDENT FINAL QUALIFICATION PENDING`** (`G4 NOT READY · G5 NOT ESTABLISHED · G6 NOT APPROVED · D3 DOCX EXCLUDED`).
+
+| ID | Disposition Status | Resolution Evidence & Residual Boundary |
+|---|---|---|
+| **FIR-01** | **FIXED–VERIFIED (Local Production)** · Independent native CI rerun pending | Isolated root cause to synchronous DOM mounting (`95,218` / `190,219` nodes) in `CandidateTable` & `SourceContext`. Implemented deterministic lossless pagination (`src/features/extraction/pagination.ts`: `100` rows/page, `25` groups/page, `250` segments / `24,000` chars per source window, auto-jump on selection). Verified `17×–119×` max-RAF speedups and `2/2` `production-performance.spec.ts` PASS; native Linux runner confirmation pending sync. |
+| **FIR-02** | **FIXED–VERIFIED** | Hardened `WritingQaSessionController` (`policyEpoch`/`sessionEpoch`/`runToken`/StrictMode `dispose()`), `TurkishWorkspaceController` (`dispose()`), `LibraryWorkspace` (`src/features/library/library-guards.ts`), `ExtractionWorkspace`, and `ExportWorkspace`. Verified via `tests/unit/fir-r2-concurrency.test.ts` (`6/6` PASS). |
+| **FIR-03** | **FIXED–VERIFIED** | Excluded `archived: true` and missing-parent `preferredVariants` inside `buildWp06EditorialQaPolicy()` (`src/application/editorial-profiles.ts`), matching `writing-qa-editorial.ts`. Verified via `editorial-profiles.test.ts` (`3/3`) & `fir-r6-semantics.test.ts` (`2/2`). |
+| **FIR-04** | **FIXED–VERIFIED (With Explicit Ceiling)** | Added `measurePhraseEditorialPortableBudget` (`src/domain/phrasebank-portable.ts`) with live char/byte meter, `>= 80%` / `> 200k` warning, and save blocking without schema changes or silent truncation. Portable phrasebank files remain explicitly separate from canonical v1 IndexedDB backups. |
+| **FIR-05** | **FIXED–VERIFIED** | Unified `/^[ \t\r\n]*[=+\-@\t\r\n]/` CSV neutralization + single-line Markdown escaping across WP05/WP06/WP07 exporters; updated WP06/WP07 export notices to state default reports omit raw manuscript/context text while including matched `observedSurface` substrings and rationales (`tests/unit/fir-r3-integrity-privacy.test.ts`, `3/3` PASS). |
+| **FIR-06** | **DEFERRED–OWNER/EXTERNAL GATE (Intentional Limitation)** | Paired EN/TR mode remains scoped to bilingual terminology & numeric/placeholder parity checks; per-side editorial policy rules remain Single Document mode only (`WP08` out of scope). |
+| **FIR-07** | **FIXED–VERIFIED (Bounded Scales) / ACCEPTED LIMITATION** | UI pagination + fail-closed `10k` occurrence cap prevent render stalls; `11k` cap fails closed cleanly (`861.0 ms`, `0` rows). Near-`200k`-char `WritingQA` (`207.5 ms`, RAF `83.3 ms`) and `Turkish` (`962.9 ms`, RAF `283.3 ms`) remain within caps without Worker complexity; accepted bounded behavior. |
+| **FIR-08** | **ACCEPTED LIMITATION / DEFERRED–OWNER/EXTERNAL GATE (G5)** | `tr-morph-v1` remains a deterministic closed 40-rule table with exact `I/İ/ı` separation and symbol protection (`G5 NOT ESTABLISHED`). External analyzers (Zemberek/TRmorph) require future `G1` qualification + `G5` holdout evaluation. |
+| **FIR-09** | **DEFERRED–OWNER/EXTERNAL GATE** | `/turkish` retains `TR/EN` UI toggle plus secondary `/exchange` entry link; legacy routes remain English pending dedicated future i18n architecture. |
+| **FIR-10** | **DEFERRED–OWNER/EXTERNAL GATE** | Node 20 workflow deprecation warning on `.github/workflows/termforge-native-qualification.yml` remains nonblocking; workflow kept intact per baseline freeze rule. |
+| **FIR-11** | **DEFERRED–OWNER/EXTERNAL GATE (Blocked)** | `D3 DOCX`, unqualified `TBX/TMX/XML`, live external sources/AI, rights/license clearances, `G4`, `G5`, and `G6` remain blocked/unapproved. AI Studio Bun container omits `package-lock.json` (`test:gate` `1/4` locally vs `4/4` native CI). |
+
