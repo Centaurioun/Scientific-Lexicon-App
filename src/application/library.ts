@@ -1,7 +1,9 @@
 import {
+  parseReplaceLibraryApproval,
   parseRestoreApproval,
-  validateBackup,
-  type BackupEnvelope,
+  validateAnyBackup,
+  type AnyBackupEnvelope,
+  type ReplaceLibraryApproval,
   type RestoreApproval,
 } from '@/domain/backup';
 import {
@@ -33,6 +35,7 @@ export interface LookupOptions {
   mode?: LookupMode;
   language?: LibraryLanguageFilter;
   role?: 'all' | ExpressionRole;
+  includeArchived?: boolean;
 }
 
 export interface HomonymSibling {
@@ -45,11 +48,15 @@ export async function listLibrary(repo: LibraryRepository): Promise<LibrarySnaps
   return parseLibrarySnapshot(snapshot);
 }
 
-export function findExpressions(snapshot: LibrarySnapshot, query: string): Expression[] {
-  const matched =
-    query.length === 0
-      ? [...snapshot.expressions]
-      : snapshot.expressions.filter((expr) => expr.text.includes(query));
+export function findExpressions(
+  snapshot: LibrarySnapshot,
+  query: string,
+  includeArchived = false,
+): Expression[] {
+  const matched = snapshot.expressions.filter((expr) => {
+    if (!includeArchived && expr.lifecycleStatus !== 'active') return false;
+    return query.length === 0 ? true : expr.text.includes(query);
+  });
 
   return matched.sort((a, b) => {
     const byText = compareCodeUnits(a.text, b.text);
@@ -68,8 +75,6 @@ function matchesQueryByMode(expr: Expression, query: string, mode: LookupMode): 
     case 'prefix':
       return expr.text.startsWith(query);
     case 'case-insensitive-view': {
-      // Search-only case folding; never alters stored canonical expression text.
-      // Respect Turkish dotted/dotless I/İ/ı rules when evaluating Turkish expressions.
       if (expr.language.kind === 'language' && expr.language.tag === 'tr') {
         return expr.text.toLocaleLowerCase('tr').includes(query.toLocaleLowerCase('tr'));
       }
@@ -78,10 +83,6 @@ function matchesQueryByMode(expr: Expression, query: string, mode: LookupMode): 
   }
 }
 
-/**
- * Pure read-only terminology lookup with explicit mode selection, language/role filters,
- * and deterministic UTF-16 code-unit sorting. Never normalizes or mutates stored expressions.
- */
 export function lookupExpressions(
   snapshot: LibrarySnapshot,
   options: LookupOptions = {},
@@ -90,8 +91,10 @@ export function lookupExpressions(
   const mode: LookupMode = options.mode ?? 'substring';
   const language: LibraryLanguageFilter = options.language ?? 'all';
   const role: 'all' | ExpressionRole = options.role ?? 'all';
+  const includeArchived = options.includeArchived ?? false;
 
   const matched = snapshot.expressions.filter((expr) => {
+    if (!includeArchived && expr.lifecycleStatus !== 'active') return false;
     if (language === 'undetermined') {
       if (expr.language.kind !== 'undetermined') return false;
     } else if (!languageMatchesFilter(expr.language, language)) {
@@ -110,23 +113,21 @@ export function lookupExpressions(
   });
 }
 
-/**
- * Finds other concepts in the snapshot that share an exact expression surface with `conceptId`
- * (e.g. homonym abbreviations like "PD"). Read-only inspection helper; never merges concepts.
- */
 export function findHomonymSiblings(
   snapshot: LibrarySnapshot,
   conceptId: string,
 ): HomonymSibling[] {
   const ownSurfaces = new Set(
-    snapshot.expressions.filter((e) => e.conceptId === conceptId).map((e) => e.text),
+    snapshot.expressions
+      .filter((e) => e.conceptId === conceptId && e.lifecycleStatus === 'active')
+      .map((e) => e.text),
   );
   if (ownSurfaces.size === 0) return [];
 
   const seen = new Set<string>();
   const siblings: HomonymSibling[] = [];
   for (const expr of snapshot.expressions) {
-    if (expr.conceptId === conceptId) continue;
+    if (expr.conceptId === conceptId || expr.lifecycleStatus !== 'active') continue;
     if (!ownSurfaces.has(expr.text)) continue;
     const key = `${expr.text}\u0000${expr.conceptId}`;
     if (seen.has(key)) continue;
@@ -147,6 +148,11 @@ export async function proposeChange(
 ): Promise<ProposedChange> {
   const validSnapshot = parseLibrarySnapshot(snapshot);
   const validPayload = parseChangePayload(payload);
+  if (validPayload.libraryGeneration !== validSnapshot.libraryGeneration) {
+    throw new Error(
+      `Proposal libraryGeneration "${validPayload.libraryGeneration}" does not match snapshot generation "${validSnapshot.libraryGeneration}".`,
+    );
+  }
   const frozenPayload = cloneAndFreezeJson(validPayload);
   const payloadDigest = await digest(frozenPayload);
   const preview = Object.freeze(buildChangePreview(validSnapshot, frozenPayload));
@@ -165,6 +171,7 @@ export function approveChange(proposal: ProposedChange): Approval {
   const validPayload = parseChangePayload(proposal.payload);
   return Object.freeze({
     batchId: validPayload.batchId,
+    libraryGeneration: validPayload.libraryGeneration,
     digest: proposal.digest,
     actor: 'local-user' as const,
     approvedAt: new Date().toISOString(),
@@ -212,6 +219,13 @@ export async function applyChange(
     };
   }
 
+  if (validApproval.libraryGeneration !== validPayload.libraryGeneration) {
+    return {
+      status: 'invalid',
+      reason: `Approval libraryGeneration "${validApproval.libraryGeneration}" does not match payload libraryGeneration "${validPayload.libraryGeneration}".`,
+    };
+  }
+
   if (validApproval.digest !== recomputedDigest) {
     return {
       status: 'invalid',
@@ -228,7 +242,7 @@ export async function applyChange(
   return repo.apply(frozenProposal, validApproval);
 }
 
-export function approveRestore(backup: BackupEnvelope): RestoreApproval {
+export function approveRestore(backup: AnyBackupEnvelope): RestoreApproval {
   if (!backup || typeof backup !== 'object' || typeof backup.digest !== 'string') {
     throw new Error('Validated BackupEnvelope is required before approving restore.');
   }
@@ -241,13 +255,13 @@ export function approveRestore(backup: BackupEnvelope): RestoreApproval {
 
 export async function restoreEmptyLibrary(
   repo: RecoveryRepository,
-  backup: BackupEnvelope,
+  backup: AnyBackupEnvelope,
   approval: RestoreApproval,
 ): Promise<ApplyResult> {
-  let validatedBackup: BackupEnvelope;
+  let validatedBackup: AnyBackupEnvelope;
   let validApproval: RestoreApproval;
   try {
-    validatedBackup = await validateBackup(backup);
+    validatedBackup = await validateAnyBackup(backup);
     validApproval = parseRestoreApproval(approval);
   } catch (error) {
     return {
@@ -264,4 +278,85 @@ export async function restoreEmptyLibrary(
   }
 
   return repo.restoreEmpty(validatedBackup, validApproval);
+}
+
+export function approveReplaceLibrary(params: {
+  targetBackup: AnyBackupEnvelope | null;
+  targetKind: 'restore-backup' | 'reset-empty';
+  currentLibraryGeneration: string;
+  currentLibraryRevision: number;
+  currentBackupDigest: string;
+  typedConfirmation: string;
+}): ReplaceLibraryApproval {
+  if (params.targetKind === 'restore-backup' && !params.targetBackup) {
+    throw new Error('Validated target backup is required for restore-backup replacement.');
+  }
+  return Object.freeze(
+    parseReplaceLibraryApproval({
+      targetBackupDigest: params.targetBackup ? params.targetBackup.digest : null,
+      targetKind: params.targetKind,
+      currentLibraryGeneration: params.currentLibraryGeneration,
+      currentLibraryRevision: params.currentLibraryRevision,
+      currentBackupDigest: params.currentBackupDigest,
+      acknowledgedCurrentBackupDownload: true,
+      typedConfirmation: params.typedConfirmation,
+      actor: 'local-user',
+      approvedAt: new Date().toISOString(),
+    }),
+  );
+}
+
+export async function replaceNonEmptyLibrary(
+  repo: RecoveryRepository,
+  backup: AnyBackupEnvelope,
+  approval: ReplaceLibraryApproval,
+): Promise<ApplyResult> {
+  if (!repo.replaceLibrary) {
+    return { status: 'unavailable', reason: 'Repository does not support guarded non-empty replacement.' };
+  }
+  let validatedBackup: AnyBackupEnvelope;
+  let validApproval: ReplaceLibraryApproval;
+  try {
+    validatedBackup = await validateAnyBackup(backup);
+    validApproval = parseReplaceLibraryApproval(approval);
+  } catch (error) {
+    return {
+      status: 'invalid',
+      reason: error instanceof Error ? error.message : 'Invalid backup or replace approval.',
+    };
+  }
+
+  if (validApproval.targetKind !== 'restore-backup' || validApproval.targetBackupDigest !== validatedBackup.digest) {
+    return {
+      status: 'invalid',
+      reason: 'Replace approval does not match validated target backup digest.',
+    };
+  }
+
+  return repo.replaceLibrary(validatedBackup, validApproval);
+}
+
+export async function resetLibraryToEmpty(
+  repo: RecoveryRepository,
+  approval: ReplaceLibraryApproval,
+): Promise<ApplyResult> {
+  if (!repo.resetLibraryToEmpty) {
+    return { status: 'unavailable', reason: 'Repository does not support guarded empty reset.' };
+  }
+  let validApproval: ReplaceLibraryApproval;
+  try {
+    validApproval = parseReplaceLibraryApproval(approval);
+  } catch (error) {
+    return {
+      status: 'invalid',
+      reason: error instanceof Error ? error.message : 'Invalid reset approval.',
+    };
+  }
+  if (validApproval.targetKind !== 'reset-empty' || validApproval.targetBackupDigest !== null) {
+    return {
+      status: 'invalid',
+      reason: 'Reset approval must specify targetKind "reset-empty" with targetBackupDigest === null.',
+    };
+  }
+  return repo.resetLibraryToEmpty(validApproval);
 }
