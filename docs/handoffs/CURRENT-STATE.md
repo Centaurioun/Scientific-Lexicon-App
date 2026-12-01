@@ -100,3 +100,9 @@ Historical native baseline `1a141d81873609b9a31be4c7504bfb8df7577177` (`265/265`
 - Read [Block 01 Acceptance & Handoff Report](../evaluation/BLOCK01-ACCEPTANCE.md), [Block 01 Synthetic Evaluation](../evaluation/BLOCK01-SYNTHETIC-EVALUATION.md), and [Block 01 Implementation Ledger](BLOCK01-IMPLEMENTATION-LEDGER.md).
 - **Verdict:** **`IMPLEMENTED — INDEPENDENT QUALIFICATION PENDING`**. Next exact step: owner manually syncs/pushes to GitHub and runs `.github/workflows/termforge-native-qualification.yml` (`npm ci`, `npm run test:gate`, `npm run typecheck`, `npm run test`, `npm run build`, `npm run test:e2e`, `npm run test:e2e:prod`) for independent native Linux qualification. Stopped cleanly after Block 01; **Block 02 and Block 03 NOT started**. `G4 NOT READY`; `G5 NOT ESTABLISHED`; `G6 NOT APPROVED`; `DOCX EXCLUDED`.
 
+
+
+## Superseding owner progression decision — 2026-12-01
+Block 01 source `26118dcef378f11729089f9580ad3ba0064a0c4b` implemented locally. Historical native run 46642847425: 288/293 PASS, 5 E2E failures (not a qualification pass). Owner explicitly declines separate remediation and postpones GitHub Actions review until Block 03 final integrated review. [Final review queue](../evolution/FINAL-REVIEW-QUEUE.md). Block 02 authorized by owner execution prompt, no intermediate native gate. Preserve CI and actual local verification; do not claim failures resolved. G4/G5/G6 unchanged.
+
+[Block 02 handoff](EVOLUTION-BLOCK02-START.md), B2-01–10, stop before Block 03. Canonical v2 explicitly scoped migration and data lifecycle.

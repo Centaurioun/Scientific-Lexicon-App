@@ -158,3 +158,7 @@ Do **not** initiate Block 02 until explicit owner authorization and native Block
 
 - **Verdict:** **`IMPLEMENTED — INDEPENDENT QUALIFICATION PENDING`**
 - **Next Exact Step:** Owner manually syncs/pushes this branch to GitHub and runs `.github/workflows/termforge-native-qualification.yml` (`npm ci`, `npm run test:gate`, `npm run typecheck`, `npm run test`, `npm run build`, `npm run test:e2e`, `npm run test:e2e:prod`) for independent native Linux qualification.
+
+
+## Superseding owner progression decision — 2026-12-01
+Block 01 source `26118dcef378f11729089f9580ad3ba0064a0c4b` implemented locally. Historical native run 46642847425: 288/293 PASS, 5 E2E failures (not a qualification pass). Owner explicitly declines separate remediation and postpones GitHub Actions review until Block 03 final integrated review. [Final review queue](../evolution/FINAL-REVIEW-QUEUE.md). Block 02 authorized by owner execution prompt, no intermediate native gate. Preserve CI and actual local verification; do not claim failures resolved. G4/G5/G6 unchanged.
