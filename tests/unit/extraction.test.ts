@@ -53,6 +53,7 @@ describe('unknown scientific candidate discovery and unified extraction run (B3)
     expect(surfaces).not.toContain('TNF');
     expect(run.occurrences.every((o) => fixtureText.slice(o.start, o.end) === o.surface)).toBe(true);
     expect(run.occurrences.every((o) => o.state === 'new-candidate')).toBe(true);
+    expect(run.libraryGeneration).toBe(empty.libraryGeneration);
 
     // No duplicate (start, end) spans
     const spanKeys = run.occurrences.map((o) => `${o.start}:${o.end}`);

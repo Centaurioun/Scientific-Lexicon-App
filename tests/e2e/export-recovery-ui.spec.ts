@@ -39,7 +39,7 @@ test.describe('C4: Export and recovery workspace', () => {
     await expect(page.getByText('=1+1')).toBeVisible();
 
     // Navigate to Export & Recovery
-    await page.getByRole('link', { name: 'Export & Recovery', exact: true }).click();
+    await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Export & Recovery Workspace' })).toBeVisible();
     await expect(page.getByText(/Browser storage is not a permanent backup/i)).toBeVisible();
     await expect(page.getByText(/recoverable backups are limited to 16 MiB/i)).toBeVisible();
@@ -139,7 +139,7 @@ test.describe('C4: Export and recovery workspace', () => {
     );
     await page.getByTestId('confirm-nonempty-replacement').click();
     await expect(page.getByText(/Replaced non-empty library atomically/i)).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Library', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Lexicon', exact: true })).toBeVisible();
 
     // Reset uses the same verified-current-backup gate and retains no canonical content.
     const preResetDownloadPromise = page.waitForEvent('download');
@@ -155,7 +155,7 @@ test.describe('C4: Export and recovery workspace', () => {
     );
     await page.getByTestId('confirm-empty-reset').click();
     await expect(page.getByText(/Library reset atomically to a fresh generation/i)).toBeVisible();
-    await page.getByRole('link', { name: 'Library', exact: true }).click();
+    await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
     await expect(page.getByText(/Your terminology library is empty/i)).toBeVisible();
 
     // Restore into a genuinely empty isolated browser context
@@ -171,7 +171,7 @@ test.describe('C4: Export and recovery workspace', () => {
     await emptyPage.getByTestId('confirm-empty-restore').click();
     await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
 
-    await emptyPage.getByRole('link', { name: 'Library', exact: true }).click();
+    await emptyPage.getByRole('link', { name: 'Lexicon', exact: true }).click();
     await expect(emptyPage.getByText('2,4-dinitrophenol')).toBeVisible();
     await expect(emptyPage.getByText('=1+1')).toBeVisible();
     await emptyContext.close();

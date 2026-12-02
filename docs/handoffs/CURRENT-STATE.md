@@ -5,8 +5,8 @@ This section is the latest status. Earlier entries below remain historical and a
 ## Authority and source identity
 
 - Phase A (`B2-01–02`) and Phase B (`B2-03–05`) are accepted by the Principal Architect within their documented local engineering scope. Phase C (`B2-06–10`) remains authorized under TF-B02-ADR-009 and the subsequent Phase C Execution Direction 01.
-- Active source snapshot: `/Users/yusuf/Repos/Scientific-Lexicon-App-Block02`. It is a recovered source tree without a `.git` directory; no active branch or commit identity can be verified or should be fabricated.
-- Preserve `/Users/yusuf/Repos/Scientific-Lexicon-App-Block02-SOURCE-RECOVERY-MANIFEST.json` and the accepted Phase A and Phase B archives unchanged. Phase A archive SHA-256: `243b29c1835f7d23516aca20450279e32b6e61f1a91a2071a0a8f1e4ebc77eb3`. Phase B archive SHA-256: `399ed6bc8ede6a5408cf250be0589c013db08e6e48fd4900f51c9bd0e910f384`; manifest SHA-256: `fc10f17da18291cc82ff4c4214cda6597f1d8bb83f4c265aa798fc54f2feb4ee`.
+- Active source snapshot: recovered source tree without a `.git` directory; no active branch or commit identity can be verified or should be fabricated.
+- Preserve the source recovery manifest and accepted Phase A and Phase B archives unchanged. Phase A archive SHA-256: `243b29c1835f7d23516aca20450279e32b6e61f1a91a2071a0a8f1e4ebc77eb3`. Phase B archive SHA-256: `399ed6bc8ede6a5408cf250be0589c013db08e6e48fd4900f51c9bd0e910f384`; manifest SHA-256: `fc10f17da18291cc82ff4c4214cda6597f1d8bb83f4c265aa798fc54f2feb4ee`.
 
 ## Phase C implementation status
 
@@ -136,5 +136,13 @@ Historical native baseline `1a141d81873609b9a31be4c7504bfb8df7577177` (`265/265`
 
 ## Superseding owner progression decision — 2026-12-01
 Block 01 source `26118dcef378f11729089f9580ad3ba0064a0c4b` implemented locally. Historical native run 46642847425: 288/293 PASS, 5 E2E failures (not a qualification pass). Owner explicitly declines separate remediation and postpones GitHub Actions review until Block 03 final integrated review. [Final review queue](../evolution/FINAL-REVIEW-QUEUE.md). Block 02 authorized by owner execution prompt, no intermediate native gate. Preserve CI and actual local verification; do not claim failures resolved. G4/G5/G6 unchanged.
+
+### TermForge 2.0 — final execution assignment (2026-12-02)
+
+- Block 02 was terminally accepted under TF-B02-ADR-010. The accepted archive was synchronized to `codex/termforge-block02-accepted` as `b0269bc81e1a135a7fec1e46aacb6038357d66d5` (parent `3b6c7a25975770d240e3640d8f8ef26097bda471`, tree `16891bd90def45aaaa2eff0bdd4a9ba4889343bb`). TF-B03-ADR-001 accepted the synchronization review and admitted the integrated Block 03 plan.
+- B3-01–07 implementation is complete in the isolated candidate workspace. This includes four task hubs, explicit in-memory document context, lifecycle-safe post-commit matching, same-revision generation invalidation, saved custom-profile flow reuse, session-only paragraph alignment proposals, and route/mobile journeys. Detailed limits and queue dispositions are in [Block 03 Final Delivery](../evolution/BLOCK03-FINAL-DELIVERY.md).
+- Final local evidence on the integrated source: `npm ci` PASS; typecheck PASS; dependency gate 4/4; units 79 files / 284 tests PASS; build PASS; Chromium 45/45 PASS; production browser probes 2/2 PASS (5k 291.8 ms, 10k 416.5 ms analysis/render; max sampled RAF 16.7/16.8 ms). All evidence is synthetic and workload-specific.
+- Next gate: revalidate the actual remote parent and `codex/termforge-block03-final` availability; inspect the exact diff/tree and protected hashes; submit `BLOCK03_FINAL_PUBLICATION_ADMISSION_REVIEW` to the Architect through the existing Codex browser channel. Do not publish the branch ref or start native qualification before actual Architect admission. On admission, publish non-force, read the full remote tree back, dispatch the existing protected workflow on the exact commit, and report its actual run/jobs/tests/artifact.
+- After native qualification, submit `TERMFORGE_FINAL_TERMINAL_TASK_REVIEW` and wait for the Architect's actual terminal acceptance. Do not merge main, deploy, release, or open Block 04. G4 NOT READY; G5 NOT ESTABLISHED; G6 NOT APPROVED; DOCX/PDF excluded; TMX deferred.
 
 [Block 02 handoff](EVOLUTION-BLOCK02-START.md), B2-01–10, stop before Block 03. Canonical v2 explicitly scoped migration and data lifecycle.

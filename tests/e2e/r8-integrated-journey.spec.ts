@@ -52,7 +52,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     await expect(page.getByText(/Your terminology library is empty/i)).toBeVisible();
     await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 
-    await page.getByRole('link', { name: 'Extraction', exact: true }).click();
+    await page.getByRole('link', { name: 'Discover', exact: true }).click();
     await page
       .getByLabel('English scientific source text')
       .fill(`Periodontal ligament stem cells express TNF-α and CD4+ markers during ${EXT_SENTINEL}.`);
@@ -72,7 +72,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     await expect(page.getByLabel('English scientific source text')).toHaveValue('');
 
     // 2. Canonical /library lookup + add Turkish expression -> Rev 2
-    await page.getByRole('link', { name: 'Library', exact: true }).click();
+    await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
     await expect(page.getByTestId('expression-row').filter({ hasText: 'TNF-α' }).first()).toBeVisible();
     await page.getByRole('button', { name: 'Add expression' }).first().click();
     await page.getByLabel('Expression text').fill('tümör nekroz faktörü alfa');
@@ -90,7 +90,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     await page.getByLabel('Search expressions (case-sensitive)').fill('');
 
     // 3. /exchange canonical CSV export + S3 staged additive import with fresh pre-commit backup -> Rev 3
-    await page.getByRole('link', { name: 'Export & Recovery', exact: true }).click();
+    await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
     const csvPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: /Download CSV export/i }).click();
     const csvPath = await (await csvPromise).path();

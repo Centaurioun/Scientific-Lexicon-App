@@ -17,7 +17,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     await expect(page.getByText(/Your terminology library is empty/i)).toBeVisible();
 
     // 2. Navigate to Extraction and paste synthetic English text (session-only default)
-    await page.getByRole('link', { name: 'Extraction', exact: true }).click();
+    await page.getByRole('link', { name: 'Discover', exact: true }).click();
     await page
       .getByLabel('English scientific source text')
       .fill(
@@ -39,7 +39,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     await expect(page.getByLabel('English scientific source text')).toHaveValue('');
 
     // 5. Open Library, verify TNF-α persisted, add Turkish expression
-    await page.getByRole('link', { name: 'Library', exact: true }).click();
+    await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
     await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'Add expression' }).first().click();
@@ -58,7 +58,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     await page.getByLabel('Search expressions (case-sensitive)').fill('');
 
     // 6. Export CSV + download complete backup
-    await page.getByRole('link', { name: 'Export & Recovery', exact: true }).click();
+    await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
     const csvDownloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: /Download CSV export/i }).click();
     const csvDownload = await csvDownloadPromise;

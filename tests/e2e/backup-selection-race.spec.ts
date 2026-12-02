@@ -147,7 +147,7 @@ test('a stale slower backup selection cannot replace or restore over the later s
 
   await page.getByTestId('confirm-empty-restore').click();
   await expect(page.getByText(/Restored validated backup atomically/i)).toBeVisible();
-  await page.getByRole('link', { name: 'Library', exact: true }).click();
+  await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
   await expect(page.getByText('B-only-marker', { exact: true })).toBeVisible();
   await expect(page.getByText('A-only-marker', { exact: true })).toHaveCount(0);
 });

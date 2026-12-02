@@ -132,7 +132,7 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
   await replacementPage.reload();
   const reopenedReplacement = await downloadCanonicalBackup(replacementPage);
   expect(reopenedReplacement.snapshot).toEqual(replacement);
-  await replacementPage.getByRole('link', { name: 'Library', exact: true }).click();
+  await replacementPage.getByRole('link', { name: 'Lexicon', exact: true }).click();
   await expect(replacementPage.getByText('bağışıklık sistemi', { exact: true })).toBeVisible();
   await expect(replacementPage.getByText('old-only-term', { exact: true })).toHaveCount(0);
   await replacementContext.close();
@@ -140,7 +140,7 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
 
 async function downloadCanonicalBackupOnExchange(page: import('@playwright/test').Page) {
   if (!(await page.getByRole('heading', { name: 'Export & Recovery Workspace' }).count())) {
-    await page.getByRole('link', { name: 'Export & Recovery', exact: true }).click();
+    await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
   }
   return downloadCanonicalBackup(page);
 }

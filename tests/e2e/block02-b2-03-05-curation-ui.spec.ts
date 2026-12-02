@@ -97,7 +97,7 @@ test('reviewed concept metadata, lexical policy, evidence and Decision Memory pe
   await page.getByRole('button', { name: 'Archive concept' }).click();
   await page.getByRole('button', { name: 'Approve and save' }).click();
 
-  await page.getByRole('link', { name: 'Export & Recovery', exact: true }).click();
+  await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: /Download complete backup/i }).click();
   const downloadPath = await (await downloadPromise).path();

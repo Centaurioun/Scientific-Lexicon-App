@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-matcher';
 import { BrowserLocalNlpEngine } from '@/adapters/nlp/wink-engine';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -77,6 +78,7 @@ import {
   type RetainedRunMeta,
 } from './concurrency-controller';
 import { SourceContext } from './SourceContext';
+import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 
 const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
   'all',
@@ -87,6 +89,7 @@ const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
 ];
 
 export function ExtractionWorkspace() {
+  const documentContext = useDocumentContext();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -565,7 +568,7 @@ export function ExtractionWorkspace() {
     };
   }, [run]);
 
-  const runIsStale = Boolean(run && snapshot && run.libraryRevision !== snapshot.libraryRevision);
+  const runIsStale = Boolean(run && snapshot && (run.libraryGeneration !== snapshot.libraryGeneration || run.libraryRevision !== snapshot.libraryRevision));
 
   const openProposal = async (
     payload: ChangePayload,
@@ -1215,6 +1218,18 @@ export function ExtractionWorkspace() {
                   </div>
                   <span className="tag tag-mono">{run.algorithmVersion}</span>
                 </div>
+                {run.parsedDocument && !runIsStale && (
+                  <div className="row-inline">
+                    <button type="button" className="button button-secondary" onClick={() => documentContext.share(run.parsedDocument!, 'source', snapshot, run.algorithmVersion, 'en')}>
+                      Select as source document for Academic Studio
+                    </button>
+                    <button type="button" className="button button-secondary" onClick={() => documentContext.share(run.parsedDocument!, 'target', snapshot, run.algorithmVersion, 'en')}>
+                      Select as target document for Academic Studio
+                    </button>
+                    <Link className="button button-ghost" href="/turkish">Open Turkish analysis</Link>
+                    <Link className="button button-ghost" href="/writing-qa">Open Writing QA &amp; alignment</Link>
+                  </div>
+                )}
 
                 <div className="tabs" role="tablist" aria-label="Candidate state filter">
                   {(

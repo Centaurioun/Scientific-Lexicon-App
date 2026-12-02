@@ -6,6 +6,8 @@ import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
+import { BilingualAlignmentPanel } from './BilingualAlignmentPanel';
 import type { LibrarySnapshot } from '@/domain/schema';
 import {
   WRITING_QA_LIMITS,
@@ -112,6 +114,7 @@ function HighlightedTextBox({
 }
 
 export function WritingQaWorkspace() {
+  const documentContext = useDocumentContext();
   const controllerRef = useRef<WritingQaSessionController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new WritingQaSessionController();
@@ -149,6 +152,15 @@ export function WritingQaWorkspace() {
       controller.dispose();
     };
   }, [controller]);
+
+  useEffect(() => {
+    const policy = state.loadedPolicy;
+    documentContext.bindEditorialProfile(policy ? {
+      profileId: policy.profileId,
+      workspaceRevision: policy.workspaceRevision,
+      policyDigest: policy.policyDigest,
+    } : null);
+  }, [documentContext, state.loadedPolicy]);
 
   // Read-only canonical snapshot load from browser IndexedDB (ZERO writes!)
   useEffect(() => {
@@ -646,6 +658,14 @@ export function WritingQaWorkspace() {
           {/* Input Text Editor */}
           {state.mode === 'single-document' ? (
             <div className="field">
+              {documentContext.source && (
+                <div className="row-inline">
+                  <button type="button" className="button button-secondary" onClick={() => { controller.setFormat(documentContext.source!.parsedDocument.format as QaDocumentFormat); controller.setSingleText(documentContext.source!.parsedDocument.text); }}>
+                    Use shared document ({documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16 chars)
+                  </button>
+                  <button type="button" className="button button-ghost" onClick={() => documentContext.clear('source')}>Clear shared context</button>
+                </div>
+              )}
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <label htmlFor="qa-single-textarea">
                   Synthetic manuscript / section text (session-only, never auto-rewritten)
@@ -667,6 +687,7 @@ export function WritingQaWorkspace() {
             </div>
           ) : (
             <div className="stack-sm">
+              <BilingualAlignmentPanel onApply={(segments) => controller.setPairedSegments(segments)} />
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <span className="small">
                   <strong>

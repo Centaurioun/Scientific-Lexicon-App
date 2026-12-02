@@ -433,6 +433,7 @@ export async function analyzeText(
     id: crypto.randomUUID(),
     text,
     algorithmVersion,
+    libraryGeneration: snapshot.libraryGeneration,
     libraryRevision: snapshot.libraryRevision,
     occurrences,
     tokens,

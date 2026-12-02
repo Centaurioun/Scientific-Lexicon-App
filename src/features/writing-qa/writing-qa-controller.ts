@@ -139,11 +139,13 @@ export class WritingQaSessionController {
 
   setCanonicalSnapshot(snapshot: LibrarySnapshot | null): void {
     if (this.state.usingSyntheticDemoSnapshot) return;
+    const prevGeneration = this.state.canonicalSnapshot?.libraryGeneration ?? null;
+    const nextGeneration = snapshot?.libraryGeneration ?? null;
     const prevRev = this.state.canonicalSnapshot?.libraryRevision ?? null;
     const nextRev = snapshot?.libraryRevision ?? null;
     const prevCount = this.state.canonicalSnapshot?.expressions.length ?? 0;
     const nextCount = snapshot?.expressions.length ?? 0;
-    if (prevRev !== nextRev || prevCount !== nextCount) {
+    if (prevGeneration !== nextGeneration || prevRev !== nextRev || prevCount !== nextCount) {
       this.invalidateResult({ canonicalSnapshot: snapshot });
     } else {
       this.state = { ...this.state, canonicalSnapshot: snapshot };

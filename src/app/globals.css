@@ -255,6 +255,12 @@ h3 {
   font-size: 0.92rem;
 }
 
+.hub-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 /* Two-pane workbench layouts */
 .workbench-grid {
   display: grid;

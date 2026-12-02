@@ -112,6 +112,73 @@ function createSyntheticRun(libraryRevision = 0): ExtractionRun {
 }
 
 describe('B1-03: Staged Curation Cart and Extraction Post-Commit Working-View Lifecycle (P0)', () => {
+  it('does not rematch archived expressions or expressions under inactive concepts after an own commit', async () => {
+    const text = 'retired-form inactive-parent-form merged-form';
+    const surfaces = ['retired-form', 'inactive-parent-form', 'merged-form'];
+    const occurrences = surfaces.map((surface) => {
+      const start = text.indexOf(surface);
+      const end = start + surface.length;
+      return {
+        id: makeOccurrenceId(start, end),
+        start,
+        end,
+        surface,
+        expressionIds: [],
+        conceptIds: [],
+        state: 'new-candidate' as const,
+        resolvedConceptId: null,
+      };
+    });
+    const run: ExtractionRun = {
+      id: 'run-inactive-reconciliation',
+      text,
+      algorithmVersion: 'test-v1',
+      libraryRevision: 0,
+      occurrences,
+    };
+    const nextSnapshot = createEmptySnapshot('generation-after-commit');
+    nextSnapshot.libraryRevision = 1;
+    nextSnapshot.concepts = [
+      conceptFixture('c-active', { createdAt: '2026-12-01T00:00:00.000Z' }),
+      conceptFixture('c-archived', {
+        lifecycleStatus: 'archived',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      }),
+      conceptFixture('c-merged', {
+        lifecycleStatus: 'merged',
+        mergedIntoConceptId: 'c-active',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      }),
+    ];
+    nextSnapshot.expressions = [
+      expressionFixture('e-retired', 'c-active', 'retired-form', {
+        lifecycleStatus: 'archived',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      }),
+      expressionFixture('e-inactive-parent', 'c-archived', 'inactive-parent-form', {
+        lifecycleStatus: 'archived',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      }),
+      expressionFixture('e-merged', 'c-merged', 'merged-form', {
+        lifecycleStatus: 'archived',
+        createdAt: '2026-12-01T00:00:00.000Z',
+      }),
+    ];
+
+    const reconciled = await reconcileExtractionRunAfterOwnCommit({
+      run,
+      nextSnapshot,
+      matcher: new RevisionCachedRegisteredMatcher(),
+    });
+
+    expect(reconciled.occurrences.map((occurrence) => occurrence.state)).toEqual([
+      'new-candidate',
+      'new-candidate',
+      'new-candidate',
+    ]);
+    expect(reconciled.occurrences.every((occurrence) => occurrence.expressionIds.length === 0)).toBe(true);
+  });
+
   it('stages multiple createConcept and addExpression items with optional retainDocument first, attaches retained provenance to all items, and commits atomically via canonical gateway', async () => {
     const repo = new InMemoryTestRepo();
     const matcher = new RevisionCachedRegisteredMatcher();

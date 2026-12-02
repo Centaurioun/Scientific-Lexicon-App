@@ -6,6 +6,7 @@ import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
 import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import type { LibrarySnapshot } from '@/domain/schema';
 import {
   TURKISH_LIMITS,
@@ -162,6 +163,7 @@ function HighlightedSourceBox({
 }
 
 export function TurkishWorkspace() {
+  const documentContext = useDocumentContext();
   const controllerRef = useRef<TurkishSessionController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new TurkishSessionController();
@@ -445,6 +447,14 @@ export function TurkishWorkspace() {
           </div>
 
           <div className="panel stack-md">
+            {documentContext.source && (
+              <div className="row-inline">
+                <button type="button" className="button button-secondary" onClick={() => { controller.setFormat(documentContext.source!.parsedDocument.format as TurkishDocumentFormat); controller.setText(documentContext.source!.parsedDocument.text); }}>
+                  Use shared document ({documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16 chars)
+                </button>
+                <button type="button" className="button button-ghost" onClick={() => documentContext.clear('source')}>Clear shared context</button>
+              </div>
+            )}
             <div className="field">
               <label htmlFor="tr-text-input">{t.textLabel}</label>
               <textarea

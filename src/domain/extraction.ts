@@ -66,6 +66,8 @@ export interface ExtractionRun {
   id: string;
   text: string;
   algorithmVersion: string;
+  /** Canonical generation used for matching; absent only on pre-v2 session runs. */
+  libraryGeneration?: string;
   libraryRevision: number;
   occurrences: Occurrence[];
   /** Session-only NLP tokens used for explicit ranking tokenization. Never persisted. */

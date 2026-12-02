@@ -2,6 +2,8 @@
 
 TermForge is a browser-first scientific terminology workspace with eight routes: Overview, Library (including curation), Extraction, Export & Recovery, Enrichment, Phrasebank, Writing QA, and Turkish/mixed-language analysis. The application stores its canonical lexicon locally in IndexedDB and applies reviewed changes through generation-aware revision and transaction checks.
 
+The four task hubs are Discover, Lexicon, Academic Studio, and Data & Recovery. In-app links preserve a bounded in-memory document session when the user explicitly selects a source or target. Reloading clears that context. Paragraph alignment is heuristic until a person reviews a grouping; it does not certify translation equivalence. See the [Block 03 final delivery record](docs/evolution/BLOCK03-FINAL-DELIVERY.md) for exact implementation and qualification status.
+
 ## Start here
 
 1. Read [the project documentation index](docs/README.md), [the evolution roadmap](docs/evolution/ROADMAP.md), and the [Canonical v2 contract](docs/evolution/CANONICAL-V2-CONTRACT.md).

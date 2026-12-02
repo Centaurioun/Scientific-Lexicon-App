@@ -17,6 +17,7 @@ import {
   type ProcessingLimits,
 } from '@/domain/processing-limits';
 import {
+  activeCanonicalExpressions,
   formatLanguageUse,
   type ExpressionRole,
   type LanguageUse,
@@ -415,7 +416,7 @@ export interface ReconcileExtractionRunInput {
  * after an own commit (`applied` / `replay`) on the same unchanged source text.
  *
  * - Preserves `run.id` so `retainedRunLink.forRunId` and staged cart association remain intact.
- * - Re-runs bounded registered matching (`matcher.matchForRevision`) against `nextSnapshot.expressions`.
+ * - Re-runs bounded registered matching against the authoritative active expression projection.
  * - Upgrades any previously unknown candidate span whose exact `[start, end)` now matches a registered
  *   expression to `known-form` or `ambiguous`, while keeping remaining unknown candidates intact.
  * - Advances `run.libraryRevision` to `nextSnapshot.libraryRevision` so sequential curation or
@@ -426,6 +427,7 @@ export async function reconcileExtractionRunAfterOwnCommit(
 ): Promise<ExtractionRun> {
   const limits = parseProcessingLimits(input.limits ?? DEFAULT_PROCESSING_LIMITS);
   const occurrenceTracker = new OccurrenceLimitTracker(limits.maxCandidateOccurrences);
+  const activeExpressions = activeCanonicalExpressions(input.nextSnapshot);
 
   const knownOccurrences =
     input.matcher instanceof RevisionCachedRegisteredMatcher
@@ -433,14 +435,14 @@ export async function reconcileExtractionRunAfterOwnCommit(
           input.nextSnapshot.libraryGeneration,
           input.nextSnapshot.libraryRevision,
           input.run.text,
-          input.nextSnapshot.expressions,
+          activeExpressions,
           {
             occurrenceTracker,
             signal: input.signal,
             parsedDocument: input.run.parsedDocument,
           },
         )
-      : await input.matcher.match(input.run.text, input.nextSnapshot.expressions, {
+      : await input.matcher.match(input.run.text, activeExpressions, {
           occurrenceTracker,
           signal: input.signal,
           parsedDocument: input.run.parsedDocument,
@@ -485,6 +487,7 @@ export async function reconcileExtractionRunAfterOwnCommit(
 
   return {
     ...input.run,
+    libraryGeneration: input.nextSnapshot.libraryGeneration,
     libraryRevision: input.nextSnapshot.libraryRevision,
     occurrences,
   };

@@ -9,11 +9,18 @@ export interface NavItem {
 }
 
 const IMPLEMENTED_NAV_ITEMS: NavItem[] = [
-  { href: '/', label: 'Overview' },
-  { href: '/library', label: 'Library' },
-  { href: '/extraction', label: 'Extraction' },
-  { href: '/exchange', label: 'Export & Recovery' },
+  { href: '/extraction', label: 'Discover' },
+  { href: '/library', label: 'Lexicon' },
+  { href: '/writing-qa', label: 'Academic Studio' },
+  { href: '/exchange', label: 'Data & Recovery' },
 ];
+
+function routeMatchesHub(href: string, pathname: string): boolean {
+  if (href === '/extraction') return ['/', '/extraction', '/turkish'].includes(pathname);
+  if (href === '/library') return ['/library', '/enrichment'].includes(pathname);
+  if (href === '/writing-qa') return ['/writing-qa', '/phrasebank'].includes(pathname);
+  return pathname === href;
+}
 
 export function AppHeader({
   navItems = IMPLEMENTED_NAV_ITEMS,
@@ -36,8 +43,7 @@ export function AppHeader({
 
         <nav className="app-nav" aria-label="Workspace navigation">
           {navItems.map((item) => {
-            const isActive =
-              item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+            const isActive = routeMatchesHub(item.href, pathname);
             return (
               <Link
                 key={item.href}

@@ -16,54 +16,76 @@ export default function HomePage() {
           </p>
         </header>
 
-        <section className="overview-grid" aria-label="Implemented workspaces">
+        <section className="overview-grid" aria-label="TermForge task hubs">
           <article className="overview-card">
             <div>
-              <p className="status-label">TERMINOLOGY</p>
-              <h2>Bilingual Library</h2>
+              <p className="status-label">DISCOVER</p>
+              <h2>Find scientific terminology</h2>
               <p>
-                Manage independent scientific concepts and English, Turkish, or shared expressions
-                with exact Unicode preservation, case-sensitive search, user-confirmed assertions,
-                and immutable change approvals.
+                Inspect English, Turkish, and mixed-language candidates with source context, then
+                move reviewed terms into your lexicon.
               </p>
             </div>
-            <div>
-              <Link href="/library" className="btn btn-primary">
-                Open Library
-              </Link>
-            </div>
-          </article>
-
-          <article className="overview-card">
-            <div>
-              <p className="status-label">DISCOVERY &amp; REVIEW</p>
-              <h2>Scientific Extraction</h2>
-              <p>
-                Analyze pasted English text or local UTF-8 TXT files using Aho–Corasick matching and
-                Wink NLP candidate discovery. Session-only by default with explicit opt-in local
-                source retention.
-              </p>
-            </div>
-            <div>
+            <div className="hub-actions">
               <Link href="/extraction" className="btn btn-primary">
-                Open Extraction
+                Terminology discovery
+              </Link>
+              <Link href="/turkish" className="btn btn-subtle">
+                Turkish analysis
               </Link>
             </div>
           </article>
 
           <article className="overview-card">
             <div>
-              <p className="status-label">INTERCHANGE &amp; RECOVERY</p>
-              <h2>Export &amp; Recovery</h2>
+              <p className="status-label">LEXICON</p>
+              <h2>Manage concepts and evidence</h2>
               <p>
-                Generate deterministic TXT, Markdown, formula-safe CSV, and JSON presentation
-                exports, create SHA-256 verified portable backups, and restore atomically into an
-                empty library.
+                Review canonical concepts, multilingual expressions, provenance, domains, and
+                source enrichment through the existing approval flow.
+              </p>
+            </div>
+            <div className="hub-actions">
+              <Link href="/library" className="btn btn-primary">
+                Concept library
+              </Link>
+              <Link href="/enrichment" className="btn btn-subtle">
+                Source enrichment
+              </Link>
+            </div>
+          </article>
+
+          <article className="overview-card">
+            <div>
+              <p className="status-label">ACADEMIC STUDIO</p>
+              <h2>Write and compare scientific text</h2>
+              <p>
+                Use English and Turkish Writing QA, editorial profiles, Phrasebank, and reviewed
+                bilingual comparison in one workflow.
+              </p>
+            </div>
+            <div className="hub-actions">
+              <Link href="/writing-qa" className="btn btn-primary">
+                Writing QA
+              </Link>
+              <Link href="/phrasebank" className="btn btn-subtle">
+                Phrasebank
+              </Link>
+            </div>
+          </article>
+
+          <article className="overview-card">
+            <div>
+              <p className="status-label">DATA &amp; RECOVERY</p>
+              <h2>Move and protect your data</h2>
+              <p>
+                Import and export supported formats, create backups, restore, migrate, and inspect
+                local data integrity.
               </p>
             </div>
             <div>
               <Link href="/exchange" className="btn btn-primary">
-                Open Export &amp; Recovery
+                Import, export &amp; recovery
               </Link>
             </div>
           </article>

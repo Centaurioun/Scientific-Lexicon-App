@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('application shell exposes only implemented WP01 workspaces and sends no document data', async ({
+test('application shell exposes four hubs and sends no document data', async ({
   page,
 }) => {
   const requests: string[] = [];
@@ -10,16 +10,26 @@ test('application shell exposes only implemented WP01 workspaces and sends no do
 
   await expect(page.getByRole('heading', { name: 'TermForge', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Workspace navigation' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Library', exact: true })).toHaveAttribute('href', '/library');
-  await expect(page.getByRole('link', { name: 'Extraction', exact: true })).toHaveAttribute('href', '/extraction');
-  await expect(page.getByRole('link', { name: 'Export & Recovery', exact: true })).toHaveAttribute('href', '/exchange');
+  await expect(page.getByRole('link', { name: 'Lexicon', exact: true })).toHaveAttribute('href', '/library');
+  await expect(page.getByRole('link', { name: 'Discover', exact: true })).toHaveAttribute('href', '/extraction');
+  await expect(page.getByRole('link', { name: 'Academic Studio', exact: true })).toHaveAttribute('href', '/writing-qa');
+  await expect(page.getByRole('link', { name: 'Data & Recovery', exact: true })).toHaveAttribute('href', '/exchange');
 
-  // Ensure no unimplemented S2–S7 routes exist in links
+  // Direct links expose all supported legacy routes from the hub overview.
   const hrefs = await page.getByRole('link').evaluateAll((els) =>
     els.map((el) => el.getAttribute('href') ?? ''),
   );
   for (const href of hrefs) {
-    expect(['/', '/library', '/extraction', '/exchange']).toContain(href);
+    expect([
+      '/',
+      '/library',
+      '/extraction',
+      '/exchange',
+      '/enrichment',
+      '/phrasebank',
+      '/writing-qa',
+      '/turkish',
+    ]).toContain(href);
   }
 
   expect(requests.some((request) => request.includes('TERMFORGE_SYNTHETIC_DOCUMENT_MARKER'))).toBe(false);
