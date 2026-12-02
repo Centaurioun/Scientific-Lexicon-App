@@ -1,0 +1,681 @@
+{
+  "audit_id": "TF-PD-AUDIT-02",
+  "app_repository": "Centaurioun/Scientific-Lexicon-App",
+  "audit_branch": "codex/termforge-product-design-audit",
+  "handoff_commit": "de5f66017fc9c5493d352e18f1a409f67b37bdbc",
+  "prior_audit_ids_preserved": true,
+  "findings": [
+    {
+      "id": "TF-01",
+      "workspace": "Discover",
+      "journey_step": 2,
+      "evidence_references": [
+        "S02"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "information_architecture",
+      "severity": "high",
+      "confidence": "high",
+      "expected": "Document input should be the obvious first action.",
+      "observed": "Expanded processing limits and grammar controls fill the opening viewport; input is below.",
+      "user_consequence": "Researchers must interpret capacity settings before starting.",
+      "recommendation": "Start with paste/load and a short local-processing explanation; collapse advanced controls.",
+      "limitation": "One desktop default state; no participant timing measured.",
+      "followup_status": "CONFIRMED",
+      "followup_evidence_refs": [
+        "F02"
+      ],
+      "followup_note": "Fresh first-use frame confirms expanded operational/grammar controls ahead of input.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "A researcher can identify the first input action without scrolling past operational settings.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S02/F02"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "A"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "No cap changes or task timing."
+      },
+      "followup_acceptance_criterion": [
+        "Input and Analyze are the first prominent controls; limits are collapsed under Advanced."
+      ]
+    },
+    {
+      "id": "TF-02",
+      "workspace": "Cross-workspace",
+      "journey_step": 1,
+      "evidence_references": [
+        "S01",
+        "S02",
+        "S04",
+        "S07",
+        "S11",
+        "S12",
+        "S16",
+        "S17",
+        "S18"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "ux_copy",
+      "severity": "high",
+      "confidence": "high",
+      "expected": "Use scientific task language, with technical details available on demand.",
+      "observed": "WP/PR/G gates, UTF-16, immutable digests, UUIDs and canonical-write terminology appear throughout primary tasks.",
+      "user_consequence": "Users must learn implementation vocabulary to decide what to do.",
+      "recommendation": "Translate labels and summaries into researcher language; retain technical receipts in details.",
+      "limitation": "Researcher comprehension inferred; no usability participants.",
+      "followup_status": "CONFIRMED",
+      "followup_evidence_refs": [
+        "F02",
+        "F04",
+        "F07",
+        "F08",
+        "F09"
+      ],
+      "followup_note": "Fresh states retain researcher-facing technical vocabulary across core tasks.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "A researcher can explain each primary choice without knowing implementation acronyms.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S01-S24/F02-F10"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "A-H"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "No participant comprehension test."
+      },
+      "followup_acceptance_criterion": [
+        "Primary labels use researcher language; implementation IDs and receipts remain in expandable detail."
+      ]
+    },
+    {
+      "id": "TF-03",
+      "workspace": "Discover / AI Review",
+      "journey_step": 3,
+      "evidence_references": [
+        "S03",
+        "S06",
+        "S25"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "scientific_workflow",
+      "severity": "high",
+      "confidence": "high",
+      "expected": "Recommendation prominence should reflect bounded relevance evidence.",
+      "observed": "Generic distinct strings, illustrative labels and Group receive high-priority labels; local recommendations preselect 22 of 25 groups, including nested fragments.",
+      "user_consequence": "Easy bulk approval can fill a reusable library with low-value terms.",
+      "recommendation": "Use cautious candidate labels, explain ranking signals, expose scientific categories and separate recommendation count from operational limits.",
+      "limitation": "Tiny original synthetic sample; not an accuracy benchmark or proof of corpus-level performance.",
+      "followup_status": "CONFIRMED",
+      "followup_evidence_refs": [
+        "F03",
+        "F10",
+        "F12"
+      ],
+      "followup_note": "Fresh small synthetic run: 35/36 local recommendations selected; generic labels and fragments still labelled high priority. Not an accuracy estimate.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "A researcher can inspect and reject generic labels/fragments and preserve meaningful long terms/symbols before saving.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S03/S06/S25/F03/F10/F12"
+        ],
+        "observed_interaction": [
+          "F03",
+          "F10",
+          "F12"
+        ],
+        "owner_report": [
+          "B"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "Small hand-written samples only; no accuracy metric."
+      },
+      "followup_acceptance_criterion": [
+        "Every recommendation explains its source/reason; selection is not presented as scientific correctness."
+      ]
+    },
+    {
+      "id": "TF-04",
+      "workspace": "Discover",
+      "journey_step": 3,
+      "evidence_references": [
+        "S02",
+        "S03"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "inferred"
+      ],
+      "issue_class": "interaction_workflow",
+      "severity": "medium",
+      "confidence": "medium",
+      "expected": "Let users request a manageable number of recommended terms after analysis.",
+      "observed": "Visible controls expose occurrence capacity and ordering; no Top 50/100/250/500 recommendation control observed.",
+      "user_consequence": "Capacity may be mistaken for the desired result count.",
+      "recommendation": "Keep hard limits safe internally and separate analysis coverage, ranked recommendations and visible page size.",
+      "limitation": "No cap exhaustion run; prior large-document failures are owner reports only.",
+      "followup_status": "CONFIRMED",
+      "followup_evidence_refs": [
+        "F02",
+        "F03"
+      ],
+      "followup_note": "No post-analysis Top-N recommendation control observed; capacity remains separately presented. >120-group/cap behavior untested.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "The user can distinguish analyzed coverage, review groups, recommendation count and visible page size.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S02/F02/F03"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "A"
+        ],
+        "static_indication": [
+          "prior audit source inspection only; not repeated in follow-up"
+        ],
+        "inferred": [],
+        "not_observed": "No >120 candidate or cap-exhaustion run."
+      },
+      "followup_acceptance_criterion": [
+        "Changing the requested display/recommendation count does not silently omit analyzed content."
+      ]
+    },
+    {
+      "id": "TF-05",
+      "workspace": "Manual / Bulk Review",
+      "journey_step": 4,
+      "evidence_references": [
+        "S04"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "ux_copy",
+      "severity": "medium",
+      "confidence": "high",
+      "expected": "Approval should summarize what will change in recognizable terms.",
+      "observed": "Two-term preview includes complete concept UUIDs, batch ID, base revision and SHA-256 digest.",
+      "user_consequence": "Review attention shifts from terms and consequences to machine receipts.",
+      "recommendation": "Lead with two new concepts, their terms/languages and source-retention status; keep digest in expandable details.",
+      "limitation": "Approval succeeded locally; undo/recovery after mistakes not exercised.",
+      "followup_status": "CONFIRMED",
+      "followup_evidence_refs": [],
+      "followup_note": "Retained prior S04 approval-preview evidence; no follow-up canonical write.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "Before approval, the researcher can summarize changes by term, language, action and save scope.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S04"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "A"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "Follow-up did not repeat save."
+      },
+      "followup_acceptance_criterion": [
+        "Approval preview leads with human-readable concept/expression changes and keeps machine receipts available in details."
+      ]
+    },
+    {
+      "id": "TF-06",
+      "workspace": "Lexicon",
+      "journey_step": 7,
+      "evidence_references": [
+        "S07",
+        "S08",
+        "S21"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "information_architecture",
+      "severity": "medium",
+      "confidence": "high",
+      "expected": "Find and manage a concept by its meaningful label.",
+      "observed": "UUID concept headings, case-sensitive default search and global lifecycle/evidence forms compete with the selected term.",
+      "user_consequence": "Users can lose the connection between term, concept and action target.",
+      "recommendation": "Use preferred label as heading, readable EN/TR badges, selected-concept details and contextual advanced actions.",
+      "limitation": "Case-sensitive search is explicitly labeled and alternative search mode exists; do not normalize stored symbols.",
+      "followup_status": "QUALIFIED",
+      "followup_evidence_refs": [
+        "F05"
+      ],
+      "followup_note": "Retained prior UUID/density concern; fresh empty state confirms case-sensitive lookup is visibly a selectable mode, not the only search mode.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "A researcher can find a concept by preferred label and add an EN/TR expression without using a UUID.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S07/S08/F05"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "D"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "Fresh follow-up showed empty library only."
+      },
+      "followup_acceptance_criterion": [
+        "Preferred label is primary and search modes are understandable without altering stored casing/symbols."
+      ]
+    },
+    {
+      "id": "TF-07",
+      "workspace": "Duplicate Review",
+      "journey_step": 10,
+      "evidence_references": [
+        "S20",
+        "S21"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "scientific_safety_ux",
+      "severity": "high",
+      "confidence": "high",
+      "expected": "Shared scientific abbreviations should prompt neutral meaning comparison.",
+      "observed": "PD for Parkinson disease and probing depth appears as a cross-concept collision; green Preview Concept Merge and default survivor precede the distinct-homonym action.",
+      "user_consequence": "Presentation nudges users toward merging legitimate meanings.",
+      "recommendation": "Ask Same meaning or Different meanings first; compare evidence and make merge a secondary explicit path.",
+      "limitation": "No merge/archive/move executed; gateway correctness outside scope.",
+      "followup_status": "QUALIFIED",
+      "followup_evidence_refs": [],
+      "followup_note": "Retained S20-S21 as action-hierarchy risk; no merge defect or data loss established.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "Given one spelling collision with two meanings, the researcher can keep separate concepts without opening a merge action.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S20/S21"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "D"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "No merge or homonym action was executed."
+      },
+      "followup_acceptance_criterion": [
+        "Meaning comparison begins with same/different meaning; keeping both is safe and explicit."
+      ]
+    },
+    {
+      "id": "TF-08",
+      "workspace": "Discover inspector",
+      "journey_step": 6,
+      "evidence_references": [
+        "S27",
+        "S28"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "visual_layout",
+      "severity": "high",
+      "confidence": "high",
+      "expected": "Source evidence should remain visible without covering the selected-term inspector.",
+      "observed": "Sticky left source card overlaps the full-width inspector during desktop scrolling, hiding text and similarity details.",
+      "user_consequence": "Relevant reasons and target identity become hard to read at a consequential decision point.",
+      "recommendation": "Contain sticky evidence within its column or end sticky behavior before the inspector; keep selected term and action visible together.",
+      "limitation": "Observed at 1280×720 in this dev runtime; no CSS diagnosis or fix attempted.",
+      "followup_status": "CONFIRMED",
+      "followup_evidence_refs": [],
+      "followup_note": "Retained prior S27-S28 overlap evidence at 1280x720; new screenshots do not cover the lower scroll state.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "The user can read the selected source evidence, rationale and action together while scrolling.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S27/S28"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "G"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "Sticky state was not recaptured in follow-up."
+      },
+      "followup_acceptance_criterion": [
+        "Evidence and inspector remain simultaneously legible at supported desktop sizes."
+      ]
+    },
+    {
+      "id": "TF-09",
+      "workspace": "Cross-workspace accessibility",
+      "journey_step": 16,
+      "evidence_references": [
+        "S07",
+        "S18",
+        "S22"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "accessibility_reflow",
+      "severity": "high",
+      "confidence": "high",
+      "expected": "Controls and text should remain usable at narrow widths and enlarged text.",
+      "observed": "At 390×844 the header wraps, but homonym and lifecycle content extends beyond the right edge. Desktop table actions and mapping options are also clipped/truncated.",
+      "user_consequence": "Low-vision and narrow-screen users may miss content or actions.",
+      "recommendation": "Reflow forms into one column, use readable wrapping labels and make any necessary table scrolling explicit.",
+      "limitation": "One narrow viewport only, not a 400% zoom or WCAG conformance test; table overflow can have legitimate exceptions.",
+      "followup_status": "QUALIFIED",
+      "followup_evidence_refs": [
+        "F11"
+      ],
+      "followup_note": "Fresh top-of-page 390px Lexicon reflows adequately; deep lifecycle/homonym clipping remains supported by prior S22 and is not resolved.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "At 390px and enlarged text, all primary details/actions remain available in a logical order.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S07/S18/S22/F11"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "G"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "No enlarged text, zoom or full deep-panel narrow capture."
+      },
+      "followup_acceptance_criterion": [
+        "Deep forms do not clip; any table scroll is explicit and keyboard reachable."
+      ]
+    },
+    {
+      "id": "TF-10",
+      "workspace": "Data & Recovery",
+      "journey_step": 13,
+      "evidence_references": [
+        "S07",
+        "S17",
+        "S18",
+        "S24"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "information_architecture",
+      "severity": "high",
+      "confidence": "high",
+      "expected": "Import existing bilingual terminology from a recognizable entry point.",
+      "observed": "No import shortcut observed in Lexicon; import is below export and backup/reset; original synthetic EN/TR CSV is rejected by the allowlist.",
+      "user_consequence": "Researchers may never find import, or expect a general spreadsheet workflow that is unavailable.",
+      "recommendation": "Add contextual Import terminology entry and disclose current supported intake before file selection; later design a two-column EN/TR mapping flow within approved intake scope.",
+      "limitation": "Allowlist is an intentional safety boundary, not a defect to bypass; built-in import did complete.",
+      "followup_status": "CONFIRMED",
+      "followup_evidence_refs": [
+        "F09"
+      ],
+      "followup_note": "Retained successful built-in import and intentional custom CSV gate; fresh Data & Recovery empty state confirms separate tasks.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "A researcher finds supported import formats before choosing a file and sees row outcomes before commit.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S17/S18/S24/F09"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "F"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "General CSV intake is intentionally gated."
+      },
+      "followup_acceptance_criterion": [
+        "Lexicon offers Import terminology; preview separates new, duplicate, conflict and skipped records."
+      ]
+    },
+    {
+      "id": "TF-11",
+      "workspace": "Phrasebank / Recovery",
+      "journey_step": 12,
+      "evidence_references": [
+        "S15",
+        "S17",
+        "S23"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "recovery_mental_model",
+      "severity": "high",
+      "confidence": "medium",
+      "expected": "Saving and backing up the workspace should clearly show what survives.",
+      "observed": "Phrasebank has session, separate IndexedDB and portable JSON paths; canonical Complete backup excludes it; writing sessions are temporary.",
+      "user_consequence": "A researcher may believe a complete backup includes all their work.",
+      "recommendation": "Present one recovery coverage summary across lexicon, Phrasebank and session documents; name current backups by scope.",
+      "limitation": "Exclusion is explicitly disclosed; no actual loss or restore executed.",
+      "followup_status": "CONFIRMED",
+      "followup_evidence_refs": [
+        "F08",
+        "F09"
+      ],
+      "followup_note": "Fresh screens reiterate separate Phrasebank persistence and canonical library backup scope; no loss observed.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "Before saving, a researcher can identify what survives reload and what a backup contains.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S15/S17/S23/F08/F09"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "E",
+          "F"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "No recovery operation was run in follow-up."
+      },
+      "followup_acceptance_criterion": [
+        "Coverage summary lists Lexicon, Phrasebank, sources and temporary documents as included/excluded/not saved."
+      ]
+    },
+    {
+      "id": "TF-12",
+      "workspace": "Academic Studio / EN–TR",
+      "journey_step": 11,
+      "evidence_references": [
+        "S12",
+        "S13",
+        "S14",
+        "S16",
+        "S19"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "interaction_workflow",
+      "severity": "medium",
+      "confidence": "high",
+      "expected": "Make active document pair, review stage and next action unambiguous.",
+      "observed": "Long setup precedes findings; full-document alignment and manually paired segment editors coexist; technical rule names and offsets dominate result rows.",
+      "user_consequence": "Users must infer which text feeds which check and how to act on advisories.",
+      "recommendation": "Use a clear select documents → review alignment → inspect issues flow, group findings by passage, keep source navigation.",
+      "limitation": "Single and paired fixtures run; translation accuracy and full split/merge editing not evaluated.",
+      "followup_status": "QUALIFIED",
+      "followup_evidence_refs": [
+        "F07"
+      ],
+      "followup_note": "Fresh Academic Studio setup confirms technical setup/scope controls; execution/paired transfer not repeated.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "The active source/target pair and advisory scope remain visible beside grouped findings.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S12-S16/F07"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "E"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "No paired alignment run in follow-up."
+      },
+      "followup_acceptance_criterion": [
+        "Users can identify which text feeds each check and read all reasons for one passage together."
+      ]
+    },
+    {
+      "id": "TF-13",
+      "workspace": "Semantic Similarity / AI Review",
+      "journey_step": 5,
+      "evidence_references": [
+        "S05",
+        "S06",
+        "S26",
+        "S28"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "inferred"
+      ],
+      "issue_class": "trust_and_reassurance",
+      "severity": "medium",
+      "confidence": "medium",
+      "expected": "Distinguish local lexical heuristics, external model suggestions and scientific evidence.",
+      "observed": "Local heuristics live under AI Review; Semantic Similarity contains a 100% lexical trigram self-match and synonym-link action; Gemini is explicitly prerequisite-pending.",
+      "user_consequence": "Users may overinterpret local scores or similarity as scientific equivalence.",
+      "recommendation": "Label match method beside score, separate Already in library from Similar spelling, and require meaning review before synonym linking.",
+      "limitation": "Lexical method is disclosed: this is umbrella naming risk, not concealment. Remote model quality/errors/cancellation untested.",
+      "followup_status": "QUALIFIED",
+      "followup_evidence_refs": [
+        "F04",
+        "F10",
+        "F12"
+      ],
+      "followup_note": "Local engine says offline/no external calls, but “AI Review” umbrella and provider/packet machinery remain dense. No external model result.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "The user can distinguish lexical overlap, local heuristic suggestions, model suggestions and approved relations.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S05/S06/S26/S28/F04/F10/F12"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "C"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "No model, embedding or external call."
+      },
+      "followup_acceptance_criterion": [
+        "Every score labels method and every suggested relation remains proposed until reviewed."
+      ]
+    },
+    {
+      "id": "TF-14",
+      "workspace": "Visual system / accessibility",
+      "journey_step": 16,
+      "evidence_references": [
+        "S03",
+        "S06",
+        "S10",
+        "S13",
+        "S18"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "inferred"
+      ],
+      "issue_class": "visual_readability",
+      "severity": "medium",
+      "confidence": "medium",
+      "expected": "Dense evidence should remain readable and controls easy to target.",
+      "observed": "Small monospace badges, dense tables, variable native versus styled buttons, tiny graph labels and long truncated selects recur.",
+      "user_consequence": "Prolonged review demands effort and can disadvantage low-vision or motor-impaired users.",
+      "recommendation": "Retain restrained green identity; establish a readable body/evidence type scale and consistent action hierarchy; enlarge targets where needed.",
+      "limitation": "No contrast ratios, target measurements, screen-reader audit or complete keyboard journey; these are visible risks, not certified failures.",
+      "followup_status": "QUALIFIED",
+      "followup_evidence_refs": [
+        "F05",
+        "F11"
+      ],
+      "followup_note": "First view is readable and narrow controls stack; historical dense tables, clipping and overlap remain, but no full accessibility assessment.",
+      "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
+      "observable_acceptance_criterion": "At normal and narrow sizes, evidence text and primary actions remain readable and reachable.",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "S03/S06/S10/S13/S18/S22/F11"
+        ],
+        "observed_interaction": [],
+        "owner_report": [
+          "G"
+        ],
+        "static_indication": [],
+        "inferred": [
+          "user consequence and design response are inferred from task context; not participant-tested"
+        ],
+        "not_observed": "No contrast, target-size, screen-reader or complete keyboard check."
+      },
+      "followup_acceptance_criterion": [
+        "Readable evidence hierarchy, visible focus and consistent action size are validated separately."
+      ]
+    }
+  ],
+  "new_findings": [],
+  "new_findings_note": "No separate new stable issue was added: newly observed local AI selection/relevance evidence strengthens TF-03 and TF-13, while the narrow-view first-screen counterexample qualifies TF-09. Splitting these into duplicate IDs would double-count existing concerns.",
+  "followup_summary": {
+    "source_identity": "Local app source lineage matches prior audit; current hosted AI Studio preview source SHA unverified.",
+    "brave_access": "Supported; target tab structurally identified. Read-only observation only; no screenshot saved or interaction performed because active work was present.",
+    "provider_calls": 0,
+    "local_synthetic_runs": 2,
+    "new_screenshots": 12,
+    "historical_screenshots_copied": 28,
+    "automated_qualification": false,
+    "scientific_accuracy_claim": false,
+    "wcag_conformance_claim": false
+  }
+}

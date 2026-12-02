@@ -1,0 +1,98 @@
+[
+  {
+    "id": "F01-home",
+    "file": "screenshots/F01-home.png",
+    "bytes": 126916,
+    "sha256": "f61a2e301155316a3ae86c9b9a42474b78b5b6a42c97ec2cabf5e20d5de7caa0",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F02-discover-first-use",
+    "file": "screenshots/F02-discover-first-use.png",
+    "bytes": 191593,
+    "sha256": "53cc49405890da7aa24e500ae55a2a8a8f0ccdd9e9db68e2ea99cf6d537924b6",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F03-discover-synthetic-results",
+    "file": "screenshots/F03-discover-synthetic-results.png",
+    "bytes": 191205,
+    "sha256": "75ee7b49f887efedd498c636748380d7789dd53c1380fff88f5a759574d27602",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F04-ai-review-entry",
+    "file": "screenshots/F04-ai-review-entry.png",
+    "bytes": 235944,
+    "sha256": "a801bd022f96d951dfed0fefadb45d80b94aea6516369f6f51814104e4ca9c6f",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F05-lexicon",
+    "file": "screenshots/F05-lexicon.png",
+    "bytes": 157087,
+    "sha256": "de4709e1f1371fa56f44f6c2f48e825f841b99555b5f2e4ecfa55bdaf5901144",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F06-source-enrichment",
+    "file": "screenshots/F06-source-enrichment.png",
+    "bytes": 158936,
+    "sha256": "82223813d2425f631fc7a0c6f9cb5c12ae527ed9fd5f87031b71f1da3c6a2d79",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F07-academic-studio",
+    "file": "screenshots/F07-academic-studio.png",
+    "bytes": 188899,
+    "sha256": "81e3602258896ae3766619dc9cbc26bceda58caac9d84ed57fba70000aa85d45",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F08-phrasebank",
+    "file": "screenshots/F08-phrasebank.png",
+    "bytes": 183466,
+    "sha256": "8aaf776e4d5d5349019d0e335eef76e4140a15f3853afd90961aabeb42b7d1ea",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F09-data-recovery",
+    "file": "screenshots/F09-data-recovery.png",
+    "bytes": 198219,
+    "sha256": "7a6825b0efb6e43a0f3f3867b8853e8c4516d4357bfe8b34f7b837ae6654af5c",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F10-ai-local-recommendations",
+    "file": "screenshots/F10-ai-local-recommendations.png",
+    "bytes": 230445,
+    "sha256": "c9b3e7466dd3deecf82dfc3b6a29c2150a81894334f0c022c465b26f02d9f12a",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F11-lexicon-narrow",
+    "file": "screenshots/F11-lexicon-narrow.png",
+    "bytes": 69759,
+    "sha256": "99c6bc961afdd8b275c9db28e1c8ec2349ac73846971a4c30627b7d2ee758e10",
+    "viewport": "390x844",
+    "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F12-ai-generated-list",
+    "file": "screenshots/F12-ai-generated-list.png",
+    "bytes": 211692,
+    "sha256": "94a41d94db85b72284908f5074b1224ed342e689a06348aed563c59a1a56ffee",
+    "viewport": "1280x900",
+    "data_scope": "synthetic or empty local state"
+  }
+]
