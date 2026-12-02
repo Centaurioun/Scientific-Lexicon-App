@@ -54,7 +54,7 @@ The graph and enrichment deserve secondary panels or progressive disclosure unle
 2. Before analysis, the researcher can state what language and document sections are included and that the source remains local by default.
 3. After analysis, the researcher can distinguish review groups, raw occurrences, known matches and new candidates; controls never imply that a review-count preference changed analyzed coverage.
 4. Given a short document containing meaningful long terms, generic group labels, nested terms and distinct scientific symbols, the researcher can inspect why each item appears and keep/reject it without symbol normalization.
-5. Before using external AI, the user can identify the selected provider, exact content scope, whether data leaves the browser, required setup, and any known quota/cost state; disconnected providers cannot look connected.
+5. Before using local or external AI review, the user can identify total candidates, packet coverage and remainder; before external AI, the user also sees provider, exact content scope, data transfer, required setup, and known quota/cost state. Disconnected providers cannot look connected.
 6. Before bulk saving, the user can say which concepts and expressions will be created/linked, how many are selected, and where the changes will be saved.
 7. Given an abbreviation with two legitimate meanings, the user can choose different meanings and retain both; merge is not the visual default.
 8. In Studio, the user can identify the active source and target texts, selected QA mode, and whether a finding is advisory; distinct reasons at one passage remain visible together.
@@ -65,7 +65,7 @@ The graph and enrichment deserve secondary panels or progressive disclosure unle
 
 ## Functional prerequisites that design must not conceal
 
-- Determine actual candidate coverage and packet behavior above 120 groups, including deferred/failed items and safe bounded retries.
+- Confirmed local UI behavior on one synthetic 433-group run: AI Review reports and generates 120 groups without panel-level remainder accounting. Design must show included/deferred/failed counts; provider packet batching, retry and cancellation remain unverified.
 - Establish if Top-N is a ranking/view requirement and what completeness means under existing caps. Do not silently discard partial output.
 - Diagnose the owner-reported Gemini HTML/JSON error only with a safe synthetic request and redacted metadata when explicitly available; do not assume model fault.
 - Validate source/target transfer and whether accepted alignment pairs feed paired QA.

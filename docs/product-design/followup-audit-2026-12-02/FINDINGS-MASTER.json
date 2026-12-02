@@ -182,7 +182,7 @@
         "F02",
         "F03"
       ],
-      "followup_note": "No post-analysis Top-N recommendation control observed; capacity remains separately presented. >120-group/cap behavior untested.",
+      "followup_note": "No post-analysis Top-N recommendation count observed. A 433-group discovery run is covered separately by TF-15; resource-cap exhaustion remains untested.",
       "evidence_scope": "prior S evidence remains historical; F evidence is fresh follow-up",
       "observable_acceptance_criterion": "The user can distinguish analyzed coverage, review groups, recommendation count and visible page size.",
       "followup_evidence_ledger": {
@@ -197,7 +197,9 @@
           "prior audit source inspection only; not repeated in follow-up"
         ],
         "inferred": [],
-        "not_observed": "No >120 candidate or cap-exhaustion run."
+        "not_observed": [
+          "No resource-cap exhaustion or setting persistence failure."
+        ]
       },
       "followup_acceptance_criterion": [
         "Changing the requested display/recommendation count does not silently omit analyzed content."
@@ -663,19 +665,71 @@
       "followup_acceptance_criterion": [
         "Readable evidence hierarchy, visible focus and consistent action size are validated separately."
       ]
+    },
+    {
+      "id": "TF-15",
+      "workspace": "Discover / AI Review",
+      "journey_step": 5,
+      "evidence_references": [
+        "F13"
+      ],
+      "evidence_type": [
+        "observed_visual",
+        "observed_interaction"
+      ],
+      "issue_class": "coverage_completeness",
+      "severity": "high",
+      "confidence": "high",
+      "expected": "AI Review should state how many discovery groups are in the current packet, how many remain, and how the remainder can be reviewed.",
+      "observed": "One 17,247-character synthetic input produced 433 Discover review groups. AI Review displayed Groups: 120 and local generation reported 120 group recommendations, with 120 selected. The panel did not state 120 of 433, list the remainder, or show packet pagination/deferred status. The overall Discover count was visible elsewhere, so users must reconcile separate counts.",
+      "user_consequence": "A researcher may believe AI assistance reviewed all candidates and leave the remainder unreviewed.",
+      "recommendation": "Show total, included, remaining, deferred and failed group counts beside the review action; label the current packet as partial and expose the next safe packet/retry path if supported. Never imply full review when only a bounded packet was generated.",
+      "limitation": "One controlled synthetic input and local heuristic engine only. No external provider, packet export, batch continuation, retry, cancellation, or larger resource-cap test. The owner’s 2,338-group run remains owner-reported.",
+      "observable_acceptance_criterion": "Given a synthetic analysis with more than 120 review groups, the researcher can state the total, current packet count, remainder and next action without comparing unrelated screens.",
+      "followup_status": "NEW",
+      "followup_evidence_refs": [
+        "F13"
+      ],
+      "followup_note": "Direct local synthetic evidence confirms a 120-group AI Review scope against 433 Discover groups.",
+      "evidence_scope": "fresh synthetic local run; separate from prior S evidence",
+      "followup_evidence_ledger": {
+        "observed_visual": [
+          "F13"
+        ],
+        "observed_interaction": [
+          "F13"
+        ],
+        "owner_report": [
+          "Owner feedback section C described a 120-of-larger-set concern; the exact owner-run count remains unverified."
+        ],
+        "static_indication": [
+          "Prior audit/feedback described a 120-item slice; no fresh source inspection in this follow-up."
+        ],
+        "inferred": [
+          "Risk that users mistake one packet for complete AI review is inferred from separate counts; no participant study."
+        ],
+        "not_observed": [
+          "External provider batching, remainder pagination, retry, cancellation, stale response, and quota/cost behavior."
+        ]
+      },
+      "followup_acceptance_criterion": "The AI panel labels packet size as a fraction of total analyzed review groups and reports remaining/deferred/failed groups and the next supported action."
     }
   ],
-  "new_findings": [],
-  "new_findings_note": "No separate new stable issue was added: newly observed local AI selection/relevance evidence strengthens TF-03 and TF-13, while the narrow-view first-screen counterexample qualifies TF-09. Splitting these into duplicate IDs would double-count existing concerns.",
+  "new_findings": [
+    "TF-15"
+  ],
+  "new_findings_note": "TF-15 is a separate, confirmed local packet-coverage issue: one 433-group synthetic run exposed a 120-group review scope with no panel-level remainder accounting. F11 qualifies, rather than duplicates, TF-09.",
   "followup_summary": {
     "source_identity": "Local app source lineage matches prior audit; current hosted AI Studio preview source SHA unverified.",
     "brave_access": "Supported; target tab structurally identified. Read-only observation only; no screenshot saved or interaction performed because active work was present.",
     "provider_calls": 0,
-    "local_synthetic_runs": 2,
-    "new_screenshots": 12,
+    "local_synthetic_runs": 3,
+    "new_screenshots": 13,
     "historical_screenshots_copied": 28,
     "automated_qualification": false,
     "scientific_accuracy_claim": false,
-    "wcag_conformance_claim": false
+    "wcag_conformance_claim": false,
+    "over_120_synthetic_groups": 433,
+    "local_ai_review_group_limit_observed": 120
   }
 }

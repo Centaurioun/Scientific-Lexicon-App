@@ -16,6 +16,7 @@ All F images are saved PNGs captured from the isolated local app at a loopback o
 | F10 | `screenshots/F10-ai-local-recommendations.png` | AI review controls with synthetic run | Shows Local Scientific Prioritizer and “no external API” copy; generated table below viewport. |
 | F11 | `screenshots/F11-lexicon-narrow.png` | Lexicon at 390×844 | Top-level navigation and search/filter controls stack. Deep editor clipping not tested here. |
 | F12 | `screenshots/F12-ai-generated-list.png` | Local recommendation result list | 36 recommendations; 35 selected; generic and fragment examples visible. No approval. |
+| F13 | `screenshots/F13-ai-coverage-over-120.png` | Synthetic 433-group AI review | AI Review displays and generates 120 groups; no 120-of-total or remainder accounting in panel. Local only; no provider. |
 
 ## Historical first-pass evidence
 

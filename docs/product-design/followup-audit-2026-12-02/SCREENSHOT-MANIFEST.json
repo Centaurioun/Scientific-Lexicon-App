@@ -94,5 +94,13 @@
     "sha256": "94a41d94db85b72284908f5074b1224ed342e689a06348aed563c59a1a56ffee",
     "viewport": "1280x900",
     "data_scope": "synthetic or empty local state"
+  },
+  {
+    "id": "F13-ai-coverage-over-120",
+    "file": "screenshots/F13-ai-coverage-over-120.png",
+    "bytes": 244233,
+    "sha256": "af3dc92e3cfcc84f8aa032c7d8b62fdaea1d3221c8224df3cbca780417656988",
+    "viewport": "1280x900",
+    "data_scope": "synthetic-only local state"
   }
 ]
