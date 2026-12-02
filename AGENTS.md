@@ -1,3 +1,7 @@
+# Current dispatch — PR02 (2026-12-02)
+
+PR01 is accepted for progression (source 4e1b0a867a1c5384b3c66a0bb3a7c9bbf40aca72; agent-reported 291/291 units/typecheck/build and browser spot checks; native qualification pending). Owner-authorized incremental refinement continues only when the next execution prompt is supplied. Read `docs/product-refinement/PR02-STABLE-REVIEW-POSITION.md`; execute PR02 only. Earlier dispatch notes and historical qualification remain provenance, not active assignments. No later task or remote provider is authorized. Preserve main source and protected files except the bounded task changes.
+
 # Current product-refinement dispatch (2026-12-02)
 
 Block 03 terminal engineering acceptance TF-B03-ADR-004 applies to qualified commit `83ce34c239250c5f769284e3334a001059891e2d`; main has since integrated that exact source. The historical instructions below are preserved for provenance, not an active Block 03 assignment. Owner requests a new incremental product refinement. Read `docs/product-refinement/ROADMAP.md` for roadmap; execute ONLY the separately supplied microtask prompt. `docs/product-refinement/PR01-DISCOVER-REVIEW-GROUPS.md` is the first bounded execution packet. No other task or live provider call is authorized by the roadmap. PR01 preserves all previous safety constraints; later provider integrations need their own explicit scoped execution and consent. G4/G5/G6 remain unchanged. No unattended merge/release.
