@@ -28,14 +28,14 @@ test.describe('WP02 D8: Scientific review, Markdown input, grammar switcher, C-v
     await expect(page.locator('main')).toContainText('s2-grammar-2+s1-boundary-v1');
     await expect(page.locator('main')).toContainText('md-conservative-v1');
     // Code-fence term excluded
-    await expect(page.getByTestId('candidate-row').filter({ hasText: 'HLA-B27' })).toHaveCount(0);
+    await expect(page.getByTestId('review-group-card').filter({ hasText: 'HLA-B27' })).toHaveCount(0);
     // Scientific evidence & hypothesis-only label visible
     await expect(page.locator('main')).toContainText(/Hypothesis only/i);
 
-    // Switch ranking to C-value and enable grouped view (display-only, no DB write)
+    // Switch ranking to C-value and keep grouped view enabled (display-only, no DB write)
     await page.locator('#rank-mode-select').selectOption('c-value');
     await page.locator('#grouped-view-toggle').check();
     await expect(page.getByTestId('grouped-candidate-list')).toBeVisible();
-    await expect(page.getByTestId('ranked-group-card').first()).toContainText(/C-value|Unigram/);
+    await expect(page.getByTestId('review-group-card').first()).toContainText(/C-value|Unigram/);
   });
 });

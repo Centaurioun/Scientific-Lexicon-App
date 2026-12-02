@@ -130,8 +130,9 @@ export function RankingControls({
           onChange={(event) => onGroupedViewChange(event.target.checked)}
         />
         <span>
-          Group identical exact surfaces with ranking breakdown (preserves per-occurrence explicit
-          review actions; never merges distinct concepts)
+          Compact unique review groups (default; collapses identical &amp; ordinary EN case-variant
+          surfaces into expandable entries while preserving exact spans, mixed-state subgroups, and
+          per-occurrence actions — uncheck for raw occurrences)
         </span>
       </label>
 

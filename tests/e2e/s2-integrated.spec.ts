@@ -27,7 +27,9 @@ test.describe('WP02 D11: Integrated synthetic Markdown -> S2 review -> approve -
     await page.locator('#grouped-view-toggle').check();
 
     // Approve one candidate via SHA-256 dialog
-    const targetRow = page.getByTestId('candidate-row').filter({ hasText: 'Na+/K+-ATPase' }).first();
+    const targetGroup = page.getByTestId('review-group-card').filter({ hasText: 'Na+/K+-ATPase' }).first();
+    await targetGroup.getByTestId('review-group-toggle').click();
+    const targetRow = targetGroup.getByTestId('candidate-row').filter({ hasText: 'Na+/K+-ATPase' }).first();
     await targetRow.getByRole('button', { name: 'Create concept' }).click();
     await page.getByRole('button', { name: 'Approve and save' }).click();
     await expect(page.locator('main').getByRole('status')).toContainText(/library revision 1/i);

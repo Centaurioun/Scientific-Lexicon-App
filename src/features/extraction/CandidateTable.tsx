@@ -3,6 +3,13 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  findReviewGroupForOccurrence,
+  projectReviewGroups,
+  REVIEW_GROUP_CASE_POLICY_VERSION,
+  type ReviewGroup,
+  type ReviewGroupSubgroup,
+} from '@/application/review-groups';
+import {
   formatCandidateReason,
   type CandidateEvidence,
 } from '@/domain/candidate-evidence';
@@ -11,20 +18,23 @@ import type { RankedCandidate, RankMode } from '@/domain/ranking';
 import type { LibrarySnapshot, Occurrence } from '@/domain/schema';
 import {
   DEFAULT_CANDIDATE_PAGE_SIZE,
-  DEFAULT_GROUP_OCCURRENCE_PAGE_SIZE,
   DEFAULT_GROUP_PAGE_SIZE,
+  DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
   findPageForIndex,
   paginateItems,
 } from './pagination';
 
 const MAX_DISPLAY_PACK_ENTRIES = 5;
 const MAX_DISPLAY_NESTED_CONTAINERS = 6;
+const MAX_DISPLAY_VARIANTS = 5;
 
 interface CandidateTableProps {
   occurrences: readonly Occurrence[];
   snapshot: LibrarySnapshot;
+  scopeId?: string;
   sourceText?: string;
   selectedOccurrenceId: string | null;
+  revealOccurrenceSeq?: number;
   rejectedIds: ReadonlySet<string>;
   sessionResolvedMap: ReadonlyMap<string, string>;
   stagedSurfaces?: ReadonlySet<string>;
@@ -34,6 +44,8 @@ interface CandidateTableProps {
   rankMode?: RankMode;
   groupedView?: boolean;
   rankedGroups?: readonly RankedCandidate[];
+  reviewGroups?: readonly ReviewGroup[];
+  onGroupedViewChange?: (grouped: boolean) => void;
   onSelectOccurrence: (occurrenceId: string) => void;
   onCreateConcept: (occ: Occurrence) => void;
   onLinkToConcept: (occ: Occurrence, conceptId: string) => void;
@@ -86,6 +98,15 @@ function formatBoundedNestedSurfaces(surfaces: readonly string[]): string {
   }
   const head = surfaces.slice(0, MAX_DISPLAY_NESTED_CONTAINERS).join(', ');
   return `${head} (+${surfaces.length - MAX_DISPLAY_NESTED_CONTAINERS} more)`;
+}
+
+function formatBoundedVariants(variants: readonly { surface: string; count: number }[]): string {
+  const head = variants
+    .slice(0, MAX_DISPLAY_VARIANTS)
+    .map((v) => `${v.surface} (${v.count.toLocaleString('en-US')})`)
+    .join(', ');
+  if (variants.length <= MAX_DISPLAY_VARIANTS) return head;
+  return `${head} (+${(variants.length - MAX_DISPLAY_VARIANTS).toLocaleString('en-US')} more)`;
 }
 
 function PaginationBar({
@@ -166,76 +187,101 @@ function PaginationBar({
   );
 }
 
-function RankedGroupCard({
-  item,
-  groupOccurrences,
+function ReviewSubgroupTable({
+  subgroup,
+  showSubgroupHeader,
   rankMode,
   selectedOccurrenceId,
+  revealOccurrenceSeq,
   renderOccurrenceRow,
 }: {
-  item: RankedCandidate;
-  groupOccurrences: Occurrence[];
+  subgroup: ReviewGroupSubgroup;
+  showSubgroupHeader: boolean;
   rankMode: RankMode;
   selectedOccurrenceId: string | null;
+  revealOccurrenceSeq: number;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
-  const [occPage, setOccPage] = useState(1);
-  const prevSelectedRef = useRef<string | null>(null);
+  const [occPage, setOccPage] = useState(() => {
+    if (!selectedOccurrenceId) return 1;
+    const idx = subgroup.occurrences.findIndex((o) => o.id === selectedOccurrenceId);
+    if (idx === -1) return 1;
+    return findPageForIndex(
+      idx,
+      DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
+      subgroup.occurrences.length,
+    );
+  });
+  const lastRevealRef = useRef<number>(revealOccurrenceSeq);
 
   useEffect(() => {
-    if (!selectedOccurrenceId || selectedOccurrenceId === prevSelectedRef.current) {
-      prevSelectedRef.current = selectedOccurrenceId;
-      return;
-    }
-    prevSelectedRef.current = selectedOccurrenceId;
-    const idx = groupOccurrences.findIndex((o) => o.id === selectedOccurrenceId);
+    if (!selectedOccurrenceId) return;
+    if (revealOccurrenceSeq === lastRevealRef.current) return;
+    lastRevealRef.current = revealOccurrenceSeq;
+    const idx = subgroup.occurrences.findIndex((o) => o.id === selectedOccurrenceId);
     if (idx !== -1) {
-      setOccPage(findPageForIndex(idx, DEFAULT_GROUP_OCCURRENCE_PAGE_SIZE, groupOccurrences.length));
+      setOccPage(
+        findPageForIndex(
+          idx,
+          DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
+          subgroup.occurrences.length,
+        ),
+      );
     }
-  }, [selectedOccurrenceId, groupOccurrences]);
+  }, [selectedOccurrenceId, revealOccurrenceSeq, subgroup.occurrences]);
 
-  const occSlice = paginateItems(groupOccurrences, occPage, DEFAULT_GROUP_OCCURRENCE_PAGE_SIZE);
+  const occSlice = paginateItems(
+    subgroup.occurrences,
+    occPage,
+    DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
+  );
+  const rc = subgroup.rankedCandidate;
 
-  return (
-    <article className="concept-card" data-testid="ranked-group-card">
-      <div className="concept-card-header">
-        <div className="stack-sm">
-          <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-            <strong>{item.group.surface}</strong>
-            <span className={stateBadgeClass(item.group.state)}>{item.group.state}</span>
-            <span className="tag tag-mono">f={item.features.frequency}</span>
-            <span className="tag tag-mono">n={item.features.tokenCount}</span>
-            {rankMode === 'c-value' &&
-              (item.unigramGroup ? (
-                <span className="tag tag-amber">Unigram (raw frequency only)</span>
-              ) : (
-                <span className="tag tag-indigo">
-                  C-value: {item.score?.toFixed(3)}
-                </span>
-              ))}
+  const content = (
+    <div className="stack-sm">
+      {showSubgroupHeader && (
+        <div className="review-subgroup-header">
+          <div className="row-inline" style={{ gap: '0.35rem' }}>
+            <strong>{subgroup.surface}</strong>
+            <span className={stateBadgeClass(subgroup.state)}>{subgroup.state}</span>
+            <span className="tag tag-mono">
+              {subgroup.count.toLocaleString('en-US')}{' '}
+              {subgroup.count === 1 ? 'occurrence' : 'occurrences'}
+            </span>
+            <span className="small muted">
+              Concepts: {subgroup.conceptIds.length} · Forms: {subgroup.expressionIds.length}
+            </span>
           </div>
-          <div className="small muted mono">
-            {item.features.formulaDescription}: {item.features.formulaDetails}
-            {item.features.nestedContainerSurfaces.length > 0
-              ? ` · nested in: ${formatBoundedNestedSurfaces(item.features.nestedContainerSurfaces)}`
-              : ''}
-          </div>
+          {rc && rankMode === 'c-value' && (
+            <span className={rc.unigramGroup ? 'tag tag-amber' : 'tag tag-indigo'}>
+              {rc.unigramGroup
+                ? `Unigram · f=${rc.features.frequency}`
+                : `C-value: ${rc.score?.toFixed(3)}`}
+            </span>
+          )}
         </div>
-      </div>
+      )}
+
+      {rc && rankMode !== 'source-order' && (
+        <div className="small muted mono">
+          {rc.features.formulaDescription}: {rc.features.formulaDetails}
+          {rc.features.nestedContainerSurfaces.length > 0
+            ? ` · nested in: ${formatBoundedNestedSurfaces(rc.features.nestedContainerSurfaces)}`
+            : ''}
+        </div>
+      )}
 
       {occSlice.totalPages > 1 && (
-        <div style={{ marginBottom: '0.5rem' }}>
-          <PaginationBar
-            testId="group-occurrences-pagination"
-            label={`Occurrences for ${item.group.surface}`}
-            page={occSlice.page}
-            totalPages={occSlice.totalPages}
-            totalItems={occSlice.totalItems}
-            startIndex={occSlice.startIndex}
-            endIndex={occSlice.endIndex}
-            onPageChange={setOccPage}
-          />
-        </div>
+        <PaginationBar
+          testId="group-occurrences-pagination"
+          label={`Occurrences for ${subgroup.surface} (${subgroup.state})`}
+          page={occSlice.page}
+          totalPages={occSlice.totalPages}
+          totalItems={occSlice.totalItems}
+          startIndex={occSlice.startIndex}
+          endIndex={occSlice.endIndex}
+          onPageChange={setOccPage}
+        />
       )}
 
       <div className="table-wrap" style={{ overflowX: 'auto' }}>
@@ -251,6 +297,193 @@ function RankedGroupCard({
           <tbody>{occSlice.items.map(renderOccurrenceRow)}</tbody>
         </table>
       </div>
+    </div>
+  );
+
+  if (showSubgroupHeader) {
+    return (
+      <div className="review-subgroup-block" data-testid="review-group-subgroup">
+        {content}
+      </div>
+    );
+  }
+
+  return content;
+}
+
+function ReviewGroupCard({
+  group,
+  isExpanded,
+  onToggleExpand,
+  rankMode,
+  selectedOccurrenceId,
+  revealOccurrenceSeq,
+  rejectedIds,
+  sessionResolvedMap,
+  stagedSurfaces,
+  evidenceBySpan,
+  renderOccurrenceRow,
+}: {
+  group: ReviewGroup;
+  isExpanded: boolean;
+  onToggleExpand: () => void;
+  rankMode: RankMode;
+  selectedOccurrenceId: string | null;
+  revealOccurrenceSeq: number;
+  rejectedIds: ReadonlySet<string>;
+  sessionResolvedMap: ReadonlyMap<string, string>;
+  stagedSurfaces?: ReadonlySet<string>;
+  evidenceBySpan?: ReadonlyMap<string, CandidateEvidence>;
+  renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
+}) {
+  const containsSelected = Boolean(
+    selectedOccurrenceId && group.occurrences.some((o) => o.id === selectedOccurrenceId),
+  );
+
+  let rejectedCount = 0;
+  let sessionResolvedCount = 0;
+  let hasStaged = false;
+  let firstHypothesis: { longForm: string; acronym: string } | null = null;
+
+  for (const occ of group.occurrences) {
+    if (rejectedIds.has(occ.id)) rejectedCount += 1;
+    if (sessionResolvedMap.has(occ.id)) sessionResolvedCount += 1;
+    if (!hasStaged && stagedSurfaces?.has(occ.surface)) hasStaged = true;
+    if (!firstHypothesis && evidenceBySpan) {
+      const ev = evidenceBySpan.get(`${occ.start}:${occ.end}`);
+      if (ev?.abbreviationHypothesis) {
+        firstHypothesis = ev.abbreviationHypothesis;
+      }
+    }
+  }
+
+  const primaryRank = group.primaryRankedCandidate;
+  const showExactScoreQualifier = group.variants.length > 1 || group.subgroups.length > 1;
+
+  return (
+    <article
+      className={containsSelected ? 'review-group-card selected' : 'review-group-card'}
+      data-testid="review-group-card"
+      data-group-key={group.key}
+      data-expanded={isExpanded ? 'true' : 'false'}
+    >
+      <div className="review-group-header">
+        <div className="review-group-main">
+          <div className="row-inline" style={{ gap: '0.4rem' }}>
+            <strong className="review-group-title">{group.displaySurface}</strong>
+            <span className="tag tag-mono" data-testid="review-group-occurrence-count">
+              {group.occurrenceCount.toLocaleString('en-US')}{' '}
+              {group.occurrenceCount === 1 ? 'occurrence' : 'occurrences'}
+            </span>
+
+            {group.hasMixedState ? (
+              <>
+                <span className="tag tag-amber" data-testid="review-group-mixed-state">
+                  Mixed state
+                </span>
+                {group.states.map((st) => (
+                  <span key={st} className={stateBadgeClass(st)}>
+                    {st}: {(group.countsByState[st] ?? 0).toLocaleString('en-US')}
+                  </span>
+                ))}
+              </>
+            ) : (
+              group.states[0] && (
+                <span className={stateBadgeClass(group.states[0])}>{group.states[0]}</span>
+              )
+            )}
+
+            {group.hasMixedAssociations && (
+              <span className="tag tag-amber" data-testid="review-group-mixed-associations">
+                Mixed associations ({group.subgroups.length} subgroups)
+              </span>
+            )}
+
+            {group.variants.length > 1 && (
+              <span className="tag" data-testid="review-group-case-family-tag">
+                EN case variants ({group.variants.length})
+              </span>
+            )}
+
+            {primaryRank && rankMode === 'c-value' &&
+              (primaryRank.unigramGroup ? (
+                <span className="tag tag-amber">Unigram (raw frequency only)</span>
+              ) : (
+                <span className="tag tag-indigo">
+                  C-value
+                  {showExactScoreQualifier ? ` (${primaryRank.group.surface})` : ''}:{' '}
+                  {primaryRank.score?.toFixed(3)}
+                </span>
+              ))}
+
+            {primaryRank && rankMode === 'frequency' && (
+              <span className="tag tag-mono">f={primaryRank.features.frequency}</span>
+            )}
+
+            {hasStaged && (
+              <span className="tag tag-indigo" data-testid="staged-cart-badge">
+                staged in cart
+              </span>
+            )}
+            {rejectedCount > 0 && (
+              <span className="tag tag-danger">{rejectedCount} rejected (session)</span>
+            )}
+            {sessionResolvedCount > 0 && (
+              <span className="tag tag-accent">{sessionResolvedCount} resolved (session)</span>
+            )}
+          </div>
+
+          {group.variants.length > 1 && (
+            <div className="small muted" data-testid="review-group-variants">
+              Observed variants: <span className="mono">{formatBoundedVariants(group.variants)}</span>
+            </div>
+          )}
+
+          {firstHypothesis && (
+            <div className="small muted">
+              Hypothesis only: <span className="mono">{firstHypothesis.longForm}</span> (
+              <span className="mono">{firstHypothesis.acronym}</span>) — not auto-linked
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-sm"
+          data-testid="review-group-toggle"
+          aria-expanded={isExpanded}
+          aria-label={`${isExpanded ? 'Collapse' : 'Expand'} review group ${group.displaySurface} (${group.occurrenceCount} ${group.occurrenceCount === 1 ? 'occurrence' : 'occurrences'})`}
+          onClick={onToggleExpand}
+        >
+          {isExpanded ? 'Hide occurrences' : 'Inspect occurrences'}
+        </button>
+      </div>
+
+      {isExpanded && (
+        <div className="review-group-detail stack-sm" data-testid="review-group-detail">
+          {(group.variants.length > 1 || group.subgroups.length > 1) && (
+            <div className="small muted">
+              {group.variants.length > 1
+                ? `Grouped by conservative EN ordinary-word casing (${REVIEW_GROUP_CASE_POLICY_VERSION}). `
+                : ''}
+              Exact surfaces, UTF-16 spans, concept associations, and per-occurrence actions stay
+              separate and require explicit review.
+            </div>
+          )}
+
+          {group.subgroups.map((subgroup) => (
+            <ReviewSubgroupTable
+              key={subgroup.subgroupKey}
+              subgroup={subgroup}
+              showSubgroupHeader={group.subgroups.length > 1}
+              rankMode={rankMode}
+              selectedOccurrenceId={selectedOccurrenceId}
+              revealOccurrenceSeq={revealOccurrenceSeq}
+              renderOccurrenceRow={renderOccurrenceRow}
+            />
+          ))}
+        </div>
+      )}
     </article>
   );
 }
@@ -258,8 +491,10 @@ function RankedGroupCard({
 export function CandidateTable({
   occurrences,
   snapshot,
+  scopeId = 'session',
   sourceText,
   selectedOccurrenceId,
+  revealOccurrenceSeq = 0,
   rejectedIds,
   sessionResolvedMap,
   stagedSurfaces,
@@ -267,8 +502,10 @@ export function CandidateTable({
   evidenceBySpan,
   packSuggestionsBySpan,
   rankMode = 'source-order',
-  groupedView = false,
+  groupedView = true,
   rankedGroups = [],
+  reviewGroups,
+  onGroupedViewChange,
   onSelectOccurrence,
   onCreateConcept,
   onLinkToConcept,
@@ -281,7 +518,10 @@ export function CandidateTable({
   const [resolveTargetByOcc, setResolveTargetByOcc] = useState<Record<string, string>>({});
   const [flatPage, setFlatPage] = useState<number>(1);
   const [groupPage, setGroupPage] = useState<number>(1);
+  const [expandedGroupKeys, setExpandedGroupKeys] = useState<Set<string>>(() => new Set());
   const prevSelectedIdRef = useRef<string | null>(selectedOccurrenceId);
+  const prevRevealSeqRef = useRef<number>(revealOccurrenceSeq);
+  const prevScopeIdRef = useRef<string>(scopeId);
 
   // Precompute concept display labels in O(concepts + expressions) instead of per-row O(C * E).
   const conceptLabelById = useMemo(() => {
@@ -342,19 +582,23 @@ export function CandidateTable({
     );
   }, [occurrences, rankMode, rankedGroups, occById]);
 
-  const visibleGroups = useMemo(() => {
-    if (!groupedView || rankedGroups.length === 0) return [];
-    const list: Array<{ item: RankedCandidate; occurrences: Occurrence[] }> = [];
-    for (const item of rankedGroups) {
-      const groupOccurrences = item.group.occurrenceIds
-        .map((id) => occById.get(id))
-        .filter((o): o is Occurrence => Boolean(o));
-      if (groupOccurrences.length > 0) {
-        list.push({ item, occurrences: groupOccurrences });
-      }
+  const effectiveReviewGroups = useMemo<readonly ReviewGroup[]>(() => {
+    if (reviewGroups) return reviewGroups;
+    return projectReviewGroups({
+      scopeId,
+      occurrences,
+      rankedGroups,
+      rankMode,
+    });
+  }, [reviewGroups, scopeId, occurrences, rankedGroups, rankMode]);
+
+  // Reset expansion state only when a new run/document scope starts
+  useEffect(() => {
+    if (prevScopeIdRef.current !== scopeId) {
+      prevScopeIdRef.current = scopeId;
+      setExpandedGroupKeys(new Set());
     }
-    return list;
-  }, [groupedView, rankedGroups, occById]);
+  }, [scopeId]);
 
   // Reset to page 1 when rank mode, grouped toggle, or result set identity changes
   const firstOccId = orderedOccurrences[0]?.id ?? '';
@@ -364,13 +608,14 @@ export function CandidateTable({
     setGroupPage(1);
   }, [rankMode, groupedView, occCount, firstOccId]);
 
-  // Jump deterministically to the page containing an externally selected occurrence
+  // Jump deterministically to the page/group containing an externally selected occurrence
   useEffect(() => {
-    if (!selectedOccurrenceId || selectedOccurrenceId === prevSelectedIdRef.current) {
+    const isExplicitReveal = revealOccurrenceSeq !== prevRevealSeqRef.current;
+    const isSelectionChanged = selectedOccurrenceId !== prevSelectedIdRef.current;
+    if (!selectedOccurrenceId || (!isExplicitReveal && !isSelectionChanged)) {
       prevSelectedIdRef.current = selectedOccurrenceId;
       return;
     }
-    prevSelectedIdRef.current = selectedOccurrenceId;
 
     const flatIdx = orderedOccurrences.findIndex((o) => o.id === selectedOccurrenceId);
     if (flatIdx !== -1) {
@@ -379,15 +624,34 @@ export function CandidateTable({
       );
     }
 
-    if (visibleGroups.length > 0) {
-      const grpIdx = visibleGroups.findIndex((entry) =>
-        entry.occurrences.some((o) => o.id === selectedOccurrenceId),
+    const loc = findReviewGroupForOccurrence(effectiveReviewGroups, selectedOccurrenceId);
+    if (loc) {
+      setGroupPage(
+        findPageForIndex(loc.groupIndex, DEFAULT_GROUP_PAGE_SIZE, effectiveReviewGroups.length),
       );
-      if (grpIdx !== -1) {
-        setGroupPage(findPageForIndex(grpIdx, DEFAULT_GROUP_PAGE_SIZE, visibleGroups.length));
+      if (isExplicitReveal) {
+        setExpandedGroupKeys((prev) => {
+          if (prev.has(loc.group.key)) return prev;
+          const next = new Set(prev);
+          next.add(loc.group.key);
+          return next;
+        });
       }
+      prevSelectedIdRef.current = selectedOccurrenceId;
+      prevRevealSeqRef.current = revealOccurrenceSeq;
+    } else if (!isExplicitReveal) {
+      prevSelectedIdRef.current = selectedOccurrenceId;
     }
-  }, [selectedOccurrenceId, orderedOccurrences, visibleGroups]);
+  }, [selectedOccurrenceId, revealOccurrenceSeq, orderedOccurrences, effectiveReviewGroups]);
+
+  const toggleGroupExpanded = (groupKey: string) => {
+    setExpandedGroupKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
 
   if (occurrences.length === 0) {
     return (
@@ -665,14 +929,54 @@ export function CandidateTable({
       </div>
     ) : null;
 
-  if (groupedView && visibleGroups.length > 0) {
-    const groupSlice = paginateItems(visibleGroups, groupPage, DEFAULT_GROUP_PAGE_SIZE);
+  const viewModeBar = (
+    <div className="review-view-bar" data-testid="review-view-bar">
+      <div className="row-inline small" style={{ gap: '0.45rem' }}>
+        <span className="tag tag-mono" data-testid="visible-review-group-count">
+          {effectiveReviewGroups.length.toLocaleString('en-US')}{' '}
+          {effectiveReviewGroups.length === 1 ? 'review group' : 'review groups'}
+        </span>
+        <span className="muted" aria-hidden="true">·</span>
+        <span className="tag tag-mono" data-testid="visible-occurrence-count">
+          {orderedOccurrences.length.toLocaleString('en-US')}{' '}
+          {orderedOccurrences.length === 1 ? 'raw occurrence' : 'raw occurrences'}
+        </span>
+      </div>
+
+      {onGroupedViewChange && (
+        <div className="tabs" role="group" aria-label="Candidate review display mode">
+          <button
+            type="button"
+            className="tab-btn"
+            data-testid="view-mode-groups-btn"
+            aria-pressed={groupedView}
+            onClick={() => onGroupedViewChange(true)}
+          >
+            Review groups
+          </button>
+          <button
+            type="button"
+            className="tab-btn"
+            data-testid="view-mode-raw-btn"
+            aria-pressed={!groupedView}
+            onClick={() => onGroupedViewChange(false)}
+          >
+            Raw occurrences
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  if (groupedView && effectiveReviewGroups.length > 0) {
+    const groupSlice = paginateItems(effectiveReviewGroups, groupPage, DEFAULT_GROUP_PAGE_SIZE);
     return (
-      <div className="stack-md" data-testid="grouped-candidate-list">
+      <div className="stack-sm" data-testid="grouped-candidate-list">
+        {viewModeBar}
         {sharedLinkTargetBar}
         <PaginationBar
           testId="group-pagination"
-          label="Ranked candidate groups pagination"
+          label="Compact review groups pagination"
           page={groupSlice.page}
           totalPages={groupSlice.totalPages}
           totalItems={groupSlice.totalItems}
@@ -680,19 +984,25 @@ export function CandidateTable({
           endIndex={groupSlice.endIndex}
           onPageChange={setGroupPage}
         />
-        {groupSlice.items.map((entry) => (
-          <RankedGroupCard
-            key={entry.item.group.key}
-            item={entry.item}
-            groupOccurrences={entry.occurrences}
+        {groupSlice.items.map((group) => (
+          <ReviewGroupCard
+            key={group.key}
+            group={group}
+            isExpanded={expandedGroupKeys.has(group.key)}
+            onToggleExpand={() => toggleGroupExpanded(group.key)}
             rankMode={rankMode}
             selectedOccurrenceId={selectedOccurrenceId}
+            revealOccurrenceSeq={revealOccurrenceSeq}
+            rejectedIds={rejectedIds}
+            sessionResolvedMap={sessionResolvedMap}
+            stagedSurfaces={stagedSurfaces}
+            evidenceBySpan={evidenceBySpan}
             renderOccurrenceRow={renderOccurrenceRow}
           />
         ))}
         <PaginationBar
           testId="group-pagination-bottom"
-          label="Ranked candidate groups bottom pagination"
+          label="Compact review groups bottom pagination"
           page={groupSlice.page}
           totalPages={groupSlice.totalPages}
           totalItems={groupSlice.totalItems}
@@ -707,7 +1017,8 @@ export function CandidateTable({
   const flatSlice = paginateItems(orderedOccurrences, flatPage, DEFAULT_CANDIDATE_PAGE_SIZE);
 
   return (
-    <div className="stack-sm">
+    <div className="stack-sm" data-testid="raw-candidate-list">
+      {viewModeBar}
       {sharedLinkTargetBar}
       <PaginationBar
         testId="candidate-pagination"

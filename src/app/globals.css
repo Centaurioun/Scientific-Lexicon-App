@@ -487,7 +487,8 @@ h3 {
   cursor: pointer;
 }
 
-.tab-btn[aria-selected='true'] {
+.tab-btn[aria-selected='true'],
+.tab-btn[aria-pressed='true'] {
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-sm);
@@ -666,6 +667,82 @@ h3 {
   align-items: flex-start;
   gap: 0.75rem;
   margin-bottom: 0.55rem;
+}
+
+/* PR01: Compact Review Groups */
+.review-view-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.55rem 0.75rem;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.review-group-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.review-group-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.review-group-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.85rem;
+}
+
+.review-group-header > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.review-group-main {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.review-group-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.review-group-detail {
+  border-top: 1px solid var(--line);
+  padding: 0.75rem 0.85rem 0.85rem;
+  background: #fbfcfa;
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+}
+
+.review-subgroup-block {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  padding: 0.6rem 0.7rem;
+}
+
+.review-subgroup-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.5rem;
 }
 
 .mono {

@@ -26,7 +26,12 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     await page.getByRole('button', { name: 'Analyze locally' }).click();
 
     // 3. Review discovered unknown scientific term TNF-α and approve creating a new concept
-    const tnfRow = page.getByTestId('candidate-row').filter({
+    const tnfGroup = page.getByTestId('review-group-card').filter({
+      has: page.locator('.review-group-title', { hasText: /^TNF-α$/ }),
+    });
+    await expect(tnfGroup).toBeVisible();
+    await tnfGroup.getByTestId('review-group-toggle').click();
+    const tnfRow = tnfGroup.getByTestId('candidate-row').filter({
       has: page.getByRole('button', { name: 'TNF-α', exact: true }),
     });
     await expect(tnfRow).toBeVisible();

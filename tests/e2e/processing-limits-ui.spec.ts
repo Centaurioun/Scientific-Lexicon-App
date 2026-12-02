@@ -16,11 +16,14 @@ test('processing preferences bound the unified run and rejected analyses expose 
   await source.fill('CD4+. '.repeat(100));
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await expect(page.getByTestId('occurrence-total')).toHaveText('100');
+  await expect(page.getByTestId('review-group-card')).toHaveCount(1);
+  await page.getByTestId('view-mode-raw-btn').click();
   await expect(page.getByTestId('candidate-row')).toHaveCount(100);
 
   await source.fill('CD4+. '.repeat(101));
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await expect(page.locator('main').getByRole('alert')).toContainText(/exceeded.*100.*distinct occurrence spans/i);
+  await expect(page.getByTestId('review-group-card')).toHaveCount(0);
   await expect(page.getByTestId('candidate-row')).toHaveCount(0);
   await expect(page.getByTestId('occurrence-total')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create concept' })).toHaveCount(0);
@@ -35,6 +38,8 @@ test('the default 5,000 occurrence ceiling renders a complete bounded synthetic 
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await expect(page.getByTestId('occurrence-total')).toHaveText('5000', { timeout: 60_000 });
   const analysisMs = Date.now() - startedAt;
+  await expect(page.getByTestId('review-group-card')).toHaveCount(1);
+  await page.getByTestId('view-mode-raw-btn').click();
   const rowRenderStartedAt = Date.now();
   await expect(page.getByTestId('candidate-row')).toHaveCount(100, { timeout: 60_000 });
   const rowRenderMs = Date.now() - rowRenderStartedAt;
@@ -57,6 +62,8 @@ test('the provisional 10,000 hard ceiling is configurable and renders without tr
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await expect(page.getByTestId('occurrence-total')).toHaveText('10000', { timeout: 90_000 });
   const analysisMs = Date.now() - startedAt;
+  await expect(page.getByTestId('review-group-card')).toHaveCount(1);
+  await page.getByTestId('view-mode-raw-btn').click();
   const rowRenderStartedAt = Date.now();
   await expect(page.getByTestId('candidate-row')).toHaveCount(100, { timeout: 90_000 });
   const rowRenderMs = Date.now() - rowRenderStartedAt;

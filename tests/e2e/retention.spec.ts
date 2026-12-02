@@ -24,9 +24,11 @@ test('session-only extraction leaks no raw marker, explicit consent retains sour
     .getByLabel('English scientific source text')
     .fill(`Patient note ${MARKER} reports elevated TNF-α levels.`);
   await page.getByRole('button', { name: 'Analyze locally' }).click();
-  await expect(page.getByTestId('candidate-row').filter({
-    has: page.getByRole('button', { name: 'TNF-α', exact: true }),
-  })).toBeVisible();
+  await expect(
+    page.getByTestId('review-group-card').filter({
+      has: page.locator('.review-group-title', { hasText: /^TNF-α$/ }),
+    }),
+  ).toBeVisible();
   // Session-only extraction cannot change the seeded canonical library.
   await expect(page.getByTestId('header-revision')).toContainText('Rev 1');
 

@@ -29,6 +29,7 @@ import {
 } from '@/application/library';
 import { parseDocumentText, readDocument } from '@/application/document-input';
 import { rankCandidates } from '@/application/ranking';
+import { projectReviewGroups } from '@/application/review-groups';
 import { readDictionaryPackFile } from '@/application/dictionary-pack-file';
 import { AppHeader } from '@/components/AppHeader';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
@@ -107,7 +108,7 @@ export function ExtractionWorkspace() {
   const [grammarMode, setGrammarMode] = useState<CandidateGrammarMode>('s1-grammar-1');
   const [inputFormat, setInputFormat] = useState<Exclude<DocumentFormat, 'docx'>>('txt');
   const [rankMode, setRankMode] = useState<RankMode>('source-order');
-  const [groupedView, setGroupedView] = useState(false);
+  const [groupedView, setGroupedView] = useState(true);
   const [enableEnglishAdvisoryMorphology, setEnableEnglishAdvisoryMorphology] = useState(false);
   const [enableAcademicMarkupExclusion, setEnableAcademicMarkupExclusion] = useState(false);
   const [dictionaryPack, setDictionaryPack] = useState<DictionaryPack | null>(() =>
@@ -116,6 +117,7 @@ export function ExtractionWorkspace() {
   const [usePackAsHints, setUsePackAsHints] = useState(false);
   const [packError, setPackError] = useState<string | null>(null);
   const [selectedOccurrenceId, setSelectedOccurrenceId] = useState<string | null>(null);
+  const [revealOccurrenceSeq, setRevealOccurrenceSeq] = useState(0);
   const [rejectedIds, setRejectedIds] = useState<Set<string>>(() => new Set());
   const [sessionResolvedMap, setSessionResolvedMap] = useState<Map<string, string>>(
     () => new Map(),
@@ -539,6 +541,38 @@ export function ExtractionWorkspace() {
 
   const rankedGroups = rankingResult.groups;
   const rankingError = rankingResult.error;
+
+  const visibleReviewGroups = useMemo(() => {
+    if (!run || visibleOccurrences.length === 0) return [];
+    return projectReviewGroups({
+      scopeId: run.id,
+      occurrences: visibleOccurrences,
+      rankedGroups,
+      rankMode,
+    });
+  }, [run, visibleOccurrences, rankedGroups, rankMode]);
+
+  const totalReviewGroupsCount = useMemo(() => {
+    if (!run || run.occurrences.length === 0) return 0;
+    if (filter === 'all') return visibleReviewGroups.length;
+    return projectReviewGroups({
+      scopeId: run.id,
+      occurrences: run.occurrences,
+      rankedGroups,
+      rankMode,
+    }).length;
+  }, [run, filter, visibleReviewGroups.length, rankedGroups, rankMode]);
+
+  const handleSelectOccurrenceFromSource = useCallback(
+    (occurrenceId: string) => {
+      if (filter !== 'all' && !visibleOccurrences.some((occ) => occ.id === occurrenceId)) {
+        setFilter('all');
+      }
+      setSelectedOccurrenceId(occurrenceId);
+      setRevealOccurrenceSeq((seq) => seq + 1);
+    },
+    [filter, visibleOccurrences],
+  );
 
   const counts = useMemo(() => {
     if (!run) {
@@ -1174,6 +1208,10 @@ export function ExtractionWorkspace() {
           <>
             <div className="metrics-strip" style={{ marginBottom: 0 }}>
               <div className="metric-chip">
+                <span>Review groups</span>
+                <strong data-testid="review-group-total">{totalReviewGroupsCount}</strong>
+              </div>
+              <div className="metric-chip">
                 <span>Occurrences</span>
                 <strong data-testid="occurrence-total">{counts.total}</strong>
               </div>
@@ -1207,14 +1245,16 @@ export function ExtractionWorkspace() {
                 parsedDocument={run.parsedDocument}
                 evidenceBySpan={run.evidenceBySpan}
                 packSuggestionsBySpan={run.packSuggestionsBySpan}
-                onSelectOccurrence={(id) => setSelectedOccurrenceId(id)}
+                onSelectOccurrence={handleSelectOccurrenceFromSource}
               />
 
               <section className="panel stack-md" aria-labelledby="candidate-review-heading">
                 <div className="panel-header" style={{ marginBottom: 0 }}>
                   <div>
                     <p className="status-label">CANDIDATE REVIEW</p>
-                    <h2 id="candidate-review-heading">Discovered &amp; matched occurrences</h2>
+                    <h2 id="candidate-review-heading">
+                      {groupedView ? 'Compact review groups' : 'Discovered & matched occurrences'}
+                    </h2>
                   </div>
                   <span className="tag tag-mono">{run.algorithmVersion}</span>
                 </div>
@@ -1285,8 +1325,10 @@ export function ExtractionWorkspace() {
                   <CandidateTable
                     occurrences={visibleOccurrences}
                     snapshot={snapshot}
+                    scopeId={run.id}
                     sourceText={run.text}
                     selectedOccurrenceId={selectedOccurrenceId}
+                    revealOccurrenceSeq={revealOccurrenceSeq}
                     rejectedIds={rejectedIds}
                     sessionResolvedMap={sessionResolvedMap}
                     stagedSurfaces={stagedSurfacesSet}
@@ -1296,6 +1338,8 @@ export function ExtractionWorkspace() {
                     rankMode={rankMode}
                     groupedView={groupedView}
                     rankedGroups={rankedGroups}
+                    reviewGroups={visibleReviewGroups}
+                    onGroupedViewChange={(grouped) => setGroupedView(grouped)}
                     onSelectOccurrence={(id) => setSelectedOccurrenceId(id)}
                     onCreateConcept={(occ) => void handleCreateConceptFromOcc(occ)}
                     onLinkToConcept={(occ, cid) => void handleLinkToConcept(occ, cid)}

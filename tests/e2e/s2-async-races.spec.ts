@@ -137,7 +137,7 @@ test('supports keyboard-only tablist navigation, Escape modal dismissal with foc
   await page.locator('#grammar-mode-select').selectOption('s2-grammar-2');
   await page.getByRole('button', { name: 'Analyze locally' }).click();
 
-  await expect(page.getByTestId('candidate-row').first()).toBeVisible();
+  await expect(page.getByTestId('review-group-card').first()).toBeVisible();
 
   // Keyboard navigation across candidate filter tablist
   const allTab = page.getByRole('tab', { name: /^All/ });
@@ -149,9 +149,10 @@ test('supports keyboard-only tablist navigation, Escape modal dismissal with foc
   await page.keyboard.press('Home');
   await expect(allTab).toHaveAttribute('aria-selected', 'true');
 
-  // Toggle C-value + Grouped view and trigger approval modal, then dismiss with Escape & verify focus restores
+  // Toggle C-value + Grouped view, expand first group and trigger approval modal, then dismiss with Escape & verify focus restores
   await page.locator('#rank-mode-select').selectOption('c-value');
   await page.locator('#grouped-view-toggle').check();
+  await page.getByTestId('review-group-card').first().getByTestId('review-group-toggle').click();
   const createBtn = page.getByRole('button', { name: 'Create concept' }).first();
   await createBtn.focus();
   await page.keyboard.press('Enter');
@@ -171,9 +172,10 @@ test('reconciles a concurrent IndexedDB revision commit when an open approval se
     'Periodontal ligament-derived stem cells express TNF-α and Na+/K+-ATPase.',
   );
   await page.getByRole('button', { name: 'Analyze locally' }).click();
-  await expect(page.getByTestId('candidate-row').first()).toBeVisible();
+  await expect(page.getByTestId('review-group-card').first()).toBeVisible();
 
-  // Open approval dialog at baseLibraryRevision = 0
+  // Expand first review group and open approval dialog at baseLibraryRevision = 0
+  await page.getByTestId('review-group-card').first().getByTestId('review-group-toggle').click();
   await page.getByRole('button', { name: 'Create concept' }).first().click();
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();

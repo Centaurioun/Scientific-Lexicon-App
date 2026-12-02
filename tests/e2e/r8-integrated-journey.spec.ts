@@ -58,7 +58,12 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
       .fill(`Periodontal ligament stem cells express TNF-α and CD4+ markers during ${EXT_SENTINEL}.`);
     await page.getByRole('button', { name: 'Analyze locally' }).click();
 
-    const tnfRow = page.getByTestId('candidate-row').filter({
+    const tnfGroup = page.getByTestId('review-group-card').filter({
+      has: page.locator('.review-group-title', { hasText: /^TNF-α$/ }),
+    });
+    await expect(tnfGroup).toBeVisible();
+    await tnfGroup.getByTestId('review-group-toggle').click();
+    const tnfRow = tnfGroup.getByTestId('candidate-row').filter({
       has: page.getByRole('button', { name: 'TNF-α', exact: true }),
     });
     await expect(tnfRow).toBeVisible();
