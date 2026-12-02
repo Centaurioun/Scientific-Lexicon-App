@@ -1,3 +1,16 @@
+# Current project checkpoint — 2026-12-03 · Consolidated stabilization R0–R7
+
+This supersedes all older "current", prepublication and next-step statements below. Earlier entries are retained as history.
+
+- **Read the full [Principal Architect continuation handoff](CHATGPT-CONTINUATION-2026-12-03-STABILIZATION.md).** It records the entire project, decisions, technical contracts, prior qualifications, open findings, active assignment and permanent Owner engineering methodology.
+- Application repository Centaurioun/Scientific-Lexicon-App, main; frozen overhaul source e3b4afb37539e04f528dd65ee7dc36dfc13209b4. Pre-handoff main 353d7a49739991fb6a1b07fd5c0234ec56e10741, documentation-only delta since source. Revalidate actual main; no stabilized source delivery or stabilization ledger/report observed yet. Unsynchronized AI Studio progress unknown.
+- Block02 terminally accepted TF-B02-ADR-010; synchronized b0269bc81e1a135a7fec1e46aacb6038357d66d5. Block03 terminal engineering acceptance TF-B03-ADR-004 at 83ce34c239250c5f769284e3334a001059891e2d; native run 46783863642 successful; historical only. No restart.
+- Unified Design D (22 Figma frames) and OP01a–OP08 implementation delivered, not finally accepted. Native run [46970883554](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/46970883554): 307/307 units, gate/typecheck/build/perf PASS, E2E 37/47 FAIL. Pre-handoff doc-only run 46975725873 in progress at inspection; recheck, not a repaired source candidate.
+- Active task: [STABILIZATION-IMPLEMENTATION.md](../overhaul/STABILIZATION-IMPLEMENTATION.md) and [POST-OVERHAUL-REVIEW.md](../overhaul/POST-OVERHAUL-REVIEW.md), TF-OV-ADR-004. Execute once on Owner prompt; no duplicate writer, no new design/research cycle. Internal R0–R7, focused verification, final native qualification separately if managed environment cannot run it. Expected STABILIZATION-LEDGER.md / STABILIZATION-REPORT.md. Latest browser verification protocol must be read.
+- **G4 NOT READY / G5 NOT ESTABLISHED / G6 NOT APPROVED.** General CSV/TSV real intake and combined destructive restore gated; DOCX/PDF excluded, TBX/TMX/XML not enabled. No live provider calls or real data in current assignment. No release.
+
+---
+
 # Current-state handoff — 2026-12-02 · Block 02 Phase C
 
 This section is the latest status. Earlier entries below remain historical and are not current instructions.
