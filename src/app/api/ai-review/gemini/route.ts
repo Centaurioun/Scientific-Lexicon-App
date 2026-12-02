@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  ProviderReviewInvokeRequest,
-  ProviderReviewInvokeResponse,
+  isAllowedProviderModel,
+  parseUpstreamProviderJsonResponse,
+  type ProviderReviewInvokeRequest,
+  type ProviderReviewInvokeResponse,
 } from '@/application/ai-providers';
 import { buildProviderReviewPrompt } from '@/application/discover-ai-review';
 import {
@@ -31,6 +33,7 @@ export async function POST(req: NextRequest) {
       {
         ok: false,
         configured: false,
+        reachabilityStatus: 'auth-or-config-missing',
         providerId: 'gemini',
         modelId: defaultModel,
         errorCode: 'GEMINI_API_KEY_MISSING',
@@ -92,7 +95,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const modelId = (body.modelId || defaultModel).trim();
+    const requestedModel = (body.modelId || defaultModel).trim();
+    const modelId = isAllowedProviderModel('gemini', requestedModel)
+      ? requestedModel
+      : defaultModel;
     const prompt = buildProviderReviewPrompt(body.packet);
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       modelId,
@@ -104,6 +110,7 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
       },
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({
         contents: [
           {
@@ -118,22 +125,26 @@ export async function POST(req: NextRequest) {
       }),
     });
 
-    const data = (await res.json()) as GeminiGenerateContentResponse;
-    if (!res.ok) {
+    const parsedRes = await parseUpstreamProviderJsonResponse<GeminiGenerateContentResponse>(
+      res,
+      'Gemini API',
+    );
+    if (!parsedRes.ok) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: parsedRes.reachabilityStatus,
           providerId: 'gemini',
           modelId,
-          errorCode: 'GEMINI_PROVIDER_ERROR',
-          errorMessage:
-            data.error?.message || `Gemini API returned HTTP ${res.status}`,
+          errorCode: parsedRes.errorCode,
+          errorMessage: parsedRes.errorMessage,
         } satisfies ProviderReviewInvokeResponse,
         { status: 502 },
       );
     }
 
+    const data = parsedRes.data;
     const text = (
       data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? ''
     ).trim();
@@ -143,6 +154,7 @@ export async function POST(req: NextRequest) {
         {
           ok: false,
           configured: true,
+          reachabilityStatus: 'unverified',
           providerId: 'gemini',
           modelId,
           errorCode: 'EMPTY_MODEL_RESPONSE',
@@ -165,6 +177,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true,
       configured: true,
+      reachabilityStatus: 'reachable',
       providerId: 'gemini',
       modelId,
       rawResponseJson: JSON.stringify(normalized, null, 2),
@@ -175,6 +188,7 @@ export async function POST(req: NextRequest) {
       {
         ok: false,
         configured: true,
+        reachabilityStatus: 'unverified',
         providerId: 'gemini',
         modelId: defaultModel,
         errorCode: 'GEMINI_PROVIDER_ERROR',
@@ -184,4 +198,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

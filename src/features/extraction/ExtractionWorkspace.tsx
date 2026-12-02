@@ -34,9 +34,12 @@ import {
 import {
   assessReviewGroupsScientificQuality,
   matchesScientificQualityFilter,
+  selectTopNRecommendedReviewGroups,
   sortReviewGroupsByScientificPriority,
   type ScientificQualityFilterMode,
+  type TopNRecommendationLimit,
 } from '@/application/candidate-quality';
+import type { DiscoverWorkspaceLayoutMode } from '@/application/document-session-context';
 import {
   ScopedSemanticEmbeddingIndex,
   buildEmbeddingBatchItems,
@@ -51,13 +54,20 @@ import { rankCandidates } from '@/application/ranking';
 import { projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
 import { readDictionaryPackFile } from '@/application/dictionary-pack-file';
 import { AppHeader } from '@/components/AppHeader';
-import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
+import {
+  ChangeApprovalDialog,
+  type BatchApprovalProgressSummary,
+} from '@/components/ChangeApprovalDialog';
 import type { CandidateGrammarMode } from '@/domain/candidate-evidence';
 import type { ChangeOp, ChangePayload } from '@/domain/changes';
 import {
   type DictionaryPack,
 } from '@/domain/dictionary-pack';
-import type { DocumentFormat } from '@/domain/document-input';
+import {
+  applyDocumentScopePreset,
+  type DocumentFormat,
+  type DocumentScopePreset,
+} from '@/domain/document-input';
 import type { CandidateFilter, ExtractionRun } from '@/domain/extraction';
 import {
   DEFAULT_PROCESSING_LIMITS,
@@ -77,6 +87,7 @@ import {
 import {
   createEmptyPhraseEditorialWorkspace,
   parsePhraseEditorialWorkspaceSnapshot,
+  type ManuscriptSection,
   type PhraseRecord,
   type PhraseVariantRecord,
 } from '@/domain/phrasebank';
@@ -94,9 +105,19 @@ import { readProcessingLimits, writeProcessingLimits } from './processing-limits
 import {
   clearSessionExtractionRun,
   getSessionCurationCart,
+  getSessionDiscoverLayoutMode,
   getSessionExtractionRun,
+  getSessionSelectedGroupKey,
+  getSessionSelectedGroupKeys,
+  getSessionSelectedOccurrenceId,
+  getSessionTopN,
   setSessionCurationCart,
+  setSessionDiscoverLayoutMode,
   setSessionExtractionRun,
+  setSessionSelectedGroupKey,
+  setSessionSelectedGroupKeys,
+  setSessionSelectedOccurrenceId,
+  setSessionTopN,
 } from './session-run-store';
 import {
   RevisionReconciliationController,
@@ -116,8 +137,6 @@ const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
   'possible-new-form',
 ];
 
-type DiscoverCenterViewMode = 'candidates' | 'ai-review';
-
 export function ExtractionWorkspace() {
   const documentContext = useDocumentContext();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
@@ -135,7 +154,27 @@ export function ExtractionWorkspace() {
 
   // PR05: Collapsible advanced settings drawer (open by default so existing settings controls stay accessible)
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(true);
-  const [centerViewMode, setCenterViewMode] = useState<DiscoverCenterViewMode>('candidates');
+  const [discoverLayoutMode, setDiscoverLayoutMode] = useState<DiscoverWorkspaceLayoutMode>(() =>
+    getSessionDiscoverLayoutMode(),
+  );
+  const centerViewMode = discoverLayoutMode === 'ai-assistance' ? 'ai-review' : 'candidates';
+  const setCenterViewMode = (mode: 'candidates' | 'ai-review') => {
+    const nextMode: DiscoverWorkspaceLayoutMode =
+      mode === 'ai-review'
+        ? 'ai-assistance'
+        : discoverLayoutMode === 'reading'
+          ? 'reading'
+          : 'research';
+    setDiscoverLayoutMode(nextMode);
+    setSessionDiscoverLayoutMode(nextMode);
+  };
+
+  // OP02a/OP02b: Unified Design D Discover setup controls
+  const [sourceLanguage, setSourceLanguage] = useState<'en' | 'tr' | 'mixed'>('en');
+  const [researchField, setResearchField] = useState<string>('Periodontology / dentistry');
+  const [documentScope, setDocumentScope] = useState<DocumentScopePreset>('main-text-and-methods');
+  const [excludedSectionLabels, setExcludedSectionLabels] = useState<readonly string[]>([]);
+  const [topN, setTopN] = useState<TopNRecommendationLimit>(() => getSessionTopN());
 
   const [filter, setFilter] = useState<CandidateFilter>('all');
   const [grammarMode, setGrammarMode] = useState<CandidateGrammarMode>('s1-grammar-1');
@@ -149,17 +188,26 @@ export function ExtractionWorkspace() {
   );
   const [usePackAsHints, setUsePackAsHints] = useState(false);
   const [packError, setPackError] = useState<string | null>(null);
-  const [selectedOccurrenceId, setSelectedOccurrenceId] = useState<string | null>(null);
-  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
+  const [selectedOccurrenceId, setSelectedOccurrenceId] = useState<string | null>(() =>
+    getSessionSelectedOccurrenceId(),
+  );
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(() =>
+    getSessionSelectedGroupKey(),
+  );
   const [revealOccurrenceSeq, setRevealOccurrenceSeq] = useState(0);
   const [rejectedIds, setRejectedIds] = useState<Set<string>>(() => new Set());
   const [sessionResolvedMap, setSessionResolvedMap] = useState<Map<string, string>>(
     () => new Map(),
   );
 
-  // PR04: Multi-selection & sequential batch queue
-  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() => new Set());
+  // PR04 / OP03: Multi-selection & sequential batch queue with batch accounting
+  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() =>
+    getSessionSelectedGroupKeys(),
+  );
   const [queuedBatchDrafts, setQueuedBatchDrafts] = useState<readonly (readonly CurationCartItemDraft[])[]>([]);
+  const [totalBulkBatchesPlanned, setTotalBulkBatchesPlanned] = useState<number>(0);
+  const [committedBulkBatchesCount, setCommittedBulkBatchesCount] = useState<number>(0);
+  const [partialCoverageApprovalWarning, setPartialCoverageApprovalWarning] = useState<string | null>(null);
 
   // PR10: Reversible scientific quality filter & priority sort
   const [qualityFilter, setQualityFilter] = useState<ScientificQualityFilterMode>('all');
@@ -493,9 +541,12 @@ export function ExtractionWorkspace() {
     setRetainedRunLink(null);
 
     try {
-      const parsedDoc = parseDocumentText(sourceText, inputFormat, processingLimits, {
+      const baseParsedDoc = parseDocumentText(sourceText, inputFormat, processingLimits, {
         enableAcademicMarkupExclusion,
       });
+      const scopedResult = applyDocumentScopePreset(baseParsedDoc, documentScope);
+      const parsedDoc = scopedResult.document;
+      setExcludedSectionLabels(scopedResult.excludedSectionLabels);
       const result = await analyzeText(
         parsedDoc.text,
         snapshot,
@@ -527,12 +578,24 @@ export function ExtractionWorkspace() {
       setSessionExtractionRun(result);
       setCurationCart(emptyCart);
       setSessionCurationCart(emptyCart);
-      setSelectedOccurrenceId(result.occurrences[0]?.id ?? null);
+      const firstOccId = result.occurrences[0]?.id ?? null;
+      setSelectedOccurrenceId(firstOccId);
+      setSessionSelectedOccurrenceId(firstOccId);
       setSelectedGroupKey(null);
+      setSessionSelectedGroupKey(null);
       setSelectedGroupKeys(new Set());
+      setSessionSelectedGroupKeys(new Set());
+      setTotalBulkBatchesPlanned(0);
+      setCommittedBulkBatchesCount(0);
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
       setRetainedRunLink(null);
+      documentContext.bindDiscoverRun({
+        runId: result.id,
+        snapshot,
+        policyIdentity: result.algorithmVersion,
+        sourceTitle: retentionTitle.trim() || 'Temporary manuscript session',
+      });
       setStatusNotice(
         `Analyzed locally (${result.algorithmVersion}, ${parsedDoc.format}) at library revision ${result.libraryRevision}: ${result.occurrences.length} occurrence spans identified (session-only; not persisted).`,
       );
@@ -569,6 +632,9 @@ export function ExtractionWorkspace() {
     setSelectedGroupKey(null);
     setSelectedGroupKeys(new Set());
     setQueuedBatchDrafts([]);
+    setTotalBulkBatchesPlanned(0);
+    setCommittedBulkBatchesCount(0);
+    setExcludedSectionLabels([]);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setRetentionTitle('');
@@ -576,6 +642,31 @@ export function ExtractionWorkspace() {
     setRetainedRunLink(null);
     setAnalysisError(null);
     setStatusNotice('Session source text and unpersisted review state cleared.');
+  };
+
+  // Sync layout mode and selection state with session store & shared DocumentContext
+  useEffect(() => {
+    setSessionSelectedOccurrenceId(selectedOccurrenceId);
+    setSessionSelectedGroupKey(selectedGroupKey);
+    setSessionSelectedGroupKeys(selectedGroupKeys);
+    documentContext.updateDiscoverLayoutAndSelection({
+      layoutMode: discoverLayoutMode,
+      selectedGroupKey,
+      selectedOccurrenceId,
+      selectedGroupKeys: Array.from(selectedGroupKeys),
+      sourceTitle: retentionTitle.trim() || null,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [discoverLayoutMode, selectedGroupKey, selectedOccurrenceId, selectedGroupKeys]);
+
+  const handleChangeLayoutMode = (nextMode: DiscoverWorkspaceLayoutMode) => {
+    setDiscoverLayoutMode(nextMode);
+    setSessionDiscoverLayoutMode(nextMode);
+  };
+
+  const handleChangeTopN = (nextTopN: TopNRecommendationLimit) => {
+    setTopN(nextTopN);
+    setSessionTopN(nextTopN);
   };
 
   const visibleOccurrences = useMemo(() => {
@@ -626,11 +717,27 @@ export function ExtractionWorkspace() {
     });
   }, [run, visibleOccurrences, rankedGroups, rankMode]);
 
-  // PR10: Compute reversible scientific quality assessments
+  // PR10 / OP02b: Compute reversible scientific quality assessments and Top-N recommendation slice
   const qualityByGroupKey = useMemo(() => {
     if (!run || allRunReviewGroups.length === 0) return new Map();
     return assessReviewGroupsScientificQuality(allRunReviewGroups, run.text);
   }, [run, allRunReviewGroups]);
+
+  const topNRecommendationResult = useMemo(() => {
+    if (!run || allRunReviewGroups.length === 0) {
+      return {
+        recommendedGroups: [] as readonly ReviewGroup[],
+        totalEligibleScientificGroups: 0,
+        totalAnalyzedGroups: 0,
+        topN,
+      };
+    }
+    return selectTopNRecommendedReviewGroups({
+      groups: allRunReviewGroups,
+      assessmentsByGroupKey: qualityByGroupKey,
+      topN,
+    });
+  }, [run, allRunReviewGroups, qualityByGroupKey, topN]);
 
   const visibleReviewGroups = useMemo(() => {
     const filtered =
@@ -675,9 +782,12 @@ export function ExtractionWorkspace() {
       }
       setSelectedOccurrenceId(occurrenceId);
       setRevealOccurrenceSeq((seq) => seq + 1);
-      setCenterViewMode('candidates');
+      if (discoverLayoutMode === 'ai-assistance') {
+        setDiscoverLayoutMode('research');
+        setSessionDiscoverLayoutMode('research');
+      }
     },
-    [filter, visibleOccurrences],
+    [filter, visibleOccurrences, discoverLayoutMode],
   );
 
   const counts = useMemo(() => {
@@ -1074,6 +1184,21 @@ export function ExtractionWorkspace() {
     setSelectedGroupKeys(new Set());
   };
 
+  const handleSelectTopNRecommended = () => {
+    if (!snapshot || !run) return;
+    setAnalysisError(null);
+    const plan = planBulkCurationForGroups({
+      selectedGroups: topNRecommendationResult.recommendedGroups,
+      snapshot,
+      includeRetainInFirstBatch: false,
+    });
+    const eligibleGroupKeys = new Set(plan.eligibleItems.map((i) => i.groupKey));
+    setSelectedGroupKeys(eligibleGroupKeys);
+    setStatusNotice(
+      `Selected ${eligibleGroupKeys.size} recommended scientific candidate group(s) from Top-${topN === 'all' ? 'All' : topN} shortlist (${plan.excludedItems.length} skipped due to existing Lexicon match, ambiguity, or homonym review).`,
+    );
+  };
+
   const getSelectedReviewGroups = (): ReviewGroup[] => {
     return allRunReviewGroups.filter((g) => selectedGroupKeys.has(g.key));
   };
@@ -1106,9 +1231,13 @@ export function ExtractionWorkspace() {
   const handleExecuteBulkDraftBatches = async (
     batches: readonly (readonly CurationCartItemDraft[])[],
     summaryPrefix: string,
+    partialCoverageWarningText: string | null = null,
   ) => {
     if (!snapshot || !run || batches.length === 0) return;
     const [firstBatch, ...remainingBatches] = batches;
+    setTotalBulkBatchesPlanned(batches.length);
+    setCommittedBulkBatchesCount(0);
+    setPartialCoverageApprovalWarning(partialCoverageWarningText);
     setQueuedBatchDrafts(remainingBatches);
     setSelectedGroupKeys(new Set());
     if (remainingBatches.length > 0) {
@@ -1272,6 +1401,7 @@ export function ExtractionWorkspace() {
 
   const handleRoutePhrasesToPhrasebank = async (
     phrases: readonly (string | { readonly surface: string; readonly rationale?: string })[],
+    section: ManuscriptSection = 'methods',
   ) => {
     const cleaned = Array.from(
       new Set(
@@ -1292,6 +1422,14 @@ export function ExtractionWorkspace() {
       const now = new Date().toISOString();
       const newPhrases: PhraseRecord[] = [];
       const newVariants: PhraseVariantRecord[] = [];
+      const rhetoricalBySection: Record<ManuscriptSection, PhraseRecord['rhetoricalFunction']> = {
+        introduction: 'background-context',
+        methods: 'methods-procedure',
+        results: 'results-reporting',
+        discussion: 'interpretation',
+        conclusion: 'interpretation',
+        general: 'transition-discourse',
+      };
 
       for (const text of cleaned) {
         if (existingNormalized.has(text.toLowerCase())) continue;
@@ -1301,8 +1439,8 @@ export function ExtractionWorkspace() {
           id: phraseId,
           revision: 1,
           kind: 'phrase',
-          rhetoricalFunction: 'methods-procedure',
-          section: 'methods',
+          rhetoricalFunction: rhetoricalBySection[section] ?? 'methods-procedure',
+          section,
           register: 'formal-academic',
           equivalenceKind: 'unpaired',
           relatedCanonicalConceptIds: [],
@@ -1318,7 +1456,7 @@ export function ExtractionWorkspace() {
           text,
           language: { kind: 'language', tag: 'en' },
           role: 'preferred',
-          usageNote: 'Routed from Discover review workspace (separate from Lexicon concepts).',
+          usageNote: `Routed from Discover review workspace (${section}; separate from Lexicon concepts).`,
           createdAt: now,
           updatedAt: now,
         });
@@ -1341,7 +1479,7 @@ export function ExtractionWorkspace() {
         if (res.status === 'created') {
           setSelectedGroupKeys(new Set());
           setStatusNotice(
-            `Routed ${newPhrases.length} phrase(s) to Academic Phrasebank (Revision ${res.record.workspaceRevision}) without polluting Lexicon concepts.`,
+            `Routed ${newPhrases.length} phrase(s) to Academic Phrasebank (${section}, Revision ${res.record.workspaceRevision}) without polluting Lexicon concepts.`,
           );
         } else {
           setAnalysisError('Phrasebank workspace already initialized concurrently; retry routing.');
@@ -1360,7 +1498,7 @@ export function ExtractionWorkspace() {
         if (res.status === 'saved') {
           setSelectedGroupKeys(new Set());
           setStatusNotice(
-            `Routed ${newPhrases.length} phrase(s) to Academic Phrasebank (Revision ${res.record.workspaceRevision}) without polluting Lexicon concepts.`,
+            `Routed ${newPhrases.length} phrase(s) to Academic Phrasebank (${section}, Revision ${res.record.workspaceRevision}) without polluting Lexicon concepts.`,
           );
         } else {
           setAnalysisError('Phrasebank workspace update encountered a concurrent revision conflict.');
@@ -1524,8 +1662,14 @@ export function ExtractionWorkspace() {
       invalidateStalePendingProposal: (reason) => {
         proposalSeqRef.current += 1;
         setPendingEntry(null);
+        const remainingCount = queuedBatchDrafts.length;
         setQueuedBatchDrafts([]);
-        setStatusNotice(reason);
+        setPartialCoverageApprovalWarning(null);
+        setStatusNotice(
+          remainingCount > 0
+            ? `${reason} Multi-batch sequence stopped after ${committedBulkBatchesCount} committed batch(es); re-preview the remaining ${remainingCount} uncommitted batch(es) against the latest Lexicon revision.`
+            : reason,
+        );
       },
       attachRetainedRunLink: (meta) => setRetainedRunLink(meta),
       onOwnCommitReconciled: async (latestSnapshot) => {
@@ -1571,18 +1715,28 @@ export function ExtractionWorkspace() {
             }
           }
 
-          // PR04: If additional sequential <=250-op batches remain queued, advance to next batch
+          const nextCommitted = committedBulkBatchesCount + 1;
+          setCommittedBulkBatchesCount(nextCommitted);
+
+          // PR04 / OP03: If additional sequential <=250-op batches remain queued, advance to next batch
           if (queuedBatchDrafts.length > 0) {
             const [nextBatch, ...restBatches] = queuedBatchDrafts;
             setQueuedBatchDrafts(restBatches);
             await proposeDraftBatchNow(nextBatch, latestSnapshot, reconciledRun);
+          } else {
+            setTotalBulkBatchesPlanned(0);
+            setPartialCoverageApprovalWarning(null);
           }
         } catch {
           // If post-commit working-view matching exceeds bounds, fail closed by leaving run at old revision
+          setQueuedBatchDrafts([]);
         }
       },
       setStatusNotice: (msg) => setStatusNotice(msg),
-      setAnalysisError: (msg) => setAnalysisError(msg),
+      setAnalysisError: (msg) => {
+        setQueuedBatchDrafts([]);
+        setAnalysisError(msg);
+      },
     });
   };
 
@@ -1695,17 +1849,109 @@ export function ExtractionWorkspace() {
           </>
         )}
 
-        {/* Input panel */}
+        {/* Input panel (Unified Design D Discover Setup) */}
         <section className="panel stack-md" aria-labelledby="source-input-heading">
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <div>
-              <p className="status-label">SOURCE INPUT (BROWSER-LOCAL)</p>
-              <h2 id="source-input-heading">Paste text or load UTF-8 TXT / Markdown</h2>
+              <p className="status-label">DISCOVER · DOCUMENT SETUP (BROWSER-LOCAL)</p>
+              <h2 id="source-input-heading">Find scientific terms in a manuscript</h2>
+              <p className="muted small" style={{ marginTop: '0.2rem' }}>
+                Paste or upload a scientific text. Your document is analyzed in temporary browser
+                memory and is not saved unless you explicitly retain it.
+              </p>
             </div>
             <div className="small muted">
               Effective limits: {processingLimits.maxTxtInputBytes.toLocaleString('en-US')} TXT/MD bytes ·{' '}
               {processingLimits.maxTextUtf16CodeUnits.toLocaleString('en-US')} UTF-16 chars ·{' '}
               {processingLimits.maxCandidateOccurrences.toLocaleString('en-US')} distinct occurrence spans (strict reject, no truncation)
+            </div>
+          </div>
+
+          <div
+            className="form-grid"
+            data-testid="discover-setup-options"
+            style={{
+              padding: '0.75rem 0.9rem',
+              background: 'var(--d-bg)',
+              border: '1px solid var(--d-border)',
+              borderRadius: '0.5rem',
+            }}
+          >
+            <div className="field">
+              <label htmlFor="discover-language-select">Language</label>
+              <select
+                id="discover-language-select"
+                className="select"
+                value={sourceLanguage}
+                onChange={(e) => setSourceLanguage(e.target.value as 'en' | 'tr' | 'mixed')}
+                disabled={applying}
+              >
+                <option value="en">English</option>
+                <option value="tr">Turkish</option>
+                <option value="mixed">Mixed (EN / TR)</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="discover-field-select">Research field</label>
+              <select
+                id="discover-field-select"
+                className="select"
+                value={researchField}
+                onChange={(e) => setResearchField(e.target.value)}
+                disabled={applying}
+              >
+                <option value="Periodontology / dentistry">Periodontology / dentistry</option>
+                <option value="Biomedical / clinical">Biomedical / clinical</option>
+                <option value="General scientific">General scientific</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="discover-scope-select">Document scope</label>
+              <select
+                id="discover-scope-select"
+                data-testid="discover-scope-select"
+                className="select"
+                value={documentScope}
+                onChange={(e) => setDocumentScope(e.target.value as DocumentScopePreset)}
+                disabled={applying}
+              >
+                <option value="main-text-and-methods">
+                  Main text and methods (exclude references, declarations &amp; tables)
+                </option>
+                <option value="main-text-tables-and-legends">
+                  Main text, tables and legends (exclude references &amp; declarations)
+                </option>
+                <option value="all-eligible-sections">All eligible sections</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="discover-top-n-select">Recommended terms to highlight (Top-N)</label>
+              <select
+                id="discover-top-n-select"
+                data-testid="discover-top-n-select"
+                className="select"
+                value={String(topN)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  handleChangeTopN(
+                    val === 'all' ? 'all' : (Number(val) as TopNRecommendationLimit),
+                  );
+                }}
+                disabled={applying}
+              >
+                <option value="50">Top 50 recommended</option>
+                <option value="100">Top 100 recommended (default)</option>
+                <option value="250">Top 250 recommended</option>
+                <option value="500">Top 500 recommended</option>
+                <option value="all">All eligible scientific terms</option>
+              </select>
+              <span className="small muted">
+                This is a recommendation count after full scope analysis, not an analysis capacity
+                limit.
+              </span>
             </div>
           </div>
 
@@ -1763,6 +2009,75 @@ export function ExtractionWorkspace() {
         {/* Results full-width 3-pane scientific workspace */}
         {run && snapshot && (
           <>
+            {/* OP03: Temporary Document Session Strip */}
+            <div className="d-session-strip" data-testid="discover-session-strip">
+              <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                <strong>
+                  Document: {retentionTitle.trim() || 'Temporary manuscript session'}
+                </strong>
+                <span className="tag">
+                  {sourceLanguage === 'en'
+                    ? 'English'
+                    : sourceLanguage === 'tr'
+                      ? 'Turkish'
+                      : 'Mixed (EN / TR)'}
+                </span>
+                <span className="tag">{researchField}</span>
+                <span className="tag">
+                  Scope:{' '}
+                  {documentScope === 'main-text-and-methods'
+                    ? 'Main text & methods'
+                    : documentScope === 'main-text-tables-and-legends'
+                      ? 'Main text, tables & legends'
+                      : 'All eligible sections'}
+                </span>
+                {excludedSectionLabels.length > 0 && (
+                  <span className="tag tag-amber" data-testid="excluded-sections-tag">
+                    Excluded sections ({excludedSectionLabels.length}):{' '}
+                    {excludedSectionLabels.join(', ')}
+                  </span>
+                )}
+                <span className="tag tag-accent" data-testid="top-n-summary-tag">
+                  Top-{topN === 'all' ? 'All' : topN} shortlist:{' '}
+                  {topNRecommendationResult.recommendedGroups.length} of{' '}
+                  {topNRecommendationResult.totalEligibleScientificGroups} scientific terms (
+                  {topNRecommendationResult.totalAnalyzedGroups} total groups analyzed)
+                </span>
+              </div>
+              <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span className="tag tag-amber">Temporary — source not saved</span>
+                <div className="tabs" role="group" aria-label="Unified Discover view switcher">
+                  <button
+                    type="button"
+                    className="tab-btn"
+                    data-testid="discover-layout-research-btn"
+                    aria-pressed={discoverLayoutMode === 'research'}
+                    onClick={() => handleChangeLayoutMode('research')}
+                  >
+                    Research
+                  </button>
+                  <button
+                    type="button"
+                    className="tab-btn"
+                    data-testid="discover-mode-reading-btn"
+                    aria-pressed={discoverLayoutMode === 'reading'}
+                    onClick={() => handleChangeLayoutMode('reading')}
+                  >
+                    Reading
+                  </button>
+                  <button
+                    type="button"
+                    className="tab-btn"
+                    data-testid="discover-layout-ai-btn"
+                    aria-pressed={discoverLayoutMode === 'ai-assistance'}
+                    onClick={() => handleChangeLayoutMode('ai-assistance')}
+                  >
+                    AI assistance
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div className="metrics-strip" style={{ marginBottom: 0 }}>
               <div className="metric-chip">
                 <span>Review groups</span>
@@ -1881,12 +2196,17 @@ export function ExtractionWorkspace() {
                 evidenceBySpan={run.evidenceBySpan}
                 packSuggestionsBySpan={run.packSuggestionsBySpan}
                 onSelectOccurrence={handleSelectOccurrenceFromSource}
+                readingMode={discoverLayoutMode === 'reading'}
               />
 
               <section className="panel stack-md" aria-labelledby="candidate-review-heading">
                 <div className="panel-header" style={{ marginBottom: 0 }}>
                   <div>
-                    <p className="status-label">CANDIDATE &amp; AI REVIEW WORKSPACE</p>
+                    <p className="status-label">
+                      {discoverLayoutMode === 'reading'
+                        ? 'READING MODE · SYNCHRONIZED SHORTLIST'
+                        : 'CANDIDATE & AI REVIEW WORKSPACE'}
+                    </p>
                     <h2 id="candidate-review-heading">
                       {centerViewMode === 'ai-review'
                         ? 'AI Terminology Review & Bulk Recommendations'
@@ -1973,7 +2293,7 @@ export function ExtractionWorkspace() {
                       setRevealOccurrenceSeq((s) => s + 1);
                       setCenterViewMode('candidates');
                     }}
-                    onStageOrProposeDrafts={async (drafts, mode) => {
+                    onStageOrProposeDrafts={async (drafts, mode, partialCoverageNotice) => {
                       if (mode === 'stage-cart') {
                         await handleBulkStageDrafts(drafts);
                       } else {
@@ -1984,6 +2304,7 @@ export function ExtractionWorkspace() {
                         await handleExecuteBulkDraftBatches(
                           slices,
                           'AI Recommendation Bulk Approval',
+                          partialCoverageNotice ?? null,
                         );
                       }
                     }}
@@ -2073,6 +2394,8 @@ export function ExtractionWorkspace() {
                         onSelectVisibleGroups={handleSelectVisibleGroups}
                         onSelectAllEligibleGroups={handleSelectAllEligibleGroups}
                         onDeselectAllGroups={handleDeselectAllGroups}
+                        onSelectTopNRecommended={handleSelectTopNRecommended}
+                        topNRecommendedCount={topNRecommendationResult.recommendedGroups.length}
                         onBulkCreateSelected={() => void handleBulkCreateSelected()}
                         onBulkLinkSelected={(cid) => void handleBulkLinkSelected(cid)}
                         onBulkStageCreateSelected={() => void handleBulkStageCreateSelected()}
@@ -2129,9 +2452,43 @@ export function ExtractionWorkspace() {
                     const target = run.occurrences.find((o) => o.id === occId);
                     if (target) handleRejectSession(target);
                   }}
+                  onOpenFullSource={() => handleChangeLayoutMode('reading')}
+                  onRouteToPhrasebank={(surface, sec) =>
+                    void handleRoutePhrasesToPhrasebank([surface], sec)
+                  }
                 />
               </div>
             </div>
+
+            {/* OP03: Sticky bottom approval bar when items are selected */}
+            {selectedGroupKeys.size > 0 && (
+              <div className="d-action-bar" data-testid="discover-sticky-approval-bar">
+                <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <strong>{selectedGroupKeys.size} selected</strong>
+                  <span className="small muted">
+                    Preview {selectedGroupKeys.size} new term(s) · Lexicon · source not retained
+                  </span>
+                </div>
+                <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={handleDeselectAllGroups}
+                  >
+                    Clear selection
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    data-testid="sticky-preview-changes-btn"
+                    disabled={runIsStale || applying}
+                    onClick={() => void handleBulkCreateSelected()}
+                  >
+                    Preview changes ({selectedGroupKeys.size})
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* B1-03: Session Staged Curation Cart */}
             <section
@@ -2437,11 +2794,24 @@ export function ExtractionWorkspace() {
       <ChangeApprovalDialog
         proposal={pendingEntry?.proposal ?? null}
         busy={applying}
+        partialCoverageWarning={partialCoverageApprovalWarning}
+        batchProgress={
+          totalBulkBatchesPlanned > 1
+            ? ({
+                currentBatch: committedBulkBatchesCount + 1,
+                totalBatches: totalBulkBatchesPlanned,
+                committedBatches: committedBulkBatchesCount,
+                remainingBatches: queuedBatchDrafts.length,
+              } satisfies BatchApprovalProgressSummary)
+            : null
+        }
         onApprove={() => void handleApproveAndSave()}
         onCancel={() => {
           proposalSeqRef.current += 1;
           setPendingEntry(null);
           setQueuedBatchDrafts([]);
+          setTotalBulkBatchesPlanned(0);
+          setPartialCoverageApprovalWarning(null);
         }}
       />
     </>

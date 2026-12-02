@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  ProviderReviewInvokeRequest,
-  ProviderReviewInvokeResponse,
+  parseUpstreamProviderJsonResponse,
+  type ProviderReviewInvokeRequest,
+  type ProviderReviewInvokeResponse,
 } from '@/application/ai-providers';
 import { buildProviderReviewPrompt } from '@/application/discover-ai-review';
 import {
@@ -34,6 +35,7 @@ export async function POST(req: NextRequest) {
       {
         ok: false,
         configured: false,
+        reachabilityStatus: 'auth-or-config-missing',
         providerId: 'claude',
         modelId: defaultModel,
         errorCode: 'ANTHROPIC_API_KEY_MISSING',
@@ -108,6 +110,7 @@ export async function POST(req: NextRequest) {
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
       },
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({
         model: modelId,
         max_tokens: 4096,
@@ -121,22 +124,25 @@ export async function POST(req: NextRequest) {
       }),
     });
 
-    if (!upstreamRes.ok) {
-      const errText = await upstreamRes.text();
+    const parsedUpstream = await parseUpstreamProviderJsonResponse<{
+      content?: Array<{ type?: string; text?: string }>;
+    }>(upstreamRes, 'Anthropic Messages API');
+    if (!parsedUpstream.ok) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: parsedUpstream.reachabilityStatus,
           providerId: 'claude',
           modelId,
-          errorCode: `ANTHROPIC_HTTP_${upstreamRes.status}`,
-          errorMessage: `Anthropic Messages API returned HTTP ${upstreamRes.status}: ${errText.slice(0, 300)}`,
+          errorCode: parsedUpstream.errorCode,
+          errorMessage: parsedUpstream.errorMessage,
         } satisfies ProviderReviewInvokeResponse,
         { status: 502 },
       );
     }
 
-    const upstreamJson = await upstreamRes.json();
+    const upstreamJson = parsedUpstream.data;
     const contentBlock = Array.isArray(upstreamJson?.content)
       ? upstreamJson.content.find((b: { type?: string }) => b.type === 'text')
       : undefined;

@@ -6,26 +6,33 @@ import type { ReviewGroup } from './review-groups';
 export type OccurrenceState = Occurrence['state'];
 
 /**
- * PR10 — Scientific Candidate Quality & Prioritization
+ * OP02b & PR10 — Scientific Candidate Intelligence, Relevance Categories & Top-N Shortlist
  *
- * Reversible, explanation-based priority and quality projection above the
- * preserved S1/S2 deterministic extraction and ranking baseline.
+ * Reversible, explanation-based priority, category, and Top-N recommendation projection
+ * above the preserved S1/S2 deterministic extraction and ranking baseline.
  *
- * Key Guarantees:
+ * Key Guarantees (F02 & F03):
  * - Never drops raw extracted occurrences or alters UTF-16 source spans.
- * - Never invents a numerical "scientific accuracy score".
- * - Protects short biomedical/scientific forms (e.g., p53, IL-6, CD4+, TNF-α),
+ * - Never invents a numerical "scientific accuracy score" or confidence percentage.
+ * - Protects short biomedical/scientific forms (e.g., p53, P53, IL-6, CD4+, CD4++, TNF-α),
  *   Greek/chemical/formula symbols, parenthetical acronym definitions,
  *   meaningful nested subterms, and legitimate long multi-word terms.
- * - Provides transparent, inspectable human-readable signal explanations.
+ * - Demotes generic study-local labels (e.g., "Group A", "Cohort 1", "Patient 2", "Arm B")
+ *   and broken boundary fragments so they are not promoted simply due to repetition.
+ * - Top-N (50 / 100 / 250 / 500 / all, default 100) is a recommendation display slice
+ *   evaluated AFTER full selected-scope analysis and ranking, never a processing cap.
  */
 
 export type ScientificCandidateCategory =
   | 'domain-terminology'
+  | 'clinical-procedure'
+  | 'methods-or-statistics'
   | 'abbreviation-or-symbol'
   | 'academic-phraseology'
+  | 'study-local-label'
   | 'nested-subterm'
-  | 'low-priority-fragment-or-noise';
+  | 'low-priority-fragment-or-noise'
+  | 'uncertain';
 
 export type ScientificPriorityTier =
   | 'high-priority'
@@ -36,12 +43,15 @@ export type ScientificQualitySignalCode =
   | 'scientific-symbol-or-formula'
   | 'parenthetical-acronym-context'
   | 'technical-morphology-affix'
+  | 'clinical-procedure-pattern'
+  | 'methods-statistics-pattern'
   | 'multi-word-nominal-compound'
   | 'long-scientific-term'
   | 'repeated-document-salience'
   | 'known-lexicon-link'
   | 'nested-inside-longer-term'
   | 'academic-discourse-phrase'
+  | 'study-local-cohort-label'
   | 'function-word-boundary-fragment'
   | 'citation-or-numeric-noise'
   | 'short-unconfirmed-fragment';
@@ -55,8 +65,10 @@ export interface ScientificQualitySignal {
 
 export interface ScientificCandidateAssessment {
   readonly category: ScientificCandidateCategory;
+  readonly categoryLabel: string;
   readonly priorityTier: ScientificPriorityTier;
   readonly isProtectedScientificForm: boolean;
+  readonly isEligibleForTopNRecommendation: boolean;
   readonly isNestedSubtermOf?: string;
   readonly signals: readonly ScientificQualitySignal[];
   readonly summaryExplanation: string;
@@ -65,11 +77,28 @@ export interface ScientificCandidateAssessment {
 export type ScientificQualityFilterMode =
   | 'all'
   | 'prioritized-scientific'
+  | 'hide-low-priority-noise'
+  | 'scientific-and-symbols-only'
+  | 'academic-phrases-only'
+  | 'low-priority-noise-only'
   | 'domain-terminology'
+  | 'clinical-procedure'
+  | 'methods-or-statistics'
   | 'abbreviation-or-symbol'
   | 'academic-phraseology'
+  | 'study-local-label'
   | 'nested-subterm'
   | 'low-priority-fragment-or-noise';
+
+export type TopNRecommendationLimit = 50 | 100 | 250 | 500 | 'all';
+
+export const TOP_N_RECOMMENDATION_OPTIONS: readonly TopNRecommendationLimit[] = [
+  50,
+  100,
+  250,
+  500,
+  'all',
+];
 
 const ENGLISH_FUNCTION_WORDS = new Set([
   'a',
@@ -182,11 +211,24 @@ const ACADEMIC_PHRASE_PATTERNS: readonly RegExp[] = [
   /\b(buna karşılık|bu bağlamda|sonuç olarak|literatürle uyumlu|istatistiksel olarak anlamlı|önemli bir rol)\b/i,
 ];
 
+const CLINICAL_PROCEDURE_PATTERNS: readonly RegExp[] = [
+  /\b(probing|bleeding on probing|attachment loss|clinical attachment|scaling|planing|debridement|biopsy|resection|implantation|intubation|catheterization|endoscopy|tomography|radiography|spectroscopy|chromatography|electrophoresis|assay|staining|sequencing|pcr|qpcr|elisa)\b/i,
+  /\b(sondalama|ataşman kaybı|klinik ataşman|küretaj|biyopsi|rezeksiyon|implantasyon|tomografi|radyografi|spektroskopi|kromatografi)\b/i,
+];
+
+const METHODS_STATISTICS_PATTERNS: readonly RegExp[] = [
+  /\b(wilcoxon|mann-whitney|kruskal-wallis|kaplan-meier|kolmogorov-smirnov|student'?s?\s+t-test|t-test|chi-square|anova|ancova|regression|logistic regression|cox proportional|odds ratio|hazard ratio|confidence interval|standard deviation|interquartile range|randomi[sz]ed|double-blind|placebo-controlled|bonferroni|shapiro-wilk|spearman|pearson)\b/i,
+  /\b(varyans analizi|lojistik regresyon|güven aralığı|standart sapma|ki-kare|korelasyon)\b/i,
+];
+
+const STUDY_LOCAL_LABEL_PATTERN =
+  /^(?:group\s+[A-Z0-9IVX]+|cohort\s+[A-Z0-9IVX]+|patient(?:s)?\s+[A-Z0-9#\-]+|subject(?:s)?\s+[A-Z0-9#\-]+|sample\s+[A-Z0-9#\-]+|arm\s+[A-Z0-9IVX]+|site\s+[A-Z0-9#\-]+|case\s+\d+|visit\s+\d+|day\s+\d+|week\s+\d+|month\s+\d+|grup\s+[A-Z0-9IVX]+|hasta\s+\d+|örnek\s+\d+|synthetic\s+cohort|illustrative)$/i;
+
 const SCIENTIFIC_AFFIX_PATTERN =
   /(?:itis|osis|oma|pathy|algia|ectomy|otomy|ostomy|plasty|scopy|graphy|metry|logy|lysis|genesis|poiesis|trophic|philic|phobic|ergic|ase|ine|ide|ate|ium|cyte|blast|clast|kine|ceptor|statin|mab|nib|vir|cillin|mycin|cycline|ation|ition|ment|ance|ence|ity|ism)$/i;
 
 const GREEK_OR_SCIENTIFIC_SYMBOL_PATTERN =
-  /[\u0370-\u03FF\u2070-\u209F\u2100-\u214F\u2200-\u22FF+\-αβγδεζηθικλμνξοπρστυφχψωΔΩμ]/;
+  /[\u0370-\u03FF\u2070-\u209F\u2100-\u214F\u2200-\u22FF+αβγδεζηθικλμνξοπρστυφχψωΔΩμ]/;
 
 const BIOMEDICAL_TOKEN_PATTERN =
   /^(?:[A-Za-z]{1,6}[-/]?\d{1,4}[A-Za-z0-9+\-αβγδ]*|[pP]\d{2,3}|CD\d+[A-Za-z+\-]*|IL-\d+|TNF-[A-Za-zαβγ]+|IFN-[A-Za-zαβγ]+|TGF-[A-Za-zαβγ]+|Ig[GAMED]|mRNA|tRNA|rRNA|cDNA|siRNA|miRNA|CRISPR|Cas\d+|[A-Z]{2,8}\d*)$/;
@@ -199,6 +241,29 @@ function tokenizeWords(surface: string): string[] {
     .trim()
     .split(/\s+/)
     .filter((w) => w.length > 0);
+}
+
+export function formatScientificCategoryLabel(category: ScientificCandidateCategory): string {
+  switch (category) {
+    case 'domain-terminology':
+      return 'Domain term';
+    case 'clinical-procedure':
+      return 'Clinical measure / procedure';
+    case 'methods-or-statistics':
+      return 'Method / statistical term';
+    case 'abbreviation-or-symbol':
+      return 'Abbreviation / symbol';
+    case 'academic-phraseology':
+      return 'Academic phrase';
+    case 'study-local-label':
+      return 'Study label';
+    case 'nested-subterm':
+      return 'Nested subterm';
+    case 'low-priority-fragment-or-noise':
+      return 'General / noise';
+    case 'uncertain':
+      return 'Uncertain';
+  }
 }
 
 /**
@@ -238,18 +303,33 @@ export function assessScientificCandidateQuality(params: {
     params.language === 'tr' || /[ğüşıöçĞÜŞİÖÇ]/.test(surface);
   const functionWords = isTurkish ? TURKISH_FUNCTION_WORDS : ENGLISH_FUNCTION_WORDS;
 
-  const hasScientificSymbol = GREEK_OR_SCIENTIFIC_SYMBOL_PATTERN.test(surface);
-  const hasBiomedicalCode = words.some((w) => BIOMEDICAL_TOKEN_PATTERN.test(w));
+  const isStudyLocalLabel = STUDY_LOCAL_LABEL_PATTERN.test(surface);
+  // Note: simple hyphenated words alone are NOT treated as formulas (F03: "hyphen alone not formula")
+  const hasScientificSymbol =
+    GREEK_OR_SCIENTIFIC_SYMBOL_PATTERN.test(surface) ||
+    (surface.includes('-') && /[0-9αβγδεζηθικλμνξοπρστυφχψωΔΩμ+]/.test(surface));
+  const hasBiomedicalCode = !isStudyLocalLabel && words.some((w) => BIOMEDICAL_TOKEN_PATTERN.test(w));
   const isAllCapsAbbrev =
+    !isStudyLocalLabel &&
     wordCount === 1 &&
     surface.length >= 2 &&
     surface.length <= 10 &&
     /^[A-Z0-9][A-Z0-9\-+/]*$/.test(surface) &&
     /[A-Z]/.test(surface);
-  const hasParenContext = hasParentheticalAcronymContext(surface, params.contextSnippet);
+  const hasParenContext = !isStudyLocalLabel && hasParentheticalAcronymContext(surface, params.contextSnippet);
 
   const isProtectedScientificForm =
     hasScientificSymbol || hasBiomedicalCode || isAllCapsAbbrev || hasParenContext;
+
+  if (isStudyLocalLabel) {
+    signals.push({
+      code: 'study-local-cohort-label',
+      direction: 'demote',
+      label: 'Study-local label',
+      explanation:
+        'Generic study group, cohort, arm, or sample label (not reusable domain terminology even if repeated).',
+    });
+  }
 
   if (hasScientificSymbol || hasBiomedicalCode || isAllCapsAbbrev) {
     signals.push({
@@ -271,7 +351,32 @@ export function assessScientificCandidateQuality(params: {
     });
   }
 
-  const hasTechnicalAffix = words.some((w) => w.length >= 5 && SCIENTIFIC_AFFIX_PATTERN.test(w));
+  const isClinicalProcedure =
+    !isStudyLocalLabel && CLINICAL_PROCEDURE_PATTERNS.some((rx) => rx.test(surface));
+  if (isClinicalProcedure) {
+    signals.push({
+      code: 'clinical-procedure-pattern',
+      direction: 'positive',
+      label: 'Clinical measure / procedure',
+      explanation:
+        'Matches clinical assessment, diagnostic measurement, or experimental procedure terminology.',
+    });
+  }
+
+  const isMethodsStats =
+    !isStudyLocalLabel && METHODS_STATISTICS_PATTERNS.some((rx) => rx.test(surface));
+  if (isMethodsStats) {
+    signals.push({
+      code: 'methods-statistics-pattern',
+      direction: 'positive',
+      label: 'Method / statistical term',
+      explanation:
+        'Matches statistical hypothesis test, analytical model, or study design methodology.',
+    });
+  }
+
+  const hasTechnicalAffix =
+    !isStudyLocalLabel && words.some((w) => w.length >= 5 && SCIENTIFIC_AFFIX_PATTERN.test(w));
   if (hasTechnicalAffix) {
     signals.push({
       code: 'technical-morphology-affix',
@@ -282,7 +387,7 @@ export function assessScientificCandidateQuality(params: {
     });
   }
 
-  if (wordCount >= 2 && wordCount <= 4) {
+  if (!isStudyLocalLabel && wordCount >= 2 && wordCount <= 4) {
     signals.push({
       code: 'multi-word-nominal-compound',
       direction: 'positive',
@@ -290,7 +395,7 @@ export function assessScientificCandidateQuality(params: {
       explanation:
         'Multi-word technical nominal phrases often capture specific domain concepts.',
     });
-  } else if (wordCount >= 5) {
+  } else if (!isStudyLocalLabel && wordCount >= 5) {
     signals.push({
       code: 'long-scientific-term',
       direction: 'positive',
@@ -300,7 +405,7 @@ export function assessScientificCandidateQuality(params: {
     });
   }
 
-  if (params.frequency >= 2) {
+  if (!isStudyLocalLabel && params.frequency >= 2) {
     signals.push({
       code: 'repeated-document-salience',
       direction: 'positive',
@@ -386,10 +491,16 @@ export function assessScientificCandidateQuality(params: {
   }
 
   let category: ScientificCandidateCategory = 'domain-terminology';
-  if (isCitationNoise || hasBoundaryFunctionWord || isShortUnconfirmed) {
+  if (isStudyLocalLabel) {
+    category = 'study-local-label';
+  } else if (isCitationNoise || hasBoundaryFunctionWord || isShortUnconfirmed) {
     category = 'low-priority-fragment-or-noise';
   } else if (isAcademicPhrase) {
     category = 'academic-phraseology';
+  } else if (isMethodsStats) {
+    category = 'methods-or-statistics';
+  } else if (isClinicalProcedure) {
+    category = 'clinical-procedure';
   } else if (
     wordCount === 1 &&
     (isAllCapsAbbrev || hasBiomedicalCode || hasScientificSymbol)
@@ -398,16 +509,22 @@ export function assessScientificCandidateQuality(params: {
   } else if (
     params.containingLongerTermSurface &&
     params.frequency <= 1 &&
-    params.state === 'new-candidate'
+    params.state === 'new-candidate' &&
+    !hasTechnicalAffix
   ) {
     category = 'nested-subterm';
   }
 
   let priorityTier: ScientificPriorityTier = 'standard-priority';
-  if (category === 'low-priority-fragment-or-noise') {
+  if (
+    category === 'low-priority-fragment-or-noise' ||
+    category === 'study-local-label'
+  ) {
     priorityTier = 'low-priority-review';
   } else if (
     isProtectedScientificForm ||
+    isClinicalProcedure ||
+    isMethodsStats ||
     hasTechnicalAffix ||
     params.frequency >= 2 ||
     (wordCount >= 2 && wordCount <= 6 && !hasBoundaryFunctionWord) ||
@@ -417,13 +534,20 @@ export function assessScientificCandidateQuality(params: {
     priorityTier = 'high-priority';
   }
 
+  const isEligibleForTopNRecommendation =
+    category !== 'low-priority-fragment-or-noise' &&
+    category !== 'study-local-label' &&
+    priorityTier !== 'low-priority-review';
+
   const summaryExplanation =
     signals.map((s) => s.label).join(' · ') || 'Standard deterministic extraction candidate';
 
   return {
     category,
+    categoryLabel: formatScientificCategoryLabel(category),
     priorityTier,
     isProtectedScientificForm,
+    isEligibleForTopNRecommendation,
     isNestedSubtermOf: params.containingLongerTermSurface,
     signals,
     summaryExplanation,
@@ -525,8 +649,25 @@ export function matchesScientificQualityFilter(
   filterMode: ScientificQualityFilterMode,
 ): boolean {
   if (!assessment || filterMode === 'all') return true;
-  if (filterMode === 'prioritized-scientific') {
+  if (filterMode === 'prioritized-scientific' || filterMode === 'hide-low-priority-noise') {
     return assessment.priorityTier !== 'low-priority-review';
+  }
+  if (filterMode === 'scientific-and-symbols-only') {
+    return (
+      assessment.category === 'domain-terminology' ||
+      assessment.category === 'clinical-procedure' ||
+      assessment.category === 'methods-or-statistics' ||
+      assessment.category === 'abbreviation-or-symbol'
+    );
+  }
+  if (filterMode === 'academic-phrases-only') {
+    return assessment.category === 'academic-phraseology';
+  }
+  if (filterMode === 'low-priority-noise-only') {
+    return (
+      assessment.category === 'low-priority-fragment-or-noise' ||
+      assessment.category === 'study-local-label'
+    );
   }
   return assessment.category === filterMode;
 }
@@ -569,4 +710,36 @@ export function sortOccurrencesByScientificPriority(
     if (tierDiff !== 0) return tierDiff;
     return compareOccurrences(a, b);
   });
+}
+
+/**
+ * OP02b (F03): Computes the Top-N recommended group keys AFTER full selected-scope
+ * analysis and deterministic ranking. Never truncates raw occurrences or excludes
+ * groups from manual/raw inspection.
+ */
+export function selectTopNRecommendedReviewGroups(
+  allGroups: readonly ReviewGroup[],
+  qualityByGroupKey: ReadonlyMap<string, ScientificCandidateAssessment>,
+  topN: TopNRecommendationLimit,
+): {
+  readonly recommendedGroups: readonly ReviewGroup[];
+  readonly recommendedGroupKeys: ReadonlySet<string>;
+  readonly eligibleCount: number;
+  readonly totalEvaluatedGroups: number;
+} {
+  const prioritized = sortReviewGroupsByScientificPriority(allGroups, qualityByGroupKey);
+  const eligible = prioritized.filter((group) => {
+    const q = qualityByGroupKey.get(group.key);
+    return q ? q.isEligibleForTopNRecommendation : true;
+  });
+
+  const sliced =
+    topN === 'all' ? eligible : eligible.slice(0, Math.max(0, topN));
+
+  return {
+    recommendedGroups: sliced,
+    recommendedGroupKeys: new Set(sliced.map((g) => g.key)),
+    eligibleCount: eligible.length,
+    totalEvaluatedGroups: allGroups.length,
+  };
 }

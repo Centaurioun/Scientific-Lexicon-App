@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AiProvidersStatusResponse,
   ProviderReviewInvokeResponse,
@@ -8,10 +8,16 @@ import type {
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItemDraft } from '@/application/curation-cart';
 import {
-  buildDiscoverAiReviewPacket,
-  buildLocalHeuristicAiReviewResponse,
+  buildDiscoverAiReviewPacketPlan,
   buildProviderReviewPrompt,
+  computeAiReviewCoverageSummary,
+  isDiscoverAiPacketPlanFresh,
+  mergeEvaluatedDiscoverAiReviews,
+  runCompleteLocalRuleReview,
   validateAndGroundDiscoverAiReviewResponse,
+  type AiReviewCoverageSummary,
+  type DiscoverAiPacketBatchStatus,
+  type DiscoverAiReviewPacketPlan,
   type EvaluatedDiscoverAiReview,
   type GroundedAiGroupRecommendation,
   type GroundedAiMissingTermProposal,
@@ -23,6 +29,7 @@ import type {
   DiscoverAiReviewPacketV1,
 } from '@/domain/discover-ai-review';
 import type { ExtractionRun } from '@/domain/extraction';
+import type { ManuscriptSection } from '@/domain/phrasebank';
 import type { LanguageUse, LibrarySnapshot } from '@/domain/schema';
 
 export interface AiReviewPanelProps {
@@ -34,8 +41,12 @@ export interface AiReviewPanelProps {
   onStageOrProposeDrafts: (
     drafts: CurationCartItemDraft[],
     mode: 'stage-cart' | 'propose-batches',
+    partialCoverageNotice?: string | null,
   ) => Promise<void>;
-  onRouteToPhrasebank: (surfaces: Array<{ surface: string; rationale: string }>) => Promise<void>;
+  onRouteToPhrasebank: (
+    surfaces: Array<{ surface: string; rationale: string }>,
+    section?: ManuscriptSection,
+  ) => Promise<void>;
   onProposedRelationsChange?: (relations: readonly GroundedAiRelationProposal[]) => void;
 }
 
@@ -56,12 +67,15 @@ export function AiReviewPanel({
   const [providerStatus, setProviderStatus] = useState<AiProvidersStatusResponse | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<DiscoverAiProviderId>('manual-packet');
   const [refinementInstruction, setRefinementInstruction] = useState('');
-  const [userConsented, setUserConsented] = useState(false);
+  const [consentedPlanDigest, setConsentedPlanDigest] = useState<string | null>(null);
   const [chatgptOauthToken, setChatgptOauthToken] = useState('');
 
-  const [activePacket, setActivePacket] = useState<DiscoverAiReviewPacketV1 | null>(null);
-  const [packetByteLength, setPacketByteLength] = useState<number>(0);
+  const [packetPlan, setPacketPlan] = useState<DiscoverAiReviewPacketPlan | null>(null);
+  const [packetEvaluationsByIndex, setPacketEvaluationsByIndex] = useState<
+    Map<number, EvaluatedDiscoverAiReview>
+  >(new Map());
   const [evaluatedReview, setEvaluatedReview] = useState<EvaluatedDiscoverAiReview | null>(null);
+  const [reviewOriginMode, setReviewOriginMode] = useState<'none' | 'local' | 'external' | 'imported'>('none');
 
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(new Set());
   const [selectedMissingIds, setSelectedMissingIds] = useState<Set<string>>(new Set());
@@ -69,9 +83,12 @@ export function AiReviewPanel({
 
   const [importJsonText, setImportJsonText] = useState('');
   const [showPacketInspector, setShowPacketInspector] = useState(false);
+  const [showConnectionSettings, setShowConnectionSettings] = useState(false);
   const [isRunningProvider, setIsRunningProvider] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const cancelRequestedRef = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -90,52 +107,123 @@ export function AiReviewPanel({
     };
   }, []);
 
-  const refreshPacket = useCallback(async () => {
+  const refreshPacketPlan = useCallback(async () => {
     try {
-      const { packet, byteLength } = await buildDiscoverAiReviewPacket({
+      const plan = await buildDiscoverAiReviewPacketPlan({
         run,
         groups,
         qualityByGroupKey,
         snapshot,
         refinementInstruction,
       });
-      setActivePacket(packet);
-      setPacketByteLength(byteLength);
-      return packet;
+      setPacketPlan(plan);
+      setPacketEvaluationsByIndex(new Map());
+      return plan;
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to build AI review packet.');
+      setErrorMessage(err instanceof Error ? err.message : 'Failed to build AI review packet plan.');
       return null;
     }
   }, [run, groups, qualityByGroupKey, snapshot, refinementInstruction]);
 
   useEffect(() => {
-    void refreshPacket();
-  }, [refreshPacket]);
+    void refreshPacketPlan();
+  }, [refreshPacketPlan]);
+
+  // Consent is strictly bound to the current plan digest + selected provider
+  const activeConsentKey = useMemo(() => {
+    if (!packetPlan) return null;
+    return `${selectedProvider}:${packetPlan.planDigest}:${snapshot.libraryGeneration}:${snapshot.revision}`;
+  }, [packetPlan, selectedProvider, snapshot.libraryGeneration, snapshot.revision]);
+
+  const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
+
+  const setUserConsented = (checked: boolean) => {
+    if (checked && activeConsentKey) {
+      setConsentedPlanDigest(activeConsentKey);
+    } else {
+      setConsentedPlanDigest(null);
+    }
+  };
+
+  const activePacket: DiscoverAiReviewPacketV1 | null = useMemo(() => {
+    return packetPlan?.packets[0]?.packet ?? null;
+  }, [packetPlan]);
+
+  const packetByteLength = useMemo(() => {
+    return packetPlan?.totalByteLength ?? 0;
+  }, [packetPlan]);
+
+  const coverageSummary: AiReviewCoverageSummary = useMemo(() => {
+    if (reviewOriginMode === 'local' && evaluatedReview) {
+      return {
+        totalCandidateGroups: groups.length,
+        pendingGroups: 0,
+        runningGroups: 0,
+        reviewedGroups: evaluatedReview.groundedGroups.length,
+        failedGroups: 0,
+        excludedOrCancelledGroups: Math.max(
+          0,
+          groups.length - evaluatedReview.groundedGroups.length,
+        ),
+        isComplete: evaluatedReview.groundedGroups.length === groups.length,
+        isPartial:
+          evaluatedReview.groundedGroups.length > 0 &&
+          evaluatedReview.groundedGroups.length < groups.length,
+      };
+    }
+    if (packetPlan) {
+      return computeAiReviewCoverageSummary({
+        totalScopeGroups: groups.length,
+        packets: packetPlan.packets,
+      });
+    }
+    return {
+      totalCandidateGroups: groups.length,
+      pendingGroups: groups.length,
+      runningGroups: 0,
+      reviewedGroups: 0,
+      failedGroups: 0,
+      excludedOrCancelledGroups: 0,
+      isComplete: groups.length === 0,
+      isPartial: false,
+    };
+  }, [reviewOriginMode, evaluatedReview, packetPlan, groups.length]);
 
   const applyEvaluatedReview = useCallback(
-    (evaluated: EvaluatedDiscoverAiReview) => {
+    (
+      evaluated: EvaluatedDiscoverAiReview,
+      options: { autoSelectLowRisk: boolean; origin: 'local' | 'external' | 'imported' },
+    ) => {
       setEvaluatedReview(evaluated);
-      setSelectedGroupKeys(
-        new Set(
-          evaluated.groundedGroups
-            .filter((g) => g.defaultSelected)
-            .map((g) => g.recommendation.groupKey),
-        ),
-      );
-      setSelectedMissingIds(
-        new Set(
-          evaluated.groundedMissingTerms
-            .filter((m) => m.defaultSelected && m.isSourceGrounded)
-            .map((m) => m.proposal.proposalId),
-        ),
-      );
-      setSelectedRelationIds(
-        new Set(
-          evaluated.groundedRelations
-            .filter((r) => r.defaultSelected && r.isValid)
-            .map((r) => r.proposal.proposalId),
-        ),
-      );
+      setReviewOriginMode(options.origin);
+      if (options.autoSelectLowRisk) {
+        setSelectedGroupKeys(
+          new Set(
+            evaluated.groundedGroups
+              .filter((g) => g.defaultSelected)
+              .map((g) => g.recommendation.groupKey),
+          ),
+        );
+        setSelectedMissingIds(
+          new Set(
+            evaluated.groundedMissingTerms
+              .filter((m) => m.defaultSelected && m.isSourceGrounded)
+              .map((m) => m.proposal.proposalId),
+          ),
+        );
+        setSelectedRelationIds(
+          new Set(
+            evaluated.groundedRelations
+              .filter((r) => r.defaultSelected && r.isValid)
+              .map((r) => r.proposal.proposalId),
+          ),
+        );
+      } else {
+        // Unified Design D F05: Do not pre-check recommendations by default after local review
+        setSelectedGroupKeys(new Set());
+        setSelectedMissingIds(new Set());
+        setSelectedRelationIds(new Set());
+      }
       if (onProposedRelationsChange) {
         onProposedRelationsChange(evaluated.groundedRelations.filter((r) => r.isValid));
       }
@@ -146,30 +234,47 @@ export function AiReviewPanel({
   const handleRunLocalPrioritizer = async () => {
     setErrorMessage(null);
     setStatusMessage(null);
-    const packet = await refreshPacket();
-    if (!packet) return;
 
-    const localResponse = buildLocalHeuristicAiReviewResponse(packet, snapshot);
-    const grounded = validateAndGroundDiscoverAiReviewResponse({
-      rawJsonText: JSON.stringify(localResponse),
-      expectedPacket: packet,
+    const localResult = await runCompleteLocalRuleReview({
       run,
       groups,
+      qualityByGroupKey,
       snapshot,
     });
 
-    if (!grounded.ok) {
-      setErrorMessage(grounded.error);
+    if (!localResult.ok) {
+      setErrorMessage(localResult.error);
       return;
     }
 
-    applyEvaluatedReview(grounded.evaluated);
+    // Also mark all packets in plan as completed locally for consistent UI state
+    if (packetPlan) {
+      setPacketPlan({
+        ...packetPlan,
+        packets: packetPlan.packets.map((p) => ({
+          ...p,
+          status: 'completed' as DiscoverAiPacketBatchStatus,
+          errorMessage: undefined,
+        })),
+      });
+    }
+
+    // Do NOT pre-check items automatically; user uses "Select recommended" or manual checkboxes
+    applyEvaluatedReview(localResult.evaluated, {
+      autoSelectLowRisk: false,
+      origin: 'local',
+    });
+
+    const recommendedCount = localResult.evaluated.groundedGroups.filter(
+      (g) => g.defaultSelected,
+    ).length;
+
     setStatusMessage(
-      `Generated ${grounded.evaluated.groundedGroups.length} group recommendations locally using scientific quality & duplicate policy.`,
+      `Local rule review complete across all ${localResult.evaluated.groundedGroups.length} candidate groups (${recommendedCount} recommended low-risk items). Use "Select recommended" or review individual items below.`,
     );
   };
 
-  const handleInvokeExternalProvider = async () => {
+  const executeExternalPackets = async (targetPacketIndexes: readonly number[]) => {
     setErrorMessage(null);
     setStatusMessage(null);
 
@@ -180,8 +285,21 @@ export function AiReviewPanel({
       return;
     }
 
-    const packet = await refreshPacket();
-    if (!packet) return;
+    let currentPlan = packetPlan;
+    if (
+      !currentPlan ||
+      !isDiscoverAiPacketPlanFresh({
+        plan: currentPlan,
+        currentRunId: run.runId,
+        currentSnapshot: snapshot,
+      })
+    ) {
+      currentPlan = await refreshPacketPlan();
+      setErrorMessage(
+        'Document or Lexicon state changed since the review plan was built. Re-verify the updated packet scope and check per-run consent before continuing.',
+      );
+      return;
+    }
 
     const endpointMap: Record<DiscoverAiProviderId, string> = {
       'manual-packet': '',
@@ -196,47 +314,157 @@ export function AiReviewPanel({
       return;
     }
 
+    cancelRequestedRef.current = false;
     setIsRunningProvider(true);
+    setReviewOriginMode('external');
+
+    const updatedPackets = [...currentPlan.packets];
+    const nextEvaluations = new Map(packetEvaluationsByIndex);
+
+    const commitPlanState = () => {
+      if (!currentPlan) return;
+      setPacketPlan({
+        ...currentPlan,
+        packets: [...updatedPackets],
+      });
+      const completedEvals = Array.from(nextEvaluations.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([, ev]) => ev);
+      if (completedEvals.length > 0) {
+        const merged = mergeEvaluatedDiscoverAiReviews(completedEvals);
+        setEvaluatedReview(merged);
+        if (onProposedRelationsChange) {
+          onProposedRelationsChange(merged.groundedRelations.filter((r) => r.isValid));
+        }
+      }
+    };
+
     try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          packet,
-          userConsented: true,
-          ...(selectedProvider === 'chatgpt-siwc' && chatgptOauthToken.trim()
-            ? { oauthAccessToken: chatgptOauthToken.trim() }
-            : {}),
-        }),
-      });
+      for (const packetIdx of targetPacketIndexes) {
+        if (cancelRequestedRef.current) {
+          updatedPackets[packetIdx] = {
+            ...updatedPackets[packetIdx]!,
+            status: 'cancelled',
+            errorMessage: 'Cancelled by user.',
+          };
+          commitPlanState();
+          continue;
+        }
 
-      const data = (await res.json()) as ProviderReviewInvokeResponse;
-      if (!res.ok || !data.ok || !data.rawResponseJson) {
-        setErrorMessage(
-          `${data.errorMessage || 'Provider request failed.'}${
+        // Check freshness before every packet
+        if (
+          !isDiscoverAiPacketPlanFresh({
+            plan: currentPlan,
+            currentRunId: run.runId,
+            currentSnapshot: snapshot,
+          })
+        ) {
+          updatedPackets[packetIdx] = {
+            ...updatedPackets[packetIdx]!,
+            status: 'failed',
+            errorMessage:
+              'Lexicon or document revision changed mid-run. Remaining packets paused to prevent stale output.',
+          };
+          commitPlanState();
+          setErrorMessage(
+            'Lexicon or document state changed during multi-packet review. Stale packets were stopped.',
+          );
+          break;
+        }
+
+        const item = updatedPackets[packetIdx];
+        if (!item) continue;
+
+        updatedPackets[packetIdx] = {
+          ...item,
+          status: 'running',
+          errorMessage: undefined,
+        };
+        commitPlanState();
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            packet: item.packet,
+            userConsented: true,
+            ...(selectedProvider === 'chatgpt-siwc' && chatgptOauthToken.trim()
+              ? { oauthAccessToken: chatgptOauthToken.trim() }
+              : {}),
+          }),
+        });
+
+        let data: ProviderReviewInvokeResponse;
+        try {
+          data = (await res.json()) as ProviderReviewInvokeResponse;
+        } catch {
+          data = {
+            ok: false,
+            providerId: selectedProvider,
+            modelId: 'unknown',
+            errorCode: 'UPSTREAM_HTML_INTERCEPTED',
+            errorMessage: 'The endpoint did not return an expected structured JSON response.',
+          };
+        }
+
+        if (!res.ok || !data.ok || !data.rawResponseJson) {
+          const errText = `${data.errorMessage || 'Provider request failed.'}${
             data.setupInstructions ? ` (${data.setupInstructions})` : ''
-          }`,
+          }`;
+          updatedPackets[packetIdx] = {
+            ...item,
+            status: 'failed',
+            errorMessage: errText,
+          };
+          commitPlanState();
+          setErrorMessage(
+            `Packet ${packetIdx + 1} of ${updatedPackets.length} failed: ${errText}`,
+          );
+          break;
+        }
+
+        const grounded = validateAndGroundDiscoverAiReviewResponse({
+          rawJsonText: data.rawResponseJson,
+          expectedPacket: item.packet,
+          run,
+          groups,
+          snapshot,
+        });
+
+        if (!grounded.ok) {
+          updatedPackets[packetIdx] = {
+            ...item,
+            status: 'failed',
+            errorMessage: grounded.error,
+          };
+          commitPlanState();
+          setErrorMessage(
+            `Packet ${packetIdx + 1} of ${updatedPackets.length} response could not be grounded: ${grounded.error}`,
+          );
+          break;
+        }
+
+        updatedPackets[packetIdx] = {
+          ...item,
+          status: 'completed',
+          errorMessage: undefined,
+        };
+        nextEvaluations.set(packetIdx, grounded.evaluated);
+        setPacketEvaluationsByIndex(new Map(nextEvaluations));
+        commitPlanState();
+      }
+
+      const completedCount = updatedPackets.filter((p) => p.status === 'completed').length;
+      const failedCount = updatedPackets.filter((p) => p.status === 'failed').length;
+      if (completedCount === updatedPackets.length && updatedPackets.length > 0) {
+        setStatusMessage(
+          `Completed external review across all ${updatedPackets.length} packet(s) (${currentPlan.coveredCandidateGroupCount} candidate groups).`,
         );
-        return;
+      } else if (completedCount > 0 && failedCount > 0) {
+        setStatusMessage(
+          `Partial review paused: ${completedCount} of ${updatedPackets.length} packet(s) succeeded. You can retry failed packets or review the completed subset.`,
+        );
       }
-
-      const grounded = validateAndGroundDiscoverAiReviewResponse({
-        rawJsonText: data.rawResponseJson,
-        expectedPacket: packet,
-        run,
-        groups,
-        snapshot,
-      });
-
-      if (!grounded.ok) {
-        setErrorMessage(grounded.error);
-        return;
-      }
-
-      applyEvaluatedReview(grounded.evaluated);
-      setStatusMessage(
-        `Validated and grounded response from ${data.providerId} (${data.modelId}).`,
-      );
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'External provider request failed.',
@@ -246,8 +474,47 @@ export function AiReviewPanel({
     }
   };
 
+  const handleInvokeExternalProvider = async () => {
+    const plan = packetPlan ?? (await refreshPacketPlan());
+    if (!plan) return;
+    const allIndexes = plan.packets.map((p) => p.packetIndex);
+    await executeExternalPackets(allIndexes);
+  };
+
+  const handleRetryFailedPacketsOnly = async () => {
+    if (!packetPlan) return;
+    const failedIndexes = packetPlan.packets
+      .filter((p) => p.status === 'failed')
+      .map((p) => p.packetIndex);
+    if (failedIndexes.length === 0) return;
+    await executeExternalPackets(failedIndexes);
+  };
+
+  const handleContinueRemainingPackets = async () => {
+    if (!packetPlan) return;
+    const remainingIndexes = packetPlan.packets
+      .filter((p) => p.status === 'pending' || p.status === 'cancelled')
+      .map((p) => p.packetIndex);
+    if (remainingIndexes.length === 0) return;
+    await executeExternalPackets(remainingIndexes);
+  };
+
+  const handleCancelRemainingPackets = () => {
+    cancelRequestedRef.current = true;
+    if (!packetPlan) return;
+    setPacketPlan({
+      ...packetPlan,
+      packets: packetPlan.packets.map((p) =>
+        p.status === 'pending' || p.status === 'running'
+          ? { ...p, status: 'cancelled', errorMessage: 'Cancelled by user.' }
+          : p,
+      ),
+    });
+    setStatusMessage('Cancelled remaining unreviewed packets. Completed packets remain available.');
+  };
+
   const handleDownloadPacketJson = async () => {
-    const packet = activePacket ?? (await refreshPacket());
+    const packet = activePacket ?? (await refreshPacketPlan())?.packets[0]?.packet;
     if (!packet) return;
     const blob = new Blob([JSON.stringify(packet, null, 2)], {
       type: 'application/json',
@@ -262,7 +529,7 @@ export function AiReviewPanel({
   };
 
   const handleCopyProviderPrompt = async () => {
-    const packet = activePacket ?? (await refreshPacket());
+    const packet = activePacket ?? (await refreshPacketPlan())?.packets[0]?.packet;
     if (!packet) return;
     const promptText = buildProviderReviewPrompt(packet);
     if (navigator.clipboard?.writeText) {
@@ -276,17 +543,33 @@ export function AiReviewPanel({
   const handleImportResponseJson = async () => {
     setErrorMessage(null);
     setStatusMessage(null);
-    const packet = activePacket ?? (await refreshPacket());
-    if (!packet) return;
+    const plan = packetPlan ?? (await refreshPacketPlan());
+    if (!plan || plan.packets.length === 0) return;
 
     if (!importJsonText.trim()) {
       setErrorMessage('Paste a DiscoverAiReviewResponseV1 JSON payload to import.');
       return;
     }
 
+    // Match against whichever packet in the plan has matching packetDigest, or fallback to packet 0
+    let targetPacketItem = plan.packets[0]!;
+    try {
+      const parsed = JSON.parse(importJsonText.trim()) as { packetDigest?: string };
+      if (parsed.packetDigest) {
+        const matched = plan.packets.find(
+          (p) => p.packet.packetDigest === parsed.packetDigest,
+        );
+        if (matched) {
+          targetPacketItem = matched;
+        }
+      }
+    } catch {
+      // Let validateAndGroundDiscoverAiReviewResponse report the syntax error
+    }
+
     const grounded = validateAndGroundDiscoverAiReviewResponse({
       rawJsonText: importJsonText.trim(),
-      expectedPacket: packet,
+      expectedPacket: targetPacketItem.packet,
       run,
       groups,
       snapshot,
@@ -297,9 +580,32 @@ export function AiReviewPanel({
       return;
     }
 
-    applyEvaluatedReview(grounded.evaluated);
+    const nextEvals = new Map(packetEvaluationsByIndex);
+    nextEvals.set(targetPacketItem.packetIndex, grounded.evaluated);
+    setPacketEvaluationsByIndex(nextEvals);
+
+    setPacketPlan({
+      ...plan,
+      packets: plan.packets.map((p) =>
+        p.packetIndex === targetPacketItem.packetIndex
+          ? { ...p, status: 'completed', errorMessage: undefined }
+          : p,
+      ),
+    });
+
+    const merged = mergeEvaluatedDiscoverAiReviews(
+      Array.from(nextEvals.entries())
+        .sort(([a], [b]) => a - b)
+        .map(([, ev]) => ev),
+    );
+
+    applyEvaluatedReview(merged, {
+      autoSelectLowRisk: false,
+      origin: 'imported',
+    });
+
     setStatusMessage(
-      `Imported and grounded ${grounded.evaluated.groundedGroups.length} group recommendations and ${grounded.evaluated.groundedMissingTerms.length} missing-term proposals.`,
+      `Imported and grounded ${grounded.evaluated.groundedGroups.length} group recommendations for packet ${targetPacketItem.packetIndex + 1} of ${plan.packets.length}.`,
     );
   };
 
@@ -440,7 +746,7 @@ export function AiReviewPanel({
     }
 
     if (phrasebankProposals.length > 0) {
-      await onRouteToPhrasebank(phrasebankProposals);
+      await onRouteToPhrasebank(phrasebankProposals, 'general');
     }
 
     if (drafts.length === 0) {
@@ -454,24 +760,36 @@ export function AiReviewPanel({
       return;
     }
 
-    await onStageOrProposeDrafts(drafts, commitMode);
+    const partialNotice = coverageSummary.isPartial
+      ? `Partial review coverage: ${coverageSummary.reviewedGroups} of ${coverageSummary.totalCandidateGroups} candidate groups were reviewed (${coverageSummary.pendingGroups} pending, ${coverageSummary.failedGroups} failed, ${coverageSummary.excludedOrCancelledGroups} cancelled).`
+      : null;
+
+    await onStageOrProposeDrafts(drafts, commitMode, partialNotice);
   };
 
   const activeProviderMeta = useMemo(() => {
     return providerStatus?.providers[selectedProvider];
   }, [providerStatus, selectedProvider]);
 
+  const totalCount = Math.max(1, coverageSummary.totalCandidateGroups);
+  const reviewedPct = (coverageSummary.reviewedGroups / totalCount) * 100;
+  const pendingPct =
+    ((coverageSummary.pendingGroups + coverageSummary.runningGroups) / totalCount) * 100;
+  const failedPct = (coverageSummary.failedGroups / totalCount) * 100;
+  const excludedPct = (coverageSummary.excludedOrCancelledGroups / totalCount) * 100;
+
   return (
     <div
       data-testid="discover-ai-review-panel"
       className="stack-md"
       style={{
-        padding: '1rem',
-        backgroundColor: '#ffffff',
-        border: '1px solid #cbd5e1',
-        borderRadius: '8px',
+        padding: '1.25rem',
+        backgroundColor: 'var(--d-surface)',
+        border: '1px solid var(--d-border)',
+        borderRadius: 'var(--radius-md)',
       }}
     >
+      {/* Header */}
       <div
         className="row-inline"
         style={{
@@ -479,133 +797,441 @@ export function AiReviewPanel({
           alignItems: 'flex-start',
           flexWrap: 'wrap',
           gap: '0.75rem',
-          borderBottom: '1px solid #e2e8f0',
-          paddingBottom: '0.75rem',
+          borderBottom: '1px solid var(--d-border)',
+          paddingBottom: '0.85rem',
         }}
       >
         <div>
-          <p className="status-label">PR06–PR09 · AI TERMINOLOGY REVIEW WORKSPACE</p>
-          <h3 style={{ margin: '0.15rem 0' }}>
-            AI Terminology Review &amp; Bulk Recommendation Workspace
+          <p className="status-label">DISCOVER / AI ASSISTANCE</p>
+          <h3 style={{ margin: '0.15rem 0', fontSize: '1.35rem' }}>
+            Review with AI assistance
           </h3>
           <p className="muted small" style={{ margin: 0 }}>
-            Analyzes unique candidate review groups and existing Lexicon concepts to recommend
-            scientific terminology, flag duplicates/homonyms, route academic phrasing, and verify
-            source-grounded missing terms.
+            AI suggestions never save automatically. Coverage and source text remain visible before
+            approval.
           </p>
         </div>
 
-        {activePacket && (
-          <div
-            data-testid="ai-review-packet-summary"
-            className="row-inline"
-            style={{ flexWrap: 'wrap', gap: '0.45rem' }}
-          >
-            <span className="tag">
-              Groups: <strong>{activePacket.candidateGroups.length}</strong>
-            </span>
-            <span className="tag">
-              Lexicon Context: <strong>{activePacket.lexiconConcepts.length}</strong>
-            </span>
-            <span className="tag">
-              Packet: <strong>{(packetByteLength / 1024).toFixed(1)} KiB / 256 KiB</strong>
-            </span>
-            <span className="tag tag-mono">
-              Digest: {activePacket.packetDigest.slice(0, 12)}
-            </span>
-          </div>
-        )}
-      </div>
-
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: '0.85rem',
-          padding: '0.85rem',
-          backgroundColor: '#f8fafc',
-          borderRadius: '6px',
-          border: '1px solid #e2e8f0',
-        }}
-      >
-        <div className="stack-sm">
-          <label className="small">
-            <strong>Review Engine / Provider Adapter:</strong>
-            <select
-              className="select"
-              data-testid="ai-review-provider-select"
-              value={selectedProvider}
-              onChange={(e) =>
-                setSelectedProvider(e.target.value as DiscoverAiProviderId)
-              }
-              style={{ width: '100%', marginTop: '0.25rem' }}
-            >
-              <option value="manual-packet">
-                Local Scientific Prioritizer &amp; Offline Packet Exchange (Default)
-              </option>
-              <option value="gemini">
-                Google Gemini ({providerStatus?.providers.gemini.configured ? 'Configured' : 'Requires GEMINI_API_KEY'})
-              </option>
-              <option value="chatgpt-siwc">
-                OpenAI ChatGPT — Sign in with ChatGPT ({providerStatus?.providers['chatgpt-siwc'].configured ? 'OAuth Client Ready' : 'Manual Packet / Setup Needed'})
-              </option>
-              <option value="claude">
-                Anthropic Claude API ({providerStatus?.providers.claude.configured ? 'Configured' : 'Requires ANTHROPIC_API_KEY'})
-              </option>
-            </select>
-          </label>
-
-          {activeProviderMeta && (
+        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
+          {activePacket && packetPlan && (
             <div
-              data-testid="ai-provider-capability-note"
-              className="small"
-              style={{
-                padding: '0.5rem 0.65rem',
-                borderRadius: '4px',
-                backgroundColor: activeProviderMeta.configured ? '#ecfdf5' : '#fffbeb',
-                border: `1px solid ${activeProviderMeta.configured ? '#a7f3d0' : '#fde68a'}`,
-                color: activeProviderMeta.configured ? '#065f46' : '#92400e',
-              }}
+              data-testid="ai-review-packet-summary"
+              className="row-inline"
+              style={{ flexWrap: 'wrap', gap: '0.45rem' }}
             >
-              <div>
-                <strong>{activeProviderMeta.displayName}</strong> &middot;{' '}
-                {activeProviderMeta.configured ? 'Ready' : 'External Prerequisite Pending'}
-              </div>
-              <div style={{ marginTop: '0.2rem' }}>{activeProviderMeta.setupRequirementNote}</div>
-              <div style={{ marginTop: '0.2rem', fontStyle: 'italic' }}>
-                {activeProviderMeta.costOrBillingDisclosure}
-              </div>
+              <span className="tag">
+                Groups: <strong>{packetPlan.totalCandidateGroupCount}</strong>
+              </span>
+              <span className="tag">
+                Packets: <strong>{packetPlan.packets.length}</strong>
+              </span>
+              <span className="tag">
+                Lexicon Context: <strong>{activePacket.lexiconConcepts.length}</strong>
+              </span>
+              <span className="tag">
+                Payload: <strong>{(packetByteLength / 1024).toFixed(1)} KiB</strong>
+              </span>
+              <span className="tag tag-mono">
+                Digest: {activePacket.packetDigest.slice(0, 12)}
+              </span>
             </div>
           )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => setShowConnectionSettings((v) => !v)}
+          >
+            {showConnectionSettings ? 'Hide AI connections' : 'Manage AI connections'}
+          </button>
+        </div>
+      </div>
 
-          {selectedProvider === 'chatgpt-siwc' && (
-            <label className="small">
-              Sign in with ChatGPT OAuth 2.0 + PKCE Bearer Token (when SIWC client is registered):
-              <input
-                type="password"
-                className="input"
-                placeholder="Paste session OAuth access token or use Packet Export below..."
-                value={chatgptOauthToken}
-                onChange={(e) => setChatgptOauthToken(e.target.value)}
-                style={{ width: '100%', marginTop: '0.25rem' }}
-              />
-            </label>
+      {/* Unified Design D Coverage Bar (Frame 05 & Frame 20) */}
+      <div
+        data-testid="ai-review-coverage-bar"
+        style={{
+          padding: '0.85rem 1rem',
+          backgroundColor: '#ffffff',
+          border: '1px solid var(--d-border)',
+          borderRadius: 'var(--radius-sm)',
+        }}
+      >
+        <div
+          className="row-inline"
+          style={{
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            marginBottom: '0.45rem',
+          }}
+        >
+          <strong style={{ fontSize: '0.95rem' }}>
+            {coverageSummary.totalCandidateGroups} candidate groups
+          </strong>
+          <span
+            style={{
+              fontSize: '0.85rem',
+              fontWeight: 600,
+              color:
+                coverageSummary.reviewedGroups > 0 ? 'var(--d-primary)' : 'var(--d-muted)',
+            }}
+          >
+            {coverageSummary.reviewedGroups} reviewed
+          </span>
+          <span style={{ fontSize: '0.85rem', color: 'var(--d-text)' }}>
+            {coverageSummary.pendingGroups + coverageSummary.runningGroups} pending
+          </span>
+          <span
+            style={{
+              fontSize: '0.85rem',
+              fontWeight: coverageSummary.failedGroups > 0 ? 600 : 400,
+              color:
+                coverageSummary.failedGroups > 0 ? 'var(--d-warning)' : 'var(--d-muted)',
+            }}
+          >
+            {coverageSummary.failedGroups} failed
+          </span>
+          <span style={{ fontSize: '0.85rem', color: 'var(--d-muted)' }}>
+            {coverageSummary.excludedOrCancelledGroups} excluded / cancelled
+          </span>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            height: '8px',
+            width: '100%',
+            borderRadius: '4px',
+            overflow: 'hidden',
+            backgroundColor: '#e2e8dc',
+          }}
+        >
+          {reviewedPct > 0 && (
+            <div
+              style={{
+                width: `${reviewedPct}%`,
+                backgroundColor: 'var(--d-primary)',
+              }}
+            />
+          )}
+          {pendingPct > 0 && (
+            <div
+              style={{
+                width: `${pendingPct}%`,
+                backgroundColor: '#cbd5cb',
+              }}
+            />
+          )}
+          {failedPct > 0 && (
+            <div
+              style={{
+                width: `${failedPct}%`,
+                backgroundColor: 'var(--d-warning)',
+              }}
+            />
+          )}
+          {excludedPct > 0 && (
+            <div
+              style={{
+                width: `${excludedPct}%`,
+                backgroundColor: '#94a3b8',
+              }}
+            />
           )}
         </div>
 
-        <div className="stack-sm">
-          <label className="small">
-            <strong>Natural-Language Refinement Instruction (Optional):</strong>
-            <input
-              type="text"
-              className="input"
-              data-testid="ai-review-refinement-input"
-              placeholder="e.g., Focus on biomedical abbreviations and ignore general academic phrases..."
-              value={refinementInstruction}
-              onChange={(e) => setRefinementInstruction(e.target.value)}
-              style={{ width: '100%', marginTop: '0.25rem' }}
-            />
-          </label>
+        <div
+          className="row-inline"
+          style={{
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            marginTop: '0.4rem',
+            fontSize: '0.76rem',
+            color: 'var(--d-muted)',
+          }}
+        >
+          <span>
+            {coverageSummary.reviewedGroups} +{' '}
+            {coverageSummary.pendingGroups + coverageSummary.runningGroups} +{' '}
+            {coverageSummary.failedGroups} + {coverageSummary.excludedOrCancelledGroups} ={' '}
+            {coverageSummary.totalCandidateGroups}. Counts refer to candidate groups, not
+            occurrences.
+          </span>
+          <span>
+            {coverageSummary.isComplete
+              ? 'Complete coverage across active scope'
+              : coverageSummary.isPartial
+                ? 'Partial review only — unreviewed or failed groups remain visible'
+                : 'Ready to review'}
+          </span>
+        </div>
+      </div>
+
+      {/* Optional Frame 17 AI Connection Settings drawer */}
+      {showConnectionSettings && providerStatus && (
+        <div
+          data-testid="ai-connection-settings-panel"
+          style={{
+            padding: '1rem',
+            backgroundColor: '#f8faf7',
+            border: '1px solid var(--d-border)',
+            borderRadius: 'var(--radius-sm)',
+          }}
+        >
+          <p className="status-label">SETTINGS / AI ASSISTANCE</p>
+          <h4 style={{ margin: '0.2rem 0 0.35rem' }}>Manage optional AI connections</h4>
+          <p className="small muted" style={{ margin: '0 0 0.75rem' }}>
+            Local review works without a provider. Configuration is not evidence of a successful
+            connection.
+          </p>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+              gap: '0.6rem',
+            }}
+          >
+            {Object.values(providerStatus.providers).map((p) => (
+              <div
+                key={p.providerId}
+                style={{
+                  padding: '0.65rem 0.75rem',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid var(--d-border)',
+                  borderRadius: '6px',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <div
+                  className="row-inline"
+                  style={{ justifyContent: 'space-between', marginBottom: '0.2rem' }}
+                >
+                  <strong>{p.displayName}</strong>
+                  <span className={p.configured ? 'tag tag-green' : 'tag'}>
+                    {p.providerId === 'manual-packet'
+                      ? 'Local · Available'
+                      : p.configured
+                        ? 'Configured · Unverified'
+                        : 'Not configured'}
+                  </span>
+                </div>
+                <div className="muted">{p.setupRequirementNote}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Frame 05 Left / Right cards: Local rule review & External model / transmission preview */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+          gap: '1rem',
+        }}
+      >
+        {/* Left Card: Review Mode & Controls */}
+        <div
+          className="stack-sm"
+          style={{
+            padding: '1rem',
+            backgroundColor: '#f8faf7',
+            borderRadius: 'var(--radius-sm)',
+            border: '1px solid var(--d-border)',
+          }}
+        >
+          <h4 style={{ margin: 0 }}>Review mode</h4>
+
+          <div
+            style={{
+              padding: '0.75rem',
+              backgroundColor: '#ffffff',
+              border: '1px solid var(--d-border)',
+              borderRadius: '6px',
+            }}
+          >
+            <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+              <strong className="small">Local rule review</strong>
+              <span className="tag tag-green">Available offline</span>
+            </div>
+            <p className="small muted" style={{ margin: '0.25rem 0 0.6rem' }}>
+              No external transfer. Rules do not interpret free-text instructions. Evaluates all{' '}
+              {groups.length} candidate groups against scientific quality, homonym, and duplicate
+              policies.
+            </p>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-testid="run-local-ai-review-btn"
+              onClick={() => void handleRunLocalPrioritizer()}
+            >
+              Generate Recommendations Locally ({groups.length} groups)
+            </button>
+          </div>
+
+          <div
+            style={{
+              padding: '0.75rem',
+              backgroundColor: '#ffffff',
+              border: '1px solid var(--d-border)',
+              borderRadius: '6px',
+            }}
+            className="stack-sm"
+          >
+            <label className="small">
+              <strong>External model or offline packet exchange:</strong>
+              <select
+                className="select"
+                data-testid="ai-review-provider-select"
+                value={selectedProvider}
+                onChange={(e) =>
+                  setSelectedProvider(e.target.value as DiscoverAiProviderId)
+                }
+                style={{ width: '100%', marginTop: '0.25rem' }}
+              >
+                <option value="manual-packet">
+                  Local Scientific Prioritizer &amp; Offline Packet Exchange (Default)
+                </option>
+                <option value="gemini">
+                  Google Gemini ({providerStatus?.providers.gemini.configured ? 'Configured · Status unverified' : 'Not connected — requires setup'})
+                </option>
+                <option value="chatgpt-siwc">
+                  OpenAI ChatGPT — Sign in with ChatGPT ({providerStatus?.providers['chatgpt-siwc'].configured ? 'OAuth Client Configured' : 'Not configured — manual exchange available'})
+                </option>
+                <option value="claude">
+                  Anthropic Claude API ({providerStatus?.providers.claude.configured ? 'Configured · Status unverified' : 'Not connected — requires setup'})
+                </option>
+              </select>
+            </label>
+
+            {activeProviderMeta && (
+              <div
+                data-testid="ai-provider-capability-note"
+                className="small"
+                style={{
+                  padding: '0.5rem 0.65rem',
+                  borderRadius: '4px',
+                  backgroundColor: activeProviderMeta.configured ? '#edf5f0' : 'var(--d-warning-surface)',
+                  border: `1px solid ${activeProviderMeta.configured ? '#bfd6c8' : '#e6ccb2'}`,
+                  color: activeProviderMeta.configured ? 'var(--d-primary)' : 'var(--d-warning)',
+                }}
+              >
+                <div>
+                  <strong>{activeProviderMeta.displayName}</strong> &middot;{' '}
+                  {activeProviderMeta.providerId === 'manual-packet'
+                    ? 'Local / Manual Exchange Ready'
+                    : activeProviderMeta.configured
+                      ? 'Configured · Reachability not verified until invoked'
+                      : 'Not connected — requires setup'}
+                </div>
+                <div style={{ marginTop: '0.2rem' }}>{activeProviderMeta.setupRequirementNote}</div>
+                <div style={{ marginTop: '0.2rem', fontStyle: 'italic' }}>
+                  {activeProviderMeta.costOrBillingDisclosure}
+                </div>
+              </div>
+            )}
+
+            {selectedProvider === 'chatgpt-siwc' && (
+              <label className="small">
+                Sign in with ChatGPT OAuth 2.0 + PKCE Bearer Token (when SIWC client is registered):
+                <input
+                  type="password"
+                  className="input"
+                  placeholder="Paste session OAuth access token or use Packet Export below..."
+                  value={chatgptOauthToken}
+                  onChange={(e) => setChatgptOauthToken(e.target.value)}
+                  style={{ width: '100%', marginTop: '0.25rem' }}
+                />
+              </label>
+            )}
+
+            <label className="small">
+              <strong>External Provider Focus Instruction (External / Prompt export only):</strong>
+              <input
+                type="text"
+                className="input"
+                data-testid="ai-review-refinement-input"
+                placeholder="e.g., Focus on biomedical abbreviations and ignore general academic phrases..."
+                value={refinementInstruction}
+                onChange={(e) => setRefinementInstruction(e.target.value)}
+                style={{ width: '100%', marginTop: '0.25rem' }}
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Right Card: Before External Review / Pre-transmission Preview & Batch Controls (Frame 19 & Frame 20) */}
+        <div
+          className="stack-sm"
+          style={{
+            padding: '1rem',
+            backgroundColor: '#f8faf7',
+            borderRadius: 'var(--radius-sm)',
+            border: '1px solid var(--d-border)',
+          }}
+        >
+          <h4 style={{ margin: 0 }}>Before external review</h4>
+          <p className="small muted" style={{ margin: 0 }}>
+            Inspect exactly which candidate groups, bounded snippets, and relevant Lexicon entries
+            will be included. Full manuscript text is never transmitted automatically.
+          </p>
+
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr',
+              gap: '0.4rem',
+              fontSize: '0.82rem',
+            }}
+          >
+            <div
+              className="row-inline"
+              style={{
+                justifyContent: 'space-between',
+                padding: '0.45rem 0.65rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid var(--d-border)',
+                borderRadius: '4px',
+              }}
+            >
+              <span>
+                <strong>Candidate groups</strong> ({packetPlan?.coveredCandidateGroupCount ?? 0}{' '}
+                groups across {packetPlan?.packets.length ?? 1} packet(s))
+              </span>
+              <span className="tag tag-green">Included</span>
+            </div>
+            <div
+              className="row-inline"
+              style={{
+                justifyContent: 'space-between',
+                padding: '0.45rem 0.65rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid var(--d-border)',
+                borderRadius: '4px',
+              }}
+            >
+              <span>
+                <strong>Relevant Lexicon entries</strong> (full active library searched; top{' '}
+                {activePacket?.lexiconConcepts.length ?? 0} attached)
+              </span>
+              <span className="tag tag-green">Included</span>
+            </div>
+            <div
+              className="row-inline"
+              style={{
+                justifyContent: 'space-between',
+                padding: '0.45rem 0.65rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid var(--d-border)',
+                borderRadius: '4px',
+              }}
+            >
+              <span>
+                <strong>Full manuscript source text</strong> (kept in temporary browser session)
+              </span>
+              <span className="tag">Excluded</span>
+            </div>
+          </div>
 
           {selectedProvider !== 'manual-packet' && (
             <label
@@ -614,9 +1240,9 @@ export function AiReviewPanel({
                 display: 'flex',
                 alignItems: 'flex-start',
                 gap: '0.45rem',
-                padding: '0.45rem',
+                padding: '0.55rem',
                 backgroundColor: '#ffffff',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--d-border)',
                 borderRadius: '4px',
               }}
             >
@@ -628,24 +1254,16 @@ export function AiReviewPanel({
               />
               <span>
                 <strong>Per-Run Transmission Consent:</strong> I consent to sending{' '}
-                {activePacket?.candidateGroups.length ?? 0} candidate groups (with bounded context
-                snippets) and {activePacket?.lexiconConcepts.length ?? 0} Lexicon concept summaries
-                ({(packetByteLength / 1024).toFixed(1)} KiB) to the selected provider. Full
-                manuscripts are never transmitted automatically.
+                {packetPlan?.coveredCandidateGroupCount ?? 0} candidate groups in{' '}
+                {packetPlan?.packets.length ?? 1} bounded packet(s) (
+                {(packetByteLength / 1024).toFixed(1)} KiB total) to{' '}
+                {activeProviderMeta?.displayName ?? selectedProvider}. Changing scope, instructions,
+                or Lexicon state requires re-consent.
               </span>
             </label>
           )}
 
           <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              data-testid="run-local-ai-review-btn"
-              onClick={() => void handleRunLocalPrioritizer()}
-            >
-              Generate Recommendations Locally
-            </button>
-
             {selectedProvider !== 'manual-packet' && (
               <button
                 type="button"
@@ -656,7 +1274,44 @@ export function AiReviewPanel({
               >
                 {isRunningProvider
                   ? 'Requesting Provider Review...'
-                  : `Run ${activeProviderMeta?.displayName.split(' ')[1] ?? 'Provider'} Review`}
+                  : `Send ${packetPlan?.packets.length ?? 1} packet(s) for review`}
+              </button>
+            )}
+
+            {coverageSummary.failedGroups > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-testid="ai-review-retry-failed-btn"
+                disabled={isRunningProvider}
+                onClick={() => void handleRetryFailedPacketsOnly()}
+              >
+                Retry failed packet only
+              </button>
+            )}
+
+            {coverageSummary.pendingGroups > 0 &&
+              coverageSummary.reviewedGroups > 0 &&
+              selectedProvider !== 'manual-packet' && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={isRunningProvider}
+                  onClick={() => void handleContinueRemainingPackets()}
+                >
+                  Continue remaining review
+                </button>
+              )}
+
+            {(isRunningProvider ||
+              (coverageSummary.pendingGroups > 0 && coverageSummary.reviewedGroups > 0)) && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="ai-review-cancel-remaining-btn"
+                onClick={handleCancelRemainingPackets}
+              >
+                Cancel remaining review
               </button>
             )}
 
@@ -682,9 +1337,63 @@ export function AiReviewPanel({
               className="btn btn-sm"
               onClick={() => setShowPacketInspector((v) => !v)}
             >
-              {showPacketInspector ? 'Hide Packet / Import JSON' : 'Inspect Packet / Import Response JSON'}
+              {showPacketInspector
+                ? 'Hide Packet / Import JSON'
+                : 'Inspect Packet / Import Response JSON'}
             </button>
           </div>
+
+          {/* Multi-packet status list when > 1 packet or when any packet has failed/completed */}
+          {packetPlan && packetPlan.packets.length > 1 && (
+            <div
+              data-testid="ai-review-packet-batch-list"
+              className="stack-xs"
+              style={{ marginTop: '0.35rem' }}
+            >
+              <strong className="small">
+                Multi-packet review batches ({packetPlan.packets.length} packets · &le; 120 groups &amp; &le; 256 KiB each):
+              </strong>
+              {packetPlan.packets.map((pkt) => (
+                <div
+                  key={pkt.packet.packetDigest}
+                  className="row-inline"
+                  style={{
+                    justifyContent: 'space-between',
+                    padding: '0.35rem 0.6rem',
+                    backgroundColor: '#ffffff',
+                    border: '1px solid var(--d-border)',
+                    borderRadius: '4px',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <span>
+                    <strong>Packet {pkt.packetIndex + 1}</strong> ({pkt.groupKeys.length} groups ·{' '}
+                    {(pkt.byteLength / 1024).toFixed(1)} KiB)
+                    {pkt.errorMessage ? ` — ${pkt.errorMessage}` : ''}
+                  </span>
+                  <span
+                    className={
+                      pkt.status === 'completed'
+                        ? 'tag tag-green'
+                        : pkt.status === 'failed'
+                          ? 'tag tag-amber'
+                          : 'tag'
+                    }
+                  >
+                    {pkt.status === 'completed'
+                      ? 'Reviewed'
+                      : pkt.status === 'failed'
+                        ? 'Failed'
+                        : pkt.status === 'running'
+                          ? 'Running...'
+                          : pkt.status === 'cancelled'
+                            ? 'Cancelled'
+                            : 'Pending'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -764,9 +1473,9 @@ export function AiReviewPanel({
               justifyContent: 'space-between',
               flexWrap: 'wrap',
               gap: '0.5rem',
-              padding: '0.65rem 0.85rem',
-              backgroundColor: '#eff6ff',
-              border: '1px solid #bfdbfe',
+              padding: '0.75rem 0.9rem',
+              backgroundColor: 'var(--d-primary-soft)',
+              border: '1px solid #bfd6c8',
               borderRadius: '6px',
             }}
           >
@@ -776,21 +1485,29 @@ export function AiReviewPanel({
               {selectedMissingIds.size > 0
                 ? `, ${selectedMissingIds.size} grounded missing term(s)`
                 : ''}
+              {coverageSummary.isPartial && (
+                <span className="tag tag-amber" style={{ marginLeft: '0.5rem' }}>
+                  Partial coverage ({coverageSummary.reviewedGroups}/
+                  {coverageSummary.totalCandidateGroups} groups reviewed)
+                </span>
+              )}
             </div>
             <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
               <button
                 type="button"
                 className="btn btn-sm"
+                data-testid="ai-review-select-recommended-btn"
                 onClick={handleSelectAllLowRisk}
               >
-                Select Valid Low-Risk Items
+                Select recommended (
+                {evaluatedReview.groundedGroups.filter((g) => g.defaultSelected).length})
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={handleDeselectAll}
               >
-                Deselect All
+                Clear selection
               </button>
               <button
                 type="button"
@@ -817,16 +1534,16 @@ export function AiReviewPanel({
                 width: '100%',
                 borderCollapse: 'collapse',
                 fontSize: '0.82rem',
-                border: '1px solid #e2e8f0',
+                border: '1px solid var(--d-border)',
               }}
             >
               <thead>
-                <tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>Approve</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>Candidate Group</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>Recommended Action</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>Target / Role</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>Grounding &amp; Duplicate Check</th>
+                <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>Approve</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>Candidate Group</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>Recommended Action</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>Target / Role</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>Grounding &amp; Duplicate Check</th>
                 </tr>
               </thead>
               <tbody>
@@ -838,8 +1555,8 @@ export function AiReviewPanel({
                     <tr
                       key={groupKey}
                       style={{
-                        borderBottom: '1px solid #e2e8f0',
-                        backgroundColor: checked ? '#f0fdf4' : '#ffffff',
+                        borderBottom: '1px solid var(--d-border)',
+                        backgroundColor: checked ? '#edf5f0' : '#ffffff',
                       }}
                     >
                       <td style={{ padding: '0.45rem 0.6rem' }}>
@@ -874,7 +1591,7 @@ export function AiReviewPanel({
                       <td style={{ padding: '0.45rem 0.6rem' }}>
                         {item.hasConflictOrRisk && (
                           <span className="tag tag-amber" style={{ marginRight: '0.35rem' }}>
-                            Review Required
+                            Needs review
                           </span>
                         )}
                         {item.validationNote}
@@ -901,7 +1618,7 @@ export function AiReviewPanel({
                       justifyContent: 'space-between',
                       padding: '0.45rem 0.65rem',
                       borderRadius: '4px',
-                      border: '1px solid #cbd5e1',
+                      border: '1px solid var(--d-border)',
                       backgroundColor: m.isSourceGrounded ? '#ffffff' : '#fef2f2',
                       fontSize: '0.8rem',
                     }}

@@ -247,12 +247,13 @@ export function EnrichmentWorkspace() {
       <main className="workspace-container stack-md">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">BOUNDED SYNTHETIC SOURCE ENRICHMENT &amp; REVIEW</p>
-            <h1>Source Enrichment &amp; AI Review Workspace</h1>
+            <p className="eyebrow">LEXICON / CONCEPT INTELLIGENCE &amp; SOURCE ENRICHMENT</p>
+            <h1>Explore related terms and evidence</h1>
             <p className="muted small">
               Discover incomplete terminology records, inspect offline synthetic source suggestions,
               export scoped external review packets, compare blind reviewer slots, and commit
               reviewed additive expressions with mandatory pre-commit backup &amp; H1/H2 guards.
+              Unverified proposals never overwrite approved Lexicon entries.
             </p>
           </div>
           <div className="row-inline">

@@ -195,12 +195,12 @@ export function ConceptGraphPanel({
         }}
       >
         <div>
-          <p className="status-label">PR13 · CONCEPT GRAPH &amp; RELATION EXPLORER</p>
-          <h2 style={{ margin: '0.15rem 0' }}>Scientific Concept Graph</h2>
+          <p className="status-label">LEXICON / CONCEPT GRAPH</p>
+          <h2 style={{ margin: '0.15rem 0' }}>Explore concept relationships</h2>
           <p className="muted small" style={{ margin: 0 }}>
-            Interactive visualization and keyboard-accessible relation table for canonical{' '}
-            <code>broader</code> and <code>related</code> concept links. Proposed semantic and AI
-            edges are visually separated with dashed strokes until human-approved.
+            Approved relations and separate unapproved proposals. Similarity is a retrieval signal,
+            not a scientific equivalence claim. No similarity score ever auto-merges or creates a
+            synonym.
           </p>
         </div>
 
@@ -604,7 +604,24 @@ export function ConceptGraphPanel({
                         </button>
                       </td>
                       <td style={{ padding: '0.45rem 0.6rem' }}>
-                        <span className="tag">{edge.origin}</span>
+                        <span
+                          className={
+                            edge.origin === 'approved-lexicon'
+                              ? 'tag tag-green'
+                              : isProposed
+                                ? 'tag tag-amber'
+                                : 'tag'
+                          }
+                        >
+                          {edge.origin === 'approved-lexicon'
+                            ? 'Approved relation'
+                            : edge.origin === 'proposed-ai-review'
+                              ? 'Proposed relation (pending review)'
+                              : edge.origin === 'proposed-semantic'
+                                ? 'Similarity candidate (never auto-merged)'
+                                : 'Archived relation'}
+                        </span>{' '}
+                        <span className="muted small mono">({edge.origin})</span>
                         {edge.rationale && (
                           <div className="muted small" style={{ marginTop: '0.15rem' }}>
                             {edge.rationale}

@@ -77,6 +77,9 @@ interface CandidateTableProps {
   onSelectGroup?: (group: ReviewGroup) => void;
   // PR10: Scientific candidate quality & prioritization
   qualityByGroupKey?: ReadonlyMap<string, ScientificCandidateAssessment>;
+  // OP02b/OP03: Top-N recommended selection
+  onSelectTopNRecommended?: () => void;
+  topNRecommendedCount?: number;
 }
 
 function buildBoundedOccurrenceSnippet(
@@ -115,18 +118,26 @@ function qualityBadgeInfo(
       return {
         label:
           assessment.priorityTier === 'high-priority'
-            ? 'High-priority term'
-            : 'Scientific candidate',
+            ? 'New term · High priority'
+            : 'Scientific term',
         className: 'tag tag-accent',
       };
+    case 'clinical-procedure':
+      return { label: 'Clinical / diagnostic', className: 'tag tag-accent' };
+    case 'methods-or-statistics':
+      return { label: 'Methods / statistics', className: 'tag tag-indigo' };
     case 'abbreviation-or-symbol':
       return { label: 'Symbol / formula', className: 'tag tag-indigo' };
     case 'academic-phraseology':
       return { label: 'Academic phrase', className: 'tag tag-amber' };
     case 'nested-subterm':
       return { label: 'Nested subterm', className: 'tag tag-indigo' };
+    case 'study-local-label':
+      return { label: 'Not recommended · Study label', className: 'tag' };
+    case 'uncertain':
+      return { label: 'Needs review', className: 'tag tag-amber' };
     case 'low-priority-fragment-or-noise':
-      return { label: 'Low-priority noise', className: 'tag' };
+      return { label: 'Not recommended · Generic prose', className: 'tag' };
   }
 }
 
@@ -676,6 +687,8 @@ export function CandidateTable({
   selectedGroupKey,
   onSelectGroup,
   qualityByGroupKey,
+  onSelectTopNRecommended,
+  topNRecommendedCount,
 }: CandidateTableProps) {
   const [selectedLinkConceptId, setSelectedLinkConceptId] = useState<string>('');
   const [resolveTargetByOcc, setResolveTargetByOcc] = useState<Record<string, string>>({});
@@ -1303,8 +1316,18 @@ export function CandidateTable({
 
         {onToggleSelectGroup && (
           <div className="bulk-selection-bar" data-testid="bulk-selection-bar">
-            <div className="row-inline small" style={{ gap: '0.45rem' }}>
+            <div className="row-inline small" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
               <strong data-testid="bulk-selected-count">{selectedCount} selected</strong>
+              {onSelectTopNRecommended && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  data-testid="bulk-select-top-n-recommended-btn"
+                  onClick={onSelectTopNRecommended}
+                >
+                  Select recommended{topNRecommendedCount !== undefined ? ` (${topNRecommendedCount})` : ''}
+                </button>
+              )}
               {onSelectVisibleGroups && (
                 <button
                   type="button"

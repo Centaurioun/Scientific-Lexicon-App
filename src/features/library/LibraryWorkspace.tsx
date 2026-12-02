@@ -347,14 +347,17 @@ export function LibraryWorkspace() {
       <main className="workspace-container-wide">
         <div className="workspace-header">
           <div>
-            <p className="eyebrow">CONCEPT-CENTRIC LEXICON</p>
-            <h1>Terminology Library</h1>
+            <p className="eyebrow">LEXICON</p>
+            <h1>Manage your terminology</h1>
             <p className="muted small">
-              Private, browser-local English and Turkish concept records, duplicate integrity review,
-              and concept relation graph with explicit change approval.
+              A concept is a scientific meaning. Add translations, abbreviations and variants to the
+              same meaning.
             </p>
           </div>
           <div className="row-inline">
+            <Link href="/exchange" className="btn" data-testid="nav-import-terms-link">
+              Import terms
+            </Link>
             <Link href="/enrichment" className="btn" data-testid="nav-enrichment-link">
               Source Enrichment
             </Link>
@@ -545,18 +548,35 @@ export function LibraryWorkspace() {
             <section className="panel" aria-label="Library records">
               <div className="toolbar" style={{ alignItems: 'flex-end' }}>
                 <div className="field field-grow">
-                  <label htmlFor="library-search">
-                    {lookupMode === 'case-insensitive-view'
-                      ? 'Search (case-insensitive view)'
-                      : 'Search expressions (case-sensitive)'}
-                  </label>
+                  <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                    <label htmlFor="library-search">
+                      {lookupMode === 'case-insensitive-view'
+                        ? 'Find a term (ordinary word search · case-insensitive)'
+                        : 'Find a term (exact scientific match · case & symbols)'}
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-subtle"
+                      data-testid="lexicon-exact-scientific-match-toggle"
+                      disabled={storageUnavailable}
+                      onClick={() =>
+                        setLookupMode((prev) =>
+                          prev === 'case-insensitive-view' ? 'substring' : 'case-insensitive-view',
+                        )
+                      }
+                    >
+                      {lookupMode === 'case-insensitive-view'
+                        ? 'Switch to Exact scientific match (case & symbols)'
+                        : 'Switch to Ordinary word search (case-insensitive)'}
+                    </button>
+                  </div>
                   <input
                     id="library-search"
                     type="search"
                     className="input"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="Exact literal substring, e.g., TNF-α, p53, PD"
+                    placeholder="Search preferred terms and variants, e.g., TNF-α, p53, PD..."
                     disabled={storageUnavailable}
                   />
                 </div>

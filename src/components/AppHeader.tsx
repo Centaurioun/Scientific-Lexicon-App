@@ -8,17 +8,18 @@ export interface NavItem {
   label: string;
 }
 
-const IMPLEMENTED_NAV_ITEMS: NavItem[] = [
+export const IMPLEMENTED_NAV_ITEMS: NavItem[] = [
   { href: '/extraction', label: 'Discover' },
   { href: '/library', label: 'Lexicon' },
   { href: '/writing-qa', label: 'Academic Studio' },
-  { href: '/exchange', label: 'Data & Recovery' },
+  { href: '/exchange', label: 'Data Management' },
 ];
 
-function routeMatchesHub(href: string, pathname: string): boolean {
+export function routeMatchesHub(href: string, pathname: string): boolean {
   if (href === '/extraction') return ['/', '/extraction', '/turkish'].includes(pathname);
   if (href === '/library') return ['/library', '/enrichment'].includes(pathname);
   if (href === '/writing-qa') return ['/writing-qa', '/phrasebank'].includes(pathname);
+  if (href === '/exchange') return pathname === '/exchange';
   return pathname === href;
 }
 
@@ -38,7 +39,7 @@ export function AppHeader({
           <Link href="/" className="brand-mark">
             TermForge
           </Link>
-          <span className="brand-subtitle">Scientific Lexicon</span>
+          <span className="brand-subtitle">SCIENTIFIC LEXICON</span>
         </div>
 
         <nav className="app-nav" aria-label="Workspace navigation">
@@ -58,11 +59,22 @@ export function AppHeader({
         </nav>
 
         <div className="header-meta">
-          <span className="tag">Browser-local</span>
+          <span className="small muted" data-testid="header-workspace-status">
+            Local workspace · EN / TR
+          </span>
           {typeof revision === 'number' && (
-            <span className="tag tag-mono" data-testid="header-revision">
-              Rev {revision}
-            </span>
+            <details className="small" style={{ display: 'inline-block' }}>
+              <summary
+                className="tag tag-mono"
+                data-testid="header-revision"
+                style={{ cursor: 'pointer', listStyle: 'none' }}
+              >
+                Rev {revision}
+              </summary>
+              <span className="muted small" style={{ marginLeft: '0.35rem' }}>
+                Browser-local IndexedDB snapshot revision {revision}
+              </span>
+            </details>
           )}
         </div>
       </div>

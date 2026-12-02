@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { parseUpstreamProviderJsonResponse } from '@/application/ai-providers';
 import {
   DEFAULT_GEMINI_EMBEDDING_MODEL,
   EmbeddingIndexScopeKey,
@@ -129,11 +130,15 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
       },
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({ requests }),
     });
 
-    const data = (await res.json()) as GeminiBatchEmbedResponse;
-    if (!res.ok) {
+    const parsedRes = await parseUpstreamProviderJsonResponse<GeminiBatchEmbedResponse>(
+      res,
+      'Gemini Embedding API',
+    );
+    if (!parsedRes.ok) {
       return NextResponse.json(
         {
           ok: false,
@@ -144,13 +149,14 @@ export async function POST(req: NextRequest) {
           dimension: 0,
           normalization: 'l2-unit-v1',
           records: [],
-          errorCode: 'PROVIDER_REQUEST_FAILED',
-          errorMessage:
-            data.error?.message || `Gemini Embedding API returned HTTP ${res.status}`,
+          errorCode: parsedRes.errorCode,
+          errorMessage: parsedRes.errorMessage,
         } satisfies GeminiEmbeddingBatchResponse,
         { status: 502 },
       );
     }
+
+    const data = parsedRes.data;
 
     const rawEmbeddings = data.embeddings ?? [];
     if (rawEmbeddings.length !== body.items.length) {

@@ -193,7 +193,31 @@ export function ExpressionList({
         const exprs = expressionsByConcept.get(concept.id) ?? [];
         const allConceptExprs = allExpressionsByConcept.get(concept.id) ?? exprs;
         const siblingExprs = allConceptExprs.filter((e) => !filteredIdSet.has(e.id));
+        const preferredEn = allConceptExprs.find(
+          (e) =>
+            e.lifecycleStatus === 'active' &&
+            e.role === 'preferred' &&
+            e.language.kind === 'language' &&
+            e.language.tag.startsWith('en'),
+        );
+        const preferredAny =
+          preferredEn ??
+          allConceptExprs.find((e) => e.lifecycleStatus === 'active' && e.role === 'preferred') ??
+          allConceptExprs[0];
+        const preferredLabel = preferredAny?.text ?? `Concept ${concept.id.slice(0, 8)}`;
+        const preferredTr = allConceptExprs.find(
+          (e) =>
+            e.lifecycleStatus === 'active' &&
+            e.language.kind === 'language' &&
+            e.language.tag === 'tr',
+        );
+        const hasEn = allConceptExprs.some(
+          (e) => e.language.kind === 'language' && e.language.tag.startsWith('en'),
+        );
+        const hasTr = Boolean(preferredTr);
+        const langBadge = hasEn && hasTr ? 'EN / TR' : hasEn ? 'EN' : hasTr ? 'TR' : 'Shared';
         const isSelected = selectedConceptId === concept.id;
+
         return (
           <article
             key={concept.id}
@@ -202,7 +226,21 @@ export function ExpressionList({
           >
             <div className="concept-card-header">
               <div>
-                <div className="row-inline">
+                <div className="row-inline" style={{ alignItems: 'baseline', gap: '0.5rem' }}>
+                  <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 700 }}>
+                    {preferredLabel}
+                  </h3>
+                  {preferredTr && preferredTr.text !== preferredLabel && (
+                    <span className="muted small">· TR: {preferredTr.text}</span>
+                  )}
+                  <span className="tag tag-green">{langBadge}</span>
+                  {concept.subjectFields.map((sf) => (
+                    <span key={sf} className="tag">
+                      {sf}
+                    </span>
+                  ))}
+                </div>
+                <div className="row-inline" style={{ marginTop: '0.25rem' }}>
                   <span className="tag tag-mono">Concept {concept.id.slice(0, 8)}</span>
                   <span className="tag tag-mono">rev {concept.revision}</span>
                   <span className="muted small">

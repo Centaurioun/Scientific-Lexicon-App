@@ -9,6 +9,7 @@ import {
   retrieveSemanticMatchesForSurface,
   type ScopedSemanticEmbeddingIndex,
 } from '@/application/semantic-similarity';
+import type { ManuscriptSection } from '@/domain/phrasebank';
 import type { RankedCandidate } from '@/domain/ranking';
 import type { LanguageUse, LibrarySnapshot, Occurrence } from '@/domain/schema';
 
@@ -27,6 +28,8 @@ export interface DiscoverInspectorProps {
   onLinkToExistingConcept: (occurrence: Occurrence, targetConceptId?: string) => void;
   onStageCandidate: (occurrence: Occurrence, homonymOverrideReason?: string) => void;
   onRejectOccurrence: (occurrenceId: string) => void;
+  onOpenFullSource?: () => void;
+  onRouteToPhrasebank?: (surface: string, section: ManuscriptSection) => void;
 }
 
 export function DiscoverInspector({
@@ -44,8 +47,11 @@ export function DiscoverInspector({
   onLinkToExistingConcept,
   onStageCandidate,
   onRejectOccurrence,
+  onOpenFullSource,
+  onRouteToPhrasebank,
 }: DiscoverInspectorProps) {
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
+  const [phraseSection, setPhraseSection] = useState<ManuscriptSection>('methods');
 
   const activeOccurrence =
     selectedOccurrence ?? selectedGroup?.occurrences[0] ?? null;
@@ -115,18 +121,32 @@ export function DiscoverInspector({
     return { before, exact, after };
   }, [activeOccurrence, sourceText]);
 
+  const activeOccIndexInGroup = useMemo(() => {
+    if (!selectedGroup || !activeOccurrence) return -1;
+    return selectedGroup.occurrences.findIndex((o) => o.id === activeOccurrence.id);
+  }, [selectedGroup, activeOccurrence]);
+
+  const handleCycleGroupOccurrence = (delta: -1 | 1) => {
+    if (!selectedGroup || selectedGroup.occurrences.length === 0) return;
+    const base = activeOccIndexInGroup >= 0 ? activeOccIndexInGroup : 0;
+    const nextIdx =
+      (base + delta + selectedGroup.occurrences.length) %
+      selectedGroup.occurrences.length;
+    const target = selectedGroup.occurrences[nextIdx];
+    if (target) onSelectOccurrence(target.id);
+  };
+
   if (!selectedGroup && !activeOccurrence) {
     return (
       <aside
         className="panel stack-sm"
         data-testid="discover-contextual-inspector"
       >
-        <p className="status-label">CONTEXTUAL INSPECTOR</p>
+        <p className="status-label">SELECTED TERM</p>
         <h3 style={{ margin: 0 }}>Candidate &amp; Occurrence Inspector</h3>
         <p className="muted small" style={{ margin: 0 }}>
-          Select a review group or raw occurrence in the center pane to inspect its source span,
-          surface variants, scientific priority signals, duplicate preflight checks, and semantic
-          Lexicon matches.
+          Select a review group or occurrence to inspect its passage in context, surface variants,
+          why it was suggested, and existing Lexicon matches.
         </p>
       </aside>
     );
@@ -138,7 +158,10 @@ export function DiscoverInspector({
       data-testid="discover-contextual-inspector"
       style={{ fontSize: '0.84rem' }}
     >
-      <div style={{ borderBottom: '1px solid #e2e8f0', paddingBottom: '0.65rem' }}>
+      <div style={{ borderBottom: '1px solid var(--d-border)', paddingBottom: '0.65rem' }}>
+        <p className="status-label" style={{ marginBottom: '0.2rem' }}>
+          SELECTED TERM
+        </p>
         <div
           className="row-inline"
           style={{
@@ -148,7 +171,7 @@ export function DiscoverInspector({
             flexWrap: 'wrap',
           }}
         >
-          <h3 style={{ margin: 0, fontSize: '1.05rem', wordBreak: 'break-word' }}>
+          <h3 style={{ margin: 0, fontSize: '1.08rem', wordBreak: 'break-word' }}>
             {activeSurface}
           </h3>
           <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -198,14 +221,25 @@ export function DiscoverInspector({
           className="stack-sm"
           style={{
             padding: '0.65rem',
-            backgroundColor: '#f8fafc',
+            backgroundColor: 'var(--d-bg)',
             borderRadius: '6px',
-            border: '1px solid #e2e8f0',
+            border: '1px solid var(--d-border)',
           }}
         >
-          <strong className="small" style={{ textTransform: 'uppercase' }}>
-            Curation Actions
-          </strong>
+          <div className="row-between">
+            <strong className="small" style={{ textTransform: 'uppercase' }}>
+              Proposed action
+            </strong>
+            <span className="small muted">
+              {activeMatchingConcepts.length > 0
+                ? 'Already saved or homonym review'
+                : qualityAssessment?.category === 'academic-phrase-candidate'
+                  ? 'Route to Academic Phrasebank'
+                  : qualityAssessment?.isLowPriorityGenericNoise
+                    ? 'Not recommended (study label / generic prose)'
+                    : 'Save as new concept or link variant'}
+            </span>
+          </div>
 
           {duplicatePreflight && duplicatePreflight.status !== 'clear' && (
             <div
@@ -214,9 +248,9 @@ export function DiscoverInspector({
               style={{
                 padding: '0.55rem 0.65rem',
                 borderRadius: '4px',
-                backgroundColor: '#fffbeb',
+                backgroundColor: 'var(--d-warning-surface)',
                 border: '1px solid #fde68a',
-                color: '#92400e',
+                color: 'var(--d-warning)',
               }}
             >
               <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>
@@ -305,30 +339,104 @@ export function DiscoverInspector({
               Reject
             </button>
           </div>
+
+          {onRouteToPhrasebank && (
+            <div
+              className="row-inline"
+              style={{
+                gap: '0.35rem',
+                flexWrap: 'wrap',
+                marginTop: '0.25rem',
+                paddingTop: '0.45rem',
+                borderTop: '1px solid var(--d-border)',
+              }}
+            >
+              <label htmlFor="inspector-phrasebank-section" className="small muted">
+                Phrasebank section:
+              </label>
+              <select
+                id="inspector-phrasebank-section"
+                aria-label="Phrasebank section for routed phrase"
+                className="select"
+                style={{ width: 'auto', minHeight: '1.9rem', padding: '0.15rem 0.45rem', fontSize: '0.76rem' }}
+                value={phraseSection}
+                onChange={(e) => setPhraseSection(e.target.value as ManuscriptSection)}
+              >
+                <option value="introduction">Introduction</option>
+                <option value="methods">Methods</option>
+                <option value="results">Results</option>
+                <option value="discussion">Discussion</option>
+                <option value="conclusion">Conclusion</option>
+                <option value="general">General / Transitions</option>
+              </select>
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="inspector-route-phrasebank-btn"
+                onClick={() => onRouteToPhrasebank(activeSurface, phraseSection)}
+              >
+                Save to Phrasebank
+              </button>
+            </div>
+          )}
         </div>
       )}
 
       {contextSnippet && (
         <div>
-          <strong className="small" style={{ textTransform: 'uppercase' }}>
-            Source Context Snippet
-          </strong>
+          <div className="row-between" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+            <strong className="small" style={{ textTransform: 'uppercase' }}>
+              Passage in context
+            </strong>
+            <div className="row-inline" style={{ gap: '0.3rem' }}>
+              {selectedGroup && selectedGroup.occurrences.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => handleCycleGroupOccurrence(-1)}
+                  >
+                    Previous occurrence
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => handleCycleGroupOccurrence(1)}
+                  >
+                    Next occurrence
+                  </button>
+                </>
+              )}
+              {onOpenFullSource && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-subtle"
+                  data-testid="inspector-open-full-source-btn"
+                  onClick={onOpenFullSource}
+                >
+                  Open full source
+                </button>
+              )}
+            </div>
+          </div>
           <div
+            className="reading-passage"
             style={{
-              marginTop: '0.3rem',
-              padding: '0.6rem',
+              marginTop: '0.35rem',
+              padding: '0.75rem',
               borderRadius: '4px',
-              backgroundColor: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              fontSize: '0.82rem',
-              lineHeight: 1.45,
+              backgroundColor: 'var(--d-surface)',
+              border: '1px solid var(--d-border)',
+              fontSize: '0.86rem',
+              lineHeight: 1.55,
             }}
           >
             <span>&hellip;{contextSnippet.before}</span>
             <mark
               style={{
-                backgroundColor: '#fef08a',
-                padding: '0.05rem 0.2rem',
+                backgroundColor: 'var(--d-primary-soft)',
+                color: 'var(--d-text)',
+                padding: '0.05rem 0.25rem',
                 borderRadius: '2px',
                 fontWeight: 600,
               }}
@@ -346,8 +454,8 @@ export function DiscoverInspector({
           style={{
             padding: '0.65rem',
             borderRadius: '6px',
-            backgroundColor: '#f8fafc',
-            border: '1px solid #e2e8f0',
+            backgroundColor: 'var(--d-bg)',
+            border: '1px solid var(--d-border)',
           }}
         >
           <div
@@ -359,7 +467,7 @@ export function DiscoverInspector({
             }}
           >
             <strong className="small" style={{ textTransform: 'uppercase' }}>
-              Scientific Priority Signals
+              Why suggested?
             </strong>
             <span className="tag">
               {qualityAssessment.priorityTier} &middot; {qualityAssessment.category}
@@ -372,13 +480,16 @@ export function DiscoverInspector({
               </li>
             ))}
           </ul>
+          <p className="muted small" style={{ margin: '0.35rem 0 0 0', fontSize: '0.75rem' }}>
+            Local rule suggestion, not scientific verification.
+          </p>
         </div>
       )}
 
       {selectedGroup && (
         <div>
           <strong className="small" style={{ textTransform: 'uppercase' }}>
-            Group Variants &amp; Occurrences ({selectedGroup.occurrenceCount})
+            Observed forms &amp; occurrences ({selectedGroup.occurrenceCount})
           </strong>
           <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
             {selectedGroup.variants.map((v) => (
@@ -406,7 +517,7 @@ export function DiscoverInspector({
                   className="btn btn-sm"
                   onClick={() => onSelectOccurrence(occ.id)}
                   style={{
-                    borderColor: isCurr ? '#2563eb' : undefined,
+                    borderColor: isCurr ? 'var(--d-primary)' : undefined,
                     fontWeight: isCurr ? 600 : 400,
                   }}
                 >
@@ -423,16 +534,16 @@ export function DiscoverInspector({
         style={{
           padding: '0.65rem',
           borderRadius: '6px',
-          backgroundColor: '#f8fafc',
-          border: '1px solid #e2e8f0',
+          backgroundColor: 'var(--d-bg)',
+          border: '1px solid var(--d-border)',
         }}
       >
         <strong className="small" style={{ textTransform: 'uppercase' }}>
-          Semantic Similarity &amp; Related Lexicon Concepts
+          Existing Lexicon Matches &amp; Similarity
         </strong>
         {semanticSuggestions.length === 0 ? (
           <p className="muted small" style={{ margin: '0.3rem 0 0 0' }}>
-            No semantically similar concepts above threshold in the active Lexicon.
+            No similar concepts above threshold in the active Lexicon.
           </p>
         ) : (
           <div className="stack-sm" style={{ marginTop: '0.4rem' }}>
@@ -442,8 +553,8 @@ export function DiscoverInspector({
                 style={{
                   padding: '0.45rem 0.55rem',
                   borderRadius: '4px',
-                  backgroundColor: '#ffffff',
-                  border: '1px solid #cbd5e1',
+                  backgroundColor: 'var(--d-surface)',
+                  border: '1px solid var(--d-border)',
                   fontSize: '0.78rem',
                 }}
               >
@@ -459,11 +570,13 @@ export function DiscoverInspector({
                   </strong>
                   <span className="tag">
                     {(sug.similarity * 100).toFixed(0)}% &middot;{' '}
-                    {sug.sourceKind === 'gemini-embedding-2-cosine' ? 'Embedding 2' : 'Lexical'}
+                    {sug.sourceKind === 'gemini-embedding-2-cosine'
+                      ? 'Vector retrieval (Embedding 2)'
+                      : 'Lexical similarity'}
                   </span>
                 </div>
                 <div className="muted small" style={{ marginTop: '0.15rem' }}>
-                  {sug.explanation}
+                  {sug.explanation} &middot; <em>Unverified retrieval candidate</em>
                 </div>
                 {activeOccurrence && (
                   <div className="row-inline" style={{ gap: '0.35rem', marginTop: '0.3rem' }}>
@@ -483,7 +596,7 @@ export function DiscoverInspector({
       </div>
 
       {selectedRanked && (
-        <div className="muted small" style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.5rem' }}>
+        <div className="muted small" style={{ borderTop: '1px solid var(--d-border)', paddingTop: '0.5rem' }}>
           <strong>S1/S2 Baseline Ranking:</strong>{' '}
           {selectedRanked.score !== null ? `C-value ${selectedRanked.score.toFixed(2)}` : selectedRanked.rankMode}{' '}
           (Freq: {selectedRanked.features.frequency}, Tokens: {selectedRanked.features.tokenCount})

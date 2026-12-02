@@ -23,6 +23,7 @@ interface SourceContextProps {
   evidenceBySpan?: ReadonlyMap<string, CandidateEvidence>;
   packSuggestionsBySpan?: ReadonlyMap<string, DictionaryPackSuggestion[]>;
   onSelectOccurrence: (occurrenceId: string) => void;
+  readingMode?: boolean;
 }
 
 interface TextSegment {
@@ -146,6 +147,7 @@ export const SourceContext = memo(function SourceContext({
   evidenceBySpan,
   packSuggestionsBySpan,
   onSelectOccurrence,
+  readingMode = false,
 }: SourceContextProps) {
   const segments = useMemo(
     () => buildDisplaySegments(text, occurrences, selectedOccurrenceId),
@@ -160,10 +162,11 @@ export const SourceContext = memo(function SourceContext({
       ),
     [segments],
   );
-  const active = useMemo(
-    () => (selectedOccurrenceId ? occurrences.find((o) => o.id === selectedOccurrenceId) ?? null : null),
+  const activeIndex = useMemo(
+    () => (selectedOccurrenceId ? occurrences.findIndex((o) => o.id === selectedOccurrenceId) : -1),
     [occurrences, selectedOccurrenceId],
   );
+  const active = activeIndex >= 0 ? occurrences[activeIndex] ?? null : null;
 
   const [chunkPage, setChunkPage] = useState(1);
   const prevSelectedRef = useRef<string | null>(selectedOccurrenceId);
@@ -191,30 +194,120 @@ export const SourceContext = memo(function SourceContext({
   const activeEvidence = activeKey ? evidenceBySpan?.get(activeKey) : undefined;
   const activePackSuggestions = activeKey ? packSuggestionsBySpan?.get(activeKey) ?? [] : [];
 
+  const handleStepOccurrence = (delta: -1 | 1) => {
+    if (occurrences.length === 0) return;
+    if (activeIndex < 0) {
+      onSelectOccurrence(occurrences[0]!.id);
+      return;
+    }
+    const nextIdx = (activeIndex + delta + occurrences.length) % occurrences.length;
+    onSelectOccurrence(occurrences[nextIdx]!.id);
+  };
+
+  const handleJumpToSection = (startOffset: number) => {
+    const targetOcc = occurrences.find((o) => o.start >= startOffset);
+    if (targetOcc) {
+      onSelectOccurrence(targetOcc.id);
+      return;
+    }
+    const pageIdx = pages.findIndex(
+      (p) => startOffset >= p.startOffset && startOffset <= p.endOffset,
+    );
+    if (pageIdx >= 0) {
+      setChunkPage(pageIdx + 1);
+    }
+  };
+
   return (
     <section className="panel sticky-panel stack-md" aria-labelledby="source-context-heading">
       <div className="panel-header" style={{ marginBottom: 0 }}>
         <div>
-          <p className="status-label">SOURCE CONTEXT</p>
-          <h2 id="source-context-heading">Annotated source text</h2>
+          <p className="status-label">
+            {readingMode ? 'READING PASSAGE (TEMPORARY SESSION)' : 'SOURCE CONTEXT'}
+          </p>
+          <h2 id="source-context-heading">
+            {readingMode ? 'Manuscript reading view' : 'Annotated source text'}
+          </h2>
         </div>
         <div className="row-inline small">
-          <span className="tag tag-indigo">known-form</span>
-          <span className="tag tag-accent">new-candidate</span>
-          <span className="tag tag-amber">ambiguous / possible</span>
+          <span className="tag tag-indigo" title="Known form in Lexicon">
+            known-form
+          </span>
+          <span className="tag tag-accent" title="New candidate">
+            new-candidate
+          </span>
+          <span className="tag tag-amber" title="Ambiguous or possible variant">
+            ambiguous / possible
+          </span>
         </div>
       </div>
 
-      {parsedDocument && (
-        <div className="small muted row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-          <span className="tag tag-mono">Format: {parsedDocument.format}</span>
-          <span className="tag tag-mono">Parser: {parsedDocument.parserVersion}</span>
-          <span className="tag tag-mono">Sections: {parsedDocument.sections.length}</span>
-          <span className="tag tag-mono">
-            Excluded ranges: {parsedDocument.excludedRanges.length}
-          </span>
+      <div
+        className="row-between"
+        style={{
+          flexWrap: 'wrap',
+          gap: '0.45rem',
+          padding: '0.45rem 0.65rem',
+          background: 'var(--d-bg)',
+          border: '1px solid var(--d-border)',
+          borderRadius: '0.5rem',
+        }}
+      >
+        <div className="row-inline small" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+          {parsedDocument && parsedDocument.sections.length > 0 && (
+            <select
+              aria-label="Jump to document section"
+              className="select"
+              style={{ width: 'auto', minHeight: '2rem', padding: '0.2rem 0.5rem', fontSize: '0.78rem' }}
+              defaultValue=""
+              onChange={(e) => {
+                const offset = Number(e.target.value);
+                if (!Number.isNaN(offset)) handleJumpToSection(offset);
+              }}
+            >
+              <option value="" disabled>
+                Jump to section ({parsedDocument.sections.length})…
+              </option>
+              {parsedDocument.sections.map((sec) => (
+                <option key={sec.id} value={sec.start}>
+                  {sec.heading ?? `Section ${sec.index + 1}`}
+                </option>
+              ))}
+            </select>
+          )}
+          {parsedDocument && (
+            <>
+              <span className="tag tag-mono">Format: {parsedDocument.format}</span>
+              <span className="tag tag-mono">Parser: {parsedDocument.parserVersion}</span>
+              <span className="tag tag-mono">Sections: {parsedDocument.sections.length}</span>
+              <span className="tag tag-mono">
+                Excluded ranges: {parsedDocument.excludedRanges.length}
+              </span>
+            </>
+          )}
         </div>
-      )}
+
+        {occurrences.length > 0 && (
+          <div className="row-inline" style={{ gap: '0.35rem' }}>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="source-prev-occurrence-btn"
+              onClick={() => handleStepOccurrence(-1)}
+            >
+              Previous occurrence
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="source-next-occurrence-btn"
+              onClick={() => handleStepOccurrence(1)}
+            >
+              Next occurrence
+            </button>
+          </div>
+        )}
+      </div>
 
       {parsedDocument && parsedDocument.warnings.length > 0 && (
         <div className="banner banner-warning" role="status" style={{ marginBottom: 0 }}>
@@ -278,7 +371,15 @@ export const SourceContext = memo(function SourceContext({
         </nav>
       )}
 
-      <div className="source-context-box" data-testid="source-context">
+      <div
+        className={readingMode ? 'source-context-box reading-passage' : 'source-context-box'}
+        data-testid="source-context"
+        style={
+          readingMode
+            ? { maxHeight: '36rem', padding: '1.25rem 1.4rem', background: 'var(--d-surface)' }
+            : undefined
+        }
+      >
         {currentChunk.segments.map((seg) =>
           seg.occurrence ? (
             <button

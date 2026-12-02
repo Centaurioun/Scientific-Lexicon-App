@@ -48,6 +48,7 @@ export function DuplicateReviewPanel({
   const [searchQuery, setSearchQuery] = useState('');
   const [homonymNoteByCluster, setHomonymNoteByCluster] = useState<Record<string, string>>({});
   const [targetConceptByCluster, setTargetConceptByCluster] = useState<Record<string, string>>({});
+  const [deferredNoticeByCluster, setDeferredNoticeByCluster] = useState<Record<string, string>>({});
 
   const review = useMemo(() => projectLexiconDuplicateReview(snapshot), [snapshot]);
 
@@ -174,6 +175,13 @@ export function DuplicateReviewPanel({
     await submitOps([op]);
   };
 
+  const handleDeferDecision = (cluster: LexiconDuplicateCluster) => {
+    setDeferredNoticeByCluster((prev) => ({
+      ...prev,
+      [cluster.clusterId]: `Safe default: "${cluster.displaySurface}" concepts remain separate until explicitly reviewed. No merge or deletion proposed.`,
+    }));
+  };
+
   return (
     <section
       className="panel stack-md"
@@ -190,12 +198,11 @@ export function DuplicateReviewPanel({
         }}
       >
         <div>
-          <p className="status-label">PR03 · DUPLICATE &amp; HOMONYM INTEGRITY</p>
-          <h2 style={{ margin: '0.15rem 0' }}>Lexicon Duplicate &amp; Variant Review</h2>
+          <p className="status-label">LEXICON / MEANING &amp; DUPLICATE REVIEW</p>
+          <h2 style={{ margin: '0.15rem 0' }}>Compare meanings &amp; resolve duplicate forms</h2>
           <p className="muted small" style={{ margin: 0 }}>
-            Read-only diagnostic projection of exact duplicate surfaces, conservative case-only
-            variants, and historical collisions. All resolutions preview through the transactional
-            change approval gateway.
+            Same spelling does not mean the same concept. Compare meanings side by side before
+            deciding. No merge is ever proposed by default.
           </p>
         </div>
 
@@ -321,6 +328,108 @@ export function DuplicateReviewPanel({
                   </div>
                   <span className="muted small mono">Key: {cluster.canonicalKey}</span>
                 </div>
+
+                {cluster.concepts.length > 1 && (
+                  <div
+                    className="stack-sm"
+                    style={{
+                      marginBottom: '0.75rem',
+                    }}
+                  >
+                    <div className="d-meaning-compare-grid">
+                      {cluster.concepts.map((entry) => (
+                        <div
+                          key={entry.concept.id}
+                          style={{
+                            padding: '0.85rem',
+                            backgroundColor: '#ffffff',
+                            border: '1px solid var(--d-border)',
+                            borderRadius: '8px',
+                          }}
+                          className="stack-xs"
+                        >
+                          <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                            <strong style={{ fontSize: '1.15rem' }}>{cluster.displaySurface}</strong>
+                            <span className="tag tag-mono">Concept {entry.concept.id.slice(0, 8)}</span>
+                          </div>
+                          <div style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--d-text)' }}>
+                            {entry.preferredLabel}
+                          </div>
+                          <div className="small" style={{ color: 'var(--d-primary)', fontWeight: 600 }}>
+                            {entry.concept.subjectFields.length > 0
+                              ? entry.concept.subjectFields.join(' · ')
+                              : 'Scientific concept · domain unspecified'}
+                          </div>
+                          <div className="small muted">
+                            Forms:{' '}
+                            {entry.allExpressions
+                              .filter((e) => e.lifecycleStatus === 'active')
+                              .map((e) => `${e.text} (${formatLanguageUse(e.language)} · ${e.role})`)
+                              .join(', ')}
+                          </div>
+                          <div>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => onSelectConcept(entry.concept.id)}
+                            >
+                              Inspect all forms
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div
+                      style={{
+                        padding: '0.85rem',
+                        backgroundColor: '#ffffff',
+                        border: '1px solid var(--d-border)',
+                        borderRadius: '8px',
+                      }}
+                      className="stack-xs"
+                    >
+                      <strong>Do these records represent the same scientific meaning?</strong>
+                      <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-primary"
+                          disabled={disabled}
+                          onClick={() => void handleRecordHomonymReview(cluster)}
+                        >
+                          Different meanings · keep separate
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={disabled}
+                          onClick={() =>
+                            void handleMergeConcepts(cluster, selectedSurvivingConceptId)
+                          }
+                        >
+                          Same meaning · compare merge impact
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          disabled={disabled}
+                          onClick={() => handleDeferDecision(cluster)}
+                        >
+                          Not sure · defer
+                        </button>
+                      </div>
+                      <p className="muted small" style={{ margin: 0 }}>
+                        Keeping both meanings does not delete or merge any record. A merge requires
+                        its own preview and approval.
+                      </p>
+                      {deferredNoticeByCluster[cluster.clusterId] && (
+                        <div className="banner banner-info small">
+                          {deferredNoticeByCluster[cluster.clusterId]}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
 
                 <div style={{ overflowX: 'auto', marginBottom: '0.7rem' }}>
                   <table

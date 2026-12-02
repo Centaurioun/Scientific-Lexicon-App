@@ -39,8 +39,16 @@ export const ExcludedRangeReasonSchema = z.enum([
   'math-block',
   'academic-citation',
   'latex-command',
+  'user-excluded-section',
 ]);
 export type ExcludedRangeReason = z.infer<typeof ExcludedRangeReasonSchema>;
+
+export const DocumentScopePresetSchema = z.enum([
+  'main-text-and-methods',
+  'all-eligible-sections',
+  'main-text-tables-and-legends',
+]);
+export type DocumentScopePreset = z.infer<typeof DocumentScopePresetSchema>;
 
 export const ExcludedRangeSchema = z
   .object({
@@ -65,6 +73,91 @@ export const ParsedDocumentSchema = z
   .strict();
 
 export type ParsedDocument = z.infer<typeof ParsedDocumentSchema>;
+
+const EXCLUDED_HEADING_PATTERNS_MAIN_METHODS =
+  /\b(?:references|bibliography|acknowledg(?:e)?ments|conflict(?:s)?\s+of\s+interest|competing\s+interests|funding|author\s+contributions|ethics\s+declaration(?:s)?|data\s+availability|kaynakça|kaynaklar|teşekkür|çıkar\s+çatışması)\b/i;
+
+/**
+ * Applies user-selected DocumentScopePreset exclusions (e.g., excluding References, Declarations,
+ * Acknowledgements, or Tables when "Main text and methods" is selected) while keeping exact
+ * global UTF-16 offsets and recording visible excluded ranges.
+ */
+export function applyDocumentScopePreset(
+  doc: ParsedDocument,
+  scopePreset: DocumentScopePreset,
+): { readonly parsedDocument: ParsedDocument; readonly excludedSectionLabels: readonly string[] } {
+  if (scopePreset === 'all-eligible-sections' || doc.sections.length === 0) {
+    return { parsedDocument: doc, excludedSectionLabels: [] };
+  }
+
+  const additionalExcluded: ExcludedRange[] = [];
+  const excludedLabels: string[] = [];
+  let inExcludedTailHeading = false;
+
+  for (const sec of doc.sections) {
+    if (sec.kind === 'heading') {
+      const headingText = doc.text.slice(sec.start, sec.end);
+      if (EXCLUDED_HEADING_PATTERNS_MAIN_METHODS.test(headingText)) {
+        inExcludedTailHeading = true;
+        excludedLabels.push(sec.label ?? headingText.replace(/^#+\s*/, '').trim());
+        additionalExcluded.push({
+          start: sec.start,
+          end: sec.end,
+          reason: 'user-excluded-section',
+        });
+        continue;
+      } else {
+        inExcludedTailHeading = false;
+      }
+    }
+
+    if (inExcludedTailHeading) {
+      additionalExcluded.push({
+        start: sec.start,
+        end: sec.end,
+        reason: 'user-excluded-section',
+      });
+      continue;
+    }
+
+    if (scopePreset === 'main-text-and-methods' && sec.kind === 'table') {
+      excludedLabels.push(sec.label ?? `Table [${sec.start}, ${sec.end})`);
+      additionalExcluded.push({
+        start: sec.start,
+        end: sec.end,
+        reason: 'user-excluded-section',
+      });
+    }
+  }
+
+  if (additionalExcluded.length === 0) {
+    return { parsedDocument: doc, excludedSectionLabels: [] };
+  }
+
+  const allRanges = [...doc.excludedRanges, ...additionalExcluded].sort(
+    (a, b) => a.start - b.start || a.end - b.end,
+  );
+  const merged: ExcludedRange[] = [allRanges[0]!];
+  for (let i = 1; i < allRanges.length; i += 1) {
+    const prev = merged[merged.length - 1]!;
+    const curr = allRanges[i]!;
+    if (curr.start <= prev.end) {
+      if (curr.end > prev.end) {
+        merged[merged.length - 1] = { start: prev.start, end: curr.end, reason: prev.reason };
+      }
+    } else {
+      merged.push(curr);
+    }
+  }
+
+  return {
+    parsedDocument: validateParsedDocument({
+      ...doc,
+      excludedRanges: merged,
+    }),
+    excludedSectionLabels: Array.from(new Set(excludedLabels)),
+  };
+}
 
 export function validateParsedDocument(doc: ParsedDocument): ParsedDocument {
   const parsed = ParsedDocumentSchema.parse(doc);

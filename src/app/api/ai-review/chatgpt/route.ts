@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  ProviderReviewInvokeRequest,
-  ProviderReviewInvokeResponse,
+  parseUpstreamProviderJsonResponse,
+  type ProviderReviewInvokeRequest,
+  type ProviderReviewInvokeResponse,
 } from '@/application/ai-providers';
 import { buildProviderReviewPrompt } from '@/application/discover-ai-review';
 import {
@@ -122,6 +123,7 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
       },
+      signal: AbortSignal.timeout(30_000),
       body: JSON.stringify({
         model: modelId,
         input: prompt,
@@ -133,22 +135,26 @@ export async function POST(req: NextRequest) {
       }),
     });
 
-    if (!upstreamRes.ok) {
-      const errText = await upstreamRes.text();
+    const parsedUpstream = await parseUpstreamProviderJsonResponse<{
+      output_text?: string;
+      output?: Array<{ content?: Array<{ text?: string }> }>;
+    }>(upstreamRes, 'OpenAI Responses API');
+    if (!parsedUpstream.ok) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: parsedUpstream.reachabilityStatus,
           providerId: 'chatgpt-siwc',
           modelId,
-          errorCode: `OPENAI_HTTP_${upstreamRes.status}`,
-          errorMessage: `OpenAI Responses API returned HTTP ${upstreamRes.status}: ${errText.slice(0, 300)}`,
+          errorCode: parsedUpstream.errorCode,
+          errorMessage: parsedUpstream.errorMessage,
         } satisfies ProviderReviewInvokeResponse,
         { status: 502 },
       );
     }
 
-    const upstreamJson = await upstreamRes.json();
+    const upstreamJson = parsedUpstream.data;
     const outputText: string =
       upstreamJson?.output_text ??
       upstreamJson?.output?.[0]?.content?.[0]?.text ??

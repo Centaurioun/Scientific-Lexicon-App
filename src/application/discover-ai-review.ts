@@ -28,7 +28,8 @@ import type { ReviewGroup } from './review-groups';
 import { resolvePreferredConceptLabel } from './semantic-similarity';
 
 /**
- * PR06 — Discover AI Review Packet Builder, Validator & Local Grounding Engine
+ * PR06 & OP04a–OP04c — Discover AI Review Packet Builder, Multi-Packet Partitioner,
+ * Full-Library Relevant Lexicon Context Retriever, Validator & Local Grounding Engine
  */
 
 export interface GroundedAiGroupRecommendation {
@@ -37,6 +38,7 @@ export interface GroundedAiGroupRecommendation {
   readonly isValid: boolean;
   readonly hasConflictOrRisk: boolean;
   readonly defaultSelected: boolean;
+  readonly humanStatusLabel: 'Already saved' | 'New term' | 'Needs review' | 'Not recommended';
   readonly validationNote: string;
 }
 
@@ -68,6 +70,49 @@ export interface EvaluatedDiscoverAiReview {
   readonly groundedRelations: readonly GroundedAiRelationProposal[];
 }
 
+export type DiscoverAiPacketExecutionStatus =
+  | 'pending'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export interface DiscoverAiPacketPlanItem {
+  readonly packetIndex: number;
+  readonly totalPackets: number;
+  readonly packet: DiscoverAiReviewPacketV1;
+  readonly byteLength: number;
+  readonly groupCount: number;
+  readonly status: DiscoverAiPacketExecutionStatus;
+  readonly errorMessage?: string;
+  readonly evaluated?: EvaluatedDiscoverAiReview;
+}
+
+export interface DiscoverAiMultiPacketPlan {
+  readonly planDigest: string;
+  readonly runId: string;
+  readonly sourceTextDigest: string;
+  readonly libraryGeneration: string;
+  readonly baseLibraryRevision: number;
+  readonly providerId: DiscoverAiProviderId;
+  readonly modelId: string;
+  readonly refinementInstruction: string;
+  readonly totalEligibleGroups: number;
+  readonly totalByteLength: number;
+  readonly packets: readonly DiscoverAiPacketPlanItem[];
+}
+
+export interface DiscoverAiCoverageSummary {
+  readonly totalEligibleGroups: number;
+  readonly pendingCount: number;
+  readonly runningCount: number;
+  readonly reviewedCount: number;
+  readonly failedCount: number;
+  readonly excludedOrCancelledCount: number;
+  readonly isComplete: boolean;
+  readonly isPartial: boolean;
+}
+
 const VALID_ACTIONS = new Set<DiscoverAiRecommendedAction>([
   'approve-create-concept',
   'approve-link-existing',
@@ -85,8 +130,96 @@ function toLanguageUse(tag: LanguageTag): LanguageUse {
 }
 
 /**
- * Builds a bounded, canonical Discover AI Review packet from the current extraction run,
- * unique review groups, quality assessments, and active Lexicon snapshot.
+ * Retrieves relevant Lexicon concept summaries across the ENTIRE active Lexicon snapshot
+ * (never blindly truncating via `.slice(0, 120)` before relevance scoring — TF-03).
+ */
+export function retrieveRelevantLexiconContextForGroups(params: {
+  readonly groups: readonly ReviewGroup[];
+  readonly snapshot: LibrarySnapshot;
+  readonly maxConcepts?: number;
+}): DiscoverAiPacketLexiconConceptSummary[] {
+  const maxConcepts = params.maxConcepts ?? 120;
+  const activeConcepts = params.snapshot.concepts.filter(
+    (c) => c.lifecycleStatus === 'active',
+  );
+  if (activeConcepts.length === 0) return [];
+
+  const exprsByConcept = new Map<string, Expression[]>();
+  for (const expr of params.snapshot.expressions) {
+    if (expr.lifecycleStatus !== 'active') continue;
+    const list = exprsByConcept.get(expr.conceptId) ?? [];
+    list.push(expr);
+    exprsByConcept.set(expr.conceptId, list);
+  }
+
+  const directMatchedConceptIds = new Set<string>();
+  const candidateTokens = new Set<string>();
+  const candidateSurfacesLower = new Set<string>();
+
+  for (const group of params.groups) {
+    const lower = group.displaySurface.trim().toLowerCase();
+    candidateSurfacesLower.add(lower);
+    for (const tok of lower.split(/[^a-z0-9ğüşıöçα-ω+-]+/i)) {
+      if (tok.length >= 2) candidateTokens.add(tok);
+    }
+    for (const occ of group.occurrences) {
+      for (const cid of occ.conceptIds) {
+        directMatchedConceptIds.add(cid);
+      }
+    }
+  }
+
+  const scored = activeConcepts.map((concept) => {
+    const exprs = exprsByConcept.get(concept.id) ?? [];
+    const preferredLabel = resolvePreferredConceptLabel(concept, exprs);
+    const hasProtectedExpressions = exprs.some((e) =>
+      isExpressionProtected(e, params.snapshot.assertions),
+    );
+    const exprTexts = exprs.map((e) => e.text);
+
+    let relevanceScore = 0;
+    if (directMatchedConceptIds.has(concept.id)) {
+      relevanceScore += 1000;
+    }
+    for (const text of exprTexts) {
+      const lower = text.trim().toLowerCase();
+      if (candidateSurfacesLower.has(lower)) {
+        relevanceScore += 500;
+      } else {
+        for (const tok of lower.split(/[^a-z0-9ğüşıöçα-ω+-]+/i)) {
+          if (tok.length >= 2 && candidateTokens.has(tok)) {
+            relevanceScore += 25;
+          }
+        }
+      }
+    }
+
+    return {
+      relevanceScore,
+      summary: {
+        conceptId: concept.id,
+        preferredLabel,
+        subjectFields: concept.subjectFields,
+        lifecycleStatus: concept.lifecycleStatus,
+        hasProtectedExpressions,
+        expressions: exprTexts.slice(0, 8),
+      } satisfies DiscoverAiPacketLexiconConceptSummary,
+    };
+  });
+
+  scored.sort((a, b) => {
+    if (b.relevanceScore !== a.relevanceScore) {
+      return b.relevanceScore - a.relevanceScore;
+    }
+    return a.summary.preferredLabel.localeCompare(b.summary.preferredLabel);
+  });
+
+  return scored.slice(0, maxConcepts).map((item) => item.summary);
+}
+
+/**
+ * Builds a bounded, canonical Discover AI Review packet from a slice of review groups
+ * and relevant full-library Lexicon context.
  */
 export async function buildDiscoverAiReviewPacket(params: {
   readonly run: ExtractionRun;
@@ -101,65 +234,43 @@ export async function buildDiscoverAiReviewPacket(params: {
   const maxGroups = params.maxCandidateGroups ?? 120;
   const maxConcepts = params.maxLexiconConcepts ?? 120;
 
-  const candidateGroups: DiscoverAiPacketCandidateGroup[] = params.groups
-    .slice(0, maxGroups)
-    .map((group) => {
-      const quality = params.qualityByGroupKey.get(group.key);
-      const repOcc = group.occurrences[0];
-      const start = Math.max(0, group.firstStart - 50);
-      const end = Math.min(params.run.text.length, group.firstEnd + 50);
-      const contextSnippet = params.run.text.slice(start, end);
-      const matchedConceptIds = Array.from(
-        new Set(group.occurrences.flatMap((o) => o.conceptIds)),
-      );
+  const selectedGroups = params.groups.slice(0, maxGroups);
 
-      return {
-        groupKey: group.key,
-        displaySurface: group.displaySurface,
-        normalizedSurface: group.normalizedSurface,
-        languageTag: inferLanguageTag(group.displaySurface),
-        occurrenceCount: group.occurrenceCount,
-        representativeOccurrenceId: repOcc?.id ?? `occ:${group.firstStart}:${group.firstEnd}`,
-        representativeSpan: { start: group.firstStart, end: group.firstEnd },
-        variants: group.variants.map((v) => ({
-          surface: v.surface,
-          count: v.count,
-        })),
-        states: [...group.states],
-        matchedConceptIds,
-        qualityCategory: quality?.category ?? 'domain-terminology',
-        priorityTier: quality?.priorityTier ?? 'standard-priority',
-        contextSnippet,
-      };
-    });
+  const candidateGroups: DiscoverAiPacketCandidateGroup[] = selectedGroups.map((group) => {
+    const quality = params.qualityByGroupKey.get(group.key);
+    const repOcc = group.occurrences[0];
+    const start = Math.max(0, group.firstStart - 50);
+    const end = Math.min(params.run.text.length, group.firstEnd + 50);
+    const contextSnippet = params.run.text.slice(start, end);
+    const matchedConceptIds = Array.from(
+      new Set(group.occurrences.flatMap((o) => o.conceptIds)),
+    );
 
-  const exprsByConcept = new Map<string, Expression[]>();
-  for (const expr of params.snapshot.expressions) {
-    const list = exprsByConcept.get(expr.conceptId) ?? [];
-    list.push(expr);
-    exprsByConcept.set(expr.conceptId, list);
-  }
+    return {
+      groupKey: group.key,
+      displaySurface: group.displaySurface,
+      normalizedSurface: group.normalizedSurface,
+      languageTag: inferLanguageTag(group.displaySurface),
+      occurrenceCount: group.occurrenceCount,
+      representativeOccurrenceId: repOcc?.id ?? `occ:${group.firstStart}:${group.firstEnd}`,
+      representativeSpan: { start: group.firstStart, end: group.firstEnd },
+      variants: group.variants.map((v) => ({
+        surface: v.surface,
+        count: v.count,
+      })),
+      states: [...group.states],
+      matchedConceptIds,
+      qualityCategory: quality?.category ?? 'domain-terminology',
+      priorityTier: quality?.priorityTier ?? 'standard-priority',
+      contextSnippet,
+    };
+  });
 
-  const lexiconConcepts: DiscoverAiPacketLexiconConceptSummary[] = params.snapshot.concepts
-    .filter((c) => c.lifecycleStatus === 'active')
-    .slice(0, maxConcepts)
-    .map((c) => {
-      const exprs = (exprsByConcept.get(c.id) ?? []).filter(
-        (e) => e.lifecycleStatus === 'active',
-      );
-      const preferredLabel = resolvePreferredConceptLabel(c, exprs);
-      const hasProtectedExpressions = exprs.some((e) =>
-        isExpressionProtected(e, params.snapshot.assertions),
-      );
-      return {
-        conceptId: c.id,
-        preferredLabel,
-        subjectFields: c.subjectFields,
-        lifecycleStatus: c.lifecycleStatus,
-        hasProtectedExpressions,
-        expressions: exprs.map((e) => e.text).slice(0, 8),
-      };
-    });
+  const lexiconConcepts = retrieveRelevantLexiconContextForGroups({
+    groups: selectedGroups,
+    snapshot: params.snapshot,
+    maxConcepts,
+  });
 
   const packetDigest = await digest({
     schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
@@ -199,30 +310,212 @@ export async function buildDiscoverAiReviewPacket(params: {
 }
 
 /**
- * Generates a deterministic local baseline AI review response using PR10 scientific
- * quality and PR03 duplicate policy.
+ * OP04c — Partitions the complete eligible candidate group inventory into bounded
+ * packets (<= maxGroupsPerPacket, <= 256 KiB per packet) with full-library relevant
+ * Lexicon retrieval and a cryptographic planDigest bound to runId, sourceTextDigest,
+ * libraryGeneration, baseLibraryRevision, providerId, modelId, and refinementInstruction.
+ */
+export async function buildDiscoverAiReviewPacketPlan(params: {
+  readonly run: ExtractionRun;
+  readonly groups: readonly ReviewGroup[];
+  readonly qualityByGroupKey: ReadonlyMap<string, ScientificCandidateAssessment>;
+  readonly snapshot: LibrarySnapshot;
+  readonly providerId?: DiscoverAiProviderId;
+  readonly modelId?: string;
+  readonly refinementInstruction?: string;
+  readonly maxGroupsPerPacket?: number;
+  readonly maxLexiconConceptsPerPacket?: number;
+}): Promise<DiscoverAiMultiPacketPlan> {
+  const maxGroupsPerPacket = Math.max(1, Math.min(120, params.maxGroupsPerPacket ?? 120));
+  const maxConcepts = params.maxLexiconConceptsPerPacket ?? 120;
+  const providerId: DiscoverAiProviderId = params.providerId ?? 'manual-packet';
+  const modelId = (params.modelId ?? 'default').trim();
+  const refinementInstruction = (params.refinementInstruction ?? '').trim();
+  const sourceTextDigest = await digest(params.run.text);
+
+  const builtSlices: Array<{ packet: DiscoverAiReviewPacketV1; byteLength: number }> = [];
+  let cursor = 0;
+
+  while (cursor < params.groups.length || (params.groups.length === 0 && builtSlices.length === 0)) {
+    let sliceSize = Math.min(maxGroupsPerPacket, Math.max(1, params.groups.length - cursor));
+    let built: { packet: DiscoverAiReviewPacketV1; byteLength: number } | null = null;
+
+    while (sliceSize >= 1) {
+      const sliceGroups = params.groups.slice(cursor, cursor + sliceSize);
+      try {
+        built = await buildDiscoverAiReviewPacket({
+          run: params.run,
+          groups: sliceGroups,
+          qualityByGroupKey: params.qualityByGroupKey,
+          snapshot: params.snapshot,
+          refinementInstruction,
+          maxCandidateGroups: sliceSize,
+          maxLexiconConcepts: maxConcepts,
+        });
+        break;
+      } catch (err) {
+        if (sliceSize === 1) throw err;
+        sliceSize = Math.max(1, Math.floor(sliceSize / 2));
+      }
+    }
+
+    if (!built) break;
+    builtSlices.push(built);
+    if (params.groups.length === 0) break;
+    cursor += sliceSize;
+  }
+
+  const totalPackets = builtSlices.length;
+  const packets: DiscoverAiPacketPlanItem[] = builtSlices.map((b, idx) => ({
+    packetIndex: idx + 1,
+    totalPackets,
+    packet: b.packet,
+    byteLength: b.byteLength,
+    groupCount: b.packet.candidateGroups.length,
+    status: 'pending',
+  }));
+
+  const planDigest = await digest({
+    schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+    runId: params.run.id,
+    sourceTextDigest,
+    libraryGeneration: params.snapshot.libraryGeneration,
+    baseLibraryRevision: params.snapshot.libraryRevision,
+    providerId,
+    modelId,
+    refinementInstruction,
+    packetDigests: packets.map((p) => p.packet.packetDigest),
+  });
+
+  return {
+    planDigest,
+    runId: params.run.id,
+    sourceTextDigest,
+    libraryGeneration: params.snapshot.libraryGeneration,
+    baseLibraryRevision: params.snapshot.libraryRevision,
+    providerId,
+    modelId,
+    refinementInstruction,
+    totalEligibleGroups: params.groups.length,
+    totalByteLength: packets.reduce((acc, p) => acc + p.byteLength, 0),
+    packets,
+  };
+}
+
+/**
+ * Checks whether an existing multi-packet plan is still fresh for the current run,
+ * libraryGeneration, libraryRevision, provider/model, and instruction.
+ * Notably invalidates if `libraryGeneration` changes even when `libraryRevision` and concept count match!
+ */
+export function isDiscoverAiPacketPlanFresh(params: {
+  readonly plan: DiscoverAiMultiPacketPlan | null;
+  readonly run: ExtractionRun;
+  readonly snapshot: LibrarySnapshot;
+  readonly providerId: DiscoverAiProviderId;
+  readonly modelId: string;
+  readonly refinementInstruction: string;
+  readonly totalEligibleGroups: number;
+}): boolean {
+  const { plan } = params;
+  if (!plan) return false;
+  return (
+    plan.runId === params.run.id &&
+    plan.libraryGeneration === params.snapshot.libraryGeneration &&
+    plan.baseLibraryRevision === params.snapshot.libraryRevision &&
+    plan.providerId === params.providerId &&
+    plan.modelId === params.modelId.trim() &&
+    plan.refinementInstruction === params.refinementInstruction.trim() &&
+    plan.totalEligibleGroups === params.totalEligibleGroups
+  );
+}
+
+/**
+ * Computes mutually exclusive coverage counts across the eligible group inventory:
+ * totalEligibleGroups = pendingCount + runningCount + reviewedCount + failedCount + excludedOrCancelledCount
+ */
+export function computeAiReviewCoverageSummary(params: {
+  readonly totalEligibleGroups: number;
+  readonly packets?: readonly DiscoverAiPacketPlanItem[];
+  readonly evaluatedGroupCount?: number;
+}): DiscoverAiCoverageSummary {
+  const total = Math.max(0, params.totalEligibleGroups);
+  if (params.packets && params.packets.length > 0) {
+    let pendingCount = 0;
+    let runningCount = 0;
+    let reviewedCount = 0;
+    let failedCount = 0;
+    let excludedOrCancelledCount = 0;
+
+    for (const pkt of params.packets) {
+      switch (pkt.status) {
+        case 'pending':
+          pendingCount += pkt.groupCount;
+          break;
+        case 'running':
+          runningCount += pkt.groupCount;
+          break;
+        case 'completed':
+          reviewedCount += pkt.groupCount;
+          break;
+        case 'failed':
+          failedCount += pkt.groupCount;
+          break;
+        case 'cancelled':
+          excludedOrCancelledCount += pkt.groupCount;
+          break;
+      }
+    }
+
+    const accounted =
+      pendingCount + runningCount + reviewedCount + failedCount + excludedOrCancelledCount;
+    if (accounted < total) {
+      pendingCount += total - accounted;
+    }
+
+    return {
+      totalEligibleGroups: total,
+      pendingCount,
+      runningCount,
+      reviewedCount,
+      failedCount,
+      excludedOrCancelledCount,
+      isComplete: total > 0 && reviewedCount === total,
+      isPartial: reviewedCount > 0 && reviewedCount < total,
+    };
+  }
+
+  const reviewedCount = Math.min(total, Math.max(0, params.evaluatedGroupCount ?? 0));
+  const pendingCount = Math.max(0, total - reviewedCount);
+  return {
+    totalEligibleGroups: total,
+    pendingCount,
+    runningCount: 0,
+    reviewedCount,
+    failedCount: 0,
+    excludedOrCancelledCount: 0,
+    isComplete: total > 0 && reviewedCount === total,
+    isPartial: reviewedCount > 0 && reviewedCount < total,
+  };
+}
+
+/**
+ * Generates a deterministic local baseline AI review response using scientific
+ * quality and duplicate policy.
+ * Note: Per F04 / TF-04, local rule review does NOT interpret free-text instructions.
  */
 export function buildLocalHeuristicAiReviewResponse(
   packet: DiscoverAiReviewPacketV1,
   snapshot: LibrarySnapshot,
 ): DiscoverAiReviewResponseV1 {
   const groupRecommendations: DiscoverAiGroupRecommendation[] = [];
-  const instructionLower = (packet.refinementInstruction ?? '').toLowerCase();
-  const focusAbbreviationsOnly =
-    instructionLower.includes('abbreviation') || instructionLower.includes('acronym');
-  const excludeGeneralAcademic =
-    instructionLower.includes('ignore general') ||
-    instructionLower.includes('exclude academic');
 
   for (const group of packet.candidateGroups) {
-    if (
-      focusAbbreviationsOnly &&
-      group.qualityCategory !== 'abbreviation-or-symbol'
-    ) {
+    if (group.qualityCategory === 'study-local-label') {
       groupRecommendations.push({
         groupKey: group.groupKey,
         recommendedAction: 'dismiss-noise',
-        rationale: 'Deselected per refinement instruction focusing on abbreviations/symbols.',
+        rationale:
+          'Study-specific cohort or sample label (not reusable domain terminology).',
       });
       continue;
     }
@@ -232,7 +525,7 @@ export function buildLocalHeuristicAiReviewResponse(
         groupKey: group.groupKey,
         recommendedAction: 'dismiss-noise',
         rationale:
-          'Classified as low-priority boundary fragment or citation/measurement artifact.',
+          'Classified as low-priority boundary fragment or generic prose artifact.',
       });
       continue;
     }
@@ -240,10 +533,9 @@ export function buildLocalHeuristicAiReviewResponse(
     if (group.qualityCategory === 'academic-phraseology') {
       groupRecommendations.push({
         groupKey: group.groupKey,
-        recommendedAction: excludeGeneralAcademic ? 'dismiss-noise' : 'propose-phrasebank',
-        rationale: excludeGeneralAcademic
-          ? 'Excluded general academic phrasing per refinement instruction.'
-          : 'Recurring academic discourse phrasing; route to Academic Phrasebank review.',
+        recommendedAction: 'propose-phrasebank',
+        rationale:
+          'Recurring academic discourse phrasing; route to Academic Phrasebank review.',
       });
       continue;
     }
@@ -274,7 +566,7 @@ export function buildLocalHeuristicAiReviewResponse(
         groupKey: group.groupKey,
         recommendedAction: 'approve-link-existing',
         targetConceptId: activeMatches[0]!.conceptId,
-        rationale: `Ambiguous match across ${activeMatches.length} concepts (${activeMatches.map((m) => m.preferredLabel).join(', ')}). Requires explicit researcher confirmation.`,
+        rationale: `Two or more possible meanings in Lexicon (${activeMatches.map((m) => m.preferredLabel).join(', ')}). Compare meanings before linking or creating.`,
       });
     } else {
       groupRecommendations.push({
@@ -283,7 +575,7 @@ export function buildLocalHeuristicAiReviewResponse(
         suggestedSurface: group.displaySurface,
         suggestedRole:
           group.qualityCategory === 'abbreviation-or-symbol' ? 'abbreviation' : 'preferred',
-        rationale: `High-priority scientific terminology (${group.occurrenceCount} occurrence${group.occurrenceCount === 1 ? '' : 's'}).`,
+        rationale: `Scientific terminology candidate (${group.qualityCategory}, ${group.occurrenceCount} occurrence${group.occurrenceCount === 1 ? '' : 's'}).`,
       });
     }
   }
@@ -295,7 +587,7 @@ export function buildLocalHeuristicAiReviewResponse(
     modelId: 'local-scientific-prioritizer-v1',
     generatedAtIso: new Date().toISOString(),
     summaryNote:
-      'Structured review generated against active extraction packet and Lexicon duplicate policy.',
+      'Complete local rule review generated across eligible candidate groups and Lexicon duplicate policy.',
     groupRecommendations,
     missingTerms: [],
     relationProposals: [],
@@ -303,9 +595,97 @@ export function buildLocalHeuristicAiReviewResponse(
 }
 
 /**
+ * OP04a — Executes complete local rule review across ALL eligible candidate groups
+ * without any 120-group silent truncation cap.
+ */
+export async function runCompleteLocalRuleReview(params: {
+  readonly run: ExtractionRun;
+  readonly groups: readonly ReviewGroup[];
+  readonly qualityByGroupKey: ReadonlyMap<string, ScientificCandidateAssessment>;
+  readonly snapshot: LibrarySnapshot;
+}): Promise<EvaluatedDiscoverAiReview> {
+  const plan = await buildDiscoverAiReviewPacketPlan({
+    run: params.run,
+    groups: params.groups,
+    qualityByGroupKey: params.qualityByGroupKey,
+    snapshot: params.snapshot,
+    providerId: 'manual-packet',
+    modelId: 'local-scientific-prioritizer-v1',
+    refinementInstruction: '',
+    maxGroupsPerPacket: 120,
+  });
+
+  const evaluatedSlices: EvaluatedDiscoverAiReview[] = [];
+  for (const item of plan.packets) {
+    const localResp = buildLocalHeuristicAiReviewResponse(item.packet, params.snapshot);
+    const grounded = validateAndGroundDiscoverAiReviewResponse({
+      rawJsonText: JSON.stringify(localResp),
+      expectedPacket: item.packet,
+      run: params.run,
+      groups: params.groups,
+      snapshot: params.snapshot,
+    });
+    if (!grounded.ok) {
+      throw new Error(grounded.error);
+    }
+    evaluatedSlices.push(grounded.evaluated);
+  }
+
+  return mergeEvaluatedDiscoverAiReviews(evaluatedSlices, plan);
+}
+
+/**
+ * Merges multiple packet evaluations into a single unified EvaluatedDiscoverAiReview
+ * covering all completed packets in the plan.
+ */
+export function mergeEvaluatedDiscoverAiReviews(
+  evaluatedPackets: readonly EvaluatedDiscoverAiReview[],
+  plan?: DiscoverAiMultiPacketPlan | null,
+): EvaluatedDiscoverAiReview {
+  if (evaluatedPackets.length === 1) {
+    return evaluatedPackets[0]!;
+  }
+  const first = evaluatedPackets[0];
+  const mergedPacket: DiscoverAiReviewPacketV1 = {
+    schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+    packetDigest: plan?.planDigest ?? first?.packet.packetDigest ?? 'empty',
+    exportedAtIso: first?.packet.exportedAtIso ?? new Date().toISOString(),
+    runId: plan?.runId ?? first?.packet.runId ?? '',
+    sourceTextDigest: plan?.sourceTextDigest ?? first?.packet.sourceTextDigest ?? '',
+    libraryGeneration: plan?.libraryGeneration ?? first?.packet.libraryGeneration ?? '',
+    baseLibraryRevision: plan?.baseLibraryRevision ?? first?.packet.baseLibraryRevision ?? 0,
+    ...(plan?.refinementInstruction ? { refinementInstruction: plan.refinementInstruction } : {}),
+    candidateGroups: evaluatedPackets.flatMap((e) => e.packet.candidateGroups),
+    lexiconConcepts: first?.packet.lexiconConcepts ?? [],
+  };
+
+  const groundedGroups = evaluatedPackets.flatMap((e) => e.groundedGroups);
+  const groundedMissingTerms = evaluatedPackets.flatMap((e) => e.groundedMissingTerms);
+  const groundedRelations = evaluatedPackets.flatMap((e) => e.groundedRelations);
+
+  return {
+    packet: mergedPacket,
+    response: {
+      schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+      packetDigest: mergedPacket.packetDigest,
+      providerId: first?.response.providerId ?? 'manual-packet',
+      modelId: first?.response.modelId ?? 'local-scientific-prioritizer-v1',
+      generatedAtIso: new Date().toISOString(),
+      summaryNote: `Merged ${evaluatedPackets.length} reviewed packets (${groundedGroups.length} candidate groups).`,
+      groupRecommendations: groundedGroups.map((g) => g.recommendation),
+      missingTerms: groundedMissingTerms.map((m) => m.proposal),
+      relationProposals: groundedRelations.map((r) => r.proposal),
+    },
+    groundedGroups,
+    groundedMissingTerms,
+    groundedRelations,
+  };
+}
+
+/**
  * Verifies a raw JSON response (from a provider or imported JSON file) against
  * the active packet, grounds every recommendation and missing term against
- * `run.text` and `snapshot`, and computes safe default checkboxes.
+ * `run.text` and `snapshot`, and computes human-readable status labels and safe recommendation flags.
  */
 export function validateAndGroundDiscoverAiReviewResponse(params: {
   readonly rawJsonText: string;
@@ -350,6 +730,16 @@ export function validateAndGroundDiscoverAiReviewResponse(params: {
     return {
       ok: false,
       error: `Stale or mismatched packetDigest: response digest "${String(obj.packetDigest)}" does not match active packet digest "${params.expectedPacket.packetDigest}".`,
+    };
+  }
+
+  if (
+    params.expectedPacket.libraryGeneration !== params.snapshot.libraryGeneration ||
+    params.expectedPacket.baseLibraryRevision !== params.snapshot.libraryRevision
+  ) {
+    return {
+      ok: false,
+      error: `Stale library snapshot: packet was created for generation ${params.expectedPacket.libraryGeneration.slice(0, 8)} (Rev ${params.expectedPacket.baseLibraryRevision}), but active Lexicon is generation ${params.snapshot.libraryGeneration.slice(0, 8)} (Rev ${params.snapshot.libraryRevision}).`,
     };
   }
 
@@ -399,28 +789,54 @@ export function validateAndGroundDiscoverAiReviewResponse(params: {
       language: langUse,
     });
 
-    let isValid = true;
-    let hasConflictOrRisk = group.hasMixedAssociations || group.states.includes('ambiguous');
-    let validationNote = rawRec.rationale || 'Verified against current extraction group.';
+    const createPreflight = evaluateCandidateDuplicatePreflight({
+      snapshot: params.snapshot,
+      mode: { kind: 'create-concept' },
+      text: group.displaySurface,
+      language: langUse,
+    });
+    const activeMatchingConceptsCount = createPreflight.matchingConcepts.filter(
+      (c) => c.hasExactActiveMatch || c.hasSafeCaseActiveMatch,
+    ).length;
 
-    if (action === 'approve-link-existing') {
+    let isValid = true;
+    let hasConflictOrRisk =
+      group.hasMixedAssociations ||
+      group.states.includes('ambiguous') ||
+      activeMatchingConceptsCount > 1;
+    let validationNote = rawRec.rationale || 'Verified against current extraction group.';
+    let humanStatusLabel: GroundedAiGroupRecommendation['humanStatusLabel'] = 'New term';
+
+    if (action === 'dismiss-noise') {
+      humanStatusLabel = 'Not recommended';
+    } else if (action === 'approve-link-existing') {
       const targetConcept = rawRec.targetConceptId
         ? conceptsById.get(rawRec.targetConceptId)
         : undefined;
       if (!targetConcept) {
         isValid = false;
         hasConflictOrRisk = true;
+        humanStatusLabel = 'Needs review';
         validationNote = `Target concept "${String(rawRec.targetConceptId)}" does not exist in active Lexicon.`;
       } else if (preflight.status === 'same-concept-exact-duplicate') {
         isValid = false;
+        hasConflictOrRisk = false;
+        humanStatusLabel = 'Already saved';
+        validationNote = `Already saved on concept "${resolvePreferredConceptLabel(targetConcept, exprsByConcept.get(targetConcept.id) ?? [])}" (${targetConcept.id.slice(0, 8)}).`;
+      } else if (activeMatchingConceptsCount > 1) {
         hasConflictOrRisk = true;
-        validationNote = `Surface "${group.displaySurface}" is already registered on concept ${targetConcept.id.slice(0, 8)}.`;
+        humanStatusLabel = 'Needs review';
       }
     } else if (action === 'approve-create-concept') {
       if (preflight.blocking) {
         hasConflictOrRisk = true;
+        humanStatusLabel = activeMatchingConceptsCount > 1 ? 'Needs review' : 'Already saved';
         validationNote = preflight.message;
       }
+    }
+
+    if (hasConflictOrRisk && humanStatusLabel === 'New term') {
+      humanStatusLabel = 'Needs review';
     }
 
     const defaultSelected =
@@ -446,6 +862,7 @@ export function validateAndGroundDiscoverAiReviewResponse(params: {
       isValid,
       hasConflictOrRisk,
       defaultSelected,
+      humanStatusLabel,
       validationNote,
     });
   }
@@ -640,7 +1057,7 @@ export function buildProviderReviewPrompt(packet: DiscoverAiReviewPacketV1): str
     '   - "targetConceptId" (if linking to an existing concept in "lexiconConcepts")',
     '   - "rationale": concise scientific justification',
     '3. Preserve scientific symbols, short biomedical codes (p53, IL-6, CD4+, TNF-α), and legitimate long multi-word terms.',
-    '4. Route general scholarly discourse phrases to "propose-phrasebank" and fragments/citations to "dismiss-noise".',
+    '4. Route general scholarly discourse phrases to "propose-phrasebank" and fragments/citations/study-local labels to "dismiss-noise".',
     '5. If you identify missing scientific terms from the context snippets, include them in "missingTerms" ONLY if the exact surface substring appears verbatim in the snippet.',
     packet.refinementInstruction
       ? `6. Researcher refinement instruction: "${packet.refinementInstruction}"`
