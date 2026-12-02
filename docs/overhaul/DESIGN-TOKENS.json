@@ -1,0 +1,56 @@
+{
+  "version": "D-v1",
+  "figmaFileKey": "3oaIFibjUuWFi20ifpwWSx",
+  "colors": {
+    "background": "#F4F6F2",
+    "surface": "#FFFFFF",
+    "text": "#1E382F",
+    "muted": "#54675D",
+    "primary": "#22634C",
+    "primarySoft": "#E4EFE7",
+    "border": "#D2DDD4",
+    "warning": "#8A5A20",
+    "warningSurface": "#FCF2DF"
+  },
+  "typography": {
+    "uiDesign": "Inter",
+    "readingDesign": "Source Serif 4",
+    "implementationFallback": {
+      "ui": "ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif",
+      "reading": "Georgia, Cambria, serif"
+    },
+    "networkFontLoading": false,
+    "sizesPx": {
+      "heading": 30,
+      "section": 22,
+      "body": 14,
+      "term": 15,
+      "caption": 12,
+      "source": 18
+    }
+  },
+  "layout": {
+    "desktopReference": {
+      "width": 1440,
+      "height": 900
+    },
+    "narrowReference": {
+      "width": 390,
+      "height": 844
+    },
+    "horizontalGutterDesktop": 32,
+    "narrowGutter": 16,
+    "headerHeight": 64,
+    "actionBarHeight": 76,
+    "cardRadius": 8,
+    "baseGap": 12,
+    "controlHeight": 40,
+    "cardPadding": 18
+  },
+  "rules": [
+    "Use existing CSS variable aliases where possible; retain semantic danger and focus tokens.",
+    "Use accessible system fallback unless approved local fonts already exist. Never fetch fonts externally or add dependencies for design fidelity.",
+    "Fixed Figma coordinates are reference only; use responsive CSS and min-width:0; keep evidence and actions visible.",
+    "Disabled state must be semantically disabled; selected state non-color indicator; warning labels not color only."
+  ]
+}

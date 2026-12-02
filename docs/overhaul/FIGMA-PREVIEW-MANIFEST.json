@@ -1,0 +1,178 @@
+[
+  {
+    "file": "figma-previews/01-home.png",
+    "nodeId": "2:81",
+    "gitBlobSha": "fe6b0fc465899785323abbafa6a6c0d86ac9d841",
+    "width": 1440,
+    "height": 900,
+    "package": "OP01a"
+  },
+  {
+    "file": "figma-previews/02-discover-setup.png",
+    "nodeId": "2:128",
+    "gitBlobSha": "b5924f4cf809c6c90d8494e490e9c42b9002cba2",
+    "width": 1440,
+    "height": 900,
+    "package": "OP02a"
+  },
+  {
+    "file": "figma-previews/03-research.png",
+    "nodeId": "2:194",
+    "gitBlobSha": "34747ef78284909d5efdc04504b3cb842fb47823",
+    "width": 1440,
+    "height": 900,
+    "package": "OP03"
+  },
+  {
+    "file": "figma-previews/04-reading.png",
+    "nodeId": "2:313",
+    "gitBlobSha": "a98351d707e3269f342baedc4144f2bb905eed38",
+    "width": 1440,
+    "height": 900,
+    "package": "OP03"
+  },
+  {
+    "file": "figma-previews/05-ai-assistance.png",
+    "nodeId": "2:415",
+    "gitBlobSha": "e0edcf705eafd0917c524607e4dc8a9fa1259a20",
+    "width": 1440,
+    "height": 900,
+    "package": "OP04a/b"
+  },
+  {
+    "file": "figma-previews/06-approval.png",
+    "nodeId": "2:522",
+    "gitBlobSha": "fd86b43a41ddf0fb5f8bd4bc470c9a718b864b90",
+    "width": 1440,
+    "height": 900,
+    "package": "OP03"
+  },
+  {
+    "file": "figma-previews/07-lexicon.png",
+    "nodeId": "4:201",
+    "gitBlobSha": "be6e068a60fa56affeac183dee12c8ab0a56883a",
+    "width": 1440,
+    "height": 900,
+    "package": "OP05a"
+  },
+  {
+    "file": "figma-previews/08-meaning-review.png",
+    "nodeId": "4:284",
+    "gitBlobSha": "5da1a9f07ca9cd2cc10c8ceb53ccecc9a9b74c96",
+    "width": 1440,
+    "height": 900,
+    "package": "OP05a"
+  },
+  {
+    "file": "figma-previews/09-enrichment-relations.png",
+    "nodeId": "4:342",
+    "gitBlobSha": "33d19ee224df4e8b838ec47030dabfa06b882891",
+    "width": 1440,
+    "height": 900,
+    "package": "OP05b"
+  },
+  {
+    "file": "figma-previews/10-studio.png",
+    "nodeId": "4:396",
+    "gitBlobSha": "d886ec41dbd646aeff90ebbb32d81ec32b3c9c10",
+    "width": 1440,
+    "height": 900,
+    "package": "OP06a"
+  },
+  {
+    "file": "figma-previews/11-manuscript-qa.png",
+    "nodeId": "4:444",
+    "gitBlobSha": "f151d0f6d93d2d0f28a112e44999eb08a9dfb8e4",
+    "width": 1440,
+    "height": 900,
+    "package": "OP06a"
+  },
+  {
+    "file": "figma-previews/12-translation.png",
+    "nodeId": "4:518",
+    "gitBlobSha": "e4d673059e396bc7290469f415818ae957755724",
+    "width": 1440,
+    "height": 900,
+    "package": "OP06a"
+  },
+  {
+    "file": "figma-previews/13-phrasebank.png",
+    "nodeId": "4:576",
+    "gitBlobSha": "cbc57bbb3e8142e4660efc15db4a891c06502ad0",
+    "width": 1440,
+    "height": 900,
+    "package": "OP06b"
+  },
+  {
+    "file": "figma-previews/14-data-management.png",
+    "nodeId": "4:655",
+    "gitBlobSha": "faca59ddbc298edb997f4b0dce13afe771628bba",
+    "width": 1440,
+    "height": 900,
+    "package": "OP07a/b"
+  },
+  {
+    "file": "figma-previews/15-import.png",
+    "nodeId": "4:702",
+    "gitBlobSha": "78c3d91fa23cb0900399c4c071f8d9970cf3e1cf",
+    "width": 1440,
+    "height": 900,
+    "package": "OP07a"
+  },
+  {
+    "file": "figma-previews/16-backup-recovery.png",
+    "nodeId": "4:777",
+    "gitBlobSha": "fca6bf2ade55d89a3d996b7dcfe25466ebc82148",
+    "width": 1440,
+    "height": 900,
+    "package": "OP07b"
+  },
+  {
+    "file": "figma-previews/17-ai-settings.png",
+    "nodeId": "4:836",
+    "gitBlobSha": "9a5dd958813c66da07642073ecb943aa14efca1a",
+    "width": 1440,
+    "height": 900,
+    "package": "OP04b"
+  },
+  {
+    "file": "figma-previews/18-document-ready.png",
+    "nodeId": "6:496",
+    "gitBlobSha": "ab9f582f6491d19befc255e8771f37053b31be12",
+    "width": 1440,
+    "height": 900,
+    "package": "OP02a"
+  },
+  {
+    "file": "figma-previews/19-transmission-preview.png",
+    "nodeId": "6:561",
+    "gitBlobSha": "4a3eb9be8a29069e4738243a42a9508401859c91",
+    "width": 1440,
+    "height": 900,
+    "package": "OP04c"
+  },
+  {
+    "file": "figma-previews/20-paused-review.png",
+    "nodeId": "6:629",
+    "gitBlobSha": "ca65c15e8f91fae6985fa5cd2640d46f1f78b7b5",
+    "width": 1440,
+    "height": 900,
+    "package": "OP04c"
+  },
+  {
+    "file": "figma-previews/21-concept-graph.png",
+    "nodeId": "6:711",
+    "gitBlobSha": "a2918449013ed721775477c0c8ee8a968c935df3",
+    "width": 1440,
+    "height": 900,
+    "package": "OP05b"
+  },
+  {
+    "file": "figma-previews/22-narrow-review.png",
+    "nodeId": "6:768",
+    "gitBlobSha": "d2e931aeb9171de875aed6c1aae7a090b7817a51",
+    "width": 390,
+    "height": 844,
+    "package": "OP03/08"
+  }
+]

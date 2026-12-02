@@ -1,0 +1,29 @@
+# Unified Design D — frame index and implementation reference
+Native Figma file: [TermForge — Unified Design D · V1](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx). 21 desktop frames 1440×900 and one 390×844 narrow reference. All 22 native frames were read back, contain editable text and instances, zero image fills; 8 local main components, 11 color/spacing/radius variables. Screens visually inspected, and primary/secondary bindings, clipped meaning cards, narrow enrichment status, selected row and disabled states corrected. Final geometry check showed main content ends before the fixed action bar in all frames with one. This is static design evidence, not responsive implementation, keyboard testing, WCAG validation or scientific qualification.
+| Frame | Figma | PNG | Target package |
+|---|---|---|---|
+| Home and navigation | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=2-81) | [01-home.png](figma-previews/01-home.png) | OP01a |
+| Empty document entry | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=2-128) | [02-discover-setup.png](figma-previews/02-discover-setup.png) | OP02a |
+| Research review | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=2-194) | [03-research.png](figma-previews/03-research.png) | OP03 |
+| Reading review | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=2-313) | [04-reading.png](figma-previews/04-reading.png) | OP03 |
+| Local review and disconnected provider | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=2-415) | [05-ai-assistance.png](figma-previews/05-ai-assistance.png) | OP04a/b |
+| Partial review approval preview | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=2-522) | [06-approval.png](figma-previews/06-approval.png) | OP03 |
+| Lexicon and concept detail | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-201) | [07-lexicon.png](figma-previews/07-lexicon.png) | OP05a |
+| Homonym meaning comparison | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-284) | [08-meaning-review.png](figma-previews/08-meaning-review.png) | OP05a |
+| Enrichment and relations | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-342) | [09-enrichment-relations.png](figma-previews/09-enrichment-relations.png) | OP05b |
+| Academic Studio task selection | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-396) | [10-studio.png](figma-previews/10-studio.png) | OP06a |
+| Grouped advisory findings | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-444) | [11-manuscript-qa.png](figma-previews/11-manuscript-qa.png) | OP06a |
+| Paired alignment | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-518) | [12-translation.png](figma-previews/12-translation.png) | OP06a |
+| Phrasebank and editorial | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-576) | [13-phrasebank.png](figma-previews/13-phrasebank.png) | OP06b |
+| Import/export/backup/restore entry | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-655) | [14-data-management.png](figma-previews/14-data-management.png) | OP07a/b |
+| Import mapping and approval | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-702) | [15-import.png](figma-previews/15-import.png) | OP07a |
+| Backup scope and restore entry | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-777) | [16-backup-recovery.png](figma-previews/16-backup-recovery.png) | OP07b |
+| Provider settings and permission | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=4-836) | [17-ai-settings.png](figma-previews/17-ai-settings.png) | OP04b |
+| Loaded document / ready | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=6-496) | [18-document-ready.png](figma-previews/18-document-ready.png) | OP02a |
+| Exact transmission consent | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=6-561) | [19-transmission-preview.png](figma-previews/19-transmission-preview.png) | OP04c |
+| Batch failure and recovery | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=6-629) | [20-paused-review.png](figma-previews/20-paused-review.png) | OP04c |
+| Approved and proposed graph | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=6-711) | [21-concept-graph.png](figma-previews/21-concept-graph.png) | OP05b |
+| 390px narrow review | [Open](https://www.figma.com/design/3oaIFibjUuWFi20ifpwWSx?node-id=6-768) | [22-narrow-review.png](figma-previews/22-narrow-review.png) | OP03/08 |
+## Scope and interpretation
+All data synthetic and illustrative, including 433/120/313 coverage and selected three terms. Selected terms represent deliberate user selection, not an automated default. Frame 20 depicts an example future partial failure; it is not a reproduced Gemini error. External review is disconnected/unverified by default; no live request occurred. The document, settings, provider and consent screens depict proposed behavior, not implemented features. General import and combined recovery remain gated. A complete product design requires detailed advanced/error/empty/locale states during each bounded package; these frames cover main journeys and priority risks. Preserve current direct links even when not shown in a simplified frame. For conflicting details, FUNCTIONAL-SPECIFICATION.md controls behavior. No source-code changes.
+Original design sources preserved: ChatGPT 1 RmTcvfKQEsKoyhgVdbZitR, ChatGPT 2 Ko0MzxPCHKtDRkZM12Kz08, Codex jvo7qDAZ25MgjHHWmZDxNE. D combines reading typography, research-first two-pane layout, contextual term actions, explicit coverage, common approval and optional AI. No separate D user-facing mode. Use only one shared state and UI system.
