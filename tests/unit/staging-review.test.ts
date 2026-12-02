@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseDelimitedText } from '@/domain/delimited-intake';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 import {
   applyStagingMapping,
   STAGING_MAPPING_SCHEMA_VERSION,
@@ -18,69 +19,24 @@ function makeSeededLibrary(): LibrarySnapshot {
     ...createEmptySnapshot(),
     libraryRevision: 4,
     concepts: [
-      { id: 'c-pd-perio', revision: 1, createdAt: TS, updatedAt: TS },
-      { id: 'c-pd-neuro', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-p53-gene', revision: 0, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-pd-perio', { revision: 1, createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-pd-neuro', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-p53-gene', { createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-pd-1',
-        conceptId: 'c-pd-perio',
-        revision: 1,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-pd-1-full',
-        conceptId: 'c-pd-perio',
-        revision: 0,
-        text: 'probing depth',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-pd-2',
-        conceptId: 'c-pd-neuro',
-        revision: 0,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-p53',
-        conceptId: 'c-p53-gene',
-        revision: 0,
-        text: 'p53',
-        language: { kind: 'shared' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-pd-1', 'c-pd-perio', 'PD', { revision: 1, role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-pd-1-full', 'c-pd-perio', 'probing depth', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-pd-2', 'c-pd-neuro', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-p53', 'c-p53-gene', 'p53', { language: { kind: 'shared' }, role: 'abbreviation', createdAt: TS, updatedAt: TS }),
     ],
     assertions: [
-      {
-        id: 'a-pd-1',
-        expressionId: 'e-pd-1',
-        field: 'text',
-        value: 'PD',
-        recordRevision: 1,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: TS,
-      },
+      assertionFixture('a-pd-1', 'e-pd-1', 'PD', 1, TS),
     ],
     provenance: [
-      { id: 'p1', expressionId: 'e-pd-1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p2', expressionId: 'e-pd-1-full', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p3', expressionId: 'e-pd-2', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p4', expressionId: 'e-p53', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p1', 'e-pd-1', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p2', 'e-pd-1-full', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p3', 'e-pd-2', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p4', 'e-p53', { kind: 'manual', createdAt: TS }),
     ],
   };
 }

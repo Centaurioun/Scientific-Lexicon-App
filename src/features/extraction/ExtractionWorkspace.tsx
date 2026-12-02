@@ -49,6 +49,9 @@ import {
   type LanguageUse,
   type LibrarySnapshot,
   type Occurrence,
+  createConceptRecord,
+  createExpressionRecord,
+  createProvenanceRecord,
 } from '@/domain/schema';
 import { CandidateTable } from './CandidateTable';
 import {
@@ -750,31 +753,31 @@ export function ExtractionWorkspace() {
     const conceptId = crypto.randomUUID();
     const expressionId = crypto.randomUUID();
     await openProposal({
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: snapshot.libraryGeneration,
       batchId: crypto.randomUUID(),
       baseLibraryRevision: snapshot.libraryRevision,
       ops: [
         {
           kind: 'createConcept',
           opId: crypto.randomUUID(),
-          concept: { id: conceptId, revision: 0, createdAt: now, updatedAt: now },
-          firstExpression: {
+          concept: createConceptRecord({ id: conceptId, createdAt: now, updatedAt: now }),
+          firstExpression: createExpressionRecord({
             id: expressionId,
             conceptId,
-            revision: 0,
             text: occ.surface,
             language: { kind: 'language', tag: 'en' },
             role: 'preferred',
             createdAt: now,
             updatedAt: now,
-          },
-          provenance: {
+          }),
+          provenance: createProvenanceRecord({
             id: crypto.randomUUID(),
             expressionId,
             kind: 'reviewed-candidate',
             createdAt: now,
             source: activeRetainedSourceFor(occ),
-          },
+          }),
         },
       ],
     });
@@ -787,7 +790,8 @@ export function ExtractionWorkspace() {
     const now = new Date().toISOString();
     const expressionId = crypto.randomUUID();
     await openProposal({
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: snapshot.libraryGeneration,
       batchId: crypto.randomUUID(),
       baseLibraryRevision: snapshot.libraryRevision,
       ops: [
@@ -795,23 +799,22 @@ export function ExtractionWorkspace() {
           kind: 'addExpression',
           opId: crypto.randomUUID(),
           expectedConceptRevision: targetConcept.revision,
-          expression: {
+          expression: createExpressionRecord({
             id: expressionId,
             conceptId: targetConcept.id,
-            revision: 0,
             text: occ.surface,
             language: { kind: 'language', tag: 'en' },
             role: 'alternative',
             createdAt: now,
             updatedAt: now,
-          },
-          provenance: {
+          }),
+          provenance: createProvenanceRecord({
             id: crypto.randomUUID(),
             expressionId,
             kind: 'reviewed-candidate',
             createdAt: now,
             source: activeRetainedSourceFor(occ),
-          },
+          }),
         },
       ],
     });
@@ -866,7 +869,8 @@ export function ExtractionWorkspace() {
 
     await openProposal(
       {
-        schemaVersion: 1,
+        schemaVersion: 2,
+        libraryGeneration: snapshot.libraryGeneration,
         batchId: crypto.randomUUID(),
         baseLibraryRevision: snapshot.libraryRevision,
         ops: [
@@ -897,7 +901,8 @@ export function ExtractionWorkspace() {
   const handleProposeDeleteRetained = async (documentId: string) => {
     if (!snapshot) return;
     await openProposal({
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: snapshot.libraryGeneration,
       batchId: crypto.randomUUID(),
       baseLibraryRevision: snapshot.libraryRevision,
       ops: [

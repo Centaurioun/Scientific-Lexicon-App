@@ -16,7 +16,9 @@ interface ExpressionListProps {
   disabled: boolean;
   onSelectConcept: (conceptId: string) => void;
   onAddExpression: (concept: Concept) => void;
+  onEditConceptMetadata: (concept: Concept) => void;
   onEditExpression: (expression: Expression) => void;
+  onEditLexicalMetadata: (expression: Expression) => void;
   onAssertExpression: (expression: Expression) => void;
 }
 
@@ -28,7 +30,9 @@ export function ExpressionList({
   disabled,
   onSelectConcept,
   onAddExpression,
+  onEditConceptMetadata,
   onEditExpression,
+  onEditLexicalMetadata,
   onAssertExpression,
 }: ExpressionListProps) {
   const conceptsById = new Map(snapshot.concepts.map((c) => [c.id, c]));
@@ -133,6 +137,15 @@ export function ExpressionList({
                       >
                         Edit
                       </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => onEditLexicalMetadata(expr)}
+                        disabled={disabled}
+                        aria-label={`Edit lexical metadata for ${expr.text}`}
+                      >
+                        Lexical policy
+                      </button>
                       {!protectedFlag && (
                         <button
                           type="button"
@@ -209,6 +222,15 @@ export function ExpressionList({
               >
                 Add expression
               </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => onEditConceptMetadata(concept)}
+                disabled={disabled}
+                aria-label={`Edit metadata for concept ${concept.id}`}
+              >
+                Concept metadata
+              </button>
             </div>
 
             <div className="table-wrap">
@@ -275,6 +297,15 @@ export function ExpressionList({
                             >
                               Edit
                             </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => onEditLexicalMetadata(expr)}
+                              disabled={disabled}
+                              aria-label={`Edit lexical metadata for ${expr.text}`}
+                            >
+                              Lexical policy
+                            </button>
                             {!protectedFlag && (
                               <button
                                 type="button"
@@ -332,6 +363,15 @@ export function ExpressionList({
                               aria-label={`Edit expression ${sib.text}`}
                             >
                               Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => onEditLexicalMetadata(sib)}
+                              disabled={disabled}
+                              aria-label={`Edit lexical metadata for ${sib.text}`}
+                            >
+                              Lexical policy
                             </button>
                           </div>
                         </td>

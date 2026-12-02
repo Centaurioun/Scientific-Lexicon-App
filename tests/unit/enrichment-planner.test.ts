@@ -20,54 +20,33 @@ import type { ApplyResult, Approval, ProposedChange } from '@/domain/changes';
 import type { LibraryRepository } from '@/domain/repository';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import { evaluateChangeOnSnapshot } from '@/domain/changes';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-27T12:00:00.000Z';
+const TEST_ENRICHMENT_REF = {
+  responseDigest: 'a'.repeat(64),
+  suggestionId: 'suggestion-fixture',
+  slotId: 'slot-1',
+};
 
 function makeSnapshot(rev = 2): LibrarySnapshot {
   return {
     ...createEmptySnapshot(),
     libraryRevision: rev,
     concepts: [
-      { id: 'c-sulcus', revision: 1, createdAt: TS, updatedAt: TS },
-      { id: 'c-protected', revision: 2, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-sulcus', { revision: 1, createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-protected', { revision: 2, createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-1',
-        conceptId: 'c-sulcus',
-        revision: 0,
-        text: 'gingival sulcus',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-prot',
-        conceptId: 'c-protected',
-        revision: 1,
-        text: 'diş plağı',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-1', 'c-sulcus', 'gingival sulcus', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-prot', 'c-protected', 'diş plağı', { revision: 1, language: { kind: 'language', tag: 'tr' }, createdAt: TS, updatedAt: TS }),
     ],
     assertions: [
-      {
-        id: 'a-prot',
-        expressionId: 'e-prot',
-        field: 'text',
-        value: 'diş plağı',
-        recordRevision: 1,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: TS,
-      },
+      assertionFixture('a-prot', 'e-prot', 'diş plağı', 1, TS),
     ],
     provenance: [
-      { id: 'p-1', expressionId: 'e-1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-prot', expressionId: 'e-prot', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p-1', 'e-1', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-prot', 'e-prot', { kind: 'manual', createdAt: TS }),
     ],
   };
 }
@@ -82,10 +61,10 @@ class InMemoryTestRepo implements LibraryRepository {
   }
   async apply(proposal: ProposedChange, approval: Approval): Promise<ApplyResult> {
     const outcome = evaluateChangeOnSnapshot(this.snap, proposal.payload, approval);
-    if (outcome.kind === 'replay') return { status: 'replay', revision: outcome.revision };
+    if (outcome.kind === 'replay') return { status: 'replay', revision: outcome.revision, generation: this.snap.libraryGeneration };
     if (outcome.kind === 'error') return outcome.result;
     this.snap = outcome.nextSnapshot;
-    return { status: 'applied', revision: outcome.nextRevision };
+    return { status: 'applied', revision: outcome.nextRevision, generation: outcome.generation };
   }
 }
 
@@ -111,7 +90,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
       scenario: 'consensus-with-source',
       createdAt: TS,
     });
-    const comparison = buildReviewComparisonSummary({
+    const comparison = await buildReviewComparisonSummary({
       packet,
       acceptedResponses: bundle.responses,
       rejectedResponseErrors: [],
@@ -127,6 +106,9 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
         text: chosenGroup.text!,
         language: chosenGroup.language!,
         role: chosenGroup.role!,
+        responseDigest: chosenGroup.slotDetails[0].responseDigest,
+        suggestionId: chosenGroup.slotDetails[0].suggestionId,
+        slotId: chosenGroup.slotDetails[0].slotId,
       },
     ];
 
@@ -143,11 +125,17 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
     expect(plan.proposal.payload.ops[0].kind).toBe('addExpression');
     const op = plan.proposal.payload.ops[0];
     if (op.kind !== 'addExpression') throw new Error('expected addExpression');
-    expect(op.provenance.kind).toBe('manual');
-    expect(op.provenance.source).toBeNull();
+    expect(op.provenance.kind).toBe('reviewed-enrichment');
+    expect(op.provenance.externalRef).toMatchObject({
+      packetId: packet.taskId,
+      taskId: packet.taskId,
+      responseDigest: chosenGroup.slotDetails[0].responseDigest,
+      suggestionId: chosenGroup.slotDetails[0].suggestionId,
+      slotId: chosenGroup.slotDetails[0].slotId,
+    });
     expect(plan.beforeAfterPreviews[0].beforeExpressions).toHaveLength(1);
     expect(plan.beforeAfterPreviews[0].afterExpression.text).toBe('dişeti oluğu');
-    expect(ENRICHMENT_PROVENANCE_LIMITATION_DISCLOSURE).toMatch(/manual.*source: null/i);
+    expect(ENRICHMENT_PROVENANCE_LIMITATION_DISCLOSURE).toMatch(/raw responses.*not persisted/i);
 
     // Non-canonical session evidence report
     const reportJson = buildSessionEvidenceReport({
@@ -215,7 +203,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
 
     const approval = approveChange(plan.proposal);
     const applyRes = await applyChange(repo, plan.proposal, approval);
-    expect(applyRes).toEqual({ status: 'applied', revision: 3 });
+    expect(applyRes).toEqual({ status: 'applied', revision: 3, generation: snapshot.libraryGeneration });
 
     const finalSnap = await repo.snapshot();
     expect(finalSnap.expressions.length).toBe(3);
@@ -223,15 +211,15 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
     expect(added).toBeDefined();
     expect(finalSnap.assertions.length).toBe(1); // Zero assertions added
     const addedProv = finalSnap.provenance.find((p) => p.expressionId === added!.id);
-    expect(addedProv?.kind).toBe('manual');
-    expect(addedProv?.source).toBeNull();
+    expect(addedProv?.kind).toBe('reviewed-enrichment');
+    expect(addedProv?.externalRef?.origin).toBe('reviewed-enrichment');
     // No external evidence or model identities persisted into canonical library
     expect(JSON.stringify(finalSnap)).not.toContain('synthetic-local-simulator');
     expect(JSON.stringify(finalSnap)).not.toContain('syn-src-001');
 
     // Replay returns idempotent replay cleanly
     const replayRes = await applyChange(repo, plan.proposal, approval);
-    expect(replayRes).toEqual({ status: 'replay', revision: 3 });
+    expect(replayRes).toEqual({ status: 'replay', revision: 3, generation: snapshot.libraryGeneration });
   });
 
   it('rejects duplicate/protected expressions, stale revisions, ID collisions, and >250 operations cleanly', async () => {
@@ -263,6 +251,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
             text: 'diş plağı',
             language: { kind: 'language', tag: 'tr' },
             role: 'preferred',
+            ...TEST_ENRICHMENT_REF,
           },
         ],
         timestamp: TS,
@@ -282,6 +271,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
             text: 'gingival sulcus',
             language: { kind: 'language', tag: 'en' },
             role: 'preferred',
+            ...TEST_ENRICHMENT_REF,
           },
         ],
         timestamp: TS,
@@ -301,6 +291,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
             text: 'dişeti oluğu',
             language: { kind: 'language', tag: 'tr' },
             role: 'preferred',
+            ...TEST_ENRICHMENT_REF,
           },
         ],
         timestamp: TS,
@@ -321,6 +312,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
           text: 'dişeti oluğu',
           language: { kind: 'language', tag: 'tr' },
           role: 'preferred',
+            ...TEST_ENRICHMENT_REF,
         },
       ],
       timestamp: TS,
@@ -338,6 +330,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
       text: `term-${i}`,
       language: { kind: 'language', tag: 'tr' },
       role: 'alternative',
+      ...TEST_ENRICHMENT_REF,
     }));
     await expect(
       buildEnrichmentProposalPlan({
@@ -375,6 +368,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
             text: 'forged concept',
             language: { kind: 'language', tag: 'tr' },
             role: 'preferred',
+            ...TEST_ENRICHMENT_REF,
           } as unknown as EnrichmentProposalSelectionItem,
         ],
         timestamp: TS,
@@ -394,6 +388,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
             text: 'forged op',
             language: { kind: 'language', tag: 'tr' },
             role: 'preferred',
+            ...TEST_ENRICHMENT_REF,
           } as unknown as EnrichmentProposalSelectionItem,
         ],
         timestamp: TS,
@@ -413,6 +408,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
             text: 'dişeti oluğu',
             language: { kind: 'language', tag: 'tr' },
             role: 'preferred',
+            ...TEST_ENRICHMENT_REF,
             expressionId: 'attacker-forged-id',
           } as unknown as EnrichmentProposalSelectionItem,
         ],
@@ -433,6 +429,7 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
             text: 'diş plağı yeni',
             language: { kind: 'language', tag: 'tr' },
             role: 'alternative',
+      ...TEST_ENRICHMENT_REF,
           },
         ],
         timestamp: TS,

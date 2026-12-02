@@ -1,4 +1,11 @@
-import { parseLibrarySnapshot, type LibrarySnapshot } from './schema';
+import {
+  createAssertionRecord,
+  createConceptRecord,
+  createEmptySnapshot,
+  createExpressionRecord,
+  parseLibrarySnapshot,
+  type LibrarySnapshot,
+} from './schema';
 
 const FIXTURE_TS = '2026-12-01T00:00:00.000Z';
 
@@ -21,7 +28,7 @@ export const SYNTHETIC_TURKISH_WORKLOAD_CAPS = Object.freeze({
  * and optional session demo (never persisted to IndexedDB).
  */
 export function buildSyntheticTurkishCanonicalSnapshot(): LibrarySnapshot {
-  return parseLibrarySnapshot({
+  const legacyFixture = {
     schemaVersion: 1,
     libraryRevision: 9,
     concepts: [
@@ -175,6 +182,19 @@ export function buildSyntheticTurkishCanonicalSnapshot(): LibrarySnapshot {
     runs: [],
     batches: [],
     audit: [],
+  } as const;
+  return parseLibrarySnapshot({
+    ...createEmptySnapshot('synthetic-turkish-fixture'),
+    libraryRevision: legacyFixture.libraryRevision,
+    concepts: legacyFixture.concepts.map((concept) => createConceptRecord(concept)),
+    expressions: legacyFixture.expressions.map((expression) => createExpressionRecord(expression)),
+    assertions: legacyFixture.assertions.map((assertion) => createAssertionRecord({
+      id: assertion.id,
+      expressionId: assertion.expressionId,
+      value: assertion.value,
+      recordRevision: assertion.recordRevision,
+      assertedAt: assertion.assertedAt,
+    })),
   });
 }
 

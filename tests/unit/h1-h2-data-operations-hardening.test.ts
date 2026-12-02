@@ -4,7 +4,7 @@ import {
   parseDelimitedText,
 } from '@/domain/delimited-intake';
 import { MAX_BACKUP_FILE_BYTES } from '@/domain/backup';
-import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { createEmptySnapshot, DEFAULT_EMPTY_GENERATION, type LibrarySnapshot } from '@/domain/schema';
 import {
   applyStagingMapping,
   STAGING_MAPPING_SCHEMA_VERSION,
@@ -23,6 +23,7 @@ import {
   type DataOperationsViewState,
 } from '@/features/exchange/data-operations-controller';
 import type { ApplyResult } from '@/domain/changes';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -47,34 +48,16 @@ function makeSnapshot(revision = 0): LibrarySnapshot {
     ...createEmptySnapshot(),
     libraryRevision: revision,
     concepts: [
-      { id: 'c-1', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-2', revision: 0, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-1', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-2', { createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-1',
-        conceptId: 'c-1',
-        revision: 0,
-        text: 'gingival sulcus',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-2',
-        conceptId: 'c-2',
-        revision: 0,
-        text: 'dental plaque',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-1', 'c-1', 'gingival sulcus', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-2', 'c-2', 'dental plaque', { createdAt: TS, updatedAt: TS }),
     ],
     provenance: [
-      { id: 'p-1', expressionId: 'e-1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-2', expressionId: 'e-2', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p-1', 'e-1', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-2', 'e-2', { kind: 'manual', createdAt: TS }),
     ],
   };
 }
@@ -295,7 +278,7 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
       readAuthoritativeSnapshot: async () => snapshot,
       onSnapshotChanged: async () => {},
       downloadFile: () => {},
-      applyBatch: async () => ({ status: 'applied', revision: 1 }),
+      applyBatch: async () => ({ status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION }),
     });
 
     // 1. Stage fixture
@@ -454,7 +437,7 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
       }),
       onSnapshotChanged: async () => {},
       downloadFile: () => {},
-      applyBatch: async () => ({ status: 'applied', revision: 1 }),
+      applyBatch: async () => ({ status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION }),
     });
     await oversizedController.offerPreCommitBackup();
     expect(viewState.backupProof).toBeNull();
@@ -522,7 +505,7 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
     const unmountCommitPromise = controller2.approveAndApply();
     await new Promise((r) => setTimeout(r, 10));
     controller2.unmount();
-    commitApply2.resolve({ status: 'applied', revision: 2 });
+    commitApply2.resolve({ status: 'applied', revision: 2, generation: DEFAULT_EMPTY_GENERATION });
     await unmountCommitPromise;
 
     expect(committedRev).toBe(2);
@@ -564,7 +547,7 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
         if (next) hydratedSnapshot = next;
       },
       downloadFile: () => {},
-      applyBatch: async () => ({ status: 'applied', revision: 1 }),
+      applyBatch: async () => ({ status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION }),
     });
 
     // Stage uploaded CSV while UI snapshot is still null (initial /exchange hydration)
@@ -641,7 +624,7 @@ describe('WP04 F1 Hardening Gate (H1 Backup Proof & H2 Lossless Review-Intent + 
         downloadFile: () => {},
         applyBatch: async () => {
           applyCalls += 1;
-          return { status: 'applied', revision: 1 };
+          return { status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION };
         },
       });
 

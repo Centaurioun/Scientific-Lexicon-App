@@ -8,59 +8,25 @@ import {
   S2ScientificCandidateGenerator,
 } from '@/application/scientific-candidates';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/processing-limits';
 
 function createScientificLibrarySnapshot(): LibrarySnapshot {
   const now = '2026-11-27T00:00:00Z';
   return {
-    schemaVersion: 1,
+    ...createEmptySnapshot(),
+    schemaVersion: 2,
     libraryRevision: 3,
     concepts: [
-      { id: 'c-pd-1', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-pd-2', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-tr', revision: 1, createdAt: now, updatedAt: now },
+      conceptFixture('c-pd-1', { revision: 1, createdAt: now, updatedAt: now }),
+      conceptFixture('c-pd-2', { revision: 1, createdAt: now, updatedAt: now }),
+      conceptFixture('c-tr', { revision: 1, createdAt: now, updatedAt: now }),
     ],
     expressions: [
-      {
-        id: 'e-pd-1',
-        conceptId: 'c-pd-1',
-        revision: 1,
-        text: 'PD',
-        language: { kind: 'shared' },
-        role: 'abbreviation',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-pd-2',
-        conceptId: 'c-pd-2',
-        revision: 1,
-        text: 'PD',
-        language: { kind: 'shared' },
-        role: 'abbreviation',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-tr-1',
-        conceptId: 'c-tr',
-        revision: 1,
-        text: 'İstanbul',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-tr-2',
-        conceptId: 'c-tr',
-        revision: 1,
-        text: 'ışık',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
+      expressionFixture('e-pd-1', 'c-pd-1', 'PD', { revision: 1, language: { kind: 'shared' }, role: 'abbreviation', createdAt: now, updatedAt: now }),
+      expressionFixture('e-pd-2', 'c-pd-2', 'PD', { revision: 1, language: { kind: 'shared' }, role: 'abbreviation', createdAt: now, updatedAt: now }),
+      expressionFixture('e-tr-1', 'c-tr', 'İstanbul', { revision: 1, language: { kind: 'language', tag: 'tr' }, createdAt: now, updatedAt: now }),
+      expressionFixture('e-tr-2', 'c-tr', 'ışık', { revision: 1, language: { kind: 'language', tag: 'tr' }, createdAt: now, updatedAt: now }),
     ],
     assertions: [],
     provenance: [],

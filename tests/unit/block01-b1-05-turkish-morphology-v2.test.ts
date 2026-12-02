@@ -7,6 +7,7 @@ import {
   BLOCK01_SYNTHETIC_EVAL_PARTITION,
 } from '@/domain/block01-synthetic-challenge-fixtures';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 import { TURKISH_ANALYSIS_SCHEMA_VERSION, TURKISH_LIMITS } from '@/domain/turkish-analysis';
 
 const TS = '2026-12-01T00:00:00.000Z';
@@ -22,6 +23,7 @@ describe('B1-05: Turkish Read-Only Morphology v2 (tr-morph-v2)', () => {
         includeMorphologyHypotheses: true,
         includeUnknownDiscovery: true,
         includeEnglishExactInMixed: true,
+        morphologyPolicyVersion: 'tr-morph-v2',
         libraryRevision: BLOCK01_SYNTHETIC_DEV_PARTITION.snapshot.libraryRevision,
         selectedExpressionIds: null,
         maxOccurrences: TURKISH_LIMITS.defaultMaxOccurrences,
@@ -39,6 +41,7 @@ describe('B1-05: Turkish Read-Only Morphology v2 (tr-morph-v2)', () => {
         includeMorphologyHypotheses: true,
         includeUnknownDiscovery: true,
         includeEnglishExactInMixed: true,
+        morphologyPolicyVersion: 'tr-morph-v2',
         libraryRevision: BLOCK01_SYNTHETIC_EVAL_PARTITION.snapshot.libraryRevision,
         selectedExpressionIds: null,
         maxOccurrences: TURKISH_LIMITS.defaultMaxOccurrences,
@@ -76,6 +79,7 @@ describe('B1-05: Turkish Read-Only Morphology v2 (tr-morph-v2)', () => {
         includeMorphologyHypotheses: true,
         includeUnknownDiscovery: false,
         includeEnglishExactInMixed: true,
+        morphologyPolicyVersion: 'tr-morph-v2',
         libraryRevision: BLOCK01_SYNTHETIC_DEV_PARTITION.snapshot.libraryRevision,
         selectedExpressionIds: null,
         maxOccurrences: TURKISH_LIMITS.defaultMaxOccurrences,
@@ -93,6 +97,7 @@ describe('B1-05: Turkish Read-Only Morphology v2 (tr-morph-v2)', () => {
         includeMorphologyHypotheses: true,
         includeUnknownDiscovery: false,
         includeEnglishExactInMixed: true,
+        morphologyPolicyVersion: 'tr-morph-v2',
         libraryRevision: BLOCK01_SYNTHETIC_EVAL_PARTITION.snapshot.libraryRevision,
         selectedExpressionIds: null,
         maxOccurrences: TURKISH_LIMITS.defaultMaxOccurrences,
@@ -150,6 +155,7 @@ describe('B1-05: Turkish Read-Only Morphology v2 (tr-morph-v2)', () => {
       mode: 'tr',
       includeMorphologyHypotheses: true,
       includeEnglishExactInMixed: false,
+      morphologyPolicyVersion: 'tr-morph-v2',
       maxOccurrences: 500,
     });
 
@@ -175,31 +181,9 @@ describe('B1-05: Turkish Read-Only Morphology v2 (tr-morph-v2)', () => {
     const snapshot: LibrarySnapshot = {
       ...createEmptySnapshot(),
       libraryRevision: 1,
-      concepts: [{ id: 'c-bag', revision: 0, createdAt: TS, updatedAt: TS }],
-      expressions: [
-        {
-          id: 'e-bag',
-          conceptId: 'c-bag',
-          revision: 0,
-          text: 'periodontal bağ',
-          language: { kind: 'language', tag: 'tr' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-      ],
-      assertions: [
-        {
-          id: 'a-bag',
-          expressionId: 'e-bag',
-          field: 'text',
-          value: 'periodontal bağ',
-          recordRevision: 0,
-          kind: 'user-confirmed',
-          actor: 'local-user',
-          assertedAt: TS,
-        },
-      ],
+      concepts: [conceptFixture('c-bag', { createdAt: TS, revision: 0 })],
+      expressions: [expressionFixture('e-bag', 'c-bag', 'periodontal bağ', { createdAt: TS, revision: 0, language: { kind: 'language', tag: 'tr' } })],
+      assertions: [assertionFixture('a-bag', 'e-bag', 'periodontal bağ', 0, TS)],
     };
 
     const v1Out = await runTurkishAnalysis({
@@ -233,6 +217,7 @@ describe('B1-05: Turkish Read-Only Morphology v2 (tr-morph-v2)', () => {
         includeMorphologyHypotheses: true,
         includeUnknownDiscovery: false,
         includeEnglishExactInMixed: false,
+        morphologyPolicyVersion: 'tr-morph-v2',
         libraryRevision: 1,
         selectedExpressionIds: null,
         maxOccurrences: 100,

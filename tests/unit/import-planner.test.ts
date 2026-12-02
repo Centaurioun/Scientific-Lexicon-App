@@ -16,6 +16,7 @@ import {
   ImportPlanningError,
 } from '@/application/import-planner';
 import { approveChange } from '@/application/library';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-27T10:30:00.000Z';
 
@@ -23,36 +24,10 @@ function makeSnapshotWithExistingConcept(): LibrarySnapshot {
   return {
     ...createEmptySnapshot(),
     libraryRevision: 7,
-    concepts: [
-      { id: 'c-existing-perio', revision: 2, createdAt: TS, updatedAt: TS },
-    ],
-    expressions: [
-      {
-        id: 'e-existing-perio',
-        conceptId: 'c-existing-perio',
-        revision: 1,
-        text: 'periodontal ligament',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-    ],
-    assertions: [
-      {
-        id: 'a-existing-perio',
-        expressionId: 'e-existing-perio',
-        field: 'text',
-        value: 'periodontal ligament',
-        recordRevision: 1,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: TS,
-      },
-    ],
-    provenance: [
-      { id: 'p-existing-perio', expressionId: 'e-existing-perio', kind: 'manual', createdAt: TS, source: null },
-    ],
+    concepts: [conceptFixture('c-existing-perio', { createdAt: TS, revision: 2 })],
+    expressions: [expressionFixture('e-existing-perio', 'c-existing-perio', 'periodontal ligament', { createdAt: TS, revision: 1 })],
+    assertions: [assertionFixture('a-existing-perio', 'e-existing-perio', 'periodontal ligament', 1, TS)],
+    provenance: [provenanceFixture('p-existing-perio', 'e-existing-perio', { createdAt: TS, source: null })],
   };
 }
 
@@ -93,7 +68,7 @@ describe('WP03 E5: Additive import plan and immutable gateway preview', () => {
     const review = evaluateStagingReview(mapped, snapshot, decisions);
     expect(review.canBuildProposal).toBe(true);
 
-    const plan = await buildAdditiveImportPlan(review, snapshot);
+    const plan = await buildAdditiveImportPlan(review, snapshot, { importFormat: 'csv' });
 
     // 1. Exact operation cardinality & kinds
     expect(plan.proposal.payload.baseLibraryRevision).toBe(7);
@@ -104,14 +79,19 @@ describe('WP03 E5: Additive import plan and immutable gateway preview', () => {
     expect(plan.summary.skippedRowCount).toBe(1);
     expect(plan.summary.unresolvedRowCount).toBe(0);
     expect(plan.summary.unmappedColumnCount).toBe(1);
-    expect(plan.summary.provenanceLimitationDisclosure).toMatch(/source: null|not preserved as canonical source evidence/i);
+    expect(plan.summary.provenanceLimitationDisclosure).toMatch(/file digest, mapping digest/i);
 
     const ops = plan.proposal.payload.ops;
+    expect(JSON.stringify(ops.map((op) => op.kind === 'createConcept' || op.kind === 'addExpression' ? op.provenance.externalRef : null)))
+      .not.toMatch(/G-NEW-1|loss_1|probing depth/);
     expect(ops[0].kind).toBe('createConcept');
     if (ops[0].kind === 'createConcept') {
       const createdConceptId = ops[0].concept.id;
-      expect(ops[0].provenance.kind).toBe('manual');
-      expect(ops[0].provenance.source).toBeNull();
+      expect(ops[0].provenance.kind).toBe('staged-import');
+      expect(ops[0].provenance.externalRef).toMatchObject({
+        origin: 'staged-import', importFormat: 'csv', rowIndex: 1, rowId: 'row-1',
+        reviewedAction: 'create-new-concept', targetConceptId: createdConceptId,
+      });
 
       // Next two ops link to the newly created concept with expectedConceptRevision 0 then 1
       expect(ops[1].kind).toBe('addExpression');
@@ -119,8 +99,11 @@ describe('WP03 E5: Additive import plan and immutable gateway preview', () => {
       if (ops[1].kind === 'addExpression' && ops[2].kind === 'addExpression') {
         expect(ops[1].expression.conceptId).toBe(createdConceptId);
         expect(ops[1].expectedConceptRevision).toBe(0);
-        expect(ops[1].provenance.kind).toBe('manual');
-        expect(ops[1].provenance.source).toBeNull();
+        expect(ops[1].provenance.kind).toBe('staged-import');
+        expect(ops[1].provenance.externalRef).toMatchObject({
+          origin: 'staged-import', importFormat: 'csv', rowIndex: 2, rowId: 'row-2',
+          reviewedAction: 'link-staged-group', targetConceptId: createdConceptId,
+        });
 
         expect(ops[2].expression.conceptId).toBe(createdConceptId);
         expect(ops[2].expectedConceptRevision).toBe(1);
@@ -133,6 +116,9 @@ describe('WP03 E5: Additive import plan and immutable gateway preview', () => {
     if (ops[3].kind === 'addExpression' && ops[4].kind === 'addExpression') {
       expect(ops[3].expression.conceptId).toBe('c-existing-perio');
       expect(ops[3].expectedConceptRevision).toBe(2);
+      expect(ops[3].provenance.externalRef).toMatchObject({
+        rowId: 'row-5', reviewedAction: 'link-existing-concept', targetConceptId: 'c-existing-perio',
+      });
       expect(ops[4].expression.conceptId).toBe('c-existing-perio');
       expect(ops[4].expectedConceptRevision).toBe(3);
     }
@@ -154,7 +140,7 @@ describe('WP03 E5: Additive import plan and immutable gateway preview', () => {
         plan.proposal.payload,
         approval,
       );
-      expect(replayOutcome).toEqual({ kind: 'replay', revision: 8 });
+      expect(replayOutcome).toEqual({ kind: 'replay', revision: 8, generation: outcome.nextSnapshot.libraryGeneration });
     }
   });
 
@@ -183,6 +169,7 @@ describe('WP03 E5: Additive import plan and immutable gateway preview', () => {
     });
     await expect(
       buildAdditiveImportPlan(validReview, snapshot, {
+        importFormat: 'csv',
         idGenerator: () => 'c-existing-perio',
       }),
     ).rejects.toThrowError(/collision|already exists/i);
@@ -199,12 +186,12 @@ describe('WP03 E5: Additive import plan and immutable gateway preview', () => {
     const review251 = evaluateStagingReview(mapped251, snapshot, decisions251);
     expect(review251.canBuildProposal).toBe(true);
 
-    await expect(buildAdditiveImportPlan(review251, snapshot)).rejects.toThrowError(/250/);
+    await expect(buildAdditiveImportPlan(review251, snapshot, { importFormat: 'csv' })).rejects.toThrowError(/250/);
 
     // Exactly 250 operations succeeds
     decisions251['row-251'] = { action: 'skip' };
     const review250 = evaluateStagingReview(mapped251, snapshot, decisions251);
-    const plan250 = await buildAdditiveImportPlan(review250, snapshot);
+    const plan250 = await buildAdditiveImportPlan(review250, snapshot, { importFormat: 'csv' });
     expect(plan250.proposal.payload.ops).toHaveLength(250);
   });
 });

@@ -9,6 +9,7 @@ import { lookupSyntheticSourceEvidence } from '@/adapters/sources/synthetic-sour
 import { selectEnrichmentTargets } from '@/application/enrichment-tasks';
 import { buildReviewTaskPacket, REVIEW_EXCHANGE_LIMITS, type ReviewResponseV1 } from '@/domain/review-exchange';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-27T12:00:00.000Z';
 
@@ -17,34 +18,16 @@ function makeSnapshot(): LibrarySnapshot {
     ...createEmptySnapshot(),
     libraryRevision: 3,
     concepts: [
-      { id: 'c-sulcus', revision: 1, createdAt: TS, updatedAt: TS },
-      { id: 'c-other', revision: 0, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-sulcus', { revision: 1, createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-other', { createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-1',
-        conceptId: 'c-sulcus',
-        revision: 0,
-        text: 'gingival sulcus',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-2',
-        conceptId: 'c-other',
-        revision: 0,
-        text: 'dental plaque',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-1', 'c-sulcus', 'gingival sulcus', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-2', 'c-other', 'dental plaque', { createdAt: TS, updatedAt: TS }),
     ],
     provenance: [
-      { id: 'p-1', expressionId: 'e-1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-2', expressionId: 'e-2', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p-1', 'e-1', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-2', 'e-2', { kind: 'manual', createdAt: TS }),
     ],
   };
 }

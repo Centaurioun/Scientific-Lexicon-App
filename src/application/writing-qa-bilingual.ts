@@ -20,6 +20,7 @@ import {
   type ParsedDocument,
 } from '@/domain/document-input';
 import {
+  activeCanonicalExpressions,
   compareCodeUnits,
   formatLanguageUse,
   isExpressionProtected,
@@ -47,7 +48,7 @@ export interface BilingualQaInput {
   readonly selectedExpressionIds?: readonly string[] | null;
   readonly enableBilingualTerminology: boolean;
   readonly enableSurfaceChecks: boolean;
-  /** B1-07: Opt-in advisory Turkish morphology (tr-morph-v2) and Turkish sentence-initial case matching in Paired EN/TR mode. */
+  /** Opt-in metadata-gated Turkish morphology (default tr-morph-v3) and Turkish sentence-initial case matching in Paired EN/TR mode. */
   readonly enableTurkishMorphologyAdvisories?: boolean;
   /** B1-06/B1-07: Opt-in advisory English morphology (en-morph-v1) in Paired EN/TR mode. */
   readonly enableEnglishAdvisoryMorphology?: boolean;
@@ -269,7 +270,7 @@ export async function runBilingualConsistencyQaCheck(
 
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedExprIds = new Set<string>();
-  for (const expr of input.snapshot.expressions) {
+  for (const expr of activeCanonicalExpressions(input.snapshot)) {
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push(expr);
     exprsByConcept.set(expr.conceptId, list);
@@ -480,7 +481,7 @@ export async function runBilingualConsistencyQaCheck(
           }
         }
 
-        // B1-07: Opt-in Turkish morphology (tr-morph-v2) and Turkish sentence-initial case matching in Bilingual QA
+        // Opt-in Turkish morphology uses the active metadata-gated tr-morph-v3 policy.
         if (input.enableTurkishMorphologyAdvisories === true) {
           if (input.targetLanguage === 'tr' && seg.targetText.trim().length > 0) {
             const trTok = tokenizeTurkishDocument(targetDoc, { signal: input.signal });

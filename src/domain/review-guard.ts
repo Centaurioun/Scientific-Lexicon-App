@@ -38,6 +38,9 @@ export interface EnrichmentSelectedProposalItem {
   readonly text: string;
   readonly language: LanguageUse;
   readonly role: ExpressionRole;
+  readonly responseDigest: string;
+  readonly suggestionId: string;
+  readonly slotId: string;
 }
 
 export interface EnrichmentReviewIntentPayload {

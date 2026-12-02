@@ -1,3 +1,35 @@
+# Current-state handoff — 2026-12-02 · Block 02 Phase C
+
+This section is the latest status. Earlier entries below remain historical and are not current instructions.
+
+## Authority and source identity
+
+- Phase A (`B2-01–02`) and Phase B (`B2-03–05`) are accepted by the Principal Architect within their documented local engineering scope. Phase C (`B2-06–10`) remains authorized under TF-B02-ADR-009 and the subsequent Phase C Execution Direction 01.
+- Active source snapshot: `/Users/yusuf/Repos/Scientific-Lexicon-App-Block02`. It is a recovered source tree without a `.git` directory; no active branch or commit identity can be verified or should be fabricated.
+- Preserve `/Users/yusuf/Repos/Scientific-Lexicon-App-Block02-SOURCE-RECOVERY-MANIFEST.json` and the accepted Phase A and Phase B archives unchanged. Phase A archive SHA-256: `243b29c1835f7d23516aca20450279e32b6e61f1a91a2071a0a8f1e4ebc77eb3`. Phase B archive SHA-256: `399ed6bc8ede6a5408cf250be0589c013db08e6e48fd4900f51c9bd0e910f384`; manifest SHA-256: `fc10f17da18291cc82ff4c4214cda6597f1d8bb83f4c265aa798fc54f2feb4ee`.
+
+## Phase C implementation status
+
+- Durable Phrasebank persistence, explicit local consent, generation/revision/digest CAS, custom saved profile consumption in Writing QA, separate portable files, and storage-capacity preflight are implemented.
+- Guarded empty restore, non-empty replacement, reset, exact current-backup proof, transaction revalidation, rollback, independent Phrasebank preservation, and unresolved cross-generation references are implemented.
+- Format support remains deliberately bounded to the approved synthetic fixtures, canonical v1/v2 backups, and Phrasebank portable v1. TBX/TMX and generic XML are deferred; DOCX/PDF and aligned TM remain excluded/deferred as documented.
+- The recovery selection race was reproduced with a deterministic delayed A-after-B browser test and fixed with a selection-generation guard. Clearing, Cancel restore, and unmount invalidate pending work. The regression verifies B’s digest and actual restored content.
+- The frozen synthetic v1 backup now runs through both empty restore and guarded non-empty replacement in browser E2E, then compares the full persisted canonical snapshot after reload.
+- R8 request monitoring begins before navigation in both contexts, compares exact HTTP(S) origins, monitors WebSocket origins, and checks request URLs/bodies for the synthetic source markers. Turkish result invalidation now includes library generation.
+
+## Verified in the current Phase C correction pass
+
+- `npm test -- tests/unit/turkish-export-privacy.test.ts`: PASS, 1 file / 3 tests, exit 0.
+- `npm run test:e2e -- tests/e2e/backup-selection-race.spec.ts tests/e2e/legacy-v1-recovery.spec.ts tests/e2e/r8-integrated-journey.spec.ts tests/e2e/s7-turkish-advanced.spec.ts`: PASS, 4/4 Chromium tests, exit 0.
+- An earlier pre-correction race regression failed as expected: the preview filename showed `fast-B.json`, but its digest was A’s. The post-fix test passes and verifies B is restored.
+- Final integrated local qualification has now passed: typecheck; unit tests (76 files / 276 tests); dependency gate (4/4); production build; full Chromium E2E (41/41); and two authorized production browser probes. Detailed outcomes and scope limits are recorded in `docs/evolution/BLOCK02-ACCEPTANCE.md` and `docs/evolution/BLOCK02-MIGRATION-RECOVERY-EVIDENCE.md`.
+
+## Governance
+
+No hosted GitHub Actions, remote publication, merge, deployment, release, or Block 03 implementation has been initiated. G4 remains NOT READY, G5 NOT ESTABLISHED, G6 NOT APPROVED, and DOCX EXCLUDED. The final candidate and `TERMINAL_TASK_REVIEW` are being submitted to the Architect; terminal Block 02 acceptance remains pending.
+
+---
+
 # Current-state handoff — 2026-11-26
 Repository: Centaurioun/Scientific-Lexicon-Lab (public, provisional). Product name TermForge provisional. Initial repository commit 559da83ed20b4cdc6411638a0e64f01d151b807d.
 

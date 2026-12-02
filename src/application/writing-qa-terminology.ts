@@ -13,6 +13,7 @@ import {
 import { checkScientificBoundary } from '@/domain/extraction';
 import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/processing-limits';
 import {
+  activeCanonicalExpressions,
   compareCodeUnits,
   formatLanguageUse,
   isExpressionProtected,
@@ -86,7 +87,7 @@ export function selectBoundedCanonicalExpressions(
 ): SelectedExpressionsResult {
   if (selectedExpressionIds && selectedExpressionIds.length > 0) {
     const allowed = new Set(selectedExpressionIds);
-    const pool = snapshot.expressions
+    const pool = activeCanonicalExpressions(snapshot)
       .filter((e) => allowed.has(e.id))
       .sort((a, b) => compareCodeUnits(a.id, b.id));
     if (pool.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
@@ -101,7 +102,7 @@ export function selectBoundedCanonicalExpressions(
     };
   }
 
-  const allSorted = [...snapshot.expressions].sort((a, b) => compareCodeUnits(a.id, b.id));
+  const allSorted = activeCanonicalExpressions(snapshot).sort((a, b) => compareCodeUnits(a.id, b.id));
   if (allSorted.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
     return {
       selected: allSorted,
@@ -216,7 +217,7 @@ export async function scanProtectedCanonicalCoverage(input: {
     };
   }
 
-  const protectedExpressions = input.snapshot.expressions
+  const protectedExpressions = activeCanonicalExpressions(input.snapshot)
     .filter(
       (expr) =>
         isExpressionProtected(expr, input.snapshot!.assertions) &&
@@ -410,7 +411,7 @@ export async function runTerminologyQaCheck(
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedExprIds = new Set<string>();
 
-  for (const expr of input.snapshot.expressions) {
+  for (const expr of activeCanonicalExpressions(input.snapshot)) {
     exprById.set(expr.id, expr);
     const bucket = exprsByConcept.get(expr.conceptId) ?? [];
     bucket.push(expr);

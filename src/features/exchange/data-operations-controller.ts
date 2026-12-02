@@ -459,7 +459,9 @@ export class DataOperationsSessionController {
       }
 
       const [planned, intentDigest] = await Promise.all([
-        buildAdditiveImportPlan(evaluated.review, evaluated.snapshot),
+        buildAdditiveImportPlan(evaluated.review, evaluated.snapshot, {
+          importFormat: evaluated.rawStage.delimiter === '\t' ? 'tsv' : 'csv',
+        }),
         computeDelimitedReviewIntentDigest(evaluated.rawStage, evaluated.review),
       ]);
 

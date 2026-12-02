@@ -103,6 +103,19 @@ test('WP05 end-to-end: /exchange link, session-only /phrasebank, exact vs folded
     'preferred-vs-avoid-contradiction',
   );
 
+  await page.getByTestId('new-rule-target-input').fill('customforbidden');
+  await page.getByTestId('new-rule-rationale-input').fill('User-authored synthetic policy consumption check.');
+  await page.getByTestId('propose-create-rule-btn').click();
+  await page.getByTestId('approve-phrasebank-proposal-btn').click();
+  await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 4');
+
+  await page.getByLabel('Profile Name *').fill('Synthetic User Custom Style');
+  await page.getByLabel('Description *').fill('User-authored synthetic profile for persistence integration.');
+  await page.getByRole('button', { name: 'Preview new profile' }).click();
+  await expect(page.getByTestId('phrasebank-proposal-preview')).toBeVisible();
+  await page.getByTestId('approve-phrasebank-proposal-btn').click();
+  await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 5');
+
   // 7. Bounded local 2–5 token n-gram demo
   await page.getByTestId('tab-ngram').click();
   await page.getByTestId('load-ngram-demo-text-btn').click();
@@ -121,7 +134,7 @@ test('WP05 end-to-end: /exchange link, session-only /phrasebank, exact vs folded
   const portableDownloadPromise = page.waitForEvent('download');
   await page.getByTestId('save-portable-workspace-btn').click();
   const portableDownload = await portableDownloadPromise;
-  expect(portableDownload.suggestedFilename()).toMatch(/^termforge-phrase-editorial-rev3-.*\.json$/);
+    expect(portableDownload.suggestedFilename()).toMatch(/^termforge-phrase-editorial-rev5-.*\.json$/);
 
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'termforge-wp05-e2e-'));
   const savedPortablePath = path.join(tmpDir, portableDownload.suggestedFilename());
@@ -132,17 +145,38 @@ test('WP05 end-to-end: /exchange link, session-only /phrasebank, exact vs folded
     const savedParsed = JSON.parse(savedJsonText) as {
       format: string;
       version: number;
-      snapshot: { workspaceRevision: number };
+      snapshot: { workspaceRevision: number; profiles: Array<{ name: string }> };
     };
     expect(savedParsed.format).toBe('termforge-phrase-editorial-workspace');
     expect(savedParsed.version).toBe(1);
-    expect(savedParsed.snapshot.workspaceRevision).toBe(3);
+    expect(savedParsed.snapshot.workspaceRevision).toBe(5);
+    expect(savedParsed.snapshot.profiles.some((profile) => profile.name === 'Synthetic User Custom Style')).toBe(true);
     expect(savedJsonText).toContain(SENTINEL);
 
-    // 9. Reload clears session workspace cleanly; zero browser storage/URL leakage
+    // 9. Durable persistence is opt-in, reload does not silently reopen it, and the explicit saved-workspace action restores it.
+    await page.getByTestId('phrasebank-persistence-consent').check();
+    await page.getByTestId('save-phrasebank-locally').click();
+    await expect(page.getByTestId('phrasebank-persistence-revision')).toContainText('Rev 5');
     await page.reload();
     await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 0');
     await expect(page.getByTestId('phrasebank-empty-state')).toBeVisible();
+    await expect(page.getByTestId('open-saved-phrasebank')).toBeVisible();
+    await page.getByTestId('open-saved-phrasebank').click();
+    await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 5');
+    await page.getByTestId('tab-phrases').click();
+    await expect(page.getByTestId('phrase-list')).toContainText(SENTINEL);
+
+    // The saved user-authored profile is consumed by Writing QA as local read-only policy.
+    await page.goto('/writing-qa');
+    await page.getByTestId('load-saved-phrasebank-policy').click();
+    await expect(page.getByTestId('policy-status-notice')).toContainText('Loaded saved local editorial workspace');
+    await page.getByTestId('policy-profile-select').selectOption({ label: 'Synthetic User Custom Style (bilingual-en-tr)' });
+    await page.getByTestId('qa-single-textarea').fill('We use customforbidden as a synthetic marker.');
+    await page.getByTestId('run-qa-btn').click();
+    await expect(page.getByTestId('qa-finding-row-editorial-avoid-form').first()).toContainText('customforbidden');
+
+    await page.goto('/phrasebank');
+    await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 0');
 
     const browserLeakCheck = await page.evaluate(() => ({
       localStorageKeys: Object.keys(window.localStorage),
@@ -153,13 +187,13 @@ test('WP05 end-to-end: /exchange link, session-only /phrasebank, exact vs folded
     expect(browserLeakCheck.sessionStorageKeys).toHaveLength(0);
     expect(browserLeakCheck.href).not.toContain(SENTINEL);
 
-    // 10. Reopen saved portable JSON into empty workspace -> restores exact Rev 3, phrase, and conflict
+    // 10. Reopen portable v1 JSON into the empty session -> restores the same revision, phrase, and conflict
     await page.getByTestId('tab-portable').click();
     await page.getByTestId('open-portable-file-input').setInputFiles(savedPortablePath);
     await expect(page.getByTestId('staged-portable-preview')).toContainText('SHA-256 Verified');
     await page.getByTestId('portable-open-consent').check();
     await page.getByTestId('confirm-open-portable-btn').click();
-    await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 3');
+    await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 5');
 
     await page.getByTestId('tab-phrases').click();
     await expect(page.getByTestId('phrase-list')).toContainText(SENTINEL);

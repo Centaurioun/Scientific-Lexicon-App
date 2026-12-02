@@ -6,6 +6,7 @@ import { findContainingSectionIndex, type ParsedDocument } from '@/domain/docume
 import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/processing-limits';
 import {
   compareCodeUnits,
+  activeCanonicalExpressions,
   formatLanguageUse,
   isExpressionProtected,
   type Expression,
@@ -15,6 +16,8 @@ import {
 import {
   compareTurkishSpans,
   TURKISH_LIMITS,
+  TURKISH_MORPHOLOGY_POLICY_V1,
+  TURKISH_MORPHOLOGY_POLICY_V3,
   TURKISH_MORPHOLOGY_POLICY_V2,
   TURKISH_MORPHOLOGY_POLICY_VERSION,
   type TurkishAnalysisMode,
@@ -820,7 +823,7 @@ export function selectBoundedTurkishExpressions(
       ? new Set(selectedExpressionIds)
       : null;
 
-  const filtered = snapshot.expressions
+  const filtered = activeCanonicalExpressions(snapshot)
     .filter((expr) => {
       if (allowedIds && !allowedIds.has(expr.id)) return false;
       if (expr.language.kind === 'shared') return true;
@@ -852,7 +855,9 @@ function buildMorphologyIndex(
   policyVersion: TurkishMorphologyPolicyVersion,
 ): Map<string, IndexedMorphBase[]> {
   const index = new Map<string, IndexedMorphBase[]>();
-  const isV2 = policyVersion === TURKISH_MORPHOLOGY_POLICY_V2;
+  const isV2 = policyVersion !== TURKISH_MORPHOLOGY_POLICY_V1;
+  const isV3 = policyVersion === TURKISH_MORPHOLOGY_POLICY_V3;
+  const isModern = isV2 || isV3;
 
   const addEntry = (key: string, entry: IndexedMorphBase) => {
     const list = index.get(key) ?? [];
@@ -865,7 +870,7 @@ function buildMorphologyIndex(
     const isProtected = isExpressionProtected(expr, assertions);
     // In legacy tr-morph-v1, protected expressions were skipped; in tr-morph-v2, protected
     // Turkish expressions participate in read-only morphology recognition with protectedByAssertion=true.
-    if (!isV2 && isProtected) continue;
+    if (!isModern && isProtected) continue;
 
     const parts = expr.text.trim().split(/\s+/).filter(Boolean);
     if (parts.length === 0 || parts.length > TURKISH_LIMITS.maxTokenNgramWidth) continue;
@@ -879,9 +884,11 @@ function buildMorphologyIndex(
     if (!inspectStemPhonology(lastTokenLower)) continue;
 
     const prefixLower = parts.slice(0, -1).map((p) => turkishSurfaceLowercase(p));
-    const softenedStem = isV2 ? VALIDATED_TR_CONSONANT_SOFTENING_STEMS[lastTokenLower] : undefined;
+    const softenedStem = isModern ? VALIDATED_TR_CONSONANT_SOFTENING_STEMS[lastTokenLower] : undefined;
     const lastChar = lastTokenLower[lastTokenLower.length - 1];
-    const isPossessive3sgEnding = POSSESSIVE_3SG_VOWELS.has(lastChar);
+    const isCompound = expr.lexicalMetadata.classKind === 'tr-possessive-3sg-compound';
+    const isPossessive3sgEnding =
+      POSSESSIVE_3SG_VOWELS.has(lastChar) && (!isV3 || isCompound);
 
     addEntry(lastTokenLower, {
       expr,
@@ -895,7 +902,7 @@ function buildMorphologyIndex(
       isPossessive3sgEnding,
     });
 
-    if (isV2 && softenedStem) {
+    if (isModern && softenedStem) {
       addEntry(softenedStem, {
         expr,
         protectedByAssertion: isProtected,
@@ -909,7 +916,7 @@ function buildMorphologyIndex(
       });
     }
 
-    if (isV2) {
+    if (!isV3 || isCompound) {
       const strippedPluralStem = deriveStrippedPossessiveCompoundStem(
         lastTokenLower,
         parts.length,
@@ -923,6 +930,26 @@ function buildMorphologyIndex(
           lastTokenLower,
           stemKeyLower: strippedPluralStem,
           stemVariantKind: 'compound-stripped-3sg-for-plural',
+          requiresSofteningBeforeVowel: false,
+          isPossessive3sgEnding: false,
+        });
+      }
+    }
+
+    if (isV3 && expr.lexicalMetadata.classKind === 'tr-softening-stem') {
+      for (const alternate of expr.lexicalMetadata.allowlistedAlternates) {
+        const alternateParts = alternate.trim().split(/\s+/).filter(Boolean);
+        if (alternateParts.length !== parts.length) continue;
+        const alternateLast = turkishSurfaceLowercase(alternateParts.at(-1) ?? '');
+        if (!PURE_TR_LEXICAL_TOKEN_RE.test(alternateLast)) continue;
+        addEntry(alternateLast, {
+          expr,
+          protectedByAssertion: isProtected,
+          prefixLower: alternateParts.slice(0, -1).map(turkishSurfaceLowercase),
+          lastToken: alternateParts.at(-1) ?? '',
+          lastTokenLower: alternateLast,
+          stemKeyLower: alternateLast,
+          stemVariantKind: 'softened-before-vowel',
           requiresSofteningBeforeVowel: false,
           isPossessive3sgEnding: false,
         });
@@ -982,7 +1009,7 @@ export async function analyzeTurkishMorphologyAndExact(
 
   const policyVersion: TurkishMorphologyPolicyVersion =
     input.morphologyPolicyVersion ?? TURKISH_MORPHOLOGY_POLICY_VERSION;
-  const isV2 = policyVersion === TURKISH_MORPHOLOGY_POLICY_V2;
+  const isV2 = policyVersion !== TURKISH_MORPHOLOGY_POLICY_V1;
 
   const { selected, excludedCount } = selectBoundedTurkishExpressions(
     input.snapshot,
@@ -992,7 +1019,7 @@ export async function analyzeTurkishMorphologyAndExact(
   );
 
   const exprById = new Map<string, Expression>();
-  for (const expr of input.snapshot.expressions) {
+  for (const expr of selected) {
     exprById.set(expr.id, expr);
   }
 
@@ -1243,6 +1270,16 @@ export async function analyzeTurkishMorphologyAndExact(
 
       for (const [spanKey, group] of sortedSpanEntries) {
         const rawSurface = input.parsedDocument.text.slice(group.start, group.end);
+        if (
+          policyVersion === TURKISH_MORPHOLOGY_POLICY_V3 &&
+          group.analyses.some((analysis) =>
+            (exprById.get(analysis.baseExpressionId)?.lexicalMetadata.blockedForms ?? []).some(
+              (form) => turkishSurfaceLowercase(form) === turkishSurfaceLowercase(rawSurface),
+            ),
+          )
+        ) {
+          continue;
+        }
         const exactOverlap = exactBySpan.get(spanKey);
 
         // Register span against shared occurrence budget

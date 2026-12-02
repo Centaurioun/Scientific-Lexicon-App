@@ -344,13 +344,14 @@ export class RevisionCachedRegisteredMatcher implements RegisteredMatcher {
   }
 
   async matchForRevision(
+    libraryGeneration: string,
     libraryRevision: number,
     text: string,
     expressions: readonly Expression[],
     options?: MatcherOptions,
   ): Promise<Occurrence[]> {
     throwIfAborted(options?.signal);
-    const cacheKey = `${libraryRevision}:${MATCH_BOUNDARY_POLICY}:${expressions.length}`;
+    const cacheKey = `${libraryGeneration}:${libraryRevision}:${MATCH_BOUNDARY_POLICY}:${expressions.length}`;
     if (this.cachedKey !== cacheKey || !this.cachedIndex) {
       // Validate empty patterns even when text is empty
       const byPattern = buildPatternMap(expressions);

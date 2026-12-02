@@ -12,6 +12,7 @@ import {
 } from '@/adapters/sources/synthetic-source-adapter';
 import { selectEnrichmentTargets } from '@/application/enrichment-tasks';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-27T12:00:00.000Z';
 
@@ -20,70 +21,25 @@ function makeSnapshot(): LibrarySnapshot {
     ...createEmptySnapshot(),
     libraryRevision: 2,
     concepts: [
-      { id: 'c-sulcus', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-pd-1', revision: 1, createdAt: TS, updatedAt: TS },
-      { id: 'c-pd-2', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-p53-lower', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-P53-upper', revision: 0, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-sulcus', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-pd-1', { revision: 1, createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-pd-2', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-p53-lower', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-P53-upper', { createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-1',
-        conceptId: 'c-sulcus',
-        revision: 0,
-        text: 'gingival sulcus',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-2',
-        conceptId: 'c-pd-1',
-        revision: 0,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-3',
-        conceptId: 'c-pd-2',
-        revision: 0,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-4',
-        conceptId: 'c-p53-lower',
-        revision: 0,
-        text: 'p53',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-5',
-        conceptId: 'c-P53-upper',
-        revision: 0,
-        text: 'P53',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-1', 'c-sulcus', 'gingival sulcus', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-2', 'c-pd-1', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-3', 'c-pd-2', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-4', 'c-p53-lower', 'p53', { language: { kind: 'shared' }, createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-5', 'c-P53-upper', 'P53', { language: { kind: 'shared' }, createdAt: TS, updatedAt: TS }),
     ],
     provenance: [
-      { id: 'p-1', expressionId: 'e-1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-2', expressionId: 'e-2', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-3', expressionId: 'e-3', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-4', expressionId: 'e-4', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-5', expressionId: 'e-5', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p-1', 'e-1', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-2', 'e-2', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-3', 'e-3', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-4', 'e-4', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-5', 'e-5', { kind: 'manual', createdAt: TS }),
     ],
   };
 }

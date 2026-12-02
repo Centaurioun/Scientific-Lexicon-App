@@ -1,4 +1,5 @@
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../canonical-v2';
 
 export const S2_FIXTURE_TIMESTAMP = '2026-11-27T00:00:00.000Z';
 
@@ -75,46 +76,19 @@ export function createSyntheticBaselineSnapshot(): LibrarySnapshot {
     ...empty,
     libraryRevision: 3,
     concepts: [
-      { id: 'c-tnf', revision: 0, createdAt: S2_FIXTURE_TIMESTAMP, updatedAt: S2_FIXTURE_TIMESTAMP },
-      { id: 'c-pd-1', revision: 0, createdAt: S2_FIXTURE_TIMESTAMP, updatedAt: S2_FIXTURE_TIMESTAMP },
-      { id: 'c-pd-2', revision: 0, createdAt: S2_FIXTURE_TIMESTAMP, updatedAt: S2_FIXTURE_TIMESTAMP },
+      conceptFixture('c-tnf', { createdAt: S2_FIXTURE_TIMESTAMP }),
+      conceptFixture('c-pd-1', { createdAt: S2_FIXTURE_TIMESTAMP }),
+      conceptFixture('c-pd-2', { createdAt: S2_FIXTURE_TIMESTAMP }),
     ],
     expressions: [
-      {
-        id: 'e-tnf-en',
-        conceptId: 'c-tnf',
-        revision: 0,
-        text: 'TNF-α',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: S2_FIXTURE_TIMESTAMP,
-        updatedAt: S2_FIXTURE_TIMESTAMP,
-      },
-      {
-        id: 'e-pd-1',
-        conceptId: 'c-pd-1',
-        revision: 0,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: S2_FIXTURE_TIMESTAMP,
-        updatedAt: S2_FIXTURE_TIMESTAMP,
-      },
-      {
-        id: 'e-pd-2',
-        conceptId: 'c-pd-2',
-        revision: 0,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: S2_FIXTURE_TIMESTAMP,
-        updatedAt: S2_FIXTURE_TIMESTAMP,
-      },
+      expressionFixture('e-tnf-en', 'c-tnf', 'TNF-α', { createdAt: S2_FIXTURE_TIMESTAMP }),
+      expressionFixture('e-pd-1', 'c-pd-1', 'PD', { role: 'abbreviation', createdAt: S2_FIXTURE_TIMESTAMP }),
+      expressionFixture('e-pd-2', 'c-pd-2', 'PD', { role: 'abbreviation', createdAt: S2_FIXTURE_TIMESTAMP }),
     ],
     provenance: [
-      { id: 'p-1', expressionId: 'e-tnf-en', kind: 'manual', createdAt: S2_FIXTURE_TIMESTAMP, source: null },
-      { id: 'p-2', expressionId: 'e-pd-1', kind: 'manual', createdAt: S2_FIXTURE_TIMESTAMP, source: null },
-      { id: 'p-3', expressionId: 'e-pd-2', kind: 'manual', createdAt: S2_FIXTURE_TIMESTAMP, source: null },
+      provenanceFixture('p-1', 'e-tnf-en', { createdAt: S2_FIXTURE_TIMESTAMP }),
+      provenanceFixture('p-2', 'e-pd-1', { createdAt: S2_FIXTURE_TIMESTAMP }),
+      provenanceFixture('p-3', 'e-pd-2', { createdAt: S2_FIXTURE_TIMESTAMP }),
     ],
   };
 }

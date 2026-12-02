@@ -19,6 +19,7 @@ export {
   parseRestoreApproval,
   validateBackup,
   type BackupEnvelope,
+  type AnyBackupEnvelope,
   type RestoreApproval,
 } from '@/domain/backup';
 

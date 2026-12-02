@@ -162,7 +162,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
       buffer: Buffer.from(postBackupText, 'utf8'),
     });
     await expect(emptyPage.getByTestId('restore-preview')).toBeVisible();
-    await emptyPage.getByRole('button', { name: /Confirm atomic restore/i }).click();
+    await emptyPage.getByTestId('confirm-empty-restore').click();
     await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
     await expect(emptyPage.getByTestId('export-preview')).toContainText(
       'SYNTH_APPROVED_IMPORT_TERM_E8'

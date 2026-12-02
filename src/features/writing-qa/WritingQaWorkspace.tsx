@@ -238,6 +238,22 @@ export function WritingQaWorkspace() {
     }
   };
 
+  const handleLoadSavedPhrasebank = async () => {
+    setPolicyError(null);
+    setPolicyStatusNotice(null);
+    try {
+      const saved = await getBrowserLibraryRepository().readPhrasebankWorkspace();
+      if (!saved) {
+        setPolicyError('No saved local Phrasebank workspace is available. Save one explicitly from the Phrasebank workspace first.');
+        return;
+      }
+      if (!(await controller.loadSavedPhrasebankWorkspace(saved.snapshot))) return;
+      setPolicyStatusNotice(`Loaded saved local editorial workspace Rev ${saved.workspaceRevision}; choose its user-authored profile below to run advisory checks.`);
+    } catch (err) {
+      setPolicyError(err instanceof Error ? err.message : 'Could not verify the saved local Phrasebank workspace.');
+    }
+  };
+
   const handlePortablePolicyFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -484,8 +500,8 @@ export function WritingQaWorkspace() {
                   }
                 />
                 <span>
-                  Opt-in Turkish morphology advisories (tr-morph-v2 — recognizes inflected Turkish
-                  compounds, possessives &amp; softening as advisory matches)
+                  Opt-in Turkish morphology advisories (tr-morph-v3 — requires reviewed lexical
+                  classification; compound, possessive &amp; softening hypotheses stay advisory)
                 </span>
               </label>
               <label className="checkbox-row">
@@ -539,6 +555,14 @@ export function WritingQaWorkspace() {
                     onClick={() => void handleLoadWp05Sample()}
                   >
                     Load WP05 Synthetic Sample
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="load-saved-phrasebank-policy"
+                    onClick={() => void handleLoadSavedPhrasebank()}
+                  >
+                    Load saved local Phrasebank
                   </button>
                   {state.policyWorkspace && (
                     <button

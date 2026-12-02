@@ -5,133 +5,26 @@ import {
   lookupExpressions,
 } from '@/application/library';
 import type { LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, snapshotFixture } from '../fixtures/canonical-v2';
 
 function createLookupSnapshot(): LibrarySnapshot {
   const now = '2026-11-27T00:00:00Z';
-  return {
-    schemaVersion: 1,
+  return snapshotFixture({
     libraryRevision: 4,
-    concepts: [
-      { id: 'c-pd-1', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-pd-2', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-p53-gene', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-p53-prot', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-hla-1', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-hla-2', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-tr-1', revision: 1, createdAt: now, updatedAt: now },
-      { id: 'c-tnf', revision: 1, createdAt: now, updatedAt: now },
-    ],
+    concepts: ['c-pd-1', 'c-pd-2', 'c-p53-gene', 'c-p53-prot', 'c-hla-1', 'c-hla-2', 'c-tr-1', 'c-tnf']
+      .map((id) => conceptFixture(id, { revision: 1, createdAt: now })),
     expressions: [
-      {
-        id: 'e-pd-1',
-        conceptId: 'c-pd-1',
-        revision: 1,
-        text: 'PD',
-        language: { kind: 'shared' },
-        role: 'abbreviation',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-pd-1-full',
-        conceptId: 'c-pd-1',
-        revision: 1,
-        text: 'probing depth',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-pd-2',
-        conceptId: 'c-pd-2',
-        revision: 1,
-        text: 'PD',
-        language: { kind: 'shared' },
-        role: 'abbreviation',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-pd-2-full',
-        conceptId: 'c-pd-2',
-        revision: 1,
-        text: 'Parkinson disease',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-p53-lo',
-        conceptId: 'c-p53-gene',
-        revision: 1,
-        text: 'p53',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-p53-hi',
-        conceptId: 'c-p53-prot',
-        revision: 1,
-        text: 'P53',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-hla-b',
-        conceptId: 'c-hla-1',
-        revision: 1,
-        text: 'HLA-B',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-hla-b27',
-        conceptId: 'c-hla-2',
-        revision: 1,
-        text: 'HLA-B27',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-tr-ist',
-        conceptId: 'c-tr-1',
-        revision: 1,
-        text: 'İstanbul',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-tr-isik',
-        conceptId: 'c-tr-1',
-        revision: 1,
-        text: 'ışık',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'alternative',
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: 'e-tnf',
-        conceptId: 'c-tnf',
-        revision: 1,
-        text: 'TNF-α',
-        language: { kind: 'shared' },
-        role: 'abbreviation',
-        createdAt: now,
-        updatedAt: now,
-      },
+      expressionFixture('e-pd-1', 'c-pd-1', 'PD', { revision: 1, language: { kind: 'shared' }, role: 'abbreviation', createdAt: now }),
+      expressionFixture('e-pd-1-full', 'c-pd-1', 'probing depth', { revision: 1, createdAt: now }),
+      expressionFixture('e-pd-2', 'c-pd-2', 'PD', { revision: 1, language: { kind: 'shared' }, role: 'abbreviation', createdAt: now }),
+      expressionFixture('e-pd-2-full', 'c-pd-2', 'Parkinson disease', { revision: 1, createdAt: now }),
+      expressionFixture('e-p53-lo', 'c-p53-gene', 'p53', { revision: 1, language: { kind: 'shared' }, createdAt: now }),
+      expressionFixture('e-p53-hi', 'c-p53-prot', 'P53', { revision: 1, language: { kind: 'shared' }, createdAt: now }),
+      expressionFixture('e-hla-b', 'c-hla-1', 'HLA-B', { revision: 1, language: { kind: 'shared' }, createdAt: now }),
+      expressionFixture('e-hla-b27', 'c-hla-2', 'HLA-B27', { revision: 1, language: { kind: 'shared' }, createdAt: now }),
+      expressionFixture('e-tr-ist', 'c-tr-1', 'İstanbul', { revision: 1, language: { kind: 'language', tag: 'tr' }, createdAt: now }),
+      expressionFixture('e-tr-isik', 'c-tr-1', 'ışık', { revision: 1, language: { kind: 'language', tag: 'tr' }, role: 'alternative', createdAt: now }),
+      expressionFixture('e-tnf', 'c-tnf', 'TNF-α', { revision: 1, language: { kind: 'shared' }, role: 'abbreviation', createdAt: now }),
     ],
     assertions: [],
     provenance: [],
@@ -139,7 +32,7 @@ function createLookupSnapshot(): LibrarySnapshot {
     runs: [],
     batches: [],
     audit: [],
-  };
+  });
 }
 
 describe('D9: Improved terminology lookup modes and homonym navigation', () => {
@@ -213,5 +106,16 @@ describe('D9: Improved terminology lookup modes and homonym navigation', () => {
       { sharedSurface: 'PD', conceptId: 'c-pd-2' },
     ]);
     expect(snapshot.libraryRevision).toBe(4);
+  });
+
+  it('hides expressions whose concept is archived or merged from active lookup', () => {
+    const snapshot = createLookupSnapshot();
+    snapshot.concepts.find((concept) => concept.id === 'c-pd-1')!.lifecycleStatus = 'archived';
+    snapshot.concepts.find((concept) => concept.id === 'c-pd-2')!.lifecycleStatus = 'merged';
+
+    expect(findExpressions(snapshot, 'PD')).toEqual([]);
+    expect(lookupExpressions(snapshot, { query: 'PD', includeArchived: true }).map((e) => e.id)).toEqual([
+      'e-pd-1', 'e-pd-2',
+    ]);
   });
 });

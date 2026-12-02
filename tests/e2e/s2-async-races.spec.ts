@@ -187,13 +187,23 @@ test('reconciles a concurrent IndexedDB revision commit when an open approval se
       req.onerror = () => reject(req.error);
     });
     const now = new Date().toISOString();
+    const generation = await new Promise<string>((resolve, reject) => {
+      const tx = db.transaction('meta', 'readonly');
+      const read = tx.objectStore('meta').get('library');
+      read.onsuccess = () => resolve((read.result as { libraryGeneration: string }).libraryGeneration);
+      read.onerror = () => reject(read.error);
+    });
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(
         ['meta', 'concepts', 'expressions', 'provenance', 'batches', 'audit'],
         'readwrite',
       );
-      tx.objectStore('meta').put({ key: 'library', schemaVersion: 1, libraryRevision: 1 });
-      tx.objectStore('concepts').put({ id: 'ext-c-1', revision: 0, createdAt: now, updatedAt: now });
+      tx.objectStore('meta').put({ key: 'library', schemaVersion: 2, libraryGeneration: generation, libraryRevision: 1 });
+      tx.objectStore('concepts').put({
+        id: 'ext-c-1', revision: 0, lifecycleStatus: 'active', mergedIntoConceptId: null,
+        labels: [], subjectFields: [], definitions: [], notes: '', domainProfileIds: [],
+        createdAt: now, updatedAt: now,
+      });
       tx.objectStore('expressions').put({
         id: 'ext-e-1',
         conceptId: 'ext-c-1',
@@ -201,6 +211,8 @@ test('reconciles a concurrent IndexedDB revision commit when an open approval se
         text: 'ExternalConcurrentTerm',
         language: { kind: 'language', tag: 'en' },
         role: 'preferred',
+        lifecycleStatus: 'active',
+        lexicalMetadata: { classKind: 'unknown', allowlistedAlternates: [], blockedForms: [], note: '', policyRevision: 0 },
         createdAt: now,
         updatedAt: now,
       });
@@ -210,11 +222,15 @@ test('reconciles a concurrent IndexedDB revision commit when an open approval se
         kind: 'manual',
         createdAt: now,
         source: null,
+        externalRef: null,
       });
       tx.objectStore('batches').put({
         batchId: 'ext-batch-1',
         digest: 'b'.repeat(64),
         appliedRevision: 1,
+        generation,
+        originSchemaVersion: 2,
+        replayable: true,
       });
       tx.objectStore('audit').put({
         id: 'ext-a-1',

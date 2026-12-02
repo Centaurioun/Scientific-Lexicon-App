@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 import {
   inspectLibraryQuality,
   paginateQualityItems,
@@ -27,91 +28,28 @@ describe('WP03 E7: Read-only quality and maintenance inspector', () => {
       ...createEmptySnapshot(),
       libraryRevision: 9,
       concepts: [
-        { id: 'c-1', revision: 2, createdAt: TS, updatedAt: TS }, // EN-only, has exact same-concept duplicate for 'PD' + user-confirmed assertion
-        { id: 'c-2', revision: 1, createdAt: TS, updatedAt: TS }, // TR-only + shared homonym 'PD' (alternative role, no preferred role)
-        { id: 'c-3', revision: 0, createdAt: TS, updatedAt: TS }, // undetermined language + unspecified role + formula-leading text
+        conceptFixture('c-1', { revision: 2, createdAt: TS, updatedAt: TS }), // EN-only, has exact same-concept duplicate for 'PD' + user-confirmed assertion
+        conceptFixture('c-2', { revision: 1, createdAt: TS, updatedAt: TS }), // TR-only + shared homonym 'PD' (alternative role, no preferred role)
+        conceptFixture('c-3', { revision: 0, createdAt: TS, updatedAt: TS }), // undetermined language + unspecified role + formula-leading text
       ],
       expressions: [
-        {
-          id: 'e-1a',
-          conceptId: 'c-1',
-          revision: 1,
-          text: 'PD',
-          language: { kind: 'language', tag: 'en' },
-          role: 'abbreviation',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-1b',
-          conceptId: 'c-1',
-          revision: 0,
-          text: 'PD',
-          language: { kind: 'language', tag: 'en' },
-          role: 'abbreviation',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-1c',
-          conceptId: 'c-1',
-          revision: 0,
-          text: 'probing depth',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-2a',
-          conceptId: 'c-2',
-          revision: 0,
-          text: 'PD',
-          language: { kind: 'language', tag: 'en' },
-          role: 'abbreviation',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-2b',
-          conceptId: 'c-2',
-          revision: 0,
-          text: 'Parkinson hastalığı',
-          language: { kind: 'language', tag: 'tr' },
-          role: 'alternative',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-3a',
-          conceptId: 'c-3',
-          revision: 0,
-          text: '=1+1+TNF-α',
-          language: { kind: 'undetermined' },
-          role: 'unspecified',
-          createdAt: TS,
-          updatedAt: TS,
-        },
+        expressionFixture('e-1a', 'c-1', 'PD', { revision: 1, role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-1b', 'c-1', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-1c', 'c-1', 'probing depth', { createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-2a', 'c-2', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-2b', 'c-2', 'Parkinson hastalığı', { language: { kind: 'language', tag: 'tr' }, role: 'alternative', createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-3a', 'c-3', '=1+1+TNF-α', { language: { kind: 'undetermined' }, role: 'unspecified', createdAt: TS, updatedAt: TS }),
       ],
       assertions: [
-        {
-          id: 'a-1a',
-          expressionId: 'e-1a',
-          field: 'text',
-          value: 'PD',
-          recordRevision: 1,
-          kind: 'user-confirmed',
-          actor: 'local-user',
-          assertedAt: TS,
-        },
+        assertionFixture('a-1a', 'e-1a', 'PD', 1, TS),
       ],
       provenance: [
-        { id: 'p-1a', expressionId: 'e-1a', kind: 'manual', createdAt: TS, source: null },
-        { id: 'p-1b', expressionId: 'e-1b', kind: 'manual', createdAt: TS, source: null },
-        { id: 'p-1c', expressionId: 'e-1c', kind: 'manual', createdAt: TS, source: null },
-        { id: 'p-2a', expressionId: 'e-2a', kind: 'manual', createdAt: TS, source: null },
-        { id: 'p-2b', expressionId: 'e-2b', kind: 'manual', createdAt: TS, source: null },
-        { id: 'p-3a', expressionId: 'e-3a', kind: 'manual', createdAt: TS, source: null },
+        provenanceFixture('p-1a', 'e-1a', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-1b', 'e-1b', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-1c', 'e-1c', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-2a', 'e-2a', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-2b', 'e-2b', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-3a', 'e-3a', { kind: 'manual', createdAt: TS }),
       ],
     };
 
@@ -175,16 +113,7 @@ describe('WP03 E7: Read-only quality and maintenance inspector', () => {
       libraryRevision: 1,
       concepts: [],
       expressions: [
-        {
-          id: 'e-orphan',
-          conceptId: 'c-missing',
-          revision: 0,
-          text: 'Orphan term',
-          language: { kind: 'language' as const, tag: 'en' as const },
-          role: 'preferred' as const,
-          createdAt: TS,
-          updatedAt: TS,
-        },
+        expressionFixture('e-orphan', 'c-missing', 'Orphan term', { createdAt: TS, updatedAt: TS }),
       ],
     };
 
@@ -201,29 +130,11 @@ describe('WP03 E7: Read-only quality and maintenance inspector', () => {
       const cid = `c-${String(i).padStart(5, '0')}`;
       const eid1 = `e-${String(i).padStart(5, '0')}-en`;
       const eid2 = `e-${String(i).padStart(5, '0')}-tr`;
-      concepts.push({ id: cid, revision: 1, createdAt: TS, updatedAt: TS });
-      expressions.push({
-        id: eid1,
-        conceptId: cid,
-        revision: 0,
-        text: `Term_EN_${i}`,
-        language: { kind: 'language' as const, tag: 'en' as const },
-        role: 'preferred' as const,
-        createdAt: TS,
-        updatedAt: TS,
-      });
-      expressions.push({
-        id: eid2,
-        conceptId: cid,
-        revision: 0,
-        text: `Term_TR_${i}`,
-        language: { kind: 'language' as const, tag: 'tr' as const },
-        role: 'unspecified' as const,
-        createdAt: TS,
-        updatedAt: TS,
-      });
-      provenance.push({ id: `p-${eid1}`, expressionId: eid1, kind: 'manual' as const, createdAt: TS, source: null });
-      provenance.push({ id: `p-${eid2}`, expressionId: eid2, kind: 'manual' as const, createdAt: TS, source: null });
+      concepts.push(conceptFixture(cid, { revision: 1, createdAt: TS, updatedAt: TS }));
+      expressions.push(expressionFixture(eid1, cid, `Term_EN_${i}`, { createdAt: TS, updatedAt: TS }));
+      expressions.push(expressionFixture(eid2, cid, `Term_TR_${i}`, { language: { kind: 'language', tag: 'tr' }, role: 'unspecified', createdAt: TS, updatedAt: TS }));
+      provenance.push(provenanceFixture(`p-${eid1}`, eid1, { kind: 'manual', createdAt: TS }));
+      provenance.push(provenanceFixture(`p-${eid2}`, eid2, { kind: 'manual', createdAt: TS }));
     }
 
     const scaleSnap: LibrarySnapshot = {

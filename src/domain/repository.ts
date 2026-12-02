@@ -12,9 +12,10 @@ export interface LibraryCommitNotification {
   readonly generation: string;
 }
 
+/** Version values are logical Dexie schema versions; native IndexedDB versions are multiplied by ten. */
 export type LibraryStorageInspection =
   | { status: 'ready-v2'; version: 2 }
-  | { status: 'fresh-empty'; version: 0 | 1 }
+  | { status: 'fresh-empty'; version: 0 | 1 | 2 }
   | {
       status: 'migration-required-v1';
       version: 1;

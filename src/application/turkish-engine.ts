@@ -1,6 +1,7 @@
 import { AHOCORASICK_TABLE_ADAPTER_VERSION } from '@/adapters/matching/registered-matcher';
 import { OccurrenceLimitTracker } from '@/domain/processing-limits';
 import {
+  activeCanonicalExpressions,
   compareCodeUnits,
   formatLanguageUse,
   isExpressionProtected,
@@ -205,7 +206,7 @@ export async function runTurkishAnalysis(
   const scopedGlossary: TurkishScopedGlossaryItem[] = [];
   if (input.snapshot) {
     const exprsByConcept = new Map<string, Expression[]>();
-    for (const expr of input.snapshot.expressions) {
+    for (const expr of activeCanonicalExpressions(input.snapshot)) {
       const bucket = exprsByConcept.get(expr.conceptId) ?? [];
       bucket.push(expr);
       exprsByConcept.set(expr.conceptId, bucket);

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { runBilingualConsistencyQaCheck } from '@/application/writing-qa-bilingual';
-import { parseLibrarySnapshot } from '@/domain/schema';
+import { legacySnapshotFixtureAsV2 } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-30T12:00:00.000Z';
 
 function buildBilingualSnapshot() {
-  return parseLibrarySnapshot({
+  return legacySnapshotFixtureAsV2({
     schemaVersion: 1,
     libraryRevision: 5,
     concepts: [

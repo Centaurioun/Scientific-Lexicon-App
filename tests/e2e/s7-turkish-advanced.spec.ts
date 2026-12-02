@@ -82,8 +82,9 @@ test.describe('WP07 S7 — Turkish & Mixed Analysis Workspace E2E', () => {
     }
     const downloadedText = Buffer.concat(chunks).toString('utf8');
     expect(downloadedText).not.toContain(rawSentinel);
-    const parsedExport = JSON.parse(downloadedText) as Record<string, unknown>;
+    const parsedExport = JSON.parse(downloadedText) as { format: string; metadata: { morphologyPolicyVersion: string } };
     expect(parsedExport.format).toBe('termforge-turkish-analysis-report');
+    expect(parsedExport.metadata.morphologyPolicyVersion).toBe('tr-morph-v3');
 
     // 5. Editing text invalidates stale results immediately
     await page.getByTestId('tr-text-input').fill('Değişen sentetik metin.');

@@ -23,7 +23,9 @@ test('extraction review discovers unknown candidates on empty library, supports 
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 
   // Approve creating a concept for TNF-α
-  const tnfRow = page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' }).first();
+  const tnfRow = page.getByTestId('candidate-row').filter({
+    has: page.getByRole('button', { name: 'TNF-α', exact: true }),
+  });
   await tnfRow.getByRole('button', { name: 'Create concept' }).click();
   await expect(page.getByRole('dialog', { name: 'Review and approve change' })).toBeVisible();
   await page.getByRole('button', { name: 'Approve and save' }).click();
@@ -33,7 +35,9 @@ test('extraction review discovers unknown candidates on empty library, supports 
   // Re-analyze and verify TNF-α is now classified as known-form
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await page.getByRole('tab', { name: /Known forms/i }).click();
-  await expect(page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' })).toBeVisible();
+  await expect(page.getByTestId('candidate-row').filter({
+    has: page.getByRole('button', { name: 'TNF-α', exact: true }),
+  })).toBeVisible();
 });
 
 test('changing source text clears previous run results and disables old candidate actions', async ({ page }) => {
@@ -41,7 +45,9 @@ test('changing source text clears previous run results and disables old candidat
   const source = page.getByLabel('English scientific source text');
   await source.fill('Synthetic source A contains TNF-α.');
   await page.getByRole('button', { name: 'Analyze locally' }).click();
-  const oldCandidate = page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' });
+  const oldCandidate = page.getByTestId('candidate-row').filter({
+    has: page.getByRole('button', { name: 'TNF-α', exact: true }),
+  });
   await expect(oldCandidate).toBeVisible();
 
   await source.fill('Synthetic source B contains IL-6.');
@@ -61,9 +67,13 @@ test('stages multiple candidates into the session curation cart with optional re
   await expect(page.getByTestId('candidate-row').first()).toBeVisible();
 
   // Stage two candidates into the session curation cart
-  const tnfRow = page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' }).first();
+  const tnfRow = page.getByTestId('candidate-row').filter({
+    has: page.getByRole('button', { name: 'TNF-α', exact: true }),
+  });
   await tnfRow.getByTestId('stage-concept-btn').click();
-  const cd4Row = page.getByTestId('candidate-row').filter({ hasText: 'CD4+' }).first();
+  const cd4Row = page.getByTestId('candidate-row').filter({
+    has: page.getByRole('button', { name: 'CD4+', exact: true }),
+  });
   await cd4Row.getByTestId('stage-concept-btn').click();
 
   await expect(page.getByTestId('curation-cart-row')).toHaveCount(2);
@@ -85,7 +95,11 @@ test('stages multiple candidates into the session curation cart with optional re
 
   // Working view is automatically reconciled to Rev 1 (no stale lockout!) and TNF-α is immediately known-form
   await page.getByRole('tab', { name: /Known forms/i }).click();
-  await expect(page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' })).toBeVisible();
-  await expect(page.getByTestId('candidate-row').filter({ hasText: 'CD4+' })).toBeVisible();
+  await expect(page.getByTestId('candidate-row').filter({
+    has: page.getByRole('button', { name: 'TNF-α', exact: true }),
+  })).toBeVisible();
+  await expect(page.getByTestId('candidate-row').filter({
+    has: page.getByRole('button', { name: 'CD4+', exact: true }),
+  })).toBeVisible();
 });
 

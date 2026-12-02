@@ -7,60 +7,28 @@ import {
 } from '@/domain/review-exchange';
 import { selectEnrichmentTargets } from '@/application/enrichment-tasks';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, FIXTURE_GENERATION, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-27T12:00:00.000Z';
 
 function makeSnapshotWithSentinels(): LibrarySnapshot {
   return {
-    ...createEmptySnapshot(),
+    ...createEmptySnapshot(FIXTURE_GENERATION),
     libraryRevision: 7,
     concepts: [
-      { id: 'c-target', revision: 2, createdAt: TS, updatedAt: TS },
-      { id: 'c-unrelated-sentinel', revision: 9, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-target', { revision: 2, createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-unrelated-sentinel', { revision: 9, createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-target',
-        conceptId: 'c-target',
-        revision: 1,
-        text: 'gingival sulcus',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-unrelated',
-        conceptId: 'c-unrelated-sentinel',
-        revision: 0,
-        text: 'SENTINEL_UNRELATED_CONCEPT_DO_NOT_EXPORT',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-target', 'c-target', 'gingival sulcus', { revision: 1, createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-unrelated', 'c-unrelated-sentinel', 'SENTINEL_UNRELATED_CONCEPT_DO_NOT_EXPORT', { createdAt: TS, updatedAt: TS }),
     ],
     assertions: [
-      {
-        id: 'a-1',
-        expressionId: 'e-target',
-        field: 'text',
-        value: 'gingival sulcus',
-        recordRevision: 1,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: TS,
-      },
+      assertionFixture('a-1', 'e-target', 'gingival sulcus', 1, TS),
     ],
     provenance: [
-      {
-        id: 'p-1',
-        expressionId: 'e-target',
-        kind: 'reviewed-candidate',
-        createdAt: TS,
-        source: { documentId: 'doc-1', runId: 'run-1', start: 0, end: 15 },
-      },
-      { id: 'p-2', expressionId: 'e-unrelated', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p-1', 'e-target', { kind: 'reviewed-candidate', createdAt: TS, source: { documentId: 'doc-1', runId: 'run-1', start: 0, end: 15 } }),
+      provenanceFixture('p-2', 'e-unrelated', { kind: 'manual', createdAt: TS }),
     ],
     documents: [
       {
@@ -96,6 +64,9 @@ function makeSnapshotWithSentinels(): LibrarySnapshot {
         batchId: 'batch-1',
         digest: 'a'.repeat(64),
         appliedRevision: 7,
+        generation: FIXTURE_GENERATION,
+        originSchemaVersion: 2,
+        replayable: false,
       },
     ],
     audit: [
@@ -227,22 +198,11 @@ describe('WP04 F4: Standardized external-review ReviewTaskPacket v1', () => {
 
     // Exceed 256 KiB total packet size using large scoped expressions on a snapshot concept
     const hugeSnapshot: LibrarySnapshot = {
-      ...createEmptySnapshot(),
+      ...createEmptySnapshot(FIXTURE_GENERATION),
       libraryRevision: 7,
-      concepts: [{ id: 'c-target', revision: 2, createdAt: TS, updatedAt: TS }],
-      expressions: [
-        {
-          id: 'e-huge',
-          conceptId: 'c-target',
-          revision: 0,
-          text: 'H'.repeat(270_000),
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-      ],
-      provenance: [{ id: 'p-huge', expressionId: 'e-huge', kind: 'manual', createdAt: TS, source: null }],
+      concepts: [conceptFixture('c-target', { revision: 2, createdAt: TS, updatedAt: TS })],
+      expressions: [expressionFixture('e-huge', 'c-target', 'H'.repeat(270_000), { createdAt: TS, updatedAt: TS })],
+      provenance: [provenanceFixture('p-huge', 'e-huge', { kind: 'manual', createdAt: TS })],
     };
     const hugeSel = selectEnrichmentTargets(
       hugeSnapshot,

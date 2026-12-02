@@ -9,6 +9,7 @@ import {
   BLOCK01_SYNTHETIC_EVAL_PARTITION,
 } from '@/domain/block01-synthetic-challenge-fixtures';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-12-01T00:00:00.000Z';
 
@@ -81,41 +82,14 @@ describe('B1-06: English Advisory Inflection and Case Recognition', () => {
       ...createEmptySnapshot(),
       libraryRevision: 1,
       concepts: [
-        { id: 'c-cell-bio', revision: 0, createdAt: TS, updatedAt: TS },
-        { id: 'c-cell-battery', revision: 0, createdAt: TS, updatedAt: TS },
-        { id: 'c-ligament', revision: 0, createdAt: TS, updatedAt: TS },
+        conceptFixture('c-cell-bio', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-cell-battery', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-ligament', { createdAt: TS, updatedAt: TS }),
       ],
       expressions: [
-        {
-          id: 'e-cell-1',
-          conceptId: 'c-cell-bio',
-          revision: 0,
-          text: 'cell',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-cell-2',
-          conceptId: 'c-cell-battery',
-          revision: 0,
-          text: 'cell',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-lig',
-          conceptId: 'c-ligament',
-          revision: 0,
-          text: 'periodontal ligament',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
+        expressionFixture('e-cell-1', 'c-cell-bio', 'cell', { createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-cell-2', 'c-cell-battery', 'cell', { createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-lig', 'c-ligament', 'periodontal ligament', { createdAt: TS, updatedAt: TS }),
       ],
     };
 

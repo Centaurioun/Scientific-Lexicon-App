@@ -22,9 +22,11 @@ import {
   type Expression,
   type ExpressionRole,
   type LibrarySnapshot,
+  createAssertionRecord,
 } from '@/domain/schema';
 import { ConceptEditor, type EditorMode } from './ConceptEditor';
 import { ExpressionList } from './ExpressionList';
+import { CurationPanel } from './CurationPanel';
 import {
   LibraryMutationGuard,
   shouldApplyLibraryProposal,
@@ -195,7 +197,8 @@ export function LibraryWorkspace() {
     const now = new Date().toISOString();
     try {
       await handlePropose({
-        schemaVersion: 1,
+        schemaVersion: 2,
+        libraryGeneration: snapshot.libraryGeneration,
         batchId: crypto.randomUUID(),
         baseLibraryRevision: snapshot.libraryRevision,
         ops: [
@@ -204,16 +207,13 @@ export function LibraryWorkspace() {
             opId: crypto.randomUUID(),
             id: expression.id,
             expectedRevision: expression.revision,
-            assertion: {
+            assertion: createAssertionRecord({
               id: crypto.randomUUID(),
               expressionId: expression.id,
-              field: 'text',
               value: expression.text,
               recordRevision: expression.revision + 1,
-              kind: 'user-confirmed',
-              actor: 'local-user',
               assertedAt: now,
-            },
+            }),
           },
         ],
       });
@@ -557,10 +557,22 @@ export function LibraryWorkspace() {
                   setEditorMode({ kind: 'add-expression', concept });
                   setEditorKey((k) => k + 1);
                 }}
+                onEditConceptMetadata={(concept) => {
+                  setActionError(null);
+                  setSelectedConceptId(concept.id);
+                  setEditorMode({ kind: 'edit-concept-metadata', concept });
+                  setEditorKey((k) => k + 1);
+                }}
                 onEditExpression={(expression) => {
                   setActionError(null);
                   setSelectedConceptId(expression.conceptId);
                   setEditorMode({ kind: 'edit-expression', expression });
+                  setEditorKey((k) => k + 1);
+                }}
+                onEditLexicalMetadata={(expression) => {
+                  setActionError(null);
+                  setSelectedConceptId(expression.conceptId);
+                  setEditorMode({ kind: 'edit-expression-lexical-metadata', expression });
                   setEditorKey((k) => k + 1);
                 }}
                 onAssertExpression={(expression) => void handleAssertExpression(expression)}
@@ -586,6 +598,7 @@ export function LibraryWorkspace() {
             </section>
           )}
         </div>
+        {snapshot && <CurationPanel snapshot={snapshot} disabled={storageUnavailable || applying} onPropose={handlePropose} />}
       </main>
 
       <ChangeApprovalDialog

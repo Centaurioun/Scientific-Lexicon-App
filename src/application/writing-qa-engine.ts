@@ -12,7 +12,7 @@ import {
 } from '@/application/writing-qa-terminology';
 import { analyzeTurkishMorphologyAndExact } from '@/application/turkish-morphology';
 import { tokenizeTurkishDocument } from '@/application/turkish-tokenizer';
-import type { LibrarySnapshot } from '@/domain/schema';
+import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import {
   compareQaFindings,
   computeAuditInputDigest,
@@ -398,18 +398,7 @@ export async function runScientificWritingQaAudit(
     const wantBiSurface = enabled.has('bilingual-surface-checks');
 
     const snapshotToUse: LibrarySnapshot =
-      input.snapshot ?? {
-        schemaVersion: 1,
-        libraryRevision: 0,
-        concepts: [],
-        expressions: [],
-        assertions: [],
-        provenance: [],
-        documents: [],
-        runs: [],
-        batches: [],
-        audit: [],
-      };
+      input.snapshot ?? createEmptySnapshot();
 
     const biOut = await runBilingualConsistencyQaCheck({
       snapshot: snapshotToUse,

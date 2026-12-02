@@ -25,6 +25,7 @@ import {
 import { makeOccurrenceId, type ExtractionRun } from '@/domain/extraction';
 import type { LibraryRepository } from '@/domain/repository';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 class InMemoryTestRepo implements LibraryRepository {
   private current: LibrarySnapshot = createEmptySnapshot();
@@ -37,10 +38,10 @@ class InMemoryTestRepo implements LibraryRepository {
     const decision = evaluateChangeOnSnapshot(this.current, proposal.payload, approval);
     if (decision.kind === 'apply') {
       this.current = decision.nextSnapshot;
-      return { status: 'applied', revision: decision.nextRevision };
+      return { status: 'applied', revision: decision.nextRevision, generation: decision.generation };
     }
     if (decision.kind === 'replay') {
-      return { status: 'replay', revision: decision.revision };
+      return { status: 'replay', revision: decision.revision, generation: this.current.libraryGeneration };
     }
     return decision.result;
   }
@@ -119,36 +120,17 @@ describe('B1-03: Staged Curation Cart and Extraction Post-Commit Working-View Li
 
     // First create one seed concept so we can also test multiple addExpression ops to the same concept
     const seedPayload = {
-      schemaVersion: 1 as const,
+      schemaVersion: 2 as const,
+      libraryGeneration: initialSnapshot.libraryGeneration,
       batchId: 'seed-batch-1',
       baseLibraryRevision: 0,
       ops: [
         {
           kind: 'createConcept' as const,
           opId: 'seed-op-1',
-          concept: {
-            id: 'c-pdlsc',
-            revision: 0,
-            createdAt: '2026-12-01T00:00:00.000Z',
-            updatedAt: '2026-12-01T00:00:00.000Z',
-          },
-          firstExpression: {
-            id: 'e-pdlsc-pref',
-            conceptId: 'c-pdlsc',
-            revision: 0,
-            text: 'periodontal ligament stem cell',
-            language: { kind: 'language' as const, tag: 'en' as const },
-            role: 'preferred' as const,
-            createdAt: '2026-12-01T00:00:00.000Z',
-            updatedAt: '2026-12-01T00:00:00.000Z',
-          },
-          provenance: {
-            id: 'p-pdlsc-pref',
-            expressionId: 'e-pdlsc-pref',
-            kind: 'manual' as const,
-            createdAt: '2026-12-01T00:00:00.000Z',
-            source: null,
-          },
+          concept: conceptFixture('c-pdlsc', { createdAt: '2026-12-01T00:00:00.000Z' }),
+          firstExpression: expressionFixture('e-pdlsc-pref', 'c-pdlsc', 'periodontal ligament stem cell', { createdAt: '2026-12-01T00:00:00.000Z' }),
+          provenance: provenanceFixture('p-pdlsc-pref', 'e-pdlsc-pref', { kind: 'manual', createdAt: '2026-12-01T00:00:00.000Z' }),
         },
       ],
     };
@@ -316,7 +298,8 @@ describe('B1-03: Staged Curation Cart and Extraction Post-Commit Working-View Li
 
     // Step 1: Retain source locally as its own commit (Rev 0 -> Rev 1)
     const retainPayload = {
-      schemaVersion: 1 as const,
+      schemaVersion: 2 as const,
+      libraryGeneration: snap0.libraryGeneration,
       batchId: 'retain-batch-1',
       baseLibraryRevision: 0,
       ops: [

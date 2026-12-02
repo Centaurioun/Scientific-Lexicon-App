@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { runTerminologyQaCheck } from '@/application/writing-qa-terminology';
-import { parseLibrarySnapshot } from '@/domain/schema';
+import { legacySnapshotFixtureAsV2 } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-30T12:00:00.000Z';
 
 function buildTerminologyQaFixtureSnapshot() {
-  return parseLibrarySnapshot({
+  return legacySnapshotFixtureAsV2({
     schemaVersion: 1,
     libraryRevision: 4,
     concepts: [

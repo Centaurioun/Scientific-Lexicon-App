@@ -7,6 +7,7 @@ import {
 import { runBilingualConsistencyQaCheck } from '@/application/writing-qa-bilingual';
 import { selectBoundedCanonicalExpressions } from '@/application/writing-qa-terminology';
 import { createEmptySnapshot, type Concept, type Expression, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-12-01T00:00:00.000Z';
 
@@ -16,46 +17,19 @@ describe('B1-04: Concept-Coherent Scope, Shared Symbols, and Diagnostics', () =>
       ...createEmptySnapshot(),
       libraryRevision: 1,
       concepts: [
-        { id: 'c-shared-p53', revision: 0, createdAt: TS, updatedAt: TS },
-        { id: 'c-en-natural', revision: 0, createdAt: TS, updatedAt: TS },
+        conceptFixture('c-shared-p53', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-en-natural', { createdAt: TS, updatedAt: TS }),
       ],
       expressions: [
-        {
-          id: 'e-p53',
-          conceptId: 'c-shared-p53',
-          revision: 0,
-          text: 'p53',
-          language: { kind: 'shared' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-en-stem',
-          conceptId: 'c-en-natural',
-          revision: 0,
-          text: 'stem cell',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
+        expressionFixture('e-p53', 'c-shared-p53', 'p53', { language: { kind: 'shared' }, createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-en-stem', 'c-en-natural', 'stem cell', { createdAt: TS, updatedAt: TS }),
       ],
       assertions: [
-        {
-          id: 'a-p53',
-          expressionId: 'e-p53',
-          field: 'text',
-          value: 'p53',
-          recordRevision: 0,
-          kind: 'user-confirmed',
-          actor: 'local-user',
-          assertedAt: TS,
-        },
+        assertionFixture('a-p53', 'e-p53', 'p53', 0, TS),
       ],
       provenance: [
-        { id: 'p-p53', expressionId: 'e-p53', kind: 'manual', createdAt: TS, source: null },
-        { id: 'p-en-stem', expressionId: 'e-en-stem', kind: 'manual', createdAt: TS, source: null },
+        provenanceFixture('p-p53', 'e-p53', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-en-stem', 'e-en-stem', { kind: 'manual', createdAt: TS }),
       ],
     };
 
@@ -96,54 +70,18 @@ describe('B1-04: Concept-Coherent Scope, Shared Symbols, and Diagnostics', () =>
     // 500 filler concepts with 2 expressions each = 1,000 expressions
     for (let i = 1; i <= 500; i += 1) {
       const cid = `c-fill-${String(i).padStart(4, '0')}`;
-      concepts.push({ id: cid, revision: 0, createdAt: TS, updatedAt: TS });
+      concepts.push(conceptFixture(cid, { createdAt: TS, updatedAt: TS }));
       expressions.push(
-        {
-          id: `e-fill-${String(i).padStart(4, '0')}-a`,
-          conceptId: cid,
-          revision: 0,
-          text: `filler term en ${i}`,
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: `e-fill-${String(i).padStart(4, '0')}-b`,
-          conceptId: cid,
-          revision: 0,
-          text: `dolgu terim tr ${i}`,
-          language: { kind: 'language', tag: 'tr' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
+        expressionFixture(`e-fill-${String(i).padStart(4, '0')}-a`, cid, `filler term en ${i}`, { createdAt: TS, updatedAt: TS }),
+        expressionFixture(`e-fill-${String(i).padStart(4, '0')}-b`, cid, `dolgu terim tr ${i}`, { language: { kind: 'language', tag: 'tr' }, createdAt: TS, updatedAt: TS }),
       );
     }
 
     // Concept 501 has both EN and TR expressions
-    concepts.push({ id: 'c-z-target', revision: 0, createdAt: TS, updatedAt: TS });
+    concepts.push(conceptFixture('c-z-target', { createdAt: TS, updatedAt: TS }));
     expressions.push(
-      {
-        id: 'e-z-en',
-        conceptId: 'c-z-target',
-        revision: 0,
-        text: 'alveolar bone graft',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-z-tr',
-        conceptId: 'c-z-target',
-        revision: 0,
-        text: 'alveoler kemik grefti',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-z-en', 'c-z-target', 'alveolar bone graft', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-z-tr', 'c-z-target', 'alveoler kemik grefti', { language: { kind: 'language', tag: 'tr' }, createdAt: TS, updatedAt: TS }),
     );
 
     const snapshot: LibrarySnapshot = {
@@ -189,16 +127,7 @@ describe('B1-04: Concept-Coherent Scope, Shared Symbols, and Diagnostics', () =>
     const snapshotWithProtectedTarget: LibrarySnapshot = {
       ...snapshot,
       assertions: [
-        {
-          id: 'a-z-en',
-          expressionId: 'e-z-en',
-          field: 'text',
-          value: 'alveolar bone graft',
-          recordRevision: 0,
-          kind: 'user-confirmed',
-          actor: 'local-user',
-          assertedAt: TS,
-        },
+        assertionFixture('a-z-en', 'e-z-en', 'alveolar bone graft', 0, TS),
       ],
     };
     const scoped = selectBoundedCanonicalExpressions(snapshotWithProtectedTarget, null);

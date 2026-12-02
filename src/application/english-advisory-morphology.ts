@@ -3,6 +3,7 @@ import { checkScientificBoundary } from '@/domain/extraction';
 import { OccurrenceLimitTracker } from '@/domain/processing-limits';
 import {
   compareCodeUnits,
+  activeCanonicalExpressions,
   isExpressionProtected,
   type Expression,
   type LibrarySnapshot,
@@ -241,8 +242,10 @@ export function analyzeEnglishAdvisoryInflections(
     throw new DOMException('English advisory morphology scan aborted.', 'AbortError');
   }
 
-  const pool = input.selectedExpressions ?? input.snapshot.expressions;
+  const pool = input.selectedExpressions ?? activeCanonicalExpressions(input.snapshot);
+  const activeIds = new Set(activeCanonicalExpressions(input.snapshot).map((expression) => expression.id));
   const eligibleExprs = pool.filter((e) =>
+    activeIds.has(e.id) &&
     isEligibleEnglishLexicalExpression(e, input.snapshot.expressions),
   );
 

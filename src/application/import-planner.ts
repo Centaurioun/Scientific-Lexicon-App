@@ -1,12 +1,13 @@
 import { proposeChange } from './library';
 import {
   deepFreeze,
+  digest,
   type ChangeOp,
   type ChangePayload,
   type ProposedChange,
 } from '@/domain/changes';
 import { DELIMITED_INTAKE_LIMITS } from '@/domain/delimited-intake';
-import type { LibrarySnapshot } from '@/domain/schema';
+import { createConceptRecord, createExpressionRecord, createProvenanceRecord, type LibrarySnapshot } from '@/domain/schema';
 import { computeStagingSessionFingerprint } from '@/domain/staging-mapping';
 import type { ReviewedStagedRow, StagedReviewEvaluation } from '@/domain/staging-review';
 
@@ -44,10 +45,11 @@ export interface PlannedAdditiveImport {
 export interface BuildAdditiveImportPlanOptions {
   timestamp?: string;
   idGenerator?: () => string;
+  importFormat?: 'csv' | 'tsv';
 }
 
 export const PROVENANCE_LIMITATION_DISCLOSURE =
-  'Imported expressions are committed with v1 manual provenance (kind: "manual", source: null) after explicit user review and creates zero verification assertions. External spreadsheet row coordinates and unmapped columns are available only in this session preview and loss report and are not preserved as canonical source evidence.';
+  'Reviewed imports retain the source file digest, mapping digest, stable row ID/index, reviewed action, canonical target concept ID, and a generic source label. Raw files, cell contents, and unmapped columns are not copied into canonical provenance; import provenance is not scientific verification.';
 
 /**
  * Pure additive import plan generator (WP03 E5).
@@ -77,6 +79,41 @@ export async function buildAdditiveImportPlan(
       `Stale staging review revision: staging was evaluated against library revision ${review.table.baseLibraryRevision}, but current library snapshot is at revision ${snapshot.libraryRevision}. Reload and review against the latest revision.`,
     );
   }
+
+  const sourceExtension = review.table.sourceName.toLowerCase().split('.').pop();
+  const importFormat = options.importFormat ?? (sourceExtension === 'tsv' ? 'tsv' : sourceExtension === 'csv' ? 'csv' : null);
+  if (!importFormat) {
+    throw new ImportPlanningError('Structured import provenance requires a CSV or TSV source format.');
+  }
+  const mappingDigest = await digest({
+    mappingVersion: review.table.mappingVersion,
+    mapping: review.table.mapping,
+  });
+  const importProvenance = (
+    expressionId: string,
+    row: ReviewedStagedRow['row'],
+    action: 'create-new-concept' | 'link-existing-concept' | 'link-staged-group',
+    targetConceptId: string,
+    createdAt: string,
+  ) =>
+    createProvenanceRecord({
+      id: allocateUniqueId('provenance'),
+      expressionId,
+      kind: 'staged-import',
+      createdAt,
+      source: null,
+      externalRef: {
+        origin: 'staged-import',
+        importFormat,
+        fileDigest: review.table.sourceRawByteSha256,
+        mappingDigest,
+        rowIndex: row.rowNumber,
+        rowId: row.rowId,
+        reviewedAction: action,
+        targetConceptId,
+        sourceLabel: `User-reviewed ${importFormat.toUpperCase()} import`,
+      },
+    });
 
   if (!review.canBuildProposal) {
     throw new ImportPlanningError(
@@ -189,7 +226,6 @@ export async function buildAdditiveImportPlan(
       const opId = allocateUniqueId('op');
       const conceptId = allocateUniqueId('concept');
       const expressionId = allocateUniqueId('expression');
-      const provenanceId = allocateUniqueId('provenance');
 
       if (row.groupKey) {
         if (createdGroupConceptIds.has(row.groupKey)) {
@@ -205,29 +241,21 @@ export async function buildAdditiveImportPlan(
       ops.push({
         kind: 'createConcept',
         opId,
-        concept: {
+        concept: createConceptRecord({
           id: conceptId,
-          revision: 0,
           createdAt: now,
           updatedAt: now,
-        },
-        firstExpression: {
+        }),
+        firstExpression: createExpressionRecord({
           id: expressionId,
           conceptId,
-          revision: 0,
           text: row.stagedTermText,
           language: row.stagedLanguage,
           role: row.stagedRole,
           createdAt: now,
           updatedAt: now,
-        },
-        provenance: {
-          id: provenanceId,
-          expressionId,
-          kind: 'manual',
-          createdAt: now,
-          source: null,
-        },
+        }),
+        provenance: importProvenance(expressionId, row, decision.action, conceptId, now),
       });
     } else if (decision.action === 'link-staged-group') {
       const targetConceptId = createdGroupConceptIds.get(decision.groupKey);
@@ -245,7 +273,6 @@ export async function buildAdditiveImportPlan(
 
       const opId = allocateUniqueId('op');
       const expressionId = allocateUniqueId('expression');
-      const provenanceId = allocateUniqueId('provenance');
       conceptRevisionTracker.set(targetConceptId, expectedConceptRevision + 1);
       addExpressionToStagedGroupCount += 1;
 
@@ -253,23 +280,16 @@ export async function buildAdditiveImportPlan(
         kind: 'addExpression',
         opId,
         expectedConceptRevision,
-        expression: {
+        expression: createExpressionRecord({
           id: expressionId,
           conceptId: targetConceptId,
-          revision: 0,
           text: row.stagedTermText,
           language: row.stagedLanguage,
           role: row.stagedRole,
           createdAt: now,
           updatedAt: now,
-        },
-        provenance: {
-          id: provenanceId,
-          expressionId,
-          kind: 'manual',
-          createdAt: now,
-          source: null,
-        },
+        }),
+        provenance: importProvenance(expressionId, row, decision.action, targetConceptId, now),
       });
     } else if (decision.action === 'link-existing-concept') {
       const targetConceptId = decision.targetConceptId;
@@ -282,7 +302,6 @@ export async function buildAdditiveImportPlan(
 
       const opId = allocateUniqueId('op');
       const expressionId = allocateUniqueId('expression');
-      const provenanceId = allocateUniqueId('provenance');
       conceptRevisionTracker.set(targetConceptId, expectedConceptRevision + 1);
       addExpressionToExistingCount += 1;
 
@@ -290,29 +309,23 @@ export async function buildAdditiveImportPlan(
         kind: 'addExpression',
         opId,
         expectedConceptRevision,
-        expression: {
+        expression: createExpressionRecord({
           id: expressionId,
           conceptId: targetConceptId,
-          revision: 0,
           text: row.stagedTermText,
           language: row.stagedLanguage,
           role: row.stagedRole,
           createdAt: now,
           updatedAt: now,
-        },
-        provenance: {
-          id: provenanceId,
-          expressionId,
-          kind: 'manual',
-          createdAt: now,
-          source: null,
-        },
+        }),
+        provenance: importProvenance(expressionId, row, decision.action, targetConceptId, now),
       });
     }
   }
 
   const payload: ChangePayload = {
-    schemaVersion: 1,
+    schemaVersion: 2,
+    libraryGeneration: snapshot.libraryGeneration,
     batchId,
     baseLibraryRevision: snapshot.libraryRevision,
     ops,

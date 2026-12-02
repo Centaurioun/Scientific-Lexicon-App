@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   getBrowserLibraryRepository,
   inspectBrowserStorageStatus,
@@ -11,10 +11,19 @@ import {
   MAX_BACKUP_FILE_BYTES,
   parseBackupFileText,
   serializeBackupFile,
-  type BackupEnvelope,
+  type AnyBackupEnvelope,
 } from '@/application/exchange';
-import { approveRestore, restoreEmptyLibrary } from '@/application/library';
+import {
+  approveReplaceLibrary,
+  approveRestore,
+  replaceNonEmptyLibrary,
+  resetLibraryToEmpty,
+  restoreEmptyLibrary,
+} from '@/application/library';
+import { recoveryConfirmationPhrase, recoveryLossCounts } from '@/domain/backup';
 import type { LibrarySnapshot } from '@/domain/schema';
+import type { LibraryStorageInspection } from '@/domain/repository';
+import { serializeBackupV1File } from '@/domain/schema-v1';
 
 const MAX_BACKUP_FILE_MIB = (MAX_BACKUP_FILE_BYTES / (1024 * 1024)).toFixed(0);
 
@@ -41,16 +50,72 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
   const [backupInfo, setBackupInfo] = useState<string | null>(null);
   const [backupError, setBackupError] = useState<string | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
+  const [migrationInspection, setMigrationInspection] = useState<LibraryStorageInspection | null>(null);
+  const [migrationBackupOffered, setMigrationBackupOffered] = useState(false);
+  const [migrationConsentChecked, setMigrationConsentChecked] = useState(false);
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationError, setMigrationError] = useState<string | null>(null);
 
-  const [validatedRestore, setValidatedRestore] = useState<BackupEnvelope | null>(null);
+  const [validatedRestore, setValidatedRestore] = useState<AnyBackupEnvelope | null>(null);
   const [restoreFilename, setRestoreFilename] = useState<string>('');
+  const restoreSelectionGeneration = useRef(0);
+  const validatedRestoreGeneration = useRef<number | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
+  const [currentRecoveryBackup, setCurrentRecoveryBackup] = useState<{
+    readonly libraryGeneration: string;
+    readonly libraryRevision: number;
+    readonly digest: string;
+    readonly confirmation: string;
+    readonly resetConfirmation: string;
+    readonly counts: ReturnType<typeof recoveryLossCounts>;
+  } | null>(null);
+  const [currentBackupAcknowledged, setCurrentBackupAcknowledged] = useState(false);
+  const [typedRecoveryConfirmation, setTypedRecoveryConfirmation] = useState('');
 
   useEffect(() => {
     void inspectBrowserStorageStatus(false).then(setStorageStatus);
+    void getBrowserLibraryRepository().inspectStorageState().then(setMigrationInspection);
+    return () => {
+      restoreSelectionGeneration.current += 1;
+      validatedRestoreGeneration.current = null;
+    };
   }, []);
+
+  const handleOfferV1MigrationBackup = () => {
+    if (migrationInspection?.status !== 'migration-required-v1') return;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const filename = `termforge-v1-migration-backup-${stamp}.json`;
+    triggerUtf8Download(filename, serializeBackupV1File(migrationInspection.v1Backup), 'application/json');
+    setMigrationBackupOffered(true);
+    setMigrationConsentChecked(false);
+    setMigrationError(null);
+  };
+
+  const handleMigrateV1 = async () => {
+    if (migrationInspection?.status !== 'migration-required-v1' || !migrationBackupOffered || !migrationConsentChecked) return;
+    setMigrationBusy(true);
+    setMigrationError(null);
+    try {
+      const digest = migrationInspection.v1Backup.digest;
+      const result = await getBrowserLibraryRepository().migrateV1ToV2({
+        expectedV1Digest: digest,
+        acknowledgedBackupDigest: digest,
+        consentedAt: new Date().toISOString(),
+      });
+      if (result.status === 'applied' || result.status === 'replay') {
+        setMigrationInspection(await getBrowserLibraryRepository().inspectStorageState());
+        await onRestored();
+      } else {
+        setMigrationError(`${result.status.toUpperCase()}: ${result.reason}`);
+      }
+    } catch (error) {
+      setMigrationError(error instanceof Error ? error.message : 'V1 migration failed safely.');
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
 
   const handleRequestPersistence = async () => {
     const status = await inspectBrowserStorageStatus(true);
@@ -79,13 +144,21 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
   };
 
   const handleSelectBackupFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const selectionGeneration = ++restoreSelectionGeneration.current;
     const file = event.target.files?.[0];
     event.target.value = '';
-    if (!file) return;
-
+    validatedRestoreGeneration.current = null;
     setRestoreError(null);
     setRestoreNotice(null);
     setValidatedRestore(null);
+    setCurrentRecoveryBackup(null);
+    setCurrentBackupAcknowledged(false);
+    setTypedRecoveryConfirmation('');
+
+    if (!file) {
+      setRestoreFilename('');
+      return;
+    }
     setRestoreFilename(file.name);
 
     if (file.size > MAX_BACKUP_FILE_BYTES) {
@@ -97,31 +170,81 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
 
     try {
       const text = await file.text();
+      if (selectionGeneration !== restoreSelectionGeneration.current) return;
       const validated = await parseBackupFileText(text);
+      if (selectionGeneration !== restoreSelectionGeneration.current) return;
+      validatedRestoreGeneration.current = selectionGeneration;
       setValidatedRestore(validated);
     } catch (error) {
-      setRestoreError(
-        error instanceof Error ? error.message : 'Selected file failed backup validation.',
-      );
+      if (selectionGeneration === restoreSelectionGeneration.current) {
+        setRestoreError(
+          error instanceof Error ? error.message : 'Selected file failed backup validation.',
+        );
+      }
     }
   };
 
+  const handleClearBackupSelection = () => {
+    restoreSelectionGeneration.current += 1;
+    validatedRestoreGeneration.current = null;
+    setValidatedRestore(null);
+    setRestoreFilename('');
+    setRestoreError(null);
+    setRestoreNotice(null);
+    setCurrentRecoveryBackup(null);
+    setCurrentBackupAcknowledged(false);
+    setTypedRecoveryConfirmation('');
+  };
+
   const handleConfirmRestore = async () => {
-    if (!validatedRestore) return;
+    if (
+      !validatedRestore ||
+      validatedRestoreGeneration.current !== restoreSelectionGeneration.current
+    ) return;
+    const targetIsEmpty =
+      snapshot !== null &&
+      snapshot.libraryRevision === 0 &&
+      Object.values(recoveryLossCounts(snapshot)).every((count) => count === 0);
+    const restoringIntoEmptyLibrary = targetIsEmpty;
+    if (
+      !targetIsEmpty &&
+      (!currentRecoveryBackup ||
+        !currentBackupAcknowledged ||
+        typedRecoveryConfirmation !== currentRecoveryBackup.confirmation)
+    ) {
+      setRestoreError('Offer and acknowledge a fresh current-library backup, then type the exact replacement confirmation.');
+      return;
+    }
     setRestoring(true);
     setRestoreError(null);
     setRestoreNotice(null);
 
     try {
       const repo = getBrowserLibraryRepository();
-      const approval = approveRestore(validatedRestore);
-      const result = await restoreEmptyLibrary(repo, validatedRestore, approval);
+      const result = targetIsEmpty
+        ? await restoreEmptyLibrary(repo, validatedRestore, approveRestore(validatedRestore))
+        : await replaceNonEmptyLibrary(
+            repo,
+            validatedRestore,
+            approveReplaceLibrary({
+              targetBackup: validatedRestore,
+              targetKind: 'restore-backup',
+              currentLibraryGeneration: currentRecoveryBackup?.libraryGeneration ?? '',
+              currentLibraryRevision: currentRecoveryBackup?.libraryRevision ?? -1,
+              currentBackupDigest: currentRecoveryBackup?.digest ?? '',
+              acknowledgedCurrentBackupDownload: true,
+              typedConfirmation: typedRecoveryConfirmation,
+            }),
+          );
 
       if (result.status === 'applied' || result.status === 'replay') {
         setValidatedRestore(null);
+        setCurrentRecoveryBackup(null);
+        setCurrentBackupAcknowledged(false);
+        setTypedRecoveryConfirmation('');
         await onRestored();
         setRestoreNotice(
-          `Restored validated backup atomically (library revision ${result.revision}).`,
+          `${restoringIntoEmptyLibrary ? 'Restored validated backup' : 'Replaced non-empty library'} atomically (library revision ${result.revision}).`,
         );
       } else {
         setRestoreError(`${result.status.toUpperCase()}: ${result.reason}`);
@@ -133,14 +256,89 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
     }
   };
 
+  const handleOfferCurrentBackup = async () => {
+    if (!snapshot) return;
+    setRestoring(true);
+    setRestoreError(null);
+    setRestoreNotice(null);
+    setCurrentRecoveryBackup(null);
+    setCurrentBackupAcknowledged(false);
+    setTypedRecoveryConfirmation('');
+    try {
+      const live = await getBrowserLibraryRepository().snapshot();
+      if (
+        live.libraryGeneration !== snapshot.libraryGeneration ||
+        live.libraryRevision !== snapshot.libraryRevision
+      ) {
+        await onRestored();
+        throw new Error('Library changed before the recovery backup was prepared. Review the refreshed state and try again.');
+      }
+      const backup = await createBackup(live);
+      const serialized = serializeBackupFile(backup);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const filename = `termforge-pre-recovery-rev${live.libraryRevision}-${stamp}.json`;
+      triggerUtf8Download(filename, serialized, 'application/json');
+      setCurrentRecoveryBackup({
+        libraryGeneration: live.libraryGeneration,
+        libraryRevision: live.libraryRevision,
+        digest: backup.digest,
+        confirmation: recoveryConfirmationPhrase('restore-backup', live),
+        resetConfirmation: recoveryConfirmationPhrase('reset-empty', live),
+        counts: recoveryLossCounts(live),
+      });
+      setRestoreNotice(
+        `Exact current-library backup ${filename} was offered for download (Rev ${live.libraryRevision}, SHA-256 ${backup.digest}). The browser cannot confirm where the file was saved.`,
+      );
+    } catch (error) {
+      setRestoreError(error instanceof Error ? error.message : 'Unable to create the current-library recovery backup.');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
+  const handleResetLibrary = async () => {
+    if (
+      !snapshot ||
+      !currentRecoveryBackup ||
+      !currentBackupAcknowledged ||
+      typedRecoveryConfirmation !== currentRecoveryBackup.resetConfirmation
+    ) return;
+    setRestoring(true);
+    setRestoreError(null);
+    setRestoreNotice(null);
+    try {
+      const result = await resetLibraryToEmpty(
+        getBrowserLibraryRepository(),
+        approveReplaceLibrary({
+          targetBackup: null,
+          targetKind: 'reset-empty',
+          currentLibraryGeneration: currentRecoveryBackup.libraryGeneration,
+          currentLibraryRevision: currentRecoveryBackup.libraryRevision,
+          currentBackupDigest: currentRecoveryBackup.digest,
+          acknowledgedCurrentBackupDownload: true,
+          typedConfirmation: typedRecoveryConfirmation,
+        }),
+      );
+      if (result.status === 'applied' || result.status === 'replay') {
+        setCurrentRecoveryBackup(null);
+        setCurrentBackupAcknowledged(false);
+        setTypedRecoveryConfirmation('');
+        await onRestored();
+        setRestoreNotice(`Library reset atomically to a fresh generation (revision ${result.revision}).`);
+      } else {
+        setRestoreError(`${result.status.toUpperCase()}: ${result.reason}`);
+      }
+    } catch (error) {
+      setRestoreError(error instanceof Error ? error.message : 'Atomic reset failed safely.');
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   const targetIsEmpty =
     snapshot !== null &&
     snapshot.libraryRevision === 0 &&
-    snapshot.concepts.length === 0 &&
-    snapshot.expressions.length === 0 &&
-    snapshot.audit.length === 0 &&
-    snapshot.batches.length === 0 &&
-    snapshot.documents.length === 0;
+    Object.values(recoveryLossCounts(snapshot)).every((count) => count === 0);
 
   return (
     <section className="panel stack-md" aria-labelledby="backup-recovery-heading">
@@ -202,6 +400,35 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         </div>
       </div>
 
+      {migrationInspection?.status === 'migration-required-v1' && (
+        <div className="setup-card stack-sm" data-testid="v1-migration-preview">
+          <p className="status-label">EXPLICIT V1 → V2 MIGRATION</p>
+          <h3>Review and back up the existing library first</h3>
+          <p className="muted small">
+            The populated v1 database remains read-only until you offer its verified backup and explicitly approve migration.
+            The migration rechecks the exact v1 digest inside the atomic upgrade; stale or blocked requests leave v1 intact.
+          </p>
+          <p className="mono small">V1 digest: {migrationInspection.v1Backup.digest}</p>
+          <p className="small">Backup {migrationInspection.v1SerializedBytes.toLocaleString()} bytes · projected v2 {migrationInspection.estimatedV2Bytes.toLocaleString()} bytes</p>
+          {migrationInspection.blockReason && <p className="banner banner-error">{migrationInspection.blockReason}</p>}
+          {migrationError && <p className="banner banner-error" role="alert">{migrationError}</p>}
+          <div className="form-actions">
+            <button type="button" className="btn" disabled={!migrationInspection.canSafelyMigrate || migrationBusy} onClick={handleOfferV1MigrationBackup}>
+              Download exact v1 backup
+            </button>
+          </div>
+          {migrationBackupOffered && (
+            <label className="row-inline small">
+              <input type="checkbox" checked={migrationConsentChecked} onChange={(event) => setMigrationConsentChecked(event.target.checked)} />
+              I saved this v1 backup outside the browser and approve migrating this library to schema v2.
+            </label>
+          )}
+          <button type="button" className="btn btn-primary" disabled={!migrationBackupOffered || !migrationConsentChecked || !migrationInspection.canSafelyMigrate || migrationBusy} onClick={() => void handleMigrateV1()}>
+            {migrationBusy ? 'Migrating atomically…' : 'Approve and migrate v1 library'}
+          </button>
+        </div>
+      )}
+
       {/* Generate Backup */}
       <div className="stack-sm">
         <h3>1. Create complete portable backup</h3>
@@ -242,10 +469,11 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
 
       {/* Validate & Restore */}
       <div className="stack-sm">
-        <h3>2. Validate &amp; restore backup into an empty library</h3>
+        <h3>2. Validate &amp; recover a canonical library backup</h3>
         <p className="muted small" style={{ margin: 0 }}>
-          Restore is permitted <strong>only</strong> into a genuinely empty target library (Rev 0
-          with zero records across all stores). Existing library data is never silently overwritten.
+          Empty libraries can restore a verified backup directly. Replacing a non-empty library or
+          resetting it requires an exact current-library backup offer, explicit acknowledgment,
+          generation/revision/digest revalidation, and typed confirmation.
         </p>
         <p className="muted small" style={{ margin: 0 }}>
           Selected backup file must be {MAX_BACKUP_FILE_MIB} MiB or smaller. Oversized files are rejected before they are read.
@@ -254,8 +482,8 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         {!targetIsEmpty && snapshot && (
           <div className="banner banner-info">
             Current library is non-empty (Rev {snapshot.libraryRevision}, {snapshot.concepts.length}{' '}
-            concepts). You may still validate backup files below to inspect their integrity, but
-            atomic restore will refuse to overwrite this non-empty target.
+            concepts). A validated target file does not overwrite it; replacement and reset remain
+            blocked until the separate current-library backup and confirmation steps are complete.
           </div>
         )}
 
@@ -266,9 +494,20 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             type="file"
             accept=".json,application/json"
             className="input"
-            disabled={disabled}
+            disabled={disabled || restoring}
             onChange={(event) => void handleSelectBackupFile(event)}
           />
+          {restoreFilename && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              data-testid="clear-restore-selection"
+              disabled={disabled || restoring}
+              onClick={handleClearBackupSelection}
+            >
+              Clear selected backup
+            </button>
+          )}
         </div>
 
         {restoreError && (
@@ -318,27 +557,148 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             <p className="mono small muted" style={{ wordBreak: 'break-all' }}>
               Digest: {validatedRestore.digest}
             </p>
+            {!targetIsEmpty && snapshot && (
+              <div className="stack-sm" data-testid="nonempty-recovery-preview">
+                <h4>Current data that replacement will remove</h4>
+                <p className="small muted">
+                  {Object.entries(recoveryLossCounts(snapshot))
+                    .map(([kind, count]) => `${count} ${kind}`)
+                    .join(' · ')}
+                </p>
+                <h4>Incoming data that replacement will retain</h4>
+                <p className="small muted">
+                  {Object.entries(recoveryLossCounts(validatedRestore.snapshot))
+                    .map(([kind, count]) => `${count} ${kind}`)
+                    .join(' · ')}
+                </p>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={restoring || disabled}
+                  onClick={() => void handleOfferCurrentBackup()}
+                  data-testid="offer-current-recovery-backup"
+                >
+                  {restoring ? 'Preparing verified backup…' : 'Download exact current-library backup'}
+                </button>
+                {currentRecoveryBackup && (
+                  <>
+                    <p className="mono small" data-testid="current-recovery-proof">
+                      Current Rev {currentRecoveryBackup.libraryRevision} · SHA-256 {currentRecoveryBackup.digest}
+                    </p>
+                    <label className="checkbox-row small">
+                      <input
+                        type="checkbox"
+                        data-testid="ack-current-backup-download"
+                        checked={currentBackupAcknowledged}
+                        onChange={(event) => setCurrentBackupAcknowledged(event.target.checked)}
+                      />
+                      I acknowledge the exact current-library backup download opportunity. The browser cannot verify whether or where it was saved.
+                    </label>
+                    <p className="small">
+                      To replace, type <span className="mono" data-testid="recovery-replace-phrase">{currentRecoveryBackup.confirmation}</span>.
+                    </p>
+                    <p className="small">
+                      To reset, type <span className="mono" data-testid="recovery-reset-phrase">{currentRecoveryBackup.resetConfirmation}</span>.
+                    </p>
+                    <label className="field">
+                      <span>Typed recovery confirmation</span>
+                      <input
+                        className="input"
+                        data-testid="typed-recovery-confirmation"
+                        value={typedRecoveryConfirmation}
+                        onChange={(event) => setTypedRecoveryConfirmation(event.target.value)}
+                      />
+                    </label>
+                  </>
+                )}
+              </div>
+            )}
             <div className="form-actions">
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={restoring || disabled}
+                disabled={
+                  restoring ||
+                  disabled ||
+                  (!targetIsEmpty &&
+                    (!currentRecoveryBackup ||
+                      !currentBackupAcknowledged ||
+                      typedRecoveryConfirmation !== currentRecoveryBackup.confirmation))
+                }
+                data-testid={targetIsEmpty ? 'confirm-empty-restore' : 'confirm-nonempty-replacement'}
                 onClick={() => void handleConfirmRestore()}
               >
-                {restoring ? 'Restoring…' : 'Confirm atomic restore'}
+                {restoring ? 'Recovering…' : targetIsEmpty ? 'Restore into empty library' : 'Replace non-empty library'}
               </button>
               <button
                 type="button"
                 className="btn"
                 disabled={restoring}
-                onClick={() => {
-                  setValidatedRestore(null);
-                  setRestoreError(null);
-                }}
+                onClick={handleClearBackupSelection}
               >
                 Cancel restore
               </button>
             </div>
+          </div>
+        )}
+        {!targetIsEmpty && snapshot && (
+          <div className="setup-card stack-sm" data-testid="reset-empty-preview">
+            <p className="status-label">GUARDED EMPTY RESET</p>
+            <p className="small muted">
+              Reset removes canonical library records atomically, advances to a fresh generation,
+              and preserves the independent Phrasebank workspace. The exact loss counts above apply.
+            </p>
+            <button
+              type="button"
+              className="btn"
+              disabled={restoring || disabled}
+              onClick={() => void handleOfferCurrentBackup()}
+              data-testid="offer-reset-backup"
+            >
+              {restoring ? 'Preparing verified backup…' : 'Download exact current-library backup for reset'}
+            </button>
+            {currentRecoveryBackup && (
+              <>
+                <p className="mono small" data-testid="reset-recovery-proof">
+                  Current Rev {currentRecoveryBackup.libraryRevision} · SHA-256 {currentRecoveryBackup.digest}
+                </p>
+                <label className="checkbox-row small">
+                  <input
+                    type="checkbox"
+                    data-testid="ack-reset-backup-download"
+                    checked={currentBackupAcknowledged}
+                    onChange={(event) => setCurrentBackupAcknowledged(event.target.checked)}
+                  />
+                  I acknowledge the current-library backup download opportunity; the browser cannot verify whether or where it was saved.
+                </label>
+                <p className="small">
+                  Type <span className="mono" data-testid="reset-panel-confirmation-phrase">{currentRecoveryBackup.resetConfirmation}</span> to reset.
+                </p>
+                <label className="field">
+                  <span>Typed reset confirmation</span>
+                  <input
+                    className="input"
+                    data-testid="typed-reset-confirmation"
+                    value={typedRecoveryConfirmation}
+                    onChange={(event) => setTypedRecoveryConfirmation(event.target.value)}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  disabled={
+                    restoring ||
+                    disabled ||
+                    !currentBackupAcknowledged ||
+                    typedRecoveryConfirmation !== currentRecoveryBackup.resetConfirmation
+                  }
+                  onClick={() => void handleResetLibrary()}
+                  data-testid="confirm-empty-reset"
+                >
+                  Reset library to empty
+                </button>
+              </>
+            )}
           </div>
         )}
       </div>

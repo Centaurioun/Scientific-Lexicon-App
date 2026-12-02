@@ -252,6 +252,9 @@ export const StructuredProvenanceRefSchema = z.discriminatedUnion('origin', [
       fileDigest: Sha256HexSchema,
       mappingDigest: Sha256HexSchema,
       rowIndex: RevisionSchema,
+      rowId: OpaqueIdSchema.optional(),
+      reviewedAction: z.enum(['create-new-concept', 'link-existing-concept', 'link-staged-group']).optional(),
+      targetConceptId: OpaqueIdSchema.optional(),
       sourceLabel: BoundedShortTextSchema,
     })
     .strict(),
@@ -554,6 +557,15 @@ export const LibrarySnapshotBaseSchema = z
   .strict();
 
 export type LibrarySnapshot = z.infer<typeof LibrarySnapshotBaseSchema>;
+
+export function activeCanonicalExpressions(snapshot: LibrarySnapshot): Expression[] {
+  const activeConceptIds = new Set(
+    snapshot.concepts.filter((concept) => concept.lifecycleStatus === 'active').map((concept) => concept.id),
+  );
+  return snapshot.expressions.filter(
+    (expression) => expression.lifecycleStatus === 'active' && activeConceptIds.has(expression.conceptId),
+  );
+}
 
 function assertUniqueIds<T>(items: readonly T[], keyOf: (item: T) => string, label: string): Map<string, T> {
   const map = new Map<string, T>();

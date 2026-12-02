@@ -15,6 +15,8 @@ import {
 } from '@/domain/block01-synthetic-challenge-fixtures';
 import { parseTurkishAnalysisRequest } from '@/domain/turkish-analysis';
 import { parseQaAuditRequest } from '@/domain/writing-qa';
+import { assertionFixture, conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
+import { applyB2_03MetadataOverlay } from '../fixtures/block02-b2-03-metadata-overlay';
 
 async function evaluatePartitionBaseline(partition: Block01SyntheticPartition) {
   const policy = await loadWp06PolicyFromWorkspace(
@@ -367,7 +369,7 @@ async function evaluatePartitionPostBlock01(partition: Block01SyntheticPartition
       policyDigest: null,
       maxFindings: 500,
     }),
-    snapshot: partition.snapshot,
+    snapshot: applyB2_03MetadataOverlay(partition.snapshot),
     policy: null,
     enableTurkishMorphologyAdvisories: true,
     enableEnglishAdvisoryMorphology: true,
@@ -585,33 +587,13 @@ describe('B1-01 & B1-10: Frozen Block 01 synthetic challenge dataset, legacy rep
       const cid = `scale-c-${String(i).padStart(5, '0')}`;
       const eid = `scale-e-${String(i).padStart(5, '0')}`;
       const text = `synthetic scale term ${i}`;
-      concepts.push({
-        id: cid,
-        revision: 0,
-        createdAt: '2026-12-01T00:00:00.000Z',
-        updatedAt: '2026-12-01T00:00:00.000Z',
-      });
-      expressions.push({
-        id: eid,
-        conceptId: cid,
-        revision: 0,
-        text,
+      concepts.push(conceptFixture(cid, { createdAt: '2026-12-01T00:00:00.000Z', revision: 0 }));
+      expressions.push(expressionFixture(eid, cid, text, {
+        createdAt: '2026-12-01T00:00:00.000Z', revision: 0,
         language: { kind: 'language', tag: i % 2 === 0 ? 'en' : 'tr' },
-        role: 'preferred',
-        createdAt: '2026-12-01T00:00:00.000Z',
-        updatedAt: '2026-12-01T00:00:00.000Z',
-      });
+      }));
       if (i % 2 === 0) {
-        assertions.push({
-          id: `scale-a-${String(i).padStart(5, '0')}`,
-          expressionId: eid,
-          field: 'text',
-          value: text,
-          recordRevision: 0,
-          kind: 'user-confirmed',
-          actor: 'local-user',
-          assertedAt: '2026-12-01T00:00:00.000Z',
-        });
+        assertions.push(assertionFixture(`scale-a-${String(i).padStart(5, '0')}`, eid, text, 0, '2026-12-01T00:00:00.000Z'));
       }
     }
     const scale5kSnapshot = {

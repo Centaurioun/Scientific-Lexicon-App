@@ -430,7 +430,7 @@ export class EnrichmentSessionController {
         accepted.push(verified);
       }
 
-      const comparison = buildReviewComparisonSummary({
+      const comparison = await buildReviewComparisonSummary({
         packet: packetSnapshot,
         acceptedResponses: accepted,
         rejectedResponseErrors: [],
@@ -476,7 +476,7 @@ export class EnrichmentSessionController {
     if (file.size > REVIEW_EXCHANGE_LIMITS.maxResponseBytes) {
       const reason = `Uploaded ReviewResponse "${file.name}" (${file.size} bytes) exceeds 256 KiB (${REVIEW_EXCHANGE_LIMITS.maxResponseBytes} bytes) and was rejected before reading.`;
       const nextErrors = [...state.rejectedResponseErrors, `${file.name}: ${reason}`];
-      const comparison = buildReviewComparisonSummary({
+      const comparison = await buildReviewComparisonSummary({
         packet: packetSnapshot,
         acceptedResponses: state.acceptedResponses,
         rejectedResponseErrors: nextErrors,
@@ -506,7 +506,7 @@ export class EnrichmentSessionController {
       const reason = error instanceof Error ? error.message : 'Unable to read response file.';
       const latest = this.deps.getViewState();
       const nextErrors = [...latest.rejectedResponseErrors, `${file.name}: ${reason}`];
-      const comparison = buildReviewComparisonSummary({
+      const comparison = await buildReviewComparisonSummary({
         packet: packetSnapshot,
         acceptedResponses: latest.acceptedResponses,
         rejectedResponseErrors: nextErrors,
@@ -561,7 +561,7 @@ export class EnrichmentSessionController {
       if (!this.mounted || epoch !== this.sessionEpoch || reqGen !== this.responseGen) return;
       const latest = this.deps.getViewState();
       const nextAccepted = [...latest.acceptedResponses, verified];
-      const comparison = buildReviewComparisonSummary({
+      const comparison = await buildReviewComparisonSummary({
         packet: packetSnapshot,
         acceptedResponses: nextAccepted,
         rejectedResponseErrors: latest.rejectedResponseErrors,
@@ -581,7 +581,7 @@ export class EnrichmentSessionController {
       const latest = this.deps.getViewState();
       const reason = error instanceof Error ? error.message : 'Rejected uploaded response.';
       const nextErrors = [...latest.rejectedResponseErrors, `${filename}: ${reason}`];
-      const comparison = buildReviewComparisonSummary({
+      const comparison = await buildReviewComparisonSummary({
         packet: packetSnapshot,
         acceptedResponses: latest.acceptedResponses,
         rejectedResponseErrors: nextErrors,
@@ -620,6 +620,10 @@ export class EnrichmentSessionController {
       if (group.operation !== 'proposeExpression' || !group.text || !group.language || !group.role) {
         continue;
       }
+      const provenanceDetail = [...group.slotDetails].sort((a, b) =>
+        a.slotId.localeCompare(b.slotId),
+      )[0];
+      if (!provenanceDetail) continue;
       items.push({
         operation: 'addExpression',
         targetConceptId: group.targetConceptId,
@@ -627,6 +631,9 @@ export class EnrichmentSessionController {
         text: group.text,
         language: group.language,
         role: group.role,
+        responseDigest: provenanceDetail.responseDigest,
+        suggestionId: provenanceDetail.suggestionId,
+        slotId: provenanceDetail.slotId,
       });
     }
     return items;

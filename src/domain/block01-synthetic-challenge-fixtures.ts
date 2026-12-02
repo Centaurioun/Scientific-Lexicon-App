@@ -1,6 +1,13 @@
 import { deepFreeze, digest } from './changes';
 import { parsePhraseEditorialWorkspaceSnapshot, type PhraseEditorialWorkspaceSnapshot } from './phrasebank';
-import { parseLibrarySnapshot, type LibrarySnapshot } from './schema';
+import {
+  createAssertionRecord,
+  createConceptRecord,
+  createEmptySnapshot,
+  createExpressionRecord,
+  parseLibrarySnapshot,
+  type LibrarySnapshot,
+} from './schema';
 
 export const BLOCK01_CHALLENGE_DATASET_VERSION = 'block01-syn-challenge-v1' as const;
 export const BLOCK01_CHALLENGE_PROVENANCE = Object.freeze({
@@ -69,97 +76,78 @@ function buildOverCapSnapshot(
     const cid = `${prefix}-c-filler-${num}`;
     const enId = `${prefix}-e-filler-${num}-en`;
     const trId = `${prefix}-e-filler-${num}-tr`;
-    concepts.push({ id: cid, revision: 0, createdAt: TS, updatedAt: TS });
+    concepts.push(createConceptRecord({ id: cid, createdAt: TS, updatedAt: TS }));
     expressions.push(
-      {
+      createExpressionRecord({
         id: enId,
         conceptId: cid,
-        revision: 0,
         text: `synthetic filler marker ${num}`,
         language: { kind: 'language', tag: 'en' },
         role: 'preferred',
         createdAt: TS,
         updatedAt: TS,
-      },
-      {
+      }),
+      createExpressionRecord({
         id: trId,
         conceptId: cid,
-        revision: 0,
         text: `sentetik dolgu belirteci ${num}`,
         language: { kind: 'language', tag: 'tr' },
         role: 'preferred',
         createdAt: TS,
         updatedAt: TS,
-      },
+      }),
     );
   }
 
   // Target concept with ID sorting after the first 1,000 expressions
   const targetTrExprId = `${targetExpressionId}-tr`;
-  concepts.push({ id: targetConceptId, revision: 0, createdAt: TS, updatedAt: TS });
+  concepts.push(createConceptRecord({ id: targetConceptId, createdAt: TS, updatedAt: TS }));
   expressions.push(
-    {
+    createExpressionRecord({
       id: targetExpressionId,
       conceptId: targetConceptId,
-      revision: 0,
       text: targetEnSurface,
       language: { kind: 'language', tag: 'en' },
       role: 'preferred',
       createdAt: TS,
       updatedAt: TS,
-    },
-    {
+    }),
+    createExpressionRecord({
       id: targetTrExprId,
       conceptId: targetConceptId,
-      revision: 0,
       text: targetTrSurface,
       language: { kind: 'language', tag: 'tr' },
       role: 'preferred',
       createdAt: TS,
       updatedAt: TS,
-    },
+    }),
   );
-  assertions.push({
+  assertions.push(createAssertionRecord({
     id: `${targetExpressionId}-assertion`,
     expressionId: targetExpressionId,
-    field: 'text',
     value: targetEnSurface,
     recordRevision: 0,
-    kind: 'user-confirmed',
-    actor: 'local-user',
     assertedAt: TS,
-  });
+  }));
 
   return parseLibrarySnapshot({
-    schemaVersion: 1,
+    ...baseSnapshot,
     libraryRevision: baseSnapshot.libraryRevision + 1,
     concepts,
     expressions,
     assertions,
-    provenance: [],
-    documents: [],
-    runs: [],
-    batches: [],
-    audit: [],
   });
 }
 
 function buildDevPartition(): Block01SyntheticPartition {
   const snapshot = parseLibrarySnapshot({
-    schemaVersion: 1,
+    ...createEmptySnapshot('block01-dev-synthetic'),
     libraryRevision: 10,
     concepts: [
-      { id: 'dev-c-bag', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'dev-c-kok-hucre', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'dev-c-sitokin', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'dev-c-bagisiklik', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'dev-c-ilac', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'dev-c-hukuk', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'dev-c-pdlsc', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'dev-c-p53-gene', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'dev-c-P53-prot', revision: 0, createdAt: TS, updatedAt: TS },
-    ],
-    expressions: [
+      'dev-c-bag', 'dev-c-kok-hucre', 'dev-c-sitokin', 'dev-c-bagisiklik', 'dev-c-ilac',
+      'dev-c-hukuk', 'dev-c-pdlsc', 'dev-c-p53-gene', 'dev-c-P53-prot',
+    ].map((id) => createConceptRecord({ id, createdAt: TS, updatedAt: TS })),
+    expressions: ([
       {
         id: 'dev-e-bag-tr',
         conceptId: 'dev-c-bag',
@@ -300,7 +288,7 @@ function buildDevPartition(): Block01SyntheticPartition {
         createdAt: TS,
         updatedAt: TS,
       },
-    ],
+    ] as const).map((expression) => createExpressionRecord(expression)),
     assertions: [
       {
         id: 'dev-a-bag-tr',
@@ -332,12 +320,7 @@ function buildDevPartition(): Block01SyntheticPartition {
         actor: 'local-user',
         assertedAt: TS,
       },
-    ],
-    provenance: [],
-    documents: [],
-    runs: [],
-    batches: [],
-    audit: [],
+    ].map((assertion) => createAssertionRecord(assertion)),
   });
 
   const targetProtectedOverCapConceptId = 'z-dev-c-protected-overcap';
@@ -518,20 +501,13 @@ function buildDevPartition(): Block01SyntheticPartition {
 
 function buildEvalPartition(): Block01SyntheticPartition {
   const snapshot = parseLibrarySnapshot({
-    schemaVersion: 1,
+    ...createEmptySnapshot('block01-eval-synthetic'),
     libraryRevision: 20,
     concepts: [
-      { id: 'eval-c-mine', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'eval-c-kemik-iligi', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'eval-c-akis', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'eval-c-kultur', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'eval-c-kapak', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'eval-c-tip', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'eval-c-bmsc', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'eval-c-cd4-single', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'eval-c-cd4-double', revision: 0, createdAt: TS, updatedAt: TS },
-    ],
-    expressions: [
+      'eval-c-mine', 'eval-c-kemik-iligi', 'eval-c-akis', 'eval-c-kultur', 'eval-c-kapak',
+      'eval-c-tip', 'eval-c-bmsc', 'eval-c-cd4-single', 'eval-c-cd4-double',
+    ].map((id) => createConceptRecord({ id, createdAt: TS, updatedAt: TS })),
+    expressions: ([
       {
         id: 'eval-e-mine-tr',
         conceptId: 'eval-c-mine',
@@ -672,8 +648,8 @@ function buildEvalPartition(): Block01SyntheticPartition {
         createdAt: TS,
         updatedAt: TS,
       },
-    ],
-    assertions: [
+    ] as const).map((record) => createExpressionRecord(record)),
+    assertions: ([
       {
         id: 'eval-a-mine-tr',
         expressionId: 'eval-e-mine-tr',
@@ -704,7 +680,7 @@ function buildEvalPartition(): Block01SyntheticPartition {
         actor: 'local-user',
         assertedAt: TS,
       },
-    ],
+    ] as const).map((record) => createAssertionRecord(record)),
     provenance: [],
     documents: [],
     runs: [],

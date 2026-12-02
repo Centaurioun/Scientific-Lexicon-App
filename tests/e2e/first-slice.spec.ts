@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { expectGenerationAwareRestore } from './restore-assertions';
 
 const SYNTHETIC_MARKER = 'PRIVATE-SYNTHETIC-SLICE-991';
 
@@ -25,8 +26,10 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     await page.getByRole('button', { name: 'Analyze locally' }).click();
 
     // 3. Review discovered unknown scientific term TNF-α and approve creating a new concept
-    await expect(page.getByText('TNF-α').first()).toBeVisible();
-    const tnfRow = page.locator('tr', { hasText: 'TNF-α' }).first();
+    const tnfRow = page.getByTestId('candidate-row').filter({
+      has: page.getByRole('button', { name: 'TNF-α', exact: true }),
+    });
+    await expect(tnfRow).toBeVisible();
     await tnfRow.getByRole('button', { name: 'Create concept' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('button', { name: 'Approve and save' }).click();
@@ -37,7 +40,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
 
     // 5. Open Library, verify TNF-α persisted, add Turkish expression
     await page.getByRole('link', { name: 'Library', exact: true }).click();
-    await expect(page.getByText('TNF-α')).toBeVisible();
+    await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: 'Add expression' }).first().click();
     await page.getByLabel('Expression text').fill('tümör nekroz faktörü alfa');
@@ -49,7 +52,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     // Reload and verify case-sensitive search works after reload
     await page.reload();
     await page.getByLabel('Search expressions (case-sensitive)').fill('TNF-α');
-    await expect(page.getByText('TNF-α')).toBeVisible();
+    await expect(page.getByTestId('expression-row').filter({ hasText: 'TNF-α' }).first()).toBeVisible();
     await page.getByLabel('Search expressions (case-sensitive)').fill('tnf-α');
     await expect(page.getByText(/No matching expressions/i)).toBeVisible();
     await page.getByLabel('Search expressions (case-sensitive)').fill('');
@@ -83,7 +86,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
       mimeType: 'application/json',
       buffer: Buffer.from(backupJson, 'utf8'),
     });
-    await freshPage.getByRole('button', { name: /Confirm atomic restore/i }).click();
+    await freshPage.getByTestId('confirm-empty-restore').click();
     await expect(freshPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
 
     const reBackupPromise = freshPage.waitForEvent('download');
@@ -91,8 +94,8 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     const reBackupDownload = await reBackupPromise;
     const reBackupPath = await reBackupDownload.path();
     const restoredBackup = JSON.parse(reBackupPath ? await readFile(reBackupPath, 'utf8') : '{}');
-    expect(restoredBackup.digest).toBe(originalBackup.digest);
-    expect(restoredBackup.snapshot).toEqual(originalBackup.snapshot);
+    expect(restoredBackup.digest).not.toBe(originalBackup.digest);
+    expectGenerationAwareRestore(originalBackup.snapshot, restoredBackup.snapshot, originalBackup.digest);
 
     await freshContext.close();
 

@@ -13,6 +13,7 @@ import {
   TURKISH_REPORT_FORMAT,
 } from '@/domain/turkish-analysis';
 import { TurkishSessionController } from '@/features/turkish/turkish-controller';
+import { conceptFixture, expressionFixture, snapshotFixture } from '../fixtures/canonical-v2';
 
 const FIXED_NOW = '2026-12-01T00:00:00.000Z';
 
@@ -101,6 +102,27 @@ describe('WP07 U7: Turkish local advisory report export, privacy boundary, contr
     ).toThrow(/incomplete|eksik/i);
   });
 
+  it('invalidates results when a restored generation changes at the same revision and expression count', async () => {
+    const controller = new TurkishSessionController();
+    controller.activate();
+    const snapshot = snapshotFixture({
+      concepts: [conceptFixture('generation-c1', { createdAt: FIXED_NOW })],
+      expressions: [expressionFixture('generation-e1', 'generation-c1', 'TNF-α')],
+    }, 'generation-a');
+    controller.setCanonicalSnapshot(snapshot);
+    controller.setIncludeMorphologyHypotheses(false);
+    controller.setIncludeUnknownDiscovery(false);
+    controller.setText('TNF-α');
+
+    expect(await controller.runAnalysis()).not.toBeNull();
+    expect(controller.getState().result).not.toBeNull();
+
+    controller.setCanonicalSnapshot({ ...snapshot, libraryGeneration: 'generation-b' });
+
+    expect(controller.getState().canonicalSnapshot?.libraryGeneration).toBe('generation-b');
+    expect(controller.getState().result).toBeNull();
+  });
+
   it('invalidates stale results/exports on text edit, revision change, or mode change and completes 50k-char + 500-expr bounded scale drill', async () => {
     const controller = new TurkishSessionController();
     controller.activate();
@@ -118,22 +140,11 @@ describe('WP07 U7: Turkish local advisory report export, privacy boundary, contr
     expect(() => controller.buildExport('json', false, false)).toThrow();
 
     // Bounded scale drill (~50k chars, 500 expressions)
-    const manyExprs = Array.from({ length: 500 }, (_, i) => ({
-      id: `scale-e-${i}`,
-      conceptId: `scale-c-${i}`,
-      revision: 1,
-      text: `örnekterim${i}`,
-      language: { kind: 'language' as const, tag: 'tr' as const },
-      role: 'preferred' as const,
-      createdAt: FIXED_NOW,
-      updatedAt: FIXED_NOW,
-    }));
-    const manyConcepts = Array.from({ length: 500 }, (_, i) => ({
-      id: `scale-c-${i}`,
-      revision: 1,
-      createdAt: FIXED_NOW,
-      updatedAt: FIXED_NOW,
-    }));
+    const manyExprs = Array.from({ length: 500 }, (_, i) => expressionFixture(
+      `scale-e-${i}`, `scale-c-${i}`, `örnekterim${i}`,
+      { revision: 1, createdAt: FIXED_NOW, language: { kind: 'language', tag: 'tr' } },
+    ));
+    const manyConcepts = Array.from({ length: 500 }, (_, i) => conceptFixture(`scale-c-${i}`, { revision: 1, createdAt: FIXED_NOW }));
     const sentence = 'örnekterim0 örnekterim1ler örnekterim2nin p53 ve CD4+ değerlendirildi. ';
     const largeText = sentence.repeat(Math.ceil(50_000 / sentence.length)).slice(0, 50_000);
 
@@ -151,18 +162,11 @@ describe('WP07 U7: Turkish local advisory report export, privacy boundary, contr
         selectedExpressionIds: null,
         maxOccurrences: TURKISH_LIMITS.defaultMaxOccurrences,
       },
-      snapshot: {
-        schemaVersion: 1,
+      snapshot: snapshotFixture({
         libraryRevision: 10,
         concepts: manyConcepts,
         expressions: manyExprs,
-        assertions: [],
-        provenance: [],
-        documents: [],
-        runs: [],
-        batches: [],
-        audit: [],
-      },
+      }),
       analyzedAt: FIXED_NOW,
     });
     const elapsedMs = performance.now() - started;

@@ -5,7 +5,8 @@ import {
   evaluateChangeOnSnapshot,
   type ChangePayload,
 } from '@/domain/changes';
-import { createEmptySnapshot } from '@/domain/schema';
+import { createEmptySnapshot, DEFAULT_EMPTY_GENERATION } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
 const MARKER = 'PRIVATE-SYNTHETIC-123';
@@ -14,31 +15,17 @@ describe('source retention and privacy invariants (B5)', () => {
   it('stores no raw document text or source pointers when saving from session-only review', async () => {
     const empty = createEmptySnapshot();
     const payload: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'b-session',
       baseLibraryRevision: 0,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-session-1',
-          concept: { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e1',
-            conceptId: 'c1',
-            revision: 0,
-            text: 'TNF-α',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: {
-            id: 'p1',
-            expressionId: 'e1',
-            kind: 'reviewed-candidate',
-            createdAt: TS,
-            source: null,
-          },
+          concept: conceptFixture('c1', { createdAt: TS, updatedAt: TS }),
+          firstExpression: expressionFixture('e1', 'c1', 'TNF-α', { createdAt: TS, updatedAt: TS }),
+          provenance: provenanceFixture('p1', 'e1', { kind: 'reviewed-candidate', createdAt: TS }),
         },
       ],
     };
@@ -47,6 +34,7 @@ describe('source retention and privacy invariants (B5)', () => {
     const d = await digest(payload);
     const res = evaluateChangeOnSnapshot(empty, payload, {
       batchId: payload.batchId,
+      libraryGeneration: empty.libraryGeneration,
       digest: d,
       actor: 'local-user',
       approvedAt: TS,
@@ -69,7 +57,8 @@ describe('source retention and privacy invariants (B5)', () => {
     const end = start + 'TNF-α'.length;
 
     const retainAndCreate: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'b-retain',
       baseLibraryRevision: 0,
       ops: [
@@ -105,24 +94,13 @@ describe('source retention and privacy invariants (B5)', () => {
         {
           kind: 'createConcept',
           opId: 'op-ret-2',
-          concept: { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e1',
-            conceptId: 'c1',
-            revision: 0,
-            text: 'TNF-α',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: {
-            id: 'p1',
-            expressionId: 'e1',
+          concept: conceptFixture('c1', { createdAt: TS, updatedAt: TS }),
+          firstExpression: expressionFixture('e1', 'c1', 'TNF-α', { createdAt: TS, updatedAt: TS }),
+          provenance: provenanceFixture('p1', 'e1', {
             kind: 'reviewed-candidate',
             createdAt: TS,
             source: { documentId: 'doc-1', runId: 'run-1', start, end },
-          },
+          }),
         },
       ],
     };
@@ -133,6 +111,7 @@ describe('source retention and privacy invariants (B5)', () => {
     const d1 = await digest(retainAndCreate);
     const res1 = evaluateChangeOnSnapshot(empty, retainAndCreate, {
       batchId: 'b-retain',
+      libraryGeneration: empty.libraryGeneration,
       digest: d1,
       actor: 'local-user',
       approvedAt: TS,
@@ -155,7 +134,8 @@ describe('source retention and privacy invariants (B5)', () => {
 
     // Now delete retained source atomically
     const deletePayload: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: snapWithSource.libraryGeneration,
       batchId: 'b-delete-doc',
       baseLibraryRevision: snapWithSource.libraryRevision,
       ops: [{ kind: 'deleteRetainedDocument', opId: 'op-del-1', id: 'doc-1' }],
@@ -163,6 +143,7 @@ describe('source retention and privacy invariants (B5)', () => {
     const d2 = await digest(deletePayload);
     const res2 = evaluateChangeOnSnapshot(snapWithSource, deletePayload, {
       batchId: 'b-delete-doc',
+      libraryGeneration: snapWithSource.libraryGeneration,
       digest: d2,
       actor: 'local-user',
       approvedAt: TS,

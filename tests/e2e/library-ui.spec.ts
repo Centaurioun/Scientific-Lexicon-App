@@ -35,7 +35,7 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     await page.getByRole('button', { name: 'Approve and save' }).click();
 
     await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
-    await expect(page.getByText('TNF-α')).toBeVisible();
+    await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
 
     // Add Turkish expression to TNF-α concept
     await page.getByRole('button', { name: /Add expression/i }).click();
@@ -50,8 +50,8 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     // Reload and verify persistence + search
     await page.reload();
     await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
-    await expect(page.getByText('TNF-α')).toBeVisible();
-    await expect(page.getByText('tümör nekroz faktörü alfa')).toBeVisible();
+    await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('concept-card').getByText('tümör nekroz faktörü alfa', { exact: true })).toBeVisible();
 
     // Create two distinct concepts both having "PD"
     for (let i = 0; i < 2; i += 1) {

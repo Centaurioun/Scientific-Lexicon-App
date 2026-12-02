@@ -5,7 +5,8 @@ import {
 } from '@/application/turkish-engine';
 import { runScientificWritingQaAudit } from '@/application/writing-qa-engine';
 import { canonicalJson } from '@/domain/changes';
-import type { LibrarySnapshot } from '@/domain/schema';
+import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 import { TURKISH_ANALYSIS_SCHEMA_VERSION, TURKISH_LIMITS } from '@/domain/turkish-analysis';
 import { WRITING_QA_LIMITS, WRITING_QA_SCHEMA_VERSION } from '@/domain/writing-qa';
 
@@ -13,56 +14,21 @@ const NOW = '2026-12-01T00:00:00.000Z';
 
 function buildFixtureSnapshot(): LibrarySnapshot {
   return {
-    schemaVersion: 1,
+    ...createEmptySnapshot(),
+    schemaVersion: 2,
     libraryRevision: 4,
     concepts: [
-      { id: 'c-bag', revision: 1, createdAt: NOW, updatedAt: NOW },
-      { id: 'c-p53', revision: 1, createdAt: NOW, updatedAt: NOW },
-      { id: 'c-en', revision: 1, createdAt: NOW, updatedAt: NOW },
+      conceptFixture('c-bag', { revision: 1, createdAt: NOW, updatedAt: NOW }),
+      conceptFixture('c-p53', { revision: 1, createdAt: NOW, updatedAt: NOW }),
+      conceptFixture('c-en', { revision: 1, createdAt: NOW, updatedAt: NOW }),
     ],
     expressions: [
-      {
-        id: 'e-bag',
-        conceptId: 'c-bag',
-        revision: 1,
-        text: 'periodontal bağ',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: NOW,
-        updatedAt: NOW,
-      },
-      {
-        id: 'e-p53',
-        conceptId: 'c-p53',
-        revision: 1,
-        text: 'p53',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: NOW,
-        updatedAt: NOW,
-      },
-      {
-        id: 'e-en',
-        conceptId: 'c-en',
-        revision: 1,
-        text: 'gene expression',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: NOW,
-        updatedAt: NOW,
-      },
+      expressionFixture('e-bag', 'c-bag', 'periodontal bağ', { revision: 1, language: { kind: 'language', tag: 'tr' }, createdAt: NOW, updatedAt: NOW }),
+      expressionFixture('e-p53', 'c-p53', 'p53', { revision: 1, language: { kind: 'shared' }, createdAt: NOW, updatedAt: NOW }),
+      expressionFixture('e-en', 'c-en', 'gene expression', { revision: 1, createdAt: NOW, updatedAt: NOW }),
     ],
     assertions: [
-      {
-        id: 'a-p53',
-        expressionId: 'e-p53',
-        field: 'text',
-        value: 'p53',
-        recordRevision: 1,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: NOW,
-      },
+      assertionFixture('a-p53', 'e-p53', 'p53', 1, NOW),
     ],
     provenance: [],
     documents: [],

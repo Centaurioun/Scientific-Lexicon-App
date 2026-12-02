@@ -7,7 +7,9 @@ import {
   BLOCK01_SYNTHETIC_EVAL_PARTITION,
 } from '@/domain/block01-synthetic-challenge-fixtures';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { applyB2_03MetadataOverlay } from '../fixtures/block02-b2-03-metadata-overlay';
 import { WRITING_QA_SCHEMA_VERSION } from '@/domain/writing-qa';
+import { conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-12-01T00:00:00.000Z';
 
@@ -31,7 +33,7 @@ describe('B1-07: Bilingual QA Integration and First-Mention Abbreviation', () =>
 
     // 2. Opt-in Turkish morphology enabled on dev partition:
     const devOptIn = await runBilingualConsistencyQaCheck({
-      snapshot: BLOCK01_SYNTHETIC_DEV_PARTITION.snapshot,
+      snapshot: applyB2_03MetadataOverlay(BLOCK01_SYNTHETIC_DEV_PARTITION.snapshot),
       format: 'txt',
       sourceLanguage: 'en',
       targetLanguage: 'tr',
@@ -67,7 +69,7 @@ describe('B1-07: Bilingual QA Integration and First-Mention Abbreviation', () =>
 
     // 3. Opt-in Turkish morphology enabled on reserved eval partition:
     const evalOptIn = await runBilingualConsistencyQaCheck({
-      snapshot: BLOCK01_SYNTHETIC_EVAL_PARTITION.snapshot,
+      snapshot: applyB2_03MetadataOverlay(BLOCK01_SYNTHETIC_EVAL_PARTITION.snapshot),
       format: 'txt',
       sourceLanguage: 'en',
       targetLanguage: 'tr',
@@ -166,50 +168,14 @@ describe('B1-07: Bilingual QA Integration and First-Mention Abbreviation', () =>
       ...createEmptySnapshot(),
       libraryRevision: 1,
       concepts: [
-        { id: 'c-1', revision: 0, createdAt: TS, updatedAt: TS },
-        { id: 'c-2', revision: 0, createdAt: TS, updatedAt: TS },
+        conceptFixture('c-1', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-2', { createdAt: TS, updatedAt: TS }),
       ],
       expressions: [
-        {
-          id: 'e-1-full',
-          conceptId: 'c-1',
-          revision: 0,
-          text: 'periodontal ligament',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-1-abbr',
-          conceptId: 'c-1',
-          revision: 0,
-          text: 'PDL',
-          language: { kind: 'language', tag: 'en' },
-          role: 'abbreviation',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-2-full',
-          conceptId: 'c-2',
-          revision: 0,
-          text: 'programmed death ligand',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e-2-abbr',
-          conceptId: 'c-2',
-          revision: 0,
-          text: 'PDL',
-          language: { kind: 'language', tag: 'en' },
-          role: 'abbreviation',
-          createdAt: TS,
-          updatedAt: TS,
-        },
+        expressionFixture('e-1-full', 'c-1', 'periodontal ligament', { createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-1-abbr', 'c-1', 'PDL', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-2-full', 'c-2', 'programmed death ligand', { createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-2-abbr', 'c-2', 'PDL', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
       ],
     };
     const homonymTerm = await runTerminologyQaCheck({

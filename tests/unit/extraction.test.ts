@@ -10,6 +10,7 @@ import {
 } from '@/application/extraction';
 import type { NlpEngine, Token } from '@/domain/extraction';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 import { readTxt } from '@/features/extraction/read-text';
 import {
   DEFAULT_PROCESSING_LIMITS,
@@ -62,20 +63,9 @@ describe('unknown scientific candidate discovery and unified extraction run (B3)
     const snapshot: LibrarySnapshot = {
       ...createEmptySnapshot(),
       libraryRevision: 1,
-      concepts: [{ id: 'c-pdl', revision: 0, createdAt: TS, updatedAt: TS }],
-      expressions: [
-        {
-          id: 'e-pdl',
-          conceptId: 'c-pdl',
-          revision: 0,
-          text: 'ligament',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-      ],
-      provenance: [{ id: 'p1', expressionId: 'e-pdl', kind: 'manual', createdAt: TS, source: null }],
+      concepts: [conceptFixture('c-pdl', { createdAt: TS, updatedAt: TS })],
+      expressions: [expressionFixture('e-pdl', 'c-pdl', 'ligament', { createdAt: TS, updatedAt: TS })],
+      provenance: [provenanceFixture('p1', 'e-pdl', { kind: 'manual', createdAt: TS })],
     };
 
     const run = await analyzeText(
@@ -211,8 +201,8 @@ describe('unknown scientific candidate discovery and unified extraction run (B3)
     const pd = await new AhoCorasickRegisteredMatcher().match(
       'PD. TNF-α.',
       [
-        { id: 'e-pd1', conceptId: 'c1', revision: 0, text: 'PD', language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS, updatedAt: TS },
-        { id: 'e-pd2', conceptId: 'c2', revision: 0, text: 'PD', language: { kind: 'language', tag: 'en' }, role: 'abbreviation', createdAt: TS, updatedAt: TS },
+        expressionFixture('e-pd1', 'c1', 'PD', { createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-pd2', 'c2', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
       ],
       { occurrenceTracker: tracker },
     );
@@ -236,10 +226,15 @@ describe('unknown scientific candidate discovery and unified extraction run (B3)
 
   it('applies one configured cap to grouped known and unknown spans in the unified run', async () => {
     const pdExpressions = [
-      { id: 'e-pd1', conceptId: 'c1', revision: 0, text: 'PD', language: { kind: 'language' as const, tag: 'en' as const }, role: 'preferred' as const, createdAt: TS, updatedAt: TS },
-      { id: 'e-pd2', conceptId: 'c2', revision: 0, text: 'PD', language: { kind: 'language' as const, tag: 'en' as const }, role: 'abbreviation' as const, createdAt: TS, updatedAt: TS },
+      expressionFixture('e-pd1', 'c1', 'PD', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-pd2', 'c2', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
     ];
-    const snapshot = { ...createEmptySnapshot(), libraryRevision: 1, expressions: pdExpressions } as LibrarySnapshot;
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 1,
+      concepts: [conceptFixture('c1', { createdAt: TS, updatedAt: TS }), conceptFixture('c2', { createdAt: TS, updatedAt: TS })],
+      expressions: pdExpressions,
+    };
     const nlp: NlpEngine = {
       async analyze(text) {
         const tokens: Token[] = [];
@@ -281,10 +276,22 @@ describe('unknown scientific candidate discovery and unified extraction run (B3)
       text: 'PD',
       language: { kind: 'language' as const, tag: 'en' as const },
       role: 'preferred' as const,
+      lifecycleStatus: 'active' as const,
+      lexicalMetadata: {
+        classKind: 'unknown' as const,
+        allowlistedAlternates: [],
+        blockedForms: [],
+        note: '',
+        policyRevision: 0,
+      },
       createdAt: TS,
       updatedAt: TS,
     };
-    const snapshot = { ...createEmptySnapshot(), expressions: [expression] } as LibrarySnapshot;
+    const snapshot = {
+      ...createEmptySnapshot(),
+      concepts: [conceptFixture('c-pd', { createdAt: TS, revision: 0 })],
+      expressions: [expression],
+    } as LibrarySnapshot;
     const limits = { ...DEFAULT_PROCESSING_LIMITS, maxCandidateOccurrences: 100 };
     await expect(
       analyzeText('PD. '.repeat(101), snapshot, nlp, new AhoCorasickRegisteredMatcher(), { limits }),

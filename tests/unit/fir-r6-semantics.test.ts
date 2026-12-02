@@ -10,6 +10,7 @@ import { parseDocumentText } from '@/application/document-input';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import { WRITING_QA_LIMITS, WRITING_QA_SCHEMA_VERSION } from '@/domain/writing-qa';
 import { TURKISH_ANALYSIS_SCHEMA_VERSION, TURKISH_LIMITS } from '@/domain/turkish-analysis';
+import { assertionFixture, conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-30T12:00:00.000Z';
 
@@ -18,74 +19,20 @@ function buildBoundarySnapshot(): LibrarySnapshot {
     ...createEmptySnapshot(),
     libraryRevision: 3,
     concepts: [
-      { id: 'c-p53-lower', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-cd4', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-hlab', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-tr-cell', revision: 0, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-p53-lower', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-cd4', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-hlab', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-tr-cell', { createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-p53-lower',
-        conceptId: 'c-p53-lower',
-        revision: 1,
-        text: 'p53',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-cd4-plus',
-        conceptId: 'c-cd4',
-        revision: 0,
-        text: 'CD4+',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-hlab',
-        conceptId: 'c-hlab',
-        revision: 0,
-        text: 'HLA-B',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-hlab-alt',
-        conceptId: 'c-hlab',
-        revision: 0,
-        text: 'HLA-B legacy',
-        language: { kind: 'language', tag: 'en' },
-        role: 'alternative',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-tr-hucre',
-        conceptId: 'c-tr-cell',
-        revision: 0,
-        text: 'hücre',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-p53-lower', 'c-p53-lower', 'p53', { revision: 1, language: { kind: 'shared' }, createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-cd4-plus', 'c-cd4', 'CD4+', { language: { kind: 'shared' }, createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-hlab', 'c-hlab', 'HLA-B', { language: { kind: 'shared' }, createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-hlab-alt', 'c-hlab', 'HLA-B legacy', { role: 'alternative', createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-tr-hucre', 'c-tr-cell', 'hücre', { language: { kind: 'language', tag: 'tr' }, createdAt: TS, updatedAt: TS }),
     ],
     assertions: [
-      {
-        id: 'a-p53',
-        expressionId: 'e-p53-lower',
-        field: 'text',
-        value: 'p53',
-        recordRevision: 1,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: TS,
-      },
+      assertionFixture('a-p53', 'e-p53-lower', 'p53', 1, TS),
     ],
   };
 }

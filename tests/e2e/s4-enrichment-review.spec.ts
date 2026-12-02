@@ -160,9 +160,9 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
         buffer: Buffer.from(backupContent, 'utf8'),
       });
       await expect(emptyPage.getByTestId('restore-preview')).toContainText(/Rev 2/i);
-      await emptyPage.getByRole('button', { name: /Confirm atomic restore/i }).click();
+    await emptyPage.getByTestId('confirm-empty-restore').click();
       await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
-      await expect(emptyPage.getByTestId('header-revision')).toHaveText('Rev 2');
+      await expect(emptyPage.getByTestId('header-revision')).toHaveText('Rev 3');
       await expect(emptyPage.getByTestId('export-preview')).toContainText('tümör baskılayıcı p53');
     } finally {
       await emptyContext.close();

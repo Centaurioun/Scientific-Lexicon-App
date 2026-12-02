@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { digest } from '@/domain/changes';
 import {
   createBackup,
   MAX_BACKUP_FILE_BYTES,
@@ -8,6 +9,7 @@ import {
 } from '@/domain/backup';
 import { formatExport, selectExportRows } from '@/application/exchange';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, FIXTURE_GENERATION, provenanceFixture, snapshotFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
 
@@ -16,59 +18,17 @@ function makeRichSnapshot(): LibrarySnapshot {
   const start = docText.indexOf('TNF-α');
   const end = start + 'TNF-α'.length;
 
-  return {
-    schemaVersion: 1,
+  return snapshotFixture({
     libraryRevision: 2,
-    concepts: [{ id: 'c1', revision: 1, createdAt: TS, updatedAt: TS }],
+    concepts: [conceptFixture('c1', { revision: 1 })],
     expressions: [
-      {
-        id: 'e1',
-        conceptId: 'c1',
-        revision: 1,
-        text: 'TNF-α',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e2',
-        conceptId: 'c1',
-        revision: 0,
-        text: 'tümör nekroz faktörü alfa',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e1', 'c1', 'TNF-α', { revision: 1 }),
+      expressionFixture('e2', 'c1', 'tümör nekroz faktörü alfa', { language: { kind: 'language', tag: 'tr' } }),
     ],
-    assertions: [
-      {
-        id: 'a1',
-        expressionId: 'e1',
-        field: 'text',
-        value: 'TNF-α',
-        recordRevision: 1,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: TS,
-      },
-    ],
+    assertions: [assertionFixture('a1', 'e1', 'TNF-α', 1, TS)],
     provenance: [
-      {
-        id: 'p1',
-        expressionId: 'e1',
-        kind: 'reviewed-candidate',
-        createdAt: TS,
-        source: { documentId: 'doc1', runId: 'run1', start, end },
-      },
-      {
-        id: 'p2',
-        expressionId: 'e2',
-        kind: 'manual',
-        createdAt: TS,
-        source: null,
-      },
+      provenanceFixture('p1', 'e1', { kind: 'reviewed-candidate', source: { documentId: 'doc1', runId: 'run1', start, end } }),
+      provenanceFixture('p2', 'e2'),
     ],
     documents: [{ id: 'doc1', title: 'Synthetic Study', text: docText, createdAt: TS }],
     runs: [
@@ -92,7 +52,7 @@ function makeRichSnapshot(): LibrarySnapshot {
         ],
       },
     ],
-    batches: [{ batchId: 'b1', digest: 'a'.repeat(64), appliedRevision: 1 }],
+    batches: [{ batchId: 'b1', digest: 'a'.repeat(64), appliedRevision: 1, generation: FIXTURE_GENERATION, originSchemaVersion: 2, replayable: true }],
     audit: [
       {
         id: 'audit:b1:op1',
@@ -105,16 +65,55 @@ function makeRichSnapshot(): LibrarySnapshot {
         appliedRevision: 1,
       },
     ],
-  };
+  });
 }
 
 describe('complete portable backup validation (C2)', () => {
-  it('creates a termforge-backup v1 envelope and round-trips exact canonical snapshot', async () => {
+  it('accepts the exact earlier v2 staged-import reference shape without changing its original digest', async () => {
+    const earlierExternalRef = {
+      origin: 'staged-import' as const,
+      importFormat: 'csv' as const,
+      fileDigest: 'a'.repeat(64),
+      mappingDigest: 'b'.repeat(64),
+      rowIndex: 7,
+      sourceLabel: 'User-reviewed CSV import',
+    };
+    const snapshot = snapshotFixture({
+      libraryRevision: 1,
+      concepts: [conceptFixture('c-import')],
+      expressions: [expressionFixture('e-import', 'c-import', 'Imported example')],
+      provenance: [provenanceFixture('p-import', 'e-import', {
+        kind: 'staged-import',
+        source: null,
+        externalRef: earlierExternalRef,
+      })],
+    });
+    const originalDigest = await digest(snapshot);
+    const earlierV2File = JSON.stringify({
+      format: 'termforge-backup',
+      version: 2,
+      scope: 'canonical-library-only',
+      snapshot,
+      digest: originalDigest,
+    });
+
+    const validated = await parseBackupFileText(earlierV2File);
+    const migratedProvenance = validated.snapshot.provenance[0];
+    expect(migratedProvenance.kind).toBe('staged-import');
+    if (migratedProvenance.kind !== 'staged-import') throw new Error('Earlier import provenance changed kind.');
+    expect(validated.digest).toBe(originalDigest);
+    expect(migratedProvenance.externalRef).toEqual(earlierExternalRef);
+    expect(migratedProvenance.externalRef).not.toHaveProperty('rowId');
+    expect(migratedProvenance.externalRef).not.toHaveProperty('reviewedAction');
+    expect(migratedProvenance.externalRef).not.toHaveProperty('targetConceptId');
+  });
+
+  it('creates a termforge-backup v2 envelope and round-trips exact canonical snapshot', async () => {
     const snap = makeRichSnapshot();
     const backup = await createBackup(snap);
 
     expect(backup.format).toBe('termforge-backup');
-    expect(backup.version).toBe(1);
+    expect(backup.version).toBe(2);
     expect(backup.digest).toMatch(/^[0-9a-f]{64}$/);
 
     const validated = await validateBackup(JSON.parse(JSON.stringify(backup)));
@@ -156,8 +155,8 @@ describe('complete portable backup validation (C2)', () => {
     // Wrong digest
     await expect(validateBackup({ ...backup, digest: '0'.repeat(64) })).rejects.toThrow(/digest/i);
 
-    // Unsupported version
-    await expect(validateBackup({ ...backup, version: 2 })).rejects.toThrow();
+    // Unsupported future version
+    await expect(validateBackup({ ...backup, version: 3 })).rejects.toThrow();
 
     // Unknown extra field
     await expect(validateBackup({ ...backup, unexpected: true })).rejects.toThrow();
@@ -200,7 +199,7 @@ describe('complete portable backup validation (C2)', () => {
     // Invalid history (batch appliedRevision > libraryRevision) rejected
     const badHistSnap: LibrarySnapshot = {
       ...snap,
-      batches: [{ batchId: 'b9', digest: 'b'.repeat(64), appliedRevision: 99 }],
+      batches: [{ batchId: 'b9', digest: 'b'.repeat(64), appliedRevision: 99, generation: FIXTURE_GENERATION, originSchemaVersion: 2, replayable: true }],
     };
     await expect(validateBackup({ ...backup, snapshot: badHistSnap })).rejects.toThrow(/revision/i);
   });

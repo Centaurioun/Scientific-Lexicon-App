@@ -13,37 +13,24 @@ import {
   proposeChange,
 } from '@/application/library';
 import type { LibraryRepository } from '@/domain/repository';
-import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { createEmptySnapshot, DEFAULT_EMPTY_GENERATION, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
 
 function makeCreateConceptPayload(overrides?: Partial<ChangePayload>): ChangePayload {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
+    libraryGeneration: DEFAULT_EMPTY_GENERATION,
     batchId: 'batch-1',
     baseLibraryRevision: 0,
     ops: [
       {
         kind: 'createConcept',
         opId: 'op-1',
-        concept: { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-        firstExpression: {
-          id: 'e1',
-          conceptId: 'c1',
-          revision: 0,
-          text: 'TNF-α',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        provenance: {
-          id: 'p1',
-          expressionId: 'e1',
-          kind: 'manual',
-          createdAt: TS,
-          source: null,
-        },
+        concept: conceptFixture('c1', { createdAt: TS, updatedAt: TS }),
+        firstExpression: expressionFixture('e1', 'c1', 'TNF-α', { createdAt: TS, updatedAt: TS }),
+        provenance: provenanceFixture('p1', 'e1', { kind: 'manual', createdAt: TS }),
       },
     ],
     ...overrides,
@@ -69,7 +56,8 @@ describe('approved change envelope and preview (A3)', () => {
     const empty = createEmptySnapshot();
 
     const dupPayload: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-dup',
       baseLibraryRevision: 0,
       ops: [
@@ -77,24 +65,9 @@ describe('approved change envelope and preview (A3)', () => {
         {
           kind: 'createConcept',
           opId: 'op-1',
-          concept: { id: 'c2', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e2',
-            conceptId: 'c2',
-            revision: 0,
-            text: 'IL-1',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: {
-            id: 'p2',
-            expressionId: 'e2',
-            kind: 'manual',
-            createdAt: TS,
-            source: null,
-          },
+          concept: conceptFixture('c2', { createdAt: TS, updatedAt: TS }),
+          firstExpression: expressionFixture('e2', 'c2', 'IL-1', { createdAt: TS, updatedAt: TS }),
+          provenance: provenanceFixture('p2', 'e2', { kind: 'manual', createdAt: TS }),
         },
       ],
     };
@@ -139,7 +112,7 @@ describe('approved change envelope and preview (A3)', () => {
     expect(approval.digest).toBe(proposal.digest);
     expect(approval.actor).toBe('local-user');
 
-    const applySpy = vi.fn(async () => ({ status: 'applied' as const, revision: 1 }));
+    const applySpy = vi.fn(async () => ({ status: 'applied' as const, revision: 1, generation: empty.libraryGeneration }));
     const fakeRepo: LibraryRepository = {
       snapshot: async () => empty,
       apply: applySpy,
@@ -150,30 +123,9 @@ describe('approved change envelope and preview (A3)', () => {
       ...proposal,
       payload: {
         ...proposal.payload,
-        ops: [
-          {
-            kind: 'createConcept',
-            opId: 'op-1',
-            concept: { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-            firstExpression: {
-              id: 'e1',
-              conceptId: 'c1',
-              revision: 0,
-              text: 'TAMPERED',
-              language: { kind: 'language', tag: 'en' },
-              role: 'preferred',
-              createdAt: TS,
-              updatedAt: TS,
-            },
-            provenance: {
-              id: 'p1',
-              expressionId: 'e1',
-              kind: 'manual',
-              createdAt: TS,
-              source: null,
-            },
-          },
-        ],
+        ops: proposal.payload.ops.map((op) => op.kind === 'createConcept'
+          ? { ...op, firstExpression: { ...op.firstExpression, text: 'TAMPERED' } }
+          : op),
       },
     };
     const tamperedRes = await applyChange(fakeRepo, tamperedProposal, approval);
@@ -197,7 +149,7 @@ describe('approved change envelope and preview (A3)', () => {
 
     // Valid proposal + approval invokes repo once
     const okRes = await applyChange(fakeRepo, proposal, approval);
-    expect(okRes).toEqual({ status: 'applied', revision: 1 });
+    expect(okRes).toEqual({ status: 'applied', revision: 1, generation: empty.libraryGeneration });
     expect(applySpy).toHaveBeenCalledTimes(1);
   });
 
@@ -205,38 +157,11 @@ describe('approved change envelope and preview (A3)', () => {
     const snap: LibrarySnapshot = {
       ...createEmptySnapshot(),
       libraryRevision: 1,
-      concepts: [{ id: 'c1', revision: 0, createdAt: TS, updatedAt: TS }],
+      concepts: [conceptFixture('c1', { createdAt: TS, updatedAt: TS })],
       expressions: [
-        {
-          id: 'e2',
-          conceptId: 'c1',
-          revision: 0,
-          text: 'p53',
-          language: { kind: 'language', tag: 'en' },
-          role: 'preferred',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e1',
-          conceptId: 'c1',
-          revision: 0,
-          text: 'P53',
-          language: { kind: 'language', tag: 'en' },
-          role: 'alternative',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e3',
-          conceptId: 'c1',
-          revision: 0,
-          text: 'p53',
-          language: { kind: 'shared' },
-          role: 'unspecified',
-          createdAt: TS,
-          updatedAt: TS,
-        },
+        expressionFixture('e2', 'c1', 'p53', { createdAt: TS, updatedAt: TS }),
+        expressionFixture('e1', 'c1', 'P53', { language: { kind: 'language', tag: 'en' }, role: 'alternative', createdAt: TS, updatedAt: TS }),
+        expressionFixture('e3', 'c1', 'p53', { language: { kind: 'shared' }, role: 'unspecified', createdAt: TS, updatedAt: TS }),
       ],
     };
 

@@ -56,13 +56,43 @@ export const ReplaceLibraryApprovalSchema = z
     currentLibraryRevision: RevisionSchema,
     currentBackupDigest: Sha256HexSchema,
     acknowledgedCurrentBackupDownload: z.literal(true),
-    typedConfirmation: z.string().min(1),
+    typedConfirmation: z.string().min(1).max(160),
     actor: z.literal('local-user'),
     approvedAt: UtcIsoTimestampSchema,
   })
   .strict();
 
 export type ReplaceLibraryApproval = z.infer<typeof ReplaceLibraryApprovalSchema>;
+
+export function recoveryLossCounts(
+  snapshot: LibrarySnapshot | BackupEnvelopeV1['snapshot'],
+) {
+  const isV2 = snapshot.schemaVersion === 2;
+  return {
+    concepts: snapshot.concepts.length,
+    expressions: snapshot.expressions.length,
+    assertions: snapshot.assertions.length,
+    sources: snapshot.documents.length,
+    runs: snapshot.runs.length,
+    provenance: snapshot.provenance.length,
+    evidence: isV2 ? snapshot.evidence.length : 0,
+    relations: isV2 ? snapshot.relations.length : 0,
+    domainProfiles: isV2 ? snapshot.domainProfiles.length : 0,
+    decisions: isV2 ? snapshot.decisions.length : 0,
+    batches: snapshot.batches.length,
+    audit: snapshot.audit.length,
+    recoveryHistory: isV2 ? snapshot.recoveryHistory.length : 0,
+  };
+}
+
+export function recoveryConfirmationPhrase(
+  targetKind: ReplaceLibraryApproval['targetKind'],
+  snapshot: LibrarySnapshot,
+): string {
+  const counts = recoveryLossCounts(snapshot);
+  const action = targetKind === 'reset-empty' ? 'RESET' : 'REPLACE';
+  return `${action} ${counts.concepts} CONCEPTS ${counts.expressions} EXPRESSIONS ${counts.sources} SOURCES`;
+}
 
 export function parseRestoreApproval(input: unknown): RestoreApproval {
   canonicalJson(input);

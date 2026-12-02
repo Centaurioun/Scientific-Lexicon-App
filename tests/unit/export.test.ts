@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { formatExport, selectExportRows, type ExportSelection } from '@/application/exchange';
 import type { ExtractionRun } from '@/domain/extraction';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
 
@@ -10,46 +11,19 @@ describe('deterministic presentation exports (C1)', () => {
     ...createEmptySnapshot(),
     libraryRevision: 3,
     concepts: [
-      { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c2', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c3', revision: 0, createdAt: TS, updatedAt: TS },
+      conceptFixture('c1', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c2', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c3', { createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e1',
-        conceptId: 'c1',
-        revision: 0,
-        text: '=1+1',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e2',
-        conceptId: 'c2',
-        revision: 0,
-        text: '2,4-dinitrophenol',
-        language: { kind: 'shared' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e3',
-        conceptId: 'c3',
-        revision: 0,
-        text: 'TNF-α | IL-1',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e1', 'c1', '=1+1', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e2', 'c2', '2,4-dinitrophenol', { language: { kind: 'shared' }, createdAt: TS, updatedAt: TS }),
+      expressionFixture('e3', 'c3', 'TNF-α | IL-1', { createdAt: TS, updatedAt: TS }),
     ],
     provenance: [
-      { id: 'p1', expressionId: 'e1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p2', expressionId: 'e2', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p3', expressionId: 'e3', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p1', 'e1', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p2', 'e2', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p3', 'e3', { kind: 'manual', createdAt: TS }),
     ],
   };
 

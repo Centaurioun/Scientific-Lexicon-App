@@ -19,19 +19,11 @@ import {
   OccurrenceLimitExceededError,
 } from '@/domain/processing-limits';
 import { createEmptySnapshot, type Expression, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 
 function makeExpression(id: string, conceptId: string, text: string): Expression {
   const now = '2026-11-27T00:00:00Z';
-  return {
-    id,
-    conceptId,
-    revision: 1,
-    text,
-    language: { kind: 'shared' },
-    role: 'preferred',
-    createdAt: now,
-    updatedAt: now,
-  };
+  return expressionFixture(id, conceptId, text, { revision: 1, createdAt: now, updatedAt: now, language: { kind: 'shared' } });
 }
 
 describe('D7: Performance, automaton guard, worker fallback guard, and cancellation hardening', () => {
@@ -76,7 +68,7 @@ describe('D7: Performance, automaton guard, worker fallback guard, and cancellat
     const snapshot: LibrarySnapshot = {
       ...createEmptySnapshot(),
       libraryRevision: 1,
-      concepts: [{ id: 'c-tok', revision: 1, createdAt: '2026-11-27T00:00:00Z', updatedAt: '2026-11-27T00:00:00Z' }],
+      concepts: [conceptFixture('c-tok', { revision: 1, createdAt: '2026-11-27T00:00:00Z' })],
       expressions: [expr],
     };
 
@@ -296,13 +288,13 @@ describe('D7: Performance, automaton guard, worker fallback guard, and cancellat
       const expressions: Expression[] = [];
       for (let i = 0; i < conceptCount; i += 1) {
         const cid = `c-lib-${i}`;
-        concepts.push({ id: cid, revision: 1, createdAt: now, updatedAt: now });
+        concepts.push(conceptFixture(cid, { revision: 1, createdAt: now }));
         expressions.push(makeExpression(`e-lib-${i}-a`, cid, `SynthMarker-${i}`));
         expressions.push(makeExpression(`e-lib-${i}-b`, cid, `synthetic periodontal marker complex ${i}`));
       }
       // Concept multiplicity + homonym PD + long valid form
-      concepts.push({ id: 'c-hom-1', revision: 1, createdAt: now, updatedAt: now });
-      concepts.push({ id: 'c-hom-2', revision: 1, createdAt: now, updatedAt: now });
+      concepts.push(conceptFixture('c-hom-1', { revision: 1, createdAt: now }));
+      concepts.push(conceptFixture('c-hom-2', { revision: 1, createdAt: now }));
       expressions.push(makeExpression('e-hom-1', 'c-hom-1', 'PD'));
       expressions.push(makeExpression('e-hom-2', 'c-hom-2', 'PD'));
       expressions.push(

@@ -22,6 +22,9 @@ import {
   type LanguageUse,
   type LibrarySnapshot,
   type Occurrence,
+  createConceptRecord,
+  createExpressionRecord,
+  createProvenanceRecord,
 } from '@/domain/schema';
 import type { RetainedRunMeta } from '@/features/extraction/concurrency-controller';
 
@@ -330,29 +333,27 @@ export function buildCurationCartProposalPayload(
       ops.push({
         kind: 'createConcept',
         opId: crypto.randomUUID(),
-        concept: {
+        concept: createConceptRecord({
           id: conceptId,
-          revision: 0,
           createdAt: now,
           updatedAt: now,
-        },
-        firstExpression: {
+        }),
+        firstExpression: createExpressionRecord({
           id: expressionId,
           conceptId,
-          revision: 0,
           text: item.surface,
           language: item.language,
           role: item.role,
           createdAt: now,
           updatedAt: now,
-        },
-        provenance: {
+        }),
+        provenance: createProvenanceRecord({
           id: crypto.randomUUID(),
           expressionId,
           kind: 'reviewed-candidate',
           createdAt: now,
           source: provenanceSource,
-        },
+        }),
       });
     } else {
       const expectedRev = nextExpectedConceptRev.get(item.targetConceptId);
@@ -367,30 +368,30 @@ export function buildCurationCartProposalPayload(
         kind: 'addExpression',
         opId: crypto.randomUUID(),
         expectedConceptRevision: expectedRev,
-        expression: {
+        expression: createExpressionRecord({
           id: expressionId,
           conceptId: item.targetConceptId,
-          revision: 0,
           text: item.surface,
           language: item.language,
           role: item.role,
           createdAt: now,
           updatedAt: now,
-        },
-        provenance: {
+        }),
+        provenance: createProvenanceRecord({
           id: crypto.randomUUID(),
           expressionId,
           kind: 'reviewed-candidate',
           createdAt: now,
           source: provenanceSource,
-        },
+        }),
       });
     }
   }
 
   return {
     payload: {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: snapshot.libraryGeneration,
       batchId: crypto.randomUUID(),
       baseLibraryRevision: snapshot.libraryRevision,
       ops,
@@ -429,6 +430,7 @@ export async function reconcileExtractionRunAfterOwnCommit(
   const knownOccurrences =
     input.matcher instanceof RevisionCachedRegisteredMatcher
       ? await input.matcher.matchForRevision(
+          input.nextSnapshot.libraryGeneration,
           input.nextSnapshot.libraryRevision,
           input.run.text,
           input.nextSnapshot.expressions,

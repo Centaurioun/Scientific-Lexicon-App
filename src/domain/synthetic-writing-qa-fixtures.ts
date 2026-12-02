@@ -1,4 +1,4 @@
-import { parseLibrarySnapshot, type LibrarySnapshot } from './schema';
+import { createAssertionRecord, createConceptRecord, createEmptySnapshot, createExpressionRecord, parseLibrarySnapshot, type LibrarySnapshot } from './schema';
 import type { QaFindingKind, QaPairedSegment, QaSectionScope } from './writing-qa';
 
 const FIXTURE_TS = '2026-11-30T14:00:00.000Z';
@@ -11,7 +11,7 @@ export const SYNTHETIC_ORACLE_G5_BOUNDARY_NOTE =
  * and optional read-only UI demonstration (never written to IndexedDB).
  */
 export function buildSyntheticWritingQaCanonicalSnapshot(): LibrarySnapshot {
-  return parseLibrarySnapshot({
+  const legacyFixture = {
     schemaVersion: 1,
     libraryRevision: 7,
     concepts: [
@@ -173,6 +173,19 @@ export function buildSyntheticWritingQaCanonicalSnapshot(): LibrarySnapshot {
     runs: [],
     batches: [],
     audit: [],
+  } as const;
+  return parseLibrarySnapshot({
+    ...createEmptySnapshot('synthetic-writing-qa-fixture'),
+    libraryRevision: legacyFixture.libraryRevision,
+    concepts: legacyFixture.concepts.map((concept) => createConceptRecord(concept)),
+    expressions: legacyFixture.expressions.map((expression) => createExpressionRecord(expression)),
+    assertions: legacyFixture.assertions.map((assertion) => createAssertionRecord({
+      id: assertion.id,
+      expressionId: assertion.expressionId,
+      value: assertion.value,
+      recordRevision: assertion.recordRevision,
+      assertedAt: assertion.assertedAt,
+    })),
   });
 }
 

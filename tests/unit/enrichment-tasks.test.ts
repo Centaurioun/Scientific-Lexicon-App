@@ -6,6 +6,7 @@ import {
   selectEnrichmentTargets,
 } from '@/application/enrichment-tasks';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-27T12:00:00.000Z';
 
@@ -14,137 +15,29 @@ function makeTestSnapshot(): LibrarySnapshot {
     ...createEmptySnapshot(),
     libraryRevision: 4,
     concepts: [
-      { id: 'c-en-only', revision: 1, createdAt: TS, updatedAt: TS },
-      { id: 'c-tr-only', revision: 2, createdAt: TS, updatedAt: TS },
-      { id: 'c-shared-unspec', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-homonym-a', revision: 3, createdAt: TS, updatedAt: TS },
-      { id: 'c-homonym-b', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-complete-protected', revision: 5, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-en-only', { revision: 1, createdAt: TS }),
+      conceptFixture('c-tr-only', { revision: 2, createdAt: TS }),
+      conceptFixture('c-shared-unspec', { createdAt: TS }),
+      conceptFixture('c-homonym-a', { revision: 3, createdAt: TS }),
+      conceptFixture('c-homonym-b', { createdAt: TS }),
+      conceptFixture('c-complete-protected', { revision: 5, createdAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-1',
-        conceptId: 'c-en-only',
-        revision: 1,
-        text: 'gingival sulcus',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-2',
-        conceptId: 'c-tr-only',
-        revision: 0,
-        text: 'dişeti oluğu',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-3',
-        conceptId: 'c-shared-unspec',
-        revision: 0,
-        text: 'H2O2',
-        language: { kind: 'shared' },
-        role: 'unspecified',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-4',
-        conceptId: 'c-shared-unspec-undet',
-        revision: 0,
-        text: 'undet-token',
-        language: { kind: 'undetermined' },
-        role: 'alternative',
-        createdAt: TS,
-        updatedAt: TS,
-      }.conceptId === 'c-shared-unspec-undet'
-        ? {
-            id: 'e-4',
-            conceptId: 'c-shared-unspec',
-            revision: 0,
-            text: 'undet-token',
-            language: { kind: 'undetermined' },
-            role: 'alternative',
-            createdAt: TS,
-            updatedAt: TS,
-          }
-        : ({} as never),
-      {
-        id: 'e-5',
-        conceptId: 'c-homonym-a',
-        revision: 1,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-6',
-        conceptId: 'c-homonym-b',
-        revision: 0,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-7',
-        conceptId: 'c-complete-protected',
-        revision: 2,
-        text: 'dental plaque',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-8',
-        conceptId: 'c-complete-protected',
-        revision: 1,
-        text: 'diş plağı',
-        language: { kind: 'language', tag: 'tr' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-1', 'c-en-only', 'gingival sulcus', { revision: 1, createdAt: TS }),
+      expressionFixture('e-2', 'c-tr-only', 'dişeti oluğu', { language: { kind: 'language', tag: 'tr' }, createdAt: TS }),
+      expressionFixture('e-3', 'c-shared-unspec', 'H2O2', { language: { kind: 'shared' }, role: 'unspecified', createdAt: TS }),
+      expressionFixture('e-4', 'c-shared-unspec', 'undet-token', { language: { kind: 'undetermined' }, role: 'alternative', createdAt: TS }),
+      expressionFixture('e-5', 'c-homonym-a', 'PD', { revision: 1, role: 'abbreviation', createdAt: TS }),
+      expressionFixture('e-6', 'c-homonym-b', 'PD', { role: 'abbreviation', createdAt: TS }),
+      expressionFixture('e-7', 'c-complete-protected', 'dental plaque', { revision: 2, createdAt: TS }),
+      expressionFixture('e-8', 'c-complete-protected', 'diş plağı', { revision: 1, language: { kind: 'language', tag: 'tr' }, createdAt: TS }),
     ],
     assertions: [
-      {
-        id: 'a-1',
-        expressionId: 'e-7',
-        field: 'text',
-        value: 'dental plaque',
-        recordRevision: 2,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: TS,
-      },
-      {
-        id: 'a-2',
-        expressionId: 'e-8',
-        field: 'text',
-        value: 'diş plağı',
-        recordRevision: 1,
-        kind: 'user-confirmed',
-        actor: 'local-user',
-        assertedAt: TS,
-      },
+      assertionFixture('a-1', 'e-7', 'dental plaque', 2, TS),
+      assertionFixture('a-2', 'e-8', 'diş plağı', 1, TS),
     ],
     provenance: [
-      { id: 'p-1', expressionId: 'e-1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-2', expressionId: 'e-2', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-3', expressionId: 'e-3', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-4', expressionId: 'e-4', kind: 'reviewed-candidate', createdAt: TS, source: null },
-      { id: 'p-5', expressionId: 'e-5', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-6', expressionId: 'e-6', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-7', expressionId: 'e-7', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-8', expressionId: 'e-8', kind: 'manual', createdAt: TS, source: null },
+      ...Array.from({ length: 8 }, (_, index) => provenanceFixture(`p-${index + 1}`, `e-${index + 1}`, { kind: index === 3 ? 'reviewed-candidate' : 'manual', createdAt: TS })),
     ],
     documents: [
       {
@@ -206,16 +99,7 @@ describe('WP04 F2: Missing-field task discovery & bounded target selection', () 
 
   it('filters cleanly by specific taskKind and preserves protected status on partially asserted concepts', () => {
     const snapshot = makeTestSnapshot();
-    snapshot.assertions.push({
-      id: 'a-en-only',
-      expressionId: 'e-1',
-      field: 'text',
-      value: 'gingival sulcus',
-      recordRevision: 1,
-      kind: 'user-confirmed',
-      actor: 'local-user',
-      assertedAt: TS,
-    });
+    snapshot.assertions.push(assertionFixture('a-en-only', 'e-1', 'gingival sulcus', 1, TS));
 
     const missingTr = discoverMissingFieldTasks(snapshot, { taskKind: 'missing-tr' });
     expect(missingTr.items.map((i) => i.conceptId)).toContain('c-en-only');
@@ -226,30 +110,15 @@ describe('WP04 F2: Missing-field task discovery & bounded target selection', () 
 
   it('enforces bounded pagination (<= 50/page) and bounded explicit target selection with stale revision rejection', () => {
     const base = createEmptySnapshot();
-    const concepts = [];
-    const expressions = [];
-    const provenance = [];
+    const concepts: LibrarySnapshot['concepts'] = [];
+    const expressions: LibrarySnapshot['expressions'] = [];
+    const provenance: LibrarySnapshot['provenance'] = [];
     for (let i = 0; i < 65; i += 1) {
       const cid = `c-${String(i).padStart(3, '0')}`;
       const eid = `e-${String(i).padStart(3, '0')}`;
-      concepts.push({ id: cid, revision: i % 3, createdAt: TS, updatedAt: TS });
-      expressions.push({
-        id: eid,
-        conceptId: cid,
-        revision: 0,
-        text: `synthetic term ${i}`,
-        language: { kind: 'language' as const, tag: 'en' as const },
-        role: 'preferred' as const,
-        createdAt: TS,
-        updatedAt: TS,
-      });
-      provenance.push({
-        id: `p-${String(i).padStart(3, '0')}`,
-        expressionId: eid,
-        kind: 'manual' as const,
-        createdAt: TS,
-        source: null,
-      });
+      concepts.push(conceptFixture(cid, { revision: i % 3, createdAt: TS }));
+      expressions.push(expressionFixture(eid, cid, `synthetic term ${i}`, { createdAt: TS }));
+      provenance.push(provenanceFixture(`p-${String(i).padStart(3, '0')}`, eid, { createdAt: TS }));
     }
     const largeSnapshot: LibrarySnapshot = {
       ...base,

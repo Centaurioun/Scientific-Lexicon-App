@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { MAX_BACKUP_FILE_BYTES } from '../../src/domain/backup';
 
 test.describe('C4: Export and recovery workspace', () => {
-  test('downloads TXT/MD/CSV/JSON exports, creates backup, rejects invalid file, refuses non-empty restore, and restores into empty DB', async ({
+  test('downloads exports, rejects invalid files, guards replacement/reset, and restores into an empty DB', async ({
     page,
     context,
   }) => {
@@ -118,17 +118,45 @@ test.describe('C4: Export and recovery workspace', () => {
       () => (window as unknown as { __backupFileTextReads: number }).__backupFileTextReads,
     )).toBe(fileReadsBeforeOversized);
 
-    // Valid backup file into NON-EMPTY target must show preview, and confirm must refuse overwrite
+    // Valid backup file into a NON-EMPTY target requires a fresh exact backup and typed confirmation.
     await page.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'valid-backup.json',
       mimeType: 'application/json',
       buffer: Buffer.from(backupText, 'utf8'),
     });
     await expect(page.getByTestId('restore-preview')).toBeVisible();
-    await page.getByRole('button', { name: /Confirm atomic restore/i }).click();
-    await expect(page.locator('main').getByRole('alert').first()).toContainText(
-      /CONFLICT|not empty|non-empty/i,
+    const preReplaceDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('offer-current-recovery-backup').click();
+    const preReplaceDownload = await preReplaceDownloadPromise;
+    const preReplacePath = await preReplaceDownload.path();
+    const preReplaceText = preReplacePath ? await readFile(preReplacePath, 'utf8') : '';
+    const preReplaceBackup = JSON.parse(preReplaceText);
+    expect(preReplaceBackup.format).toBe('termforge-backup');
+    expect(preReplaceBackup.digest).toBe(backupObj.digest);
+    await page.getByTestId('ack-current-backup-download').check();
+    await page.getByTestId('typed-recovery-confirmation').fill(
+      await page.getByTestId('recovery-replace-phrase').innerText(),
     );
+    await page.getByTestId('confirm-nonempty-replacement').click();
+    await expect(page.getByText(/Replaced non-empty library atomically/i)).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Library', exact: true })).toBeVisible();
+
+    // Reset uses the same verified-current-backup gate and retains no canonical content.
+    const preResetDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('offer-reset-backup').click();
+    const preResetDownload = await preResetDownloadPromise;
+    const preResetPath = await preResetDownload.path();
+    const preResetText = preResetPath ? await readFile(preResetPath, 'utf8') : '';
+    const preResetBackup = JSON.parse(preResetText);
+    expect(preResetBackup.snapshot.libraryGeneration).not.toBe(backupObj.snapshot.libraryGeneration);
+    await page.getByTestId('ack-reset-backup-download').check();
+    await page.getByTestId('typed-reset-confirmation').fill(
+      await page.getByTestId('reset-panel-confirmation-phrase').innerText(),
+    );
+    await page.getByTestId('confirm-empty-reset').click();
+    await expect(page.getByText(/Library reset atomically to a fresh generation/i)).toBeVisible();
+    await page.getByRole('link', { name: 'Library', exact: true }).click();
+    await expect(page.getByText(/Your terminology library is empty/i)).toBeVisible();
 
     // Restore into a genuinely empty isolated browser context
     const emptyContext = await context.browser()!.newContext();
@@ -140,7 +168,7 @@ test.describe('C4: Export and recovery workspace', () => {
       buffer: Buffer.from(backupText, 'utf8'),
     });
     await expect(emptyPage.getByTestId('restore-preview')).toBeVisible();
-    await emptyPage.getByRole('button', { name: /Confirm atomic restore/i }).click();
+    await emptyPage.getByTestId('confirm-empty-restore').click();
     await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
 
     await emptyPage.getByRole('link', { name: 'Library', exact: true }).click();

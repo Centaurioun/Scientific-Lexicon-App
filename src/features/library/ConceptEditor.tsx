@@ -6,10 +6,16 @@ import {
   formatLanguageUse,
   isExpressionProtected,
   type Concept,
+  type ConceptDefinition,
+  type ConceptLabel,
   type Expression,
   type ExpressionRole,
   type LanguageUse,
   type LibrarySnapshot,
+  type LexicalMetadata,
+  createConceptRecord,
+  createExpressionRecord,
+  createProvenanceRecord,
 } from '@/domain/schema';
 import type { ChangePayload } from '@/domain/changes';
 
@@ -30,7 +36,9 @@ export type EditorMode =
   | { kind: 'idle' }
   | { kind: 'create-concept' }
   | { kind: 'add-expression'; concept: Concept }
-  | { kind: 'edit-expression'; expression: Expression };
+  | { kind: 'edit-expression'; expression: Expression }
+  | { kind: 'edit-concept-metadata'; concept: Concept }
+  | { kind: 'edit-expression-lexical-metadata'; expression: Expression };
 
 interface ConceptEditorProps {
   mode: EditorMode;
@@ -59,6 +67,17 @@ export function ConceptEditor({
   const [language, setLanguage] = useState<LanguageOptionValue>(initialLang);
   const [role, setRole] = useState<ExpressionRole>(initialRole);
   const [localError, setLocalError] = useState<string | null>(null);
+  const conceptForMetadata = mode.kind === 'edit-concept-metadata' ? mode.concept : null;
+  const expressionForMetadata = mode.kind === 'edit-expression-lexical-metadata' ? mode.expression : null;
+  const [labelsJson, setLabelsJson] = useState(() => JSON.stringify(conceptForMetadata?.labels ?? [], null, 2));
+  const [definitionsJson, setDefinitionsJson] = useState(() => JSON.stringify(conceptForMetadata?.definitions ?? [], null, 2));
+  const [subjectFields, setSubjectFields] = useState(() => (conceptForMetadata?.subjectFields ?? []).join('\n'));
+  const [domainProfileIds, setDomainProfileIds] = useState(() => (conceptForMetadata?.domainProfileIds ?? []).join('\n'));
+  const [conceptNotes, setConceptNotes] = useState(() => conceptForMetadata?.notes ?? '');
+  const [lexicalClass, setLexicalClass] = useState<LexicalMetadata['classKind']>(expressionForMetadata?.lexicalMetadata.classKind ?? 'unknown');
+  const [alternateForms, setAlternateForms] = useState(() => (expressionForMetadata?.lexicalMetadata.allowlistedAlternates ?? []).join('\n'));
+  const [blockedForms, setBlockedForms] = useState(() => (expressionForMetadata?.lexicalMetadata.blockedForms ?? []).join('\n'));
+  const [lexicalNote, setLexicalNote] = useState(() => expressionForMetadata?.lexicalMetadata.note ?? '');
   const textInputRef = useRef<HTMLInputElement | null>(null);
 
   if (mode.kind === 'idle') {
@@ -86,6 +105,79 @@ export function ConceptEditor({
     mode.kind === 'edit-expression' &&
     isExpressionProtected(mode.expression, snapshot.assertions);
 
+  if (mode.kind === 'edit-concept-metadata' || mode.kind === 'edit-expression-lexical-metadata') {
+    const isConcept = mode.kind === 'edit-concept-metadata';
+    const submitMetadata = async (event: React.FormEvent) => {
+      event.preventDefault();
+      setLocalError(null);
+      try {
+        const op = isConcept
+          ? {
+              kind: 'updateConceptMetadata' as const,
+              opId: crypto.randomUUID(),
+              conceptId: mode.concept.id,
+              expectedRevision: mode.concept.revision,
+              labels: JSON.parse(labelsJson) as ConceptLabel[],
+              subjectFields: subjectFields.split('\n').map((v) => v.trim()).filter(Boolean),
+              definitions: JSON.parse(definitionsJson) as ConceptDefinition[],
+              notes: conceptNotes,
+              domainProfileIds: domainProfileIds.split('\n').map((v) => v.trim()).filter(Boolean),
+            }
+          : {
+              kind: 'updateExpressionLexicalMetadata' as const,
+              opId: crypto.randomUUID(),
+              id: mode.expression.id,
+              expectedRevision: mode.expression.revision,
+              lexicalMetadata: {
+                classKind: lexicalClass,
+                allowlistedAlternates: alternateForms.split('\n').map((v) => v.trim()).filter(Boolean),
+                blockedForms: blockedForms.split('\n').map((v) => v.trim()).filter(Boolean),
+                note: lexicalNote,
+                policyRevision: mode.expression.lexicalMetadata.policyRevision,
+              },
+            };
+        await onPropose({
+          schemaVersion: 2,
+          libraryGeneration: snapshot.libraryGeneration,
+          batchId: crypto.randomUUID(),
+          baseLibraryRevision: snapshot.libraryRevision,
+          ops: [op],
+        });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Invalid metadata. Check JSON fields.';
+        setLocalError(msg);
+        onValidationError(msg);
+      }
+    };
+    return (
+      <section className="panel sticky-panel" aria-labelledby="metadata-editor-heading">
+        <p className="status-label">REVIEWED METADATA</p>
+        <h2 id="metadata-editor-heading">{isConcept ? `Edit concept ${mode.concept.id.slice(0, 8)}` : `Edit lexical policy for “${mode.expression.text}”`}</h2>
+        {localError && <div className="banner banner-warning" role="alert">{localError}</div>}
+        <form className="stack-md" onSubmit={(event) => void submitMetadata(event)}>
+          {isConcept ? (
+            <>
+              <label>Labels (JSON array of language/text records)<textarea className="input" rows={5} value={labelsJson} onChange={(e) => setLabelsJson(e.target.value)} disabled={disabled} /></label>
+              <label>Definitions (JSON array of id/language/text/evidenceIds records)<textarea className="input" rows={7} value={definitionsJson} onChange={(e) => setDefinitionsJson(e.target.value)} disabled={disabled} /></label>
+              <label>Subject fields (one per line)<textarea className="input" rows={3} value={subjectFields} onChange={(e) => setSubjectFields(e.target.value)} disabled={disabled} /></label>
+              <label>Domain profile IDs (one per line)<textarea className="input" rows={2} value={domainProfileIds} onChange={(e) => setDomainProfileIds(e.target.value)} disabled={disabled} /></label>
+              <label>Notes<textarea className="input" rows={4} value={conceptNotes} onChange={(e) => setConceptNotes(e.target.value)} disabled={disabled} /></label>
+            </>
+          ) : (
+            <>
+              <label>Lexical class<select className="select" value={lexicalClass} onChange={(e) => setLexicalClass(e.target.value as LexicalMetadata['classKind'])} disabled={disabled}>{['unknown','tr-plain-noun','tr-possessive-3sg-compound','tr-softening-stem','tr-nonsoftening-loan','en-regular-noun','en-invariable','scientific-symbol'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label>Allowlisted alternate forms (one per line)<textarea className="input" rows={3} value={alternateForms} onChange={(e) => setAlternateForms(e.target.value)} disabled={disabled} /></label>
+              <label>Blocked forms (one per line)<textarea className="input" rows={3} value={blockedForms} onChange={(e) => setBlockedForms(e.target.value)} disabled={disabled} /></label>
+              <label>Review note<textarea className="input" rows={3} value={lexicalNote} onChange={(e) => setLexicalNote(e.target.value)} disabled={disabled} /></label>
+              <p className="muted small">Classifications guide bounded advisory recognition only; they do not validate scientific meaning.</p>
+            </>
+          )}
+          <div className="form-actions"><button type="submit" className="btn btn-primary" disabled={disabled}>Preview change</button><button type="button" className="btn" onClick={onCancel} disabled={disabled}>Close editor</button></div>
+        </form>
+      </section>
+    );
+  }
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setLocalError(null);
@@ -107,36 +199,35 @@ export function ConceptEditor({
         const expressionId = crypto.randomUUID();
         const provenanceId = crypto.randomUUID();
         await onPropose({
-          schemaVersion: 1,
+          schemaVersion: 2,
+          libraryGeneration: snapshot.libraryGeneration,
           batchId: crypto.randomUUID(),
           baseLibraryRevision: snapshot.libraryRevision,
           ops: [
             {
               kind: 'createConcept',
               opId: crypto.randomUUID(),
-              concept: {
+              concept: createConceptRecord({
                 id: conceptId,
-                revision: 0,
                 createdAt: now,
                 updatedAt: now,
-              },
-              firstExpression: {
+              }),
+              firstExpression: createExpressionRecord({
                 id: expressionId,
                 conceptId,
-                revision: 0,
                 text,
                 language: langUse,
                 role,
                 createdAt: now,
                 updatedAt: now,
-              },
-              provenance: {
+              }),
+              provenance: createProvenanceRecord({
                 id: provenanceId,
                 expressionId,
                 kind: 'manual',
                 createdAt: now,
                 source: null,
-              },
+              }),
             },
           ],
         });
@@ -144,7 +235,8 @@ export function ConceptEditor({
         const expressionId = crypto.randomUUID();
         const provenanceId = crypto.randomUUID();
         await onPropose({
-          schemaVersion: 1,
+          schemaVersion: 2,
+          libraryGeneration: snapshot.libraryGeneration,
           batchId: crypto.randomUUID(),
           baseLibraryRevision: snapshot.libraryRevision,
           ops: [
@@ -152,29 +244,29 @@ export function ConceptEditor({
               kind: 'addExpression',
               opId: crypto.randomUUID(),
               expectedConceptRevision: mode.concept.revision,
-              expression: {
+              expression: createExpressionRecord({
                 id: expressionId,
                 conceptId: mode.concept.id,
-                revision: 0,
                 text,
                 language: langUse,
                 role,
                 createdAt: now,
                 updatedAt: now,
-              },
-              provenance: {
+              }),
+              provenance: createProvenanceRecord({
                 id: provenanceId,
                 expressionId,
                 kind: 'manual',
                 createdAt: now,
                 source: null,
-              },
+              }),
             },
           ],
         });
       } else {
         await onPropose({
-          schemaVersion: 1,
+          schemaVersion: 2,
+          libraryGeneration: snapshot.libraryGeneration,
           batchId: crypto.randomUUID(),
           baseLibraryRevision: snapshot.libraryRevision,
           ops: [

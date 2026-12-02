@@ -9,20 +9,14 @@ import {
   type Expression,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
 
 describe('canonical record schemas (A2)', () => {
-  const validTr: Expression = {
-    id: 'expr-tr-1',
-    conceptId: 'concept-1',
-    revision: 0,
-    text: 'tümör nekroz faktörü alfa',
-    language: { kind: 'language', tag: 'tr' },
-    role: 'preferred',
-    createdAt: TS,
-    updatedAt: TS,
-  };
+  const validTr: Expression = expressionFixture('expr-tr-1', 'concept-1', 'tümör nekroz faktörü alfa', {
+    language: { kind: 'language', tag: 'tr' }, createdAt: TS, updatedAt: TS,
+  });
 
   it('parses valid Turkish, English, regional, shared, and undetermined expressions while preserving Unicode and case', () => {
     expect(parseExpression(validTr).language).toEqual({ kind: 'language', tag: 'tr' });
@@ -77,12 +71,7 @@ describe('canonical record schemas (A2)', () => {
     expect(() => parseExpression({ ...validTr, revision: 1.5 })).toThrow();
     expect(() => parseExpression({ ...validTr, createdAt: '2026-11-26' })).toThrow();
     expect(() =>
-      parseConcept({
-        id: 'c1',
-        revision: -1,
-        createdAt: TS,
-        updatedAt: TS,
-      }),
+      parseConcept({ ...conceptFixture('c1', { createdAt: TS, updatedAt: TS }), revision: -1 }),
     ).toThrow();
   });
 
@@ -94,34 +83,16 @@ describe('canonical record schemas (A2)', () => {
       ...empty,
       libraryRevision: 2,
       concepts: [
-        { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-        { id: 'c2', revision: 0, createdAt: TS, updatedAt: TS },
+        conceptFixture('c1', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c2', { createdAt: TS, updatedAt: TS }),
       ],
       expressions: [
-        {
-          id: 'e1',
-          conceptId: 'c1',
-          revision: 0,
-          text: 'PD',
-          language: { kind: 'language', tag: 'en' },
-          role: 'abbreviation',
-          createdAt: TS,
-          updatedAt: TS,
-        },
-        {
-          id: 'e2',
-          conceptId: 'c2',
-          revision: 0,
-          text: 'PD',
-          language: { kind: 'language', tag: 'en' },
-          role: 'abbreviation',
-          createdAt: TS,
-          updatedAt: TS,
-        },
+        expressionFixture('e1', 'c1', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+        expressionFixture('e2', 'c2', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
       ],
       provenance: [
-        { id: 'p1', expressionId: 'e1', kind: 'manual', createdAt: TS, source: null },
-        { id: 'p2', expressionId: 'e2', kind: 'manual', createdAt: TS, source: null },
+        provenanceFixture('p1', 'e1', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p2', 'e2', { kind: 'manual', createdAt: TS }),
       ],
     };
 
@@ -137,7 +108,7 @@ describe('canonical record schemas (A2)', () => {
       parseLibrarySnapshot({
         ...empty,
         libraryRevision: 1,
-        concepts: [{ id: 'c1', revision: 0, createdAt: TS, updatedAt: TS }],
+        concepts: [conceptFixture('c1', { createdAt: TS, updatedAt: TS })],
       }),
     ).toThrow(/concept.*expression/i);
 
@@ -146,41 +117,17 @@ describe('canonical record schemas (A2)', () => {
         ...empty,
         libraryRevision: 1,
         expressions: [
-          {
-            id: 'e-orphan',
-            conceptId: 'missing-concept',
-            revision: 0,
-            text: 'TNF-α',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
+          expressionFixture('e-orphan', 'missing-concept', 'TNF-α', { createdAt: TS, updatedAt: TS }),
         ],
       }),
     ).toThrow(/orphan|concept/i);
   });
 
   it('validates verification assertions, provenance, and retained document span integrity', () => {
-    const assertion = parseVerificationAssertion({
-      id: 'a1',
-      expressionId: 'e1',
-      field: 'text',
-      value: 'TNF-α',
-      recordRevision: 0,
-      kind: 'user-confirmed',
-      actor: 'local-user',
-      assertedAt: TS,
-    });
+    const assertion = parseVerificationAssertion(assertionFixture('a1', 'e1', 'TNF-α', 0, TS));
     expect(assertion.kind).toBe('user-confirmed');
 
-    const prov = parseProvenance({
-      id: 'p1',
-      expressionId: 'e1',
-      kind: 'reviewed-candidate',
-      createdAt: TS,
-      source: null,
-    });
+    const prov = parseProvenance(provenanceFixture('p1', 'e1', { kind: 'reviewed-candidate', createdAt: TS }));
     expect(prov.source).toBeNull();
 
     // Non-null provenance source pointing to missing document must fail snapshot validation
@@ -188,27 +135,10 @@ describe('canonical record schemas (A2)', () => {
       parseLibrarySnapshot({
         ...createEmptySnapshot(),
         libraryRevision: 1,
-        concepts: [{ id: 'c1', revision: 0, createdAt: TS, updatedAt: TS }],
-        expressions: [
-          {
-            id: 'e1',
-            conceptId: 'c1',
-            revision: 0,
-            text: 'TNF-α',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-        ],
+        concepts: [conceptFixture('c1', { createdAt: TS, updatedAt: TS })],
+        expressions: [expressionFixture('e1', 'c1', 'TNF-α', { createdAt: TS, updatedAt: TS })],
         provenance: [
-          {
-            id: 'p1',
-            expressionId: 'e1',
-            kind: 'reviewed-candidate',
-            createdAt: TS,
-            source: { documentId: 'missing-doc', runId: 'missing-run', start: 0, end: 5 },
-          },
+          provenanceFixture('p1', 'e1', { kind: 'reviewed-candidate', createdAt: TS, source: { documentId: 'missing-doc', runId: 'missing-run', start: 0, end: 5 } }),
         ],
       }),
     ).toThrow(/document|source/i);

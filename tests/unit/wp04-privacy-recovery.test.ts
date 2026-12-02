@@ -3,6 +3,7 @@ import { createBackup, serializeBackupFile, parseBackupFileText } from '@/domain
 import { evaluateChangeOnSnapshot, type Approval, type ApplyResult, type ProposedChange } from '@/domain/changes';
 import type { LibraryRepository, RecoveryRepository } from '@/domain/repository';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 import { approveRestore, restoreEmptyLibrary } from '@/application/library';
 import {
   createInitialEnrichmentViewState,
@@ -22,17 +23,17 @@ class FullMemoryRepo implements LibraryRepository, RecoveryRepository {
   }
   async apply(proposal: ProposedChange, approval: Approval): Promise<ApplyResult> {
     const out = evaluateChangeOnSnapshot(this.snap, proposal.payload, approval);
-    if (out.kind === 'replay') return { status: 'replay', revision: out.revision };
+    if (out.kind === 'replay') return { status: 'replay', revision: out.revision, generation: out.generation };
     if (out.kind === 'error') return out.result;
     this.snap = out.nextSnapshot;
-    return { status: 'applied', revision: out.nextRevision };
+    return { status: 'applied', revision: out.nextRevision, generation: out.generation };
   }
   async restoreEmpty(backup: Awaited<ReturnType<typeof createBackup>>): Promise<ApplyResult> {
     if (this.snap.libraryRevision !== 0 || this.snap.concepts.length > 0) {
       return { status: 'conflict', reason: 'Library is not empty.' };
     }
     this.snap = backup.snapshot;
-    return { status: 'applied', revision: this.snap.libraryRevision };
+    return { status: 'applied', revision: this.snap.libraryRevision, generation: this.snap.libraryGeneration };
   }
 }
 
@@ -40,35 +41,14 @@ function makeSeedSnapshot(): LibrarySnapshot {
   return {
     ...createEmptySnapshot(),
     libraryRevision: 2,
-    concepts: [
-      { id: 'c-sulcus', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-unrelated', revision: 0, createdAt: TS, updatedAt: TS },
-    ],
+    concepts: [conceptFixture('c-sulcus', { createdAt: TS }), conceptFixture('c-unrelated', { createdAt: TS })],
     expressions: [
-      {
-        id: 'e-1',
-        conceptId: 'c-sulcus',
-        revision: 0,
-        text: 'gingival sulcus',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-unrel',
-        conceptId: 'c-unrelated',
-        revision: 0,
-        text: 'SENTINEL_WP04_UNRELATED_CONCEPT',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-1', 'c-sulcus', 'gingival sulcus', { createdAt: TS }),
+      expressionFixture('e-unrel', 'c-unrelated', 'SENTINEL_WP04_UNRELATED_CONCEPT', { createdAt: TS }),
     ],
     provenance: [
-      { id: 'p-1', expressionId: 'e-1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-2', expressionId: 'e-unrel', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p-1', 'e-1', { createdAt: TS }),
+      provenanceFixture('p-2', 'e-unrel', { createdAt: TS }),
     ],
     documents: [
       {
@@ -226,7 +206,7 @@ describe('WP04 F9: Privacy, adversarial injection, controller invariants & backu
       parsedBackup,
       approveRestore(parsedBackup),
     );
-    expect(restoreRes).toEqual({ status: 'applied', revision: 3 });
+    expect(restoreRes).toMatchObject({ status: 'applied', revision: 3 });
     expect((await restoredRepo.snapshot()).expressions).toEqual(committedSnap.expressions);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
@@ -263,31 +243,17 @@ describe('WP04 F9: Privacy, adversarial injection, controller invariants & backu
       ...(await (async () => {
         const { proposeChange, approveChange } = await import('@/application/library');
         const p = await proposeChange(await repo.snapshot(), {
-          schemaVersion: 1,
+          schemaVersion: 2,
+          libraryGeneration: (await repo.snapshot()).libraryGeneration,
           batchId: 'concurrent-b1',
           baseLibraryRevision: 2,
           ops: [
             {
               kind: 'createConcept',
               opId: 'concurrent-op1',
-              concept: { id: 'c-concurrent', revision: 0, createdAt: TS, updatedAt: TS },
-              firstExpression: {
-                id: 'e-concurrent',
-                conceptId: 'c-concurrent',
-                revision: 0,
-                text: 'concurrent term',
-                language: { kind: 'language', tag: 'en' },
-                role: 'preferred',
-                createdAt: TS,
-                updatedAt: TS,
-              },
-              provenance: {
-                id: 'p-concurrent',
-                expressionId: 'e-concurrent',
-                kind: 'manual',
-                createdAt: TS,
-                source: null,
-              },
+              concept: conceptFixture('c-concurrent', { createdAt: TS }),
+              firstExpression: expressionFixture('e-concurrent', 'c-concurrent', 'concurrent term', { createdAt: TS }),
+              provenance: provenanceFixture('p-concurrent', 'e-concurrent', { createdAt: TS }),
             },
           ],
         });
@@ -396,7 +362,7 @@ describe('WP04 F9: Privacy, adversarial injection, controller invariants & backu
     const p2 = controller.approveAndApplyCommit();
     await new Promise((r) => setTimeout(r, 15));
     expect(applyCount).toBe(1);
-    resolveApply({ status: 'applied', revision: 3 });
+    resolveApply({ status: 'applied', revision: 3, generation: (await repo.snapshot()).libraryGeneration });
     await Promise.all([p1, p2]);
     expect(liveSnap?.libraryRevision).toBe(3);
   });
@@ -578,7 +544,7 @@ describe('WP04 F9: Privacy, adversarial injection, controller invariants & backu
     await new Promise((r) => setTimeout(r, 15));
     expect(dispatched).toBe(true);
     controller2.unmount();
-    resolveInFlightApply({ status: 'applied', revision: 3 });
+    resolveInFlightApply({ status: 'applied', revision: 3, generation: (await repo2.snapshot()).libraryGeneration });
     await inFlightPromise;
     expect((await repo2.snapshot()).libraryRevision).toBe(3);
   });

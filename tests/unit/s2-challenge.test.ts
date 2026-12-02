@@ -6,19 +6,11 @@ import { analyzeText } from '@/application/extraction';
 import { S2ScientificCandidateGenerator } from '@/application/scientific-candidates';
 import { isSpanEligibleInDocument } from '@/domain/document-input';
 import { createEmptySnapshot, type Expression, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 
 function makeExpression(id: string, conceptId: string, text: string): Expression {
   const now = '2026-11-27T00:00:00Z';
-  return {
-    id,
-    conceptId,
-    revision: 1,
-    text,
-    language: { kind: 'shared' },
-    role: 'preferred',
-    createdAt: now,
-    updatedAt: now,
-  };
+  return expressionFixture(id, conceptId, text, { revision: 1, createdAt: now, updatedAt: now, language: { kind: 'shared' } });
 }
 
 describe('QC04: Markdown parser and S2 scientific grammar adversarial challenge suite', () => {
@@ -151,8 +143,8 @@ describe('QC04: Markdown parser and S2 scientific grammar adversarial challenge 
       ...createEmptySnapshot(),
       libraryRevision: 3,
       concepts: [
-        { id: 'c-pd-1', revision: 1, createdAt: '2026-11-27T00:00:00Z', updatedAt: '2026-11-27T00:00:00Z' },
-        { id: 'c-pd-2', revision: 1, createdAt: '2026-11-27T00:00:00Z', updatedAt: '2026-11-27T00:00:00Z' },
+        conceptFixture('c-pd-1', { revision: 1, createdAt: '2026-11-27T00:00:00Z' }),
+        conceptFixture('c-pd-2', { revision: 1, createdAt: '2026-11-27T00:00:00Z' }),
       ],
       expressions: [
         makeExpression('e-pd-1', 'c-pd-1', 'PD'),

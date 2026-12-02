@@ -66,10 +66,20 @@ Every v2 `ChangePayload` (`schemaVersion: 2`, `libraryGeneration`, `batchId`, `b
 12. `mergeConcepts` (CAS on `sourceConcept` and `targetConcept`; `source !== target`; `target` must be `'active'`; moves source expressions to target with explicit `duplicateStrategy: 'keep-distinct' | 'archive-exact-duplicates'`; preserves homonyms; sets `source.lifecycleStatus = 'merged'`, `source.mergedIntoConceptId = target.id`; verifies zero cycles; requires `acknowledgeProtectedImpact: true` if source has active protected expressions)
 13. `revokeAssertion` (CAS on `expression.revision`; marks active assertion `status = 'revoked'` with non-blank `reason` and `revokedAt`; never erases record)
 14. `deleteUnreferencedRecord` (physical delete ONLY when record is unprotected, unreferenced by active runs/provenance/relations/assertions, not the last active expression of an active concept, AND `verifiedBackupDigest` matches a valid backup digest; otherwise fails closed requiring logical archive)
-15. `upsertRelation` / `setRelationStatus` (prevents self-loops, duplicates, and active `'broader'` cycles)
+15. `upsertRelation` / `setRelationStatus` (exact-record CAS; prevents ID repurposing, self-loops, duplicates, and active `'broader'` cycles)
 16. `upsertDomainProfile` / `setDomainProfileStatus`
 17. `recordEvidence` / `setEvidenceStatus` (`'revoked' | 'superseded'`)
 18. `recordCurationDecision` / `setDecisionStatus` (`'revoked' | 'archived'`)
+
+**Non-revisioned record CAS (TF-B02-ADR-007):** `upsertRelation` carries `expectedRecord: ConceptRelation | null` (`null` means create only if absent); `setRelationStatus` and `setEvidenceStatus` carry the complete reviewed `expectedRecord`. The synchronous evaluator compares it with the current transactional record using `canonicalJson`. `recordEvidence` creates only against an absent ID. These preconditions supplement the existing generation, batch, and base-library-revision checks. Existing v2 record shapes, stored backups, digests, and IndexedDB version remain unchanged; older unexecuted proposals missing these preconditions fail closed.
+
+**Active morphology policy (`tr-morph-v3`):** Possessive-compound pronominal-n recognition and stripped plural-stem generation require explicit reviewed `tr-possessive-3sg-compound` metadata. Unknown and migrated expressions remain unclassified. Historical `tr-morph-v1` and `tr-morph-v2` remain explicitly selectable. Blocked forms suppress advisory hypotheses; allowlisted alternates are used only for the matching reviewed lexical class. The frozen B1 corpus and labels remain unchanged.
+
+The test-only overlay `b2-03-synthetic-tr-compound-overlay-v1` assigns the compound class to `e-compound`; its SHA-256 digest is `64208087c0fc209bee4427c519f1be5864c48bf5f00f8dc70f1acc78d714bc8d`. It affects only a synthetic test fixture and is not a migrated-library default or independent holdout evidence.
+
+The frozen-text comparison uses `b2-03-block01-compound-overlay-v1` (SHA-256 `cd3e5d3d6e1947f074da8ddf2630538d43163c7949e6a0e712b876f4cc3d06e7`) with explicit class assignments for known compound expression IDs. Text, language, concept IDs, spans, and expected labels are unchanged. Under active v3, unclassified DEV recognized 4/6 expected forms, had 0 false positives, and abstained on 2; the overlay recognized 6/6, had 0 false positives, and abstained on 0. Unclassified EVAL recognized 1/5, had 0 false positives, and abstained on 4; the overlay recognized 5/5, had 0 false positives, and abstained on 0. This is a synthetic conditional comparison, not independent holdout performance.
+
+Evidence status changes are one-way from active to revoked or superseded. Supersession requires a distinct active evidence record for the same target claim; historical evidence is retained. Relation IDs preserve their semantic endpoints and creation timestamp; changing a relationship requires archiving the old record and creating another.
 
 ---
 
@@ -92,10 +102,11 @@ Every v2 `ChangePayload` (`schemaVersion: 2`, `libraryGeneration`, `batchId`, `b
 ## 5. Separate Durable Phrasebank & Editorial Workspace (`B2-06`)
 
 - Persisted in a **dedicated IndexedDB table (`phraseWorkspaces`)** in Dexie v2, strictly separate from canonical `LibrarySnapshot` and canonical backups.
-- Session-only by default (`localPersistenceEnabled: false`) until explicit user consent enables local durability.
-- Independent `(workspaceId, workspaceGeneration, workspaceRevision)` CAS identity + SHA-256 digest-bound reviewed mutation gateway (`DexiePhrasebankRepository`).
+- Session-only by default; an explicit consent checkbox and save action create the independent local record. Reload does not auto-open it.
+- Strict `phraseWorkspaces` record identity is `(workspaceId, workspaceGeneration, workspaceRevision, snapshotDigest)`. `DexieLibraryRepository` validates the record and snapshot digest and performs generation/revision/digest compare-and-swap for each reviewed mutation. The snapshot's own revision must match the wrapper revision.
 - Preflights serialized portable v1 JSON envelope against exact caps (`2_097_152` bytes / `200_000` UTF-16 chars including `appliedBatchIds`) before committing any durable mutation; fails closed rather than persisting unsaveable state.
-- Canonical library restore/replace NEVER overwrites `phraseWorkspaces`; cross-generation `relatedCanonicalConceptIds` are explicitly flagged unresolved when `workspace.canonicalLibraryGeneration !== library.libraryGeneration`.
+- Canonical library restore/replace NEVER overwrites `phraseWorkspaces`. `relatedCanonicalConceptIds` are opaque IDs, never auto-linked to the active canonical generation, and shown as unresolved in the Phrasebank UI.
+- A reviewed custom saved editorial profile is loaded explicitly by Writing QA and consumed as policy input; loading is read-only and does not turn session-only Phrasebank material into implicit persistence.
 
 ---
 
@@ -105,7 +116,9 @@ Every v2 `ChangePayload` (`schemaVersion: 2`, `libraryGeneration`, `batchId`, `b
 |---|---|---|
 | `termforge-backup` v1 (`version: 1`) | Strict `validateBackupV1` (exact historical canonical JSON SHA-256 digest over v1 snapshot) | Validated in memory, previewed with migration mapping (`migrateLibrarySnapshotV1ToV2`), restorable into empty v2 or via guarded non-empty replacement. |
 | `termforge-backup` v2 (`version: 2`) | Strict `validateBackupV2` (canonical JSON SHA-256 digest over full v2 snapshot; bounded depth `<= 32`, `<= 16 MiB`, fatal UTF-8, prototype-pollution rejection) | Restorable into empty v2 (allocating fresh local `libraryGeneration` + explicit `restored-empty` recovery event; preserves imported records/history verbatim excluding local recovery metadata) OR guarded non-empty replacement. |
-| Non-Empty Replacement / Empty Reset | Requires: (1) fresh verified backup of exact current `(libraryGeneration, libraryRevision, currentDigest)` offered for download, (2) explicit user acknowledgment + typed confirmation with exact counts, (3) single atomic Dexie `rw` transaction re-checking live generation/revision/digest before replacing ONLY canonical tables, allocating new `libraryGeneration`, setting `libraryRevision = Math.max(currentRev, incomingRev) + 1`, marking imported batches `replayable: false`, and appending `RecoveryEvent`. | Aborts atomically on fault/stale/conflict/oversize with zero data loss; never calls `deleteDatabase`; leaves `phraseWorkspaces` untouched. |
+| Non-Empty Replacement / Empty Reset | Requires: (1) fresh verified backup of exact current `(libraryGeneration, libraryRevision, currentDigest)` offered for download, (2) explicit user acknowledgment + typed confirmation with exact counts, (3) one atomic Dexie `rw` transaction re-checking live generation/revision/digest before replacing only canonical tables, allocating a new generation, setting revision to `max(currentRev, incomingRev) + 1`, marking imported batches `replayable: false`, and appending `RecoveryEvent`. | Aborts atomically on fault/stale/conflict/overflow with zero data loss; never calls `deleteDatabase`; leaves `phraseWorkspaces` untouched. |
+
+The backup selection UI binds filename, validated backup, digest and preview to one selection generation. Selecting or clearing a file invalidates earlier candidate and approval state; delayed success or failure from an older read cannot replace the active candidate. Cancel and unmount also invalidate pending work. The repository validates the target digest again before applying recovery. Offering a browser download is not proof that the operating system saved it.
 
 ---
 
@@ -115,7 +128,9 @@ All active producers/caches updated to propagate `(libraryGeneration, libraryRev
 - **Core Domain & Gateway:** `src/domain/schema-v1.ts`, `src/domain/schema.ts`, `src/domain/migration.ts`, `src/domain/changes.ts`, `src/domain/backup.ts`, `src/domain/repository.ts`, `src/application/library.ts`, `src/adapters/storage/dexie-library.ts`
 - **Extraction & Cart:** `src/application/curation-cart.ts`, `src/features/extraction/ExtractionWorkspace.tsx`, `src/features/extraction/session-run-store.ts`, `src/features/extraction/concurrency-controller.ts`
 - **Library & Metadata:** `src/features/library/LibraryWorkspace.tsx`, `src/features/library/ExpressionList.tsx`, `src/features/library/library-guards.ts`
-- **Data Operations & Exchange:** `src/application/import-planner.ts`, `src/application/exchange.ts`, `src/domain/term-exchange-xml.ts`, `src/features/exchange/BackupPanel.tsx`, `src/features/exchange/ExportWorkspace.tsx`, `src/features/exchange/DataOperationsPanel.tsx`, `src/features/exchange/data-operations-controller.ts`
+- **Data Operations & Exchange:** `src/application/import-planner.ts`, `src/application/exchange.ts`, `src/features/exchange/BackupPanel.tsx`, `src/features/exchange/ExportWorkspace.tsx`, `src/features/exchange/DataOperationsPanel.tsx`, `src/features/exchange/data-operations-controller.ts`
 - **Enrichment:** `src/application/enrichment-tasks.ts`, `src/application/enrichment-planner.ts`, `src/features/enrichment/EnrichmentWorkspace.tsx`, `src/features/enrichment/enrichment-controller.ts`
-- **Phrasebank & Writing QA & Turkish:** `src/application/phrasebank-session.ts`, `src/adapters/storage/dexie-phrasebank.ts`, `src/features/phrasebank/phrasebank-controller.ts`, `src/features/phrasebank/PhrasebankWorkspace.tsx`, `src/application/turkish-morphology.ts`, `src/application/english-advisory-morphology.ts`, `src/features/writing-qa/writing-qa-controller.ts`, `src/features/writing-qa/WritingQaWorkspace.tsx`, `src/features/turkish/turkish-controller.ts`, `src/features/turkish/TurkishWorkspace.tsx`
+- **Phrasebank & Writing QA & Turkish:** `src/application/phrasebank-session.ts`, `src/domain/phrasebank-persistence.ts`, `src/adapters/storage/dexie-library.ts`, `src/features/phrasebank/phrasebank-controller.ts`, `src/features/phrasebank/PhrasebankWorkspace.tsx`, `src/application/turkish-morphology.ts`, `src/application/english-advisory-morphology.ts`, `src/features/writing-qa/writing-qa-controller.ts`, `src/features/writing-qa/WritingQaWorkspace.tsx`, `src/features/turkish/turkish-controller.ts`, `src/features/turkish/TurkishWorkspace.tsx`
 - **Header & Approval Dialog:** `src/components/AppHeader.tsx` (preserves 4-link contract!), `src/components/ChangeApprovalDialog.tsx`
+
+Active Turkish result state is invalidated when canonical generation, revision or expression count changes. Historical `tr-morph-v1`/`v2` policies remain explicit reproduction paths and are not active workspace fallbacks; `tr-morph-v3` is the metadata-aware production default.

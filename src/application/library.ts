@@ -53,8 +53,9 @@ export function findExpressions(
   query: string,
   includeArchived = false,
 ): Expression[] {
+  const activeConceptIds = new Set(snapshot.concepts.filter((concept) => concept.lifecycleStatus === 'active').map((concept) => concept.id));
   const matched = snapshot.expressions.filter((expr) => {
-    if (!includeArchived && expr.lifecycleStatus !== 'active') return false;
+    if (!includeArchived && (expr.lifecycleStatus !== 'active' || !activeConceptIds.has(expr.conceptId))) return false;
     return query.length === 0 ? true : expr.text.includes(query);
   });
 
@@ -92,9 +93,10 @@ export function lookupExpressions(
   const language: LibraryLanguageFilter = options.language ?? 'all';
   const role: 'all' | ExpressionRole = options.role ?? 'all';
   const includeArchived = options.includeArchived ?? false;
+  const activeConceptIds = new Set(snapshot.concepts.filter((concept) => concept.lifecycleStatus === 'active').map((concept) => concept.id));
 
   const matched = snapshot.expressions.filter((expr) => {
-    if (!includeArchived && expr.lifecycleStatus !== 'active') return false;
+    if (!includeArchived && (expr.lifecycleStatus !== 'active' || !activeConceptIds.has(expr.conceptId))) return false;
     if (language === 'undetermined') {
       if (expr.language.kind !== 'undetermined') return false;
     } else if (!languageMatchesFilter(expr.language, language)) {
@@ -117,9 +119,10 @@ export function findHomonymSiblings(
   snapshot: LibrarySnapshot,
   conceptId: string,
 ): HomonymSibling[] {
+  const activeConceptIds = new Set(snapshot.concepts.filter((concept) => concept.lifecycleStatus === 'active').map((concept) => concept.id));
   const ownSurfaces = new Set(
     snapshot.expressions
-      .filter((e) => e.conceptId === conceptId && e.lifecycleStatus === 'active')
+      .filter((e) => e.conceptId === conceptId && e.lifecycleStatus === 'active' && activeConceptIds.has(e.conceptId))
       .map((e) => e.text),
   );
   if (ownSurfaces.size === 0) return [];
@@ -127,7 +130,7 @@ export function findHomonymSiblings(
   const seen = new Set<string>();
   const siblings: HomonymSibling[] = [];
   for (const expr of snapshot.expressions) {
-    if (expr.conceptId === conceptId || expr.lifecycleStatus !== 'active') continue;
+    if (expr.conceptId === conceptId || expr.lifecycleStatus !== 'active' || !activeConceptIds.has(expr.conceptId)) continue;
     if (!ownSurfaces.has(expr.text)) continue;
     const key = `${expr.text}\u0000${expr.conceptId}`;
     if (seen.has(key)) continue;
@@ -286,6 +289,7 @@ export function approveReplaceLibrary(params: {
   currentLibraryGeneration: string;
   currentLibraryRevision: number;
   currentBackupDigest: string;
+  acknowledgedCurrentBackupDownload: true;
   typedConfirmation: string;
 }): ReplaceLibraryApproval {
   if (params.targetKind === 'restore-backup' && !params.targetBackup) {
@@ -298,7 +302,7 @@ export function approveReplaceLibrary(params: {
       currentLibraryGeneration: params.currentLibraryGeneration,
       currentLibraryRevision: params.currentLibraryRevision,
       currentBackupDigest: params.currentBackupDigest,
-      acknowledgedCurrentBackupDownload: true,
+      acknowledgedCurrentBackupDownload: params.acknowledgedCurrentBackupDownload,
       typedConfirmation: params.typedConfirmation,
       actor: 'local-user',
       approvedAt: new Date().toISOString(),

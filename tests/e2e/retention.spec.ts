@@ -10,16 +10,24 @@ test('session-only extraction leaks no raw marker, explicit consent retains sour
   page.on('request', (req) => networkPayloads.push(`${req.url()} ${req.postData() ?? ''}`));
   page.on('console', (msg) => consoleMessages.push(msg.text()));
 
+  // Seed the registered term through the reviewed Library workflow so the test
+  // can isolate session retention from deliberate creation of an unknown phrase.
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'New concept' }).click();
+  await page.getByLabel('Initial expression text').fill('TNF-α');
+  await page.getByRole('button', { name: 'Preview change' }).click();
+  await page.getByRole('button', { name: 'Approve and save' }).click();
+  await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
+
   await page.goto('/extraction');
   await page
     .getByLabel('English scientific source text')
     .fill(`Patient note ${MARKER} reports elevated TNF-α levels.`);
   await page.getByRole('button', { name: 'Analyze locally' }).click();
-
-  // Save concept only in default session-only mode
-  const tnfRow = page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' }).first();
-  await tnfRow.getByRole('button', { name: 'Create concept' }).click();
-  await page.getByRole('button', { name: 'Approve and save' }).click();
+  await expect(page.getByTestId('candidate-row').filter({
+    has: page.getByRole('button', { name: 'TNF-α', exact: true }),
+  })).toBeVisible();
+  // Session-only extraction cannot change the seeded canonical library.
   await expect(page.getByTestId('header-revision')).toContainText('Rev 1');
 
   // Reload clears session-only input
@@ -50,5 +58,5 @@ test('session-only extraction leaks no raw marker, explicit consent retains sour
 
   // Concept TNF-α survives in library
   await page.goto('/library');
-  await expect(page.getByText('TNF-α')).toBeVisible();
+  await expect(page.getByTestId('expression-row').filter({ hasText: 'TNF-α' }).first()).toBeVisible();
 });

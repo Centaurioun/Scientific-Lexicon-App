@@ -303,6 +303,23 @@ export class WritingQaSessionController {
     return true;
   }
 
+  async loadSavedPhrasebankWorkspace(workspace: PhraseEditorialWorkspaceSnapshot): Promise<boolean> {
+    if (this.disposed) return false;
+    const mySessionEpoch = this.sessionEpoch;
+    const myPolicyEpoch = ++this.policyEpoch;
+    const firstProfile = workspace.profiles.find((profile) => profile.active) ?? workspace.profiles[0] ?? null;
+    const loadedPolicy = firstProfile
+      ? await loadWp06PolicyFromWorkspace(workspace, firstProfile.id)
+      : null;
+    if (this.disposed || mySessionEpoch !== this.sessionEpoch || myPolicyEpoch !== this.policyEpoch) return false;
+    this.invalidateResult({
+      policyWorkspace: workspace,
+      selectedPolicyProfileId: firstProfile?.id ?? null,
+      loadedPolicy,
+    });
+    return true;
+  }
+
   async selectPolicyProfile(profileId: string | null): Promise<boolean> {
     if (this.disposed) return false;
     const mySessionEpoch = this.sessionEpoch;

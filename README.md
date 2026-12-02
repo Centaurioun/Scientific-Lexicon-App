@@ -1,29 +1,35 @@
 # TermForge — Scientific Lexicon App
 
-Private production application starter for the approved synthetic-only S1 work package. This repository contains only the initial Next.js shell and reproducible dependency/test infrastructure; it does not implement WP01 product features or contain the S0 probe dashboard, probe databases, real terminology, or manuscripts.
+TermForge is a browser-first scientific terminology workspace with eight routes: Overview, Library (including curation), Extraction, Export & Recovery, Enrichment, Phrasebank, Writing QA, and Turkish/mixed-language analysis. The application stores its canonical lexicon locally in IndexedDB and applies reviewed changes through generation-aware revision and transaction checks.
 
 ## Start here
 
-1. Read [G2 bounded acceptance](docs/qualification/G2-ACCEPTANCE.md) and [starter qualification](docs/qualification/APP-STARTER-QUALIFICATION.md).
-2. Read [WP01 — Complete Core Application](docs/WP01_COMPLETE_CORE_APPLICATION.md), then the approved baseline, S1 contracts, S1a/S1b/S1c plans and engineering decision workflow linked in [the documentation index](docs/README.md).
-3. The A1 shell and test infrastructure are bootstrapped here but no product features are implemented. Google AI Studio should re-run the A1 checks, make its A1 checkpoint, and then execute A2 → A5 → B1 → B5 → C1 → C5 in order. Internal checkpoints are not owner approval pauses. Stop at any failed acceptance test or scope/dependency/gate change.
+1. Read [the project documentation index](docs/README.md), [the evolution roadmap](docs/evolution/ROADMAP.md), and the [Canonical v2 contract](docs/evolution/CANONICAL-V2-CONTRACT.md).
+2. Read the [Block 02 implementation ledger](docs/handoffs/BLOCK02-IMPLEMENTATION-LEDGER.md) and [current state](docs/handoffs/CURRENT-STATE.md) before changing data contracts or recovery behavior.
+3. Use synthetic data only. Production, real-data readiness, scientific accuracy, and release approval remain separate governance decisions.
 
 ## Development
 
-Requires Node.js `^22.12.0 || ^24.0.0 || >=26.0.0` and npm. The canonical local/export dependency graph is `package-lock.json`; install it with `npm ci`. Google AI Studio's Bun graph is recorded separately in the G2 report and is not this lockfile's authority.
+Requires Node.js `^22.12.0 || ^24.0.0 || >=26.0.0` and npm. `package-lock.json` is the canonical dependency lockfile; install with `npm ci`.
 
 ```sh
 npm ci
 npm run dev
-npm run test:gate
-npm run test
-npm run test:e2e
 npm run typecheck
+npm test
+npm run test:gate
+npm run test:e2e
 npm run build
 ```
 
-The preview-origin wildcards in `next.config.ts` are development-server-only and documented in [G2 acceptance](docs/qualification/G2-ACCEPTANCE.md).
+## Data lifecycle
 
-## Scope and privacy
+- The active library uses strict Canonical Schema v2 with a library generation and monotonic revision. Legacy v1 backup validation and digest semantics remain available for guarded migration and recovery.
+- V1 migration is explicit and requires the documented backup and consent steps. It does not silently upgrade a populated library on page load.
+- Canonical backups contain the library only. Phrasebank and editorial profile files use a separate portable format; local Phrasebank persistence is off until the user opts in.
+- Replacing a non-empty library or resetting it requires an exact current-library backup offer, acknowledgment, typed confirmation, and an atomic transaction. The browser cannot verify where a downloaded backup was saved.
+- CSV/TSV and dictionary JSON support is limited to the qualified synthetic fixtures. TBX, TMX, generic XML, DOCX, PDF, and aligned translation memory are not supported by this block; see [format qualification](docs/evolution/BLOCK02-FORMAT-QUALIFICATION.md).
 
-The production library starts empty. Use synthetic fixtures only. No API keys, real source documents, external AI, cloud database/storage, analytics, authentication, or server-side text processing. Do not assign a project-wide license without an owner decision. G2 acceptance does not establish G3 acceptance, G4 real-data readiness, G5 scientific accuracy, or release approval.
+## Privacy and scope
+
+No API keys, real source documents, external AI providers, cloud database/storage, analytics, or server-side text processing are part of the approved synthetic-only scope. Do not assign a project-wide license without an owner decision. G4 is NOT READY, G5 is NOT ESTABLISHED, G6 is NOT APPROVED, and DOCX is EXCLUDED.

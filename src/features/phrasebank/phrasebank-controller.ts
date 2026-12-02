@@ -42,6 +42,8 @@ import {
 } from '@/domain/phrasebank-portable';
 import { buildSyntheticPhraseEditorialSample } from '@/domain/synthetic-phrasebank-sample';
 import type { LanguageUse } from '@/domain/schema';
+import type { DexieLibraryRepository } from '@/adapters/storage/dexie-library';
+import type { PhrasebankWorkspaceIdentity } from '@/domain/phrasebank-persistence';
 
 export interface PortableFileLike {
   readonly name: string;
@@ -73,6 +75,9 @@ export interface PhrasebankControllerState {
   readonly lastNgramResult: LocalNgramExtractionResult | null;
   readonly notice: string | null;
   readonly error: string | null;
+  readonly durableWorkspaceExists: boolean | null;
+  readonly persistenceIdentity: PhrasebankWorkspaceIdentity | null;
+  readonly persistenceBusy: boolean;
 }
 
 export interface CreatePhraseInput {
@@ -121,6 +126,7 @@ export interface PhrasebankControllerDeps {
   readonly onStateChange?: (state: PhrasebankControllerState) => void;
   readonly nowIso?: () => string;
   readonly generateId?: (prefix: string) => string;
+  readonly workspaceStore?: DexieLibraryRepository;
 }
 
 function defaultGenerateId(prefix: string): string {
@@ -142,7 +148,7 @@ function optionalTrimmed(raw?: string): string | undefined {
  * - Explicit reviewed proposals (preview -> approve -> apply; zero unreviewed edits)
  * - Zero-gap synchronous pre-dispatch live verification boundary + monotonic generation counters
  * - Pre-read 2 MiB size guard on portable file uploads
- * - Zero writes to canonical IndexedDB, localStorage, sessionStorage, or network.
+ * - No storage writes unless an explicit durable workspace action was taken.
  */
 export class PhrasebankSessionController {
   private state: PhrasebankControllerState;
@@ -154,11 +160,13 @@ export class PhrasebankSessionController {
   private readonly onStateChange?: (state: PhrasebankControllerState) => void;
   private readonly nowIso: () => string;
   private readonly generateId: (prefix: string) => string;
+  private readonly workspaceStore?: DexieLibraryRepository;
 
   constructor(deps: PhrasebankControllerDeps = {}) {
     this.onStateChange = deps.onStateChange;
     this.nowIso = deps.nowIso ?? (() => new Date().toISOString());
     this.generateId = deps.generateId ?? defaultGenerateId;
+    this.workspaceStore = deps.workspaceStore;
     const initialWorkspace = createEmptyPhraseEditorialWorkspace();
     this.state = {
       workspace: initialWorkspace,
@@ -174,7 +182,114 @@ export class PhrasebankSessionController {
       lastNgramResult: null,
       notice: null,
       error: null,
+      durableWorkspaceExists: null,
+      persistenceIdentity: null,
+      persistenceBusy: false,
     };
+  }
+
+  async inspectDurableWorkspace(): Promise<boolean> {
+    if (!this.mounted || !this.workspaceStore) return false;
+    try {
+      const record = await this.workspaceStore.readPhrasebankWorkspace();
+      this.setState({ durableWorkspaceExists: record !== null });
+      return record !== null;
+    } catch (error) {
+      this.setState({
+        durableWorkspaceExists: null,
+        error: error instanceof Error ? error.message : 'Could not inspect local Phrasebank storage.',
+      });
+      return false;
+    }
+  }
+
+  async enableDurablePersistence(): Promise<boolean> {
+    if (!this.mounted || !this.workspaceStore || this.state.persistenceBusy) return false;
+    const capturedEpoch = this.sessionEpoch;
+    const capturedWorkspace = this.state.workspace;
+    this.setState({ persistenceBusy: true, error: null });
+    try {
+      const created = await this.workspaceStore.createPhrasebankWorkspace(capturedWorkspace, this.nowIso());
+      if (created.status === 'exists') {
+        this.setState({ durableWorkspaceExists: true, error: 'A saved local Phrasebank already exists. Open it explicitly before editing.' });
+        return false;
+      }
+      if (!this.mounted || this.sessionEpoch !== capturedEpoch || this.state.workspace !== capturedWorkspace) {
+        await this.workspaceStore.deletePhrasebankWorkspace(created.record);
+        return false;
+      }
+      this.setState({
+        durableWorkspaceExists: true,
+        persistenceIdentity: created.record,
+        notice: 'Local Phrasebank saving is enabled for this browser. The saved copy is separate from canonical library backups.',
+      });
+      return true;
+    } catch (error) {
+      this.setState({ error: error instanceof Error ? error.message : 'Could not save the local Phrasebank workspace.' });
+      return false;
+    } finally {
+      this.setState({ persistenceBusy: false });
+    }
+  }
+
+  async openDurableWorkspace(): Promise<boolean> {
+    if (!this.mounted || !this.workspaceStore || this.state.persistenceBusy) return false;
+    const capturedEpoch = this.sessionEpoch;
+    this.setState({ persistenceBusy: true, error: null });
+    try {
+      const record = await this.workspaceStore.readPhrasebankWorkspace();
+      if (!record) {
+        this.setState({ durableWorkspaceExists: false, error: 'No saved local Phrasebank workspace was found.' });
+        return false;
+      }
+      if (!this.mounted || this.sessionEpoch !== capturedEpoch) return false;
+      this.sessionEpoch += 1;
+      this.proposalGen += 1;
+      this.setState({
+        workspace: record.snapshot,
+        sampleLoaded: false,
+        pendingProposal: null,
+        durableWorkspaceExists: true,
+        persistenceIdentity: record,
+        notice: `Opened saved local Phrasebank Rev ${record.workspaceRevision}; reviewed edits will use generation-bound compare-and-swap.`,
+      });
+      return true;
+    } catch (error) {
+      this.setState({ error: error instanceof Error ? error.message : 'Could not verify the saved local Phrasebank workspace.' });
+      return false;
+    } finally {
+      this.setState({ persistenceBusy: false });
+    }
+  }
+
+  stopDurablePersistence(): void {
+    if (this.applyingLock || this.state.persistenceBusy) {
+      this.setState({ error: 'Wait for the current storage operation to finish before stopping local saving.' });
+      return;
+    }
+    this.sessionEpoch += 1;
+    this.proposalGen += 1;
+    this.setState({ persistenceIdentity: null, pendingProposal: null, notice: 'Further edits are session-only; the existing saved local copy remains available.' });
+  }
+
+  async deleteDurableWorkspace(): Promise<boolean> {
+    const identity = this.state.persistenceIdentity;
+    if (!this.workspaceStore || !identity || this.state.persistenceBusy) return false;
+    this.setState({ persistenceBusy: true, error: null });
+    try {
+      const result = await this.workspaceStore.deletePhrasebankWorkspace(identity);
+      if (result !== 'deleted') {
+        this.setState({ persistenceIdentity: null, durableWorkspaceExists: true, error: 'Saved workspace changed in another tab. Reopen it before deleting.' });
+        return false;
+      }
+      this.setState({ persistenceIdentity: null, durableWorkspaceExists: false, notice: 'Saved local Phrasebank deleted; the open session remains in memory only.' });
+      return true;
+    } catch (error) {
+      this.setState({ error: error instanceof Error ? error.message : 'Could not delete the saved local Phrasebank.' });
+      return false;
+    } finally {
+      this.setState({ persistenceBusy: false });
+    }
   }
 
   getState(): PhrasebankControllerState {
@@ -204,7 +319,7 @@ export class PhrasebankSessionController {
   }
 
   loadSyntheticSample(options: { confirmDiscardNonEmpty?: boolean } = {}): boolean {
-    if (!this.mounted) return false;
+    if (!this.mounted || this.state.persistenceBusy || this.applyingLock) return false;
     const isEmpty = isPhraseEditorialWorkspaceEmpty(this.state.workspace);
     if (!isEmpty && !options.confirmDiscardNonEmpty) {
       this.setState({
@@ -233,6 +348,10 @@ export class PhrasebankSessionController {
   }
 
   clearSession(): void {
+    if (this.applyingLock || this.state.persistenceBusy) {
+      this.setState({ error: 'Wait for the current Phrasebank storage operation to finish before clearing the session.' });
+      return;
+    }
     this.sessionEpoch += 1;
     this.proposalGen += 1;
     this.portableGen += 1;
@@ -246,8 +365,9 @@ export class PhrasebankSessionController {
       stagingPortableBusy: false,
       lastExportResult: null,
       lastNgramResult: null,
+      persistenceIdentity: null,
       error: null,
-      notice: 'Cleared Phrasebank & Editorial session workspace back to Rev 0 (empty). Canonical terminology library was untouched.',
+      notice: 'Cleared the in-memory Phrasebank session. Any previously saved local copy remains unchanged; canonical terminology library was untouched.',
     });
   }
 
@@ -263,6 +383,10 @@ export class PhrasebankSessionController {
 
   private async stageOpsProposal(ops: PhraseEditorialChangeOp[]): Promise<ProposedPhraseEditorialChange | null> {
     if (!this.mounted) return null;
+    if (this.state.persistenceBusy || this.applyingLock) {
+      this.setState({ error: 'Wait for the current Phrasebank storage operation to finish before proposing another change.' });
+      return null;
+    }
     const capturedEpoch = this.sessionEpoch;
     const capturedProposalGen = ++this.proposalGen;
     const baseSnapshot = this.state.workspace;
@@ -547,9 +671,39 @@ export class PhrasebankSessionController {
       }
 
       if (result.status === 'applied' || result.status === 'replay') {
+        let persistenceIdentity = this.state.persistenceIdentity;
+        if (result.status === 'replay' && persistenceIdentity && this.workspaceStore) {
+          const liveRecord = await this.workspaceStore.readPhrasebankWorkspace();
+          if (
+            !liveRecord ||
+            liveRecord.workspaceGeneration !== persistenceIdentity.workspaceGeneration ||
+            liveRecord.workspaceRevision !== persistenceIdentity.workspaceRevision ||
+            liveRecord.snapshotDigest !== persistenceIdentity.snapshotDigest
+          ) {
+            this.setState({ persistenceIdentity: null, applyingProposal: false, error: 'Saved workspace changed in another tab. Reopen the saved workspace before continuing.' });
+            return { status: 'conflict', reason: 'Persistent Phrasebank identity changed before replay.' };
+          }
+        }
+        if (result.status === 'applied' && persistenceIdentity && this.workspaceStore) {
+          const saved = await this.workspaceStore.compareAndSwapPhrasebankWorkspace(
+            persistenceIdentity,
+            result.nextSnapshot,
+            this.nowIso(),
+          );
+          if (saved.status !== 'saved') {
+            this.setState({
+              applyingProposal: false,
+              persistenceIdentity: null,
+              error: 'Saved workspace changed in another tab. The approved edit was not applied; reopen the saved workspace and review again.',
+            });
+            return { status: 'conflict', reason: 'Persistent Phrasebank compare-and-swap conflict.' };
+          }
+          persistenceIdentity = saved.record;
+        }
         this.proposalGen += 1;
         this.setState({
           workspace: result.nextSnapshot,
+          persistenceIdentity,
           pendingProposal: null,
           applyingProposal: false,
           error: null,

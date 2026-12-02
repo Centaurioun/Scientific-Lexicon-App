@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { APPROVED_SYNTHETIC_IMPORT_FIXTURES } from '../../src/domain/delimited-intake';
+import { expectGenerationAwareRestore } from './restore-assertions';
 
 const EXT_SENTINEL = 'R8_SYNTH_SOURCE_ONLY_9911';
 const QA_SENTINEL = 'R8_QA_RAW_CONTEXT_SENTINEL_8822';
@@ -16,23 +17,36 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     const externalRequests: string[] = [];
+    const observedRequests: string[] = [];
+    const appOrigin = new URL(String(test.info().project.use.baseURL)).origin;
+    const monitorRequests = (observedPage: typeof page) => {
+      observedPage.on('request', (req) => {
+        const url = req.url();
+        const request = `${url} ${req.postData() ?? ''}`;
+        observedRequests.push(request);
+        if (
+          (url.startsWith('http://') || url.startsWith('https://')) &&
+          new URL(url).origin !== appOrigin
+        ) {
+          externalRequests.push(request);
+        }
+      });
+      observedPage.on('websocket', (socket) => {
+        const url = socket.url();
+        const parsed = new URL(url);
+        const transportOrigin = `${parsed.protocol === 'wss:' ? 'https:' : 'http:'}//${parsed.host}`;
+        const request = `WebSocket ${url}`;
+        observedRequests.push(request);
+        if (transportOrigin !== appOrigin) externalRequests.push(request);
+      });
+    };
 
     page.on('console', (msg) => {
       if (msg.type() === 'error') consoleErrors.push(msg.text());
     });
     page.on('pageerror', (err) => pageErrors.push(String(err)));
-
+    monitorRequests(page);
     await page.goto('/library');
-    const appOrigin = new URL(page.url()).origin;
-    page.on('request', (req) => {
-      const url = req.url();
-      if (
-        (url.startsWith('http://') || url.startsWith('https://')) &&
-        !url.startsWith(appOrigin)
-      ) {
-        externalRequests.push(url);
-      }
-    });
 
     // 1. Empty library -> EN extraction + reviewed concept/form creation -> Rev 1
     await expect(page.getByText(/Your terminology library is empty/i)).toBeVisible();
@@ -44,7 +58,9 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
       .fill(`Periodontal ligament stem cells express TNF-α and CD4+ markers during ${EXT_SENTINEL}.`);
     await page.getByRole('button', { name: 'Analyze locally' }).click();
 
-    const tnfRow = page.getByTestId('candidate-row').filter({ hasText: 'TNF-α' }).first();
+    const tnfRow = page.getByTestId('candidate-row').filter({
+      has: page.getByRole('button', { name: 'TNF-α', exact: true }),
+    });
     await expect(tnfRow).toBeVisible();
     await tnfRow.getByRole('button', { name: 'Create concept' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
@@ -184,25 +200,26 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     const freshContext = await browser.newContext();
     try {
       const freshPage = await freshContext.newPage();
+      monitorRequests(freshPage);
       await freshPage.goto(`${appOrigin}/exchange`);
       await freshPage.getByLabel(/Select portable backup file/i).setInputFiles({
         name: 'r8-canonical-rev4.json',
         mimeType: 'application/json',
         buffer: Buffer.from(canonicalBackupJson, 'utf8'),
       });
-      await freshPage.getByRole('button', { name: /Confirm atomic restore/i }).click();
+      await freshPage.getByTestId('confirm-empty-restore').click();
       await expect(freshPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
-      await expect(freshPage.getByTestId('header-revision')).toContainText('Rev 4');
+      await expect(freshPage.getByTestId('header-revision')).toContainText('Rev 5');
 
       const reBackupPromise = freshPage.waitForEvent('download');
       await freshPage.getByRole('button', { name: /Download complete backup/i }).click();
       const reBackupPath = await (await reBackupPromise).path();
       const reBackupJson = reBackupPath ? await readFile(reBackupPath, 'utf8') : '{}';
       const parsedRestored = JSON.parse(reBackupJson);
-      expect(parsedRestored.digest).toBe(parsedCanonicalBackup.digest);
-      expect(parsedRestored.snapshot).toEqual(parsedCanonicalBackup.snapshot);
+      expect(parsedRestored.digest).not.toBe(parsedCanonicalBackup.digest);
+      expectGenerationAwareRestore(parsedCanonicalBackup.snapshot, parsedRestored.snapshot, parsedCanonicalBackup.digest);
 
-      // Portable phrasebank reopen leaves canonical Rev 4 untouched
+      // Portable phrasebank reopen leaves the restored canonical revision unchanged.
       await freshPage.goto(`${appOrigin}/phrasebank`);
       await freshPage.getByTestId('tab-portable').click();
       await freshPage.getByTestId('open-portable-file-input').setInputFiles({
@@ -214,12 +231,15 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
       await freshPage.getByTestId('confirm-open-portable-btn').click();
       await freshPage.getByTestId('tab-phrases').click();
       await expect(freshPage.getByTestId('phrase-list')).toContainText('R8 validated methods phrasing pattern.');
-      await expect(freshPage.getByTestId('header-revision')).toContainText('Rev 4');
+      await expect(freshPage.getByTestId('header-revision')).toContainText('Rev 5');
     } finally {
       await freshContext.close();
     }
 
     expect(externalRequests).toEqual([]);
+    expect(observedRequests.some((request) =>
+      [EXT_SENTINEL, QA_SENTINEL, TR_SENTINEL].some((marker) => request.includes(marker)),
+    )).toBe(false);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });

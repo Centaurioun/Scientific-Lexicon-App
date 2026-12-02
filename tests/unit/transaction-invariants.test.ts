@@ -4,7 +4,8 @@ import {
   type Approval,
   type ChangePayload,
 } from '@/domain/changes';
-import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { createEmptySnapshot, DEFAULT_EMPTY_GENERATION, type LibrarySnapshot } from '@/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
 const DIGEST_A = 'a'.repeat(64);
@@ -14,7 +15,7 @@ const DIGEST_D = 'd'.repeat(64);
 const DIGEST_E = 'e'.repeat(64);
 
 function makeApproval(batchId: string, d: string): Approval {
-  return { batchId, digest: d, actor: 'local-user', approvedAt: TS };
+  return { batchId, libraryGeneration: DEFAULT_EMPTY_GENERATION, digest: d, actor: 'local-user', approvedAt: TS };
 }
 
 describe('transaction and repository invariants (A4)', () => {
@@ -23,25 +24,17 @@ describe('transaction and repository invariants (A4)', () => {
 
     // 1. Create concept + first form -> revision 1
     const p1: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'b1',
       baseLibraryRevision: 0,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-1',
-          concept: { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e1',
-            conceptId: 'c1',
-            revision: 0,
-            text: 'PD',
-            language: { kind: 'language', tag: 'en' },
-            role: 'abbreviation',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p1', expressionId: 'e1', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c1', { createdAt: TS }),
+          firstExpression: expressionFixture('e1', 'c1', 'PD', { language: { kind: 'language', tag: 'en' }, role: 'abbreviation', createdAt: TS }),
+          provenance: provenanceFixture('p1', 'e1', { createdAt: TS }),
         },
       ],
     };
@@ -53,7 +46,7 @@ describe('transaction and repository invariants (A4)', () => {
 
     // 2. Replay same batchId + same digest -> replay without revision bump
     const replay = evaluateChangeOnSnapshot(snap1, p1, makeApproval('b1', DIGEST_A));
-    expect(replay).toEqual({ kind: 'replay', revision: 1 });
+    expect(replay).toEqual({ kind: 'replay', revision: 1, generation: snap1.libraryGeneration });
 
     // 3. Same batchId + different digest -> conflict
     const conflict = evaluateChangeOnSnapshot(snap1, p1, makeApproval('b1', DIGEST_B));
@@ -69,18 +62,9 @@ describe('transaction and repository invariants (A4)', () => {
         {
           kind: 'createConcept',
           opId: 'op-stale',
-          concept: { id: 'c-stale', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e-stale',
-            conceptId: 'c-stale',
-            revision: 0,
-            text: 'IL-1',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-stale', expressionId: 'e-stale', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c-stale', { createdAt: TS }),
+          firstExpression: expressionFixture('e-stale', 'c-stale', 'IL-1', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-stale', 'e-stale', { createdAt: TS }),
         },
       ],
     };
@@ -90,25 +74,17 @@ describe('transaction and repository invariants (A4)', () => {
 
     // 5. Duplicate opId across batches -> conflict
     const dupOpPayload: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'b-dupop',
       baseLibraryRevision: 1,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-1',
-          concept: { id: 'c2', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e2',
-            conceptId: 'c2',
-            revision: 0,
-            text: 'PD',
-            language: { kind: 'language', tag: 'en' },
-            role: 'abbreviation',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p2', expressionId: 'e2', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c2', { createdAt: TS }),
+          firstExpression: expressionFixture('e2', 'c2', 'PD', { language: { kind: 'language', tag: 'en' }, role: 'abbreviation', createdAt: TS }),
+          provenance: provenanceFixture('p2', 'e2', { createdAt: TS }),
         },
       ],
     };
@@ -118,41 +94,24 @@ describe('transaction and repository invariants (A4)', () => {
 
     // 6. Second concept with identical surface "PD" + add expression to c1
     const p2: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'b2',
       baseLibraryRevision: 1,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-2',
-          concept: { id: 'c2', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e2',
-            conceptId: 'c2',
-            revision: 0,
-            text: 'PD',
-            language: { kind: 'language', tag: 'en' },
-            role: 'abbreviation',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p2', expressionId: 'e2', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c2', { createdAt: TS }),
+          firstExpression: expressionFixture('e2', 'c2', 'PD', { language: { kind: 'language', tag: 'en' }, role: 'abbreviation', createdAt: TS }),
+          provenance: provenanceFixture('p2', 'e2', { createdAt: TS }),
         },
         {
           kind: 'addExpression',
           opId: 'op-3',
           expectedConceptRevision: 0,
-          expression: {
-            id: 'e3',
-            conceptId: 'c1',
-            revision: 0,
-            text: 'ceplerde sondalama derinliği',
-            language: { kind: 'language', tag: 'tr' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p3', expressionId: 'e3', kind: 'manual', createdAt: TS, source: null },
+          expression: expressionFixture('e3', 'c1', 'ceplerde sondalama derinliği', { language: { kind: 'language', tag: 'tr' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p3', 'e3', { createdAt: TS }),
         },
       ],
     };
@@ -165,7 +124,8 @@ describe('transaction and repository invariants (A4)', () => {
 
     // 7. Assert user-confirmed on e1, then attempt to edit e1 text or language -> protected!
     const p3: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'b3',
       baseLibraryRevision: 2,
       ops: [
@@ -174,16 +134,7 @@ describe('transaction and repository invariants (A4)', () => {
           opId: 'op-4',
           id: 'e1',
           expectedRevision: 0,
-          assertion: {
-            id: 'a1',
-            expressionId: 'e1',
-            field: 'text',
-            value: 'PD',
-            recordRevision: 1,
-            kind: 'user-confirmed',
-            actor: 'local-user',
-            assertedAt: TS,
-          },
+          assertion: assertionFixture('a1', 'e1', 'PD', 1, TS),
         },
       ],
     };
@@ -193,7 +144,8 @@ describe('transaction and repository invariants (A4)', () => {
     const snap3 = r3.nextSnapshot;
 
     const editProtectedText: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'b4',
       baseLibraryRevision: 3,
       ops: [
@@ -213,7 +165,8 @@ describe('transaction and repository invariants (A4)', () => {
     if (r4.kind === 'error') expect(r4.result.status).toBe('protected');
 
     const editProtectedLang: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'b5',
       baseLibraryRevision: 3,
       ops: [

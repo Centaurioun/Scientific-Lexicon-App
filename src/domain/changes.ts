@@ -346,8 +346,10 @@ export const UpsertRelationOpSchema = z
     kind: z.literal('upsertRelation'),
     opId: OpaqueIdSchema,
     relation: ConceptRelationSchema,
+    expectedRecord: ConceptRelationSchema.nullable(),
   })
-  .strict();
+  .strict()
+  .refine((op) => op.expectedRecord === null || op.expectedRecord.id === op.relation.id, 'Expected relation ID must match the upsert target');
 
 export const SetRelationStatusOpSchema = z
   .object({
@@ -355,8 +357,10 @@ export const SetRelationStatusOpSchema = z
     opId: OpaqueIdSchema,
     id: OpaqueIdSchema,
     status: z.enum(['active', 'archived']),
+    expectedRecord: ConceptRelationSchema,
   })
-  .strict();
+  .strict()
+  .refine((op) => op.expectedRecord.id === op.id, 'Expected relation ID must match the status target');
 
 export const UpsertDomainProfileOpSchema = z
   .object({
@@ -392,8 +396,10 @@ export const SetEvidenceStatusOpSchema = z
     id: OpaqueIdSchema,
     status: EvidenceStatusSchema,
     supersededById: OpaqueIdSchema.nullable(),
+    expectedRecord: EvidenceRecordSchema,
   })
-  .strict();
+  .strict()
+  .refine((op) => op.expectedRecord.id === op.id, 'Expected evidence ID must match the status target');
 
 export const RecordCurationDecisionOpSchema = z
   .object({
@@ -1818,6 +1824,22 @@ export function evaluateChangeOnSnapshot(
       }
 
       case 'upsertRelation': {
+        const existing = relations.get(op.relation.id);
+        if (op.expectedRecord === null) {
+          if (existing) return { kind: 'error', result: { status: 'conflict', reason: `Relation ${op.relation.id} already exists; review an update instead.` } };
+        } else {
+          if (!existing) return { kind: 'error', result: { status: 'invalid', reason: `Expected relation ${op.relation.id} no longer exists.` } };
+          if (canonicalJson(existing) !== canonicalJson(op.expectedRecord)) {
+            return { kind: 'error', result: { status: 'stale', reason: `Relation ${op.relation.id} changed after review.` } };
+          }
+          if (
+            op.relation.id !== existing.id || op.relation.kind !== existing.kind ||
+            op.relation.fromConceptId !== existing.fromConceptId || op.relation.toConceptId !== existing.toConceptId ||
+            op.relation.createdAt !== existing.createdAt
+          ) {
+            return { kind: 'error', result: { status: 'invalid', reason: 'A relation ID cannot be repurposed or have its creation time changed.' } };
+          }
+        }
         if (!concepts.has(op.relation.fromConceptId) || !concepts.has(op.relation.toConceptId)) {
           return { kind: 'error', result: { status: 'invalid', reason: 'Relation references missing concept.' } };
         }
@@ -1826,9 +1848,19 @@ export function evaluateChangeOnSnapshot(
             return { kind: 'error', result: { status: 'invalid', reason: `Relation references missing evidence ${evId}.` } };
           }
         }
-        const existed = relations.has(op.relation.id);
+        if (
+          op.relation.status === 'active' &&
+          Array.from(relations.values()).some((relation) =>
+            relation.id !== op.relation.id && relation.status === 'active' &&
+            relation.kind === op.relation.kind &&
+            relation.fromConceptId === op.relation.fromConceptId &&
+            relation.toConceptId === op.relation.toConceptId,
+          )
+        ) {
+          return { kind: 'error', result: { status: 'conflict', reason: 'An active relation with the same kind and endpoints already exists.' } };
+        }
         relations.set(op.relation.id, op.relation);
-        if (existed) {
+        if (existing) {
           updatedRelationsMap.set(op.relation.id, op.relation);
         } else {
           createdRelations.push(op.relation);
@@ -1862,11 +1894,25 @@ export function evaluateChangeOnSnapshot(
         if (!existing) {
           return { kind: 'error', result: { status: 'invalid', reason: `Relation ${op.id} does not exist.` } };
         }
+        if (canonicalJson(existing) !== canonicalJson(op.expectedRecord)) {
+          return { kind: 'error', result: { status: 'stale', reason: `Relation ${op.id} changed after review.` } };
+        }
         const updated: ConceptRelation = {
           ...existing,
           status: op.status,
           updatedAt: approval.approvedAt,
         };
+        if (
+          updated.status === 'active' &&
+          Array.from(relations.values()).some((relation) =>
+            relation.id !== updated.id && relation.status === 'active' &&
+            relation.kind === updated.kind &&
+            relation.fromConceptId === updated.fromConceptId &&
+            relation.toConceptId === updated.toConceptId,
+          )
+        ) {
+          return { kind: 'error', result: { status: 'conflict', reason: 'An active relation with the same kind and endpoints already exists.' } };
+        }
         relations.set(updated.id, updated);
         updatedRelationsMap.set(updated.id, updated);
         try {
@@ -1988,8 +2034,38 @@ export function evaluateChangeOnSnapshot(
         if (!existing) {
           return { kind: 'error', result: { status: 'invalid', reason: `Evidence ${op.id} does not exist.` } };
         }
+        if (canonicalJson(existing) !== canonicalJson(op.expectedRecord)) {
+          return { kind: 'error', result: { status: 'stale', reason: `Evidence ${op.id} changed after review.` } };
+        }
+        if (existing.status !== 'active') {
+          return { kind: 'error', result: { status: 'conflict', reason: `Evidence ${op.id} is already historical and cannot be reactivated or changed.` } };
+        }
+        if ((op.status === 'superseded') !== (op.supersededById !== null)) {
+          return { kind: 'error', result: { status: 'invalid', reason: 'Superseded evidence requires a superseding record; revoked evidence must not name one.' } };
+        }
         if (op.supersededById !== null && !evidence.has(op.supersededById)) {
           return { kind: 'error', result: { status: 'invalid', reason: `Superseding evidence ${op.supersededById} does not exist.` } };
+        }
+        if (op.supersededById !== null) {
+          if (op.supersededById === existing.id) {
+            return { kind: 'error', result: { status: 'invalid', reason: 'Evidence cannot supersede itself.' } };
+          }
+          const successor = evidence.get(op.supersededById)!;
+          if (
+            successor.status !== 'active' || successor.targetKind !== existing.targetKind ||
+            successor.targetId !== existing.targetId || successor.evidenceType !== existing.evidenceType ||
+            successor.claimSummary !== existing.claimSummary
+          ) {
+            return { kind: 'error', result: { status: 'invalid', reason: 'Superseding evidence must be active and support the same target claim.' } };
+          }
+          const seen = new Set([existing.id]);
+          let cursor: EvidenceRecord | undefined = successor;
+          while (cursor?.status === 'superseded' && cursor.supersededById !== null) {
+            if (seen.has(cursor.id)) return { kind: 'error', result: { status: 'invalid', reason: 'Evidence supersession cycle detected.' } };
+            seen.add(cursor.id);
+            cursor = evidence.get(cursor.supersededById);
+          }
+          if (seen.has(successor.id)) return { kind: 'error', result: { status: 'invalid', reason: 'Evidence supersession cycle detected.' } };
         }
         const updated: EvidenceRecord = {
           ...existing,

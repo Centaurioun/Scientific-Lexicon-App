@@ -141,14 +141,18 @@ export function PhrasebankWorkspace() {
   const [portableSyntheticConsent, setPortableSyntheticConsent] = useState(false);
   const [portableDiscardConfirm, setPortableDiscardConfirm] = useState(false);
   const [sampleDiscardConfirm, setSampleDiscardConfirm] = useState(false);
+  const [durablePersistenceConsent, setDurablePersistenceConsent] = useState(false);
+  const [durableDiscardConfirm, setDurableDiscardConfirm] = useState(false);
   const portableFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const controller = new PhrasebankSessionController({
       onStateChange: (next) => setState(next),
+      workspaceStore: getBrowserLibraryRepository(),
     });
     controllerRef.current = controller;
     setState(controller.getState());
+    void controller.inspectDurableWorkspace();
 
     let active = true;
     void (async () => {
@@ -355,7 +359,7 @@ export function PhrasebankWorkspace() {
             <p className="eyebrow">PHRASEBANK &amp; EDITORIAL GUIDANCE (WP05)</p>
             <h1>Academic Phrasebank &amp; Editorial Profiles</h1>
             <p className="muted small">
-              Session-only, synthetic-safe workspace for reusable IMRaD phrases, collocations,
+              Session-only by default, synthetic-safe workspace for reusable IMRaD phrases, collocations,
               declarative literal house-style profiles, and bounded local 2–5 token n-gram
               demonstrations. Strictly isolated from the canonical terminology library.
             </p>
@@ -406,6 +410,77 @@ export function PhrasebankWorkspace() {
           </div>
         </div>
 
+        <section className="panel stack-sm" aria-labelledby="phrasebank-persistence-heading" data-testid="phrasebank-local-persistence">
+          <h2 id="phrasebank-persistence-heading">Optional local Phrasebank persistence</h2>
+          <p className="muted small" style={{ margin: 0 }}>
+            Session memory remains the default. Saving here writes only the separate Phrasebank record in this browser; it never enters canonical library backups or leaves this device. Opening a saved workspace is always explicit.
+          </p>
+          {!state.persistenceIdentity && (
+            <label className="checkbox-row small">
+              <input
+                type="checkbox"
+                data-testid="phrasebank-persistence-consent"
+                checked={durablePersistenceConsent}
+                onChange={(event) => setDurablePersistenceConsent(event.target.checked)}
+              />
+              I explicitly consent to save this Phrasebank session in this browser’s local IndexedDB.
+            </label>
+          )}
+          {state.durableWorkspaceExists && !workspaceIsEmpty && !state.persistenceIdentity && (
+            <label className="checkbox-row small">
+              <input type="checkbox" checked={durableDiscardConfirm} onChange={(event) => setDurableDiscardConfirm(event.target.checked)} />
+              I reviewed that opening the saved workspace will replace this in-memory session.
+            </label>
+          )}
+          <div className="row-inline">
+            {!state.persistenceIdentity && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="save-phrasebank-locally"
+                disabled={!durablePersistenceConsent || state.persistenceBusy || !state.portableBudget.portableSaveable}
+                onClick={() => void controllerRef.current!.enableDurablePersistence()}
+              >
+                Save current session locally
+              </button>
+            )}
+            {state.durableWorkspaceExists && !state.persistenceIdentity && (
+              <button
+                type="button"
+                className="btn"
+                data-testid="open-saved-phrasebank"
+                disabled={state.persistenceBusy || (!workspaceIsEmpty && !durableDiscardConfirm)}
+                onClick={() => void controllerRef.current!.openDurableWorkspace()}
+              >
+                Open saved local workspace
+              </button>
+            )}
+            {state.persistenceIdentity && (
+              <>
+                <span className="muted small" data-testid="phrasebank-persistence-revision">
+                  Saving locally · generation {state.persistenceIdentity.workspaceGeneration} · Rev {state.persistenceIdentity.workspaceRevision}
+                </span>
+                <button type="button" className="btn" data-testid="stop-phrasebank-local-saving" disabled={state.applyingProposal || state.persistenceBusy} onClick={() => controllerRef.current!.stopDurablePersistence()}>
+                  Stop saving future edits
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="delete-saved-phrasebank"
+                  disabled={state.persistenceBusy}
+                  onClick={() => {
+                    if (window.confirm('Permanently delete the saved local Phrasebank workspace from this browser?')) {
+                      void controllerRef.current!.deleteDurableWorkspace();
+                    }
+                  }}
+                >
+                  Delete saved local workspace
+                </button>
+              </>
+            )}
+          </div>
+        </section>
+
         {/* Mandatory unsaved-session warning banner */}
         <div
           className="banner banner-warning"
@@ -413,12 +488,19 @@ export function PhrasebankWorkspace() {
           data-testid="phrasebank-session-warning"
           style={{ marginBottom: 0 }}
         >
-          <strong>Session-only workspace (G4 NOT READY — synthetic fixtures only):</strong>{' '}
-          Unsaved Phrasebank &amp; Editorial changes are kept in browser memory only, are{' '}
-          <strong>lost on page reload</strong>, and are <strong>NOT included</strong> in canonical
-          LibrarySnapshot backups (<span className="mono">termforge-backup</span> v1). Use{' '}
-          <strong>Save portable workspace JSON</strong> to keep your phrasebank &amp; editorial
-          profiles across reloads. Zero writes occur to your canonical IndexedDB library.
+          {state.persistenceIdentity ? (
+            <>
+              <strong>Explicit local persistence enabled (G4 NOT READY — synthetic fixtures only):</strong>{' '}
+              Reviewed changes are saved to this browser’s independent Phrasebank workspace using revision checks. This record is{' '}
+              <strong>NOT included</strong> in canonical <span className="mono">termforge-backup</span> v1 files.
+            </>
+          ) : (
+            <>
+              <strong>Session-only by default (G4 NOT READY — synthetic fixtures only):</strong>{' '}
+              Unsaved Phrasebank &amp; Editorial changes are kept in browser memory only and are{' '}
+              <strong>lost on page reload</strong>. Use <strong>Save portable workspace JSON</strong> or explicitly enable the separate local persistence option above to keep them across reloads. Neither option writes to the canonical terminology library.
+            </>
+          )}
         </div>
 
         {!workspaceIsEmpty && (
@@ -886,6 +968,13 @@ export function PhrasebankWorkspace() {
                           </button>
                         </div>
                       </div>
+
+                      {entry.phrase.relatedCanonicalConceptIds.length > 0 && (
+                        <p className="muted small" data-testid={`unresolved-canonical-refs-${entry.phrase.id}`}>
+                          Unresolved canonical concept IDs (never auto-linked across library generations):{' '}
+                          <span className="mono">{entry.phrase.relatedCanonicalConceptIds.join(', ')}</span>
+                        </p>
+                      )}
 
                       <div className="stack-sm">
                         {entry.variants.map((variant) => (

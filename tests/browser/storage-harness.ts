@@ -1,6 +1,7 @@
 import { DexieLibraryRepository } from '@/adapters/storage/dexie-library';
 import { applyChange, approveChange, proposeChange } from '@/application/library';
 import type { ChangePayload } from '@/domain/changes';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
 
@@ -35,25 +36,17 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
 
     // 1. Create concept + first form -> revision 1
     const p1: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-1',
       baseLibraryRevision: 0,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-1',
-          concept: { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e1',
-            conceptId: 'c1',
-            revision: 0,
-            text: 'PD',
-            language: { kind: 'language', tag: 'en' },
-            role: 'abbreviation',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p1', expressionId: 'e1', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c1', { createdAt: TS }),
+          firstExpression: expressionFixture('e1', 'c1', 'PD', { language: { kind: 'language', tag: 'en' }, role: 'abbreviation', createdAt: TS }),
+          provenance: provenanceFixture('p1', 'e1', { createdAt: TS }),
         },
       ],
     };
@@ -68,25 +61,17 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
     // 3. Same batchId + different digest -> conflict
     const snap1 = await repoA.snapshot();
     const conflictPayload: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-1',
       baseLibraryRevision: 1,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-conflict',
-          concept: { id: 'c-conf', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e-conf',
-            conceptId: 'c-conf',
-            revision: 0,
-            text: 'IL-1',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-conf', expressionId: 'e-conf', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c-conf', { createdAt: TS }),
+          firstExpression: expressionFixture('e-conf', 'c-conf', 'IL-1', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-conf', 'e-conf', { createdAt: TS }),
         },
       ],
     };
@@ -95,7 +80,8 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
 
     // 4. Add second form to c1 and second concept with PD
     const p2: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-2',
       baseLibraryRevision: 1,
       ops: [
@@ -103,33 +89,15 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
           kind: 'addExpression',
           opId: 'op-2',
           expectedConceptRevision: 0,
-          expression: {
-            id: 'e2',
-            conceptId: 'c1',
-            revision: 0,
-            text: 'sondalama derinliği',
-            language: { kind: 'language', tag: 'tr' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p2', expressionId: 'e2', kind: 'manual', createdAt: TS, source: null },
+          expression: expressionFixture('e2', 'c1', 'sondalama derinliği', { language: { kind: 'language', tag: 'tr' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p2', 'e2', { createdAt: TS }),
         },
         {
           kind: 'createConcept',
           opId: 'op-3',
-          concept: { id: 'c2', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e3',
-            conceptId: 'c2',
-            revision: 0,
-            text: 'PD',
-            language: { kind: 'language', tag: 'en' },
-            role: 'abbreviation',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p3', expressionId: 'e3', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c2', { createdAt: TS }),
+          firstExpression: expressionFixture('e3', 'c2', 'PD', { language: { kind: 'language', tag: 'en' }, role: 'abbreviation', createdAt: TS }),
+          provenance: provenanceFixture('p3', 'e3', { createdAt: TS }),
         },
       ],
     };
@@ -140,7 +108,8 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
 
     // 5. Orphan expression (missing concept) rejected
     const orphanProp = await proposeChange(snap2, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-orphan',
       baseLibraryRevision: 2,
       ops: [
@@ -148,17 +117,8 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
           kind: 'addExpression',
           opId: 'op-orphan',
           expectedConceptRevision: 0,
-          expression: {
-            id: 'e-orphan',
-            conceptId: 'missing-concept',
-            revision: 0,
-            text: 'TNF-α',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-orphan', expressionId: 'e-orphan', kind: 'manual', createdAt: TS, source: null },
+          expression: expressionFixture('e-orphan', 'missing-concept', 'TNF-α', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-orphan', 'e-orphan', { createdAt: TS }),
         },
       ],
     });
@@ -166,25 +126,17 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
 
     // 6. Duplicate concept ID rejected
     const dupIdProp = await proposeChange(snap2, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-dupid',
       baseLibraryRevision: 2,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-dupid',
-          concept: { id: 'c1', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e-dupid',
-            conceptId: 'c1',
-            revision: 0,
-            text: 'Duplicate',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-dupid', expressionId: 'e-dupid', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c1', { createdAt: TS }),
+          firstExpression: expressionFixture('e-dupid', 'c1', 'Duplicate', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-dupid', 'e-dupid', { createdAt: TS }),
         },
       ],
     });
@@ -192,25 +144,17 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
 
     // 7. Stale base revision rejected
     const staleProp = await proposeChange(snap1, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-stale',
       baseLibraryRevision: 1,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-stale',
-          concept: { id: 'c-stale', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e-stale',
-            conceptId: 'c-stale',
-            revision: 0,
-            text: 'Stale',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-stale', expressionId: 'e-stale', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c-stale', { createdAt: TS }),
+          firstExpression: expressionFixture('e-stale', 'c-stale', 'Stale', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-stale', 'e-stale', { createdAt: TS }),
         },
       ],
     });
@@ -218,25 +162,17 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
 
     // 8. Duplicate opId across batches rejected
     const dupOpProp = await proposeChange(snap2, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-dupop',
       baseLibraryRevision: 2,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-1',
-          concept: { id: 'c-dupop', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e-dupop',
-            conceptId: 'c-dupop',
-            revision: 0,
-            text: 'DupOp',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-dupop', expressionId: 'e-dupop', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c-dupop', { createdAt: TS }),
+          firstExpression: expressionFixture('e-dupop', 'c-dupop', 'DupOp', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-dupop', 'e-dupop', { createdAt: TS }),
         },
       ],
     });
@@ -244,7 +180,8 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
 
     // 9. Assert e1 user-confirmed -> reject text or language edit
     const assertProp = await proposeChange(snap2, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-assert',
       baseLibraryRevision: 2,
       ops: [
@@ -253,16 +190,7 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
           opId: 'op-assert',
           id: 'e1',
           expectedRevision: 0,
-          assertion: {
-            id: 'a1',
-            expressionId: 'e1',
-            field: 'text',
-            value: 'PD',
-            recordRevision: 1,
-            kind: 'user-confirmed',
-            actor: 'local-user',
-            assertedAt: TS,
-          },
+          assertion: assertionFixture('a1', 'e1', 'PD', 1, TS),
         },
       ],
     });
@@ -271,7 +199,8 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
     const snap3 = await repoA.snapshot();
 
     const protTextProp = await proposeChange(snap3, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-prot-text',
       baseLibraryRevision: 3,
       ops: [
@@ -289,7 +218,8 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
     const protTextRes = await applyChange(repoA, protTextProp, approveChange(protTextProp));
 
     const protLangProp = await proposeChange(snap3, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-prot-lang',
       baseLibraryRevision: 3,
       ops: [
@@ -313,25 +243,17 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
       },
     });
     const abortProp = await proposeChange(snap3, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-abort',
       baseLibraryRevision: 3,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-abort',
-          concept: { id: 'c-abort', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e-abort',
-            conceptId: 'c-abort',
-            revision: 0,
-            text: 'ShouldRollback',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-abort', expressionId: 'e-abort', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c-abort', { createdAt: TS }),
+          firstExpression: expressionFixture('e-abort', 'c-abort', 'ShouldRollback', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-abort', 'e-abort', { createdAt: TS }),
         },
       ],
     });
@@ -343,48 +265,32 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
     // 11. Two connections stale detection
     const snapB = await repoB.snapshot();
     const propA = await proposeChange(snap3, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-conn-a',
       baseLibraryRevision: 3,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-conn-a',
-          concept: { id: 'c-conn-a', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e-conn-a',
-            conceptId: 'c-conn-a',
-            revision: 0,
-            text: 'ConnA',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-conn-a', expressionId: 'e-conn-a', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c-conn-a', { createdAt: TS }),
+          firstExpression: expressionFixture('e-conn-a', 'c-conn-a', 'ConnA', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-conn-a', 'e-conn-a', { createdAt: TS }),
         },
       ],
     });
     const propB = await proposeChange(snapB, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: empty.libraryGeneration,
       batchId: 'batch-conn-b',
       baseLibraryRevision: 3,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-conn-b',
-          concept: { id: 'c-conn-b', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'e-conn-b',
-            conceptId: 'c-conn-b',
-            revision: 0,
-            text: 'ConnB',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: TS,
-            updatedAt: TS,
-          },
-          provenance: { id: 'p-conn-b', expressionId: 'e-conn-b', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('c-conn-b', { createdAt: TS }),
+          firstExpression: expressionFixture('e-conn-b', 'c-conn-b', 'ConnB', { language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS }),
+          provenance: provenanceFixture('p-conn-b', 'e-conn-b', { createdAt: TS }),
         },
       ],
     });

@@ -3,7 +3,7 @@ import { runScientificWritingQaAudit } from '@/application/writing-qa-engine';
 import { exportWritingQaReport } from '@/application/writing-qa-export';
 import { parseBackupFileText } from '@/domain/backup';
 import { parseAndVerifyPhraseEditorialPortableText } from '@/domain/phrasebank-portable';
-import { parseLibrarySnapshot } from '@/domain/schema';
+import { legacySnapshotFixtureAsV2 } from '../fixtures/canonical-v2';
 import {
   buildSyntheticWritingQaCanonicalSnapshot,
   SYNTHETIC_SINGLE_MARKDOWN_FIXTURE,
@@ -116,7 +116,7 @@ describe('WP06 Q7 — Advisory report export, session controller invalidation, p
     ).toThrow(/incomplete/i);
 
     // CSV formula injection escaping test
-    const formulaSnapshot = parseLibrarySnapshot({
+    const formulaSnapshot = legacySnapshotFixtureAsV2({
       schemaVersion: 1,
       libraryRevision: 1,
       concepts: [{ id: 'c-f', revision: 0, createdAt: FIXED_NOW, updatedAt: FIXED_NOW }],
@@ -245,7 +245,7 @@ describe('WP06 Q7 — Advisory report export, session controller invalidation, p
       createdAt: FIXED_NOW,
       updatedAt: FIXED_NOW,
     }));
-    const scaleSnapshot = parseLibrarySnapshot({
+    const scaleSnapshot = legacySnapshotFixtureAsV2({
       schemaVersion: 1,
       libraryRevision: 1,
       concepts: manyConcepts,

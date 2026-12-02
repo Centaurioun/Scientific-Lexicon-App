@@ -1,5 +1,5 @@
 import type { SourceEvidenceCandidate } from '@/adapters/sources/synthetic-source-adapter';
-import { deepFreeze } from './changes';
+import { deepFreeze, digest } from './changes';
 import type { ReviewEvidenceRef, ReviewResponseV1, ReviewTaskPacketV1 } from './review-exchange';
 import {
   compareCodeUnits,
@@ -17,6 +17,8 @@ export type EvidenceValidityStatus =
 export interface SlotClaimDetail {
   readonly slotId: string;
   readonly responseId: string;
+  readonly responseDigest: string;
+  readonly suggestionId: string;
   readonly claimedProvider: string;
   readonly claimedModel: string;
   readonly claimedVersion: string;
@@ -86,12 +88,12 @@ function makeExactGroupKey(input: {
  * tracks abstentions/missing/invalid responses distinctly from votes, and separates
  * source evidence support from vote consensus.
  */
-export function buildReviewComparisonSummary(input: {
+export async function buildReviewComparisonSummary(input: {
   readonly packet: ReviewTaskPacketV1;
   readonly acceptedResponses: readonly ReviewResponseV1[];
   readonly rejectedResponseErrors: readonly string[];
   readonly allowlistedEvidenceCandidates: readonly SourceEvidenceCandidate[];
-}): ReviewComparisonSummary {
+}): Promise<ReviewComparisonSummary> {
   const { packet, acceptedResponses, rejectedResponseErrors, allowlistedEvidenceCandidates } =
     input;
 
@@ -125,6 +127,9 @@ export function buildReviewComparisonSummary(input: {
     seenResponseIds.add(resp.responseId);
   }
 
+  const responseDigests = new Map<string, string>();
+  for (const resp of acceptedResponses) responseDigests.set(resp.responseId, await digest(resp));
+
   // Index allowlisted synthetic source evidence deterministically
   const evidenceBySourceAndId = new Map<string, SourceEvidenceCandidate>();
   for (const ev of allowlistedEvidenceCandidates) {
@@ -152,7 +157,8 @@ export function buildReviewComparisonSummary(input: {
   const abstainSlots = new Set<string>();
 
   for (const resp of acceptedResponses) {
-    for (const sug of resp.suggestions) {
+    for (let suggestionIndex = 0; suggestionIndex < resp.suggestions.length; suggestionIndex += 1) {
+      const sug = resp.suggestions[suggestionIndex];
       if (sug.operation === 'abstain') {
         abstainSlots.add(resp.reviewerSlotId);
       }
@@ -201,6 +207,13 @@ export function buildReviewComparisonSummary(input: {
         group.slotDetails.push({
           slotId: resp.reviewerSlotId,
           responseId: resp.responseId,
+          responseDigest: responseDigests.get(resp.responseId)!,
+          suggestionId: await digest({
+            responseId: resp.responseId,
+            reviewerSlotId: resp.reviewerSlotId,
+            suggestionIndex,
+            suggestion: sug,
+          }),
           claimedProvider: resp.claimedProviderIdentity.provider,
           claimedModel: resp.claimedProviderIdentity.model,
           claimedVersion: resp.claimedProviderIdentity.version,

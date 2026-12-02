@@ -6,20 +6,12 @@ import {
 } from '@/adapters/matching/registered-matcher';
 import type { Expression } from '@/domain/schema';
 import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/processing-limits';
+import { expressionFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
 
 function expr(id: string, conceptId: string, text: string, tag: 'en' | 'tr' = 'en'): Expression {
-  return {
-    id,
-    conceptId,
-    revision: 0,
-    text,
-    language: { kind: 'language', tag },
-    role: 'preferred',
-    createdAt: TS,
-    updatedAt: TS,
-  };
+  return expressionFixture(id, conceptId, text, { createdAt: TS, updatedAt: TS, language: { kind: 'language', tag } });
 }
 
 describe('scientific registered term matcher (B1)', () => {
@@ -113,20 +105,40 @@ describe('scientific registered term matcher (B1)', () => {
   });
 
   it('rejects empty patterns and invalidates cached index when library revision changes', async () => {
+    const emptyExpression = { ...expressionFixture('bad', 'c-bad', 'placeholder'), text: '' } as Expression;
     await expect(
-      aho.match('TNF-α', [expr('bad', 'c-bad', '')]),
+      aho.match('TNF-α', [emptyExpression]),
     ).rejects.toThrow(/empty/i);
 
     const cached = new RevisionCachedRegisteredMatcher();
-    const rev1 = await cached.matchForRevision(1, 'IL-1 and TNF-α', [expr('il1', 'c1', 'IL-1')]);
+    const rev1 = await cached.matchForRevision('gen-a', 1, 'IL-1 and TNF-α', [expr('il1', 'c1', 'IL-1')]);
     expect(rev1.map((m) => m.surface)).toEqual(['IL-1']);
 
     // Revision bumped -> stale cache must NOT be reused
-    const rev2 = await cached.matchForRevision(2, 'IL-1 and TNF-α', [
+    const rev2 = await cached.matchForRevision('gen-a', 2, 'IL-1 and TNF-α', [
       expr('il1', 'c1', 'IL-1'),
       expr('tnfa', 'c2', 'TNF-α'),
     ]);
     expect(rev2.map((m) => m.surface)).toEqual(['IL-1', 'TNF-α']);
+  });
+
+  it('does not reuse a same-revision, same-size index across library generations', async () => {
+    const cached = new RevisionCachedRegisteredMatcher();
+    const generationA = await cached.matchForRevision(
+      'gen-a',
+      1,
+      'IL-1 and TNF-α',
+      [expr('il1', 'c1', 'IL-1')],
+    );
+    expect(generationA.map((m) => m.surface)).toEqual(['IL-1']);
+
+    const generationB = await cached.matchForRevision(
+      'gen-b',
+      1,
+      'IL-1 and TNF-α',
+      [expr('tnfa', 'c2', 'TNF-α')],
+    );
+    expect(generationB.map((m) => m.surface)).toEqual(['TNF-α']);
   });
 
   it('counts a same-span ambiguity group once and rejects the first additional distinct match', async () => {

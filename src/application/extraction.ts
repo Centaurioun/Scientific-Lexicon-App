@@ -15,7 +15,7 @@ import {
   type Span,
   type Token,
 } from '@/domain/extraction';
-import type { LibrarySnapshot, Occurrence } from '@/domain/schema';
+import { activeCanonicalExpressions, type LibrarySnapshot, type Occurrence } from '@/domain/schema';
 import {
   DEFAULT_PROCESSING_LIMITS,
   MAX_TEXT_UTF16_CODE_UNITS,
@@ -261,14 +261,15 @@ export async function analyzeText(
 
   const totalStart = performance.now();
   const matchStart = performance.now();
+  const activeExpressions = activeCanonicalExpressions(snapshot);
   const matchPromise =
     matcher instanceof RevisionCachedRegisteredMatcher
-      ? matcher.matchForRevision(snapshot.libraryRevision, text, snapshot.expressions, {
+      ? matcher.matchForRevision(snapshot.libraryGeneration, snapshot.libraryRevision, text, activeExpressions, {
           occurrenceTracker,
           signal: options.signal,
           parsedDocument: options.parsedDocument,
         })
-      : matcher.match(text, snapshot.expressions, {
+      : matcher.match(text, activeExpressions, {
           occurrenceTracker,
           signal: options.signal,
           parsedDocument: options.parsedDocument,

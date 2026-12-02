@@ -2,27 +2,36 @@ import Dexie from 'dexie';
 import { DexieLibraryRepository } from '@/adapters/storage/dexie-library';
 import { applyChange, approveChange, proposeChange } from '@/application/library';
 import { canonicalJson, evaluateChangeOnSnapshot, type ChangePayload } from '@/domain/changes';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-27T00:00:00.000Z';
 
 async function readRawSnapshot(dbName: string) {
   const db = new Dexie(dbName);
-  db.version(1).stores({
+  db.version(2).stores({
     meta: 'key', concepts: 'id', expressions: 'id, conceptId', assertions: 'id, expressionId',
-    provenance: 'id, expressionId', documents: 'id', runs: 'id, documentId', batches: 'batchId', audit: 'id, batchId, &opId',
+    provenance: 'id, expressionId', evidence: 'id, targetKind, targetId', relations: 'id, kind, fromConceptId, toConceptId',
+    domainProfiles: 'id, status', decisions: 'id, normalizedKey, domainScope, status', documents: 'id', runs: 'id, documentId',
+    batches: 'batchId', audit: 'id, batchId, &opId', recoveryHistory: 'eventId', phraseWorkspaces: 'workspaceId',
   });
   await db.open();
   try {
-    const [meta, concepts, expressions, assertions, provenance, documents, runs, batches, audit] =
+    const [meta, concepts, expressions, assertions, provenance, evidence, relations, domainProfiles, decisions,
+      documents, runs, batches, audit, recoveryHistory] =
       await Promise.all([
         db.table('meta').get('library'), db.table('concepts').toArray(), db.table('expressions').toArray(),
-        db.table('assertions').toArray(), db.table('provenance').toArray(), db.table('documents').toArray(),
-        db.table('runs').toArray(), db.table('batches').toArray(), db.table('audit').toArray(),
+        db.table('assertions').toArray(), db.table('provenance').toArray(),
+        db.table('evidence').toArray(), db.table('relations').toArray(), db.table('domainProfiles').toArray(),
+        db.table('decisions').toArray(), db.table('documents').toArray(), db.table('runs').toArray(), db.table('batches').toArray(),
+        db.table('audit').toArray(), db.table('recoveryHistory').toArray(),
       ]);
+    if (!meta) throw new Error('Expected persisted v2 library metadata.');
     return {
-      schemaVersion: 1 as const,
-      libraryRevision: meta?.libraryRevision ?? 0,
-      concepts, expressions, assertions, provenance, documents, runs, batches, audit,
+      schemaVersion: 2 as const,
+      libraryGeneration: meta.libraryGeneration,
+      libraryRevision: meta.libraryRevision,
+      concepts, expressions, assertions, provenance, evidence, relations, domainProfiles, decisions,
+      documents, runs, batches, audit, recoveryHistory,
     };
   } finally {
     db.close();
@@ -34,30 +43,24 @@ export async function runMultiBatchPersistence(dbName: string) {
   try {
     const before = await repo.snapshot();
     const payload: ChangePayload = {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: before.libraryGeneration,
       batchId: 'batch-create-update-assert',
       baseLibraryRevision: 0,
       ops: [
         {
           kind: 'createConcept',
           opId: 'op-create',
-          concept: { id: 'concept-1', revision: 0, createdAt: TS, updatedAt: TS },
-          firstExpression: {
-            id: 'expression-1', conceptId: 'concept-1', revision: 0, text: 'TNF',
-            language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS, updatedAt: TS,
-          },
-          provenance: { id: 'provenance-1', expressionId: 'expression-1', kind: 'manual', createdAt: TS, source: null },
+          concept: conceptFixture('concept-1'),
+          firstExpression: expressionFixture('expression-1', 'concept-1', 'TNF'),
+          provenance: provenanceFixture('provenance-1', 'expression-1'),
         },
         {
           kind: 'addExpression', opId: 'op-add', expectedConceptRevision: 0,
-          expression: {
-            id: 'expression-2', conceptId: 'concept-1', revision: 0, text: 'TNF alpha',
-            language: { kind: 'language', tag: 'en' }, role: 'alternative', createdAt: TS, updatedAt: TS,
-          },
-          provenance: {
-            id: 'provenance-2', expressionId: 'expression-2', kind: 'manual', createdAt: TS,
+          expression: expressionFixture('expression-2', 'concept-1', 'TNF alpha', { role: 'alternative' }),
+          provenance: provenanceFixture('provenance-2', 'expression-2', {
             source: { documentId: 'document-1', runId: 'run-1', start: 0, end: 5 },
-          },
+          }),
         },
         {
           kind: 'editExpression', opId: 'op-edit', id: 'expression-2', expectedRevision: 0,
@@ -65,10 +68,7 @@ export async function runMultiBatchPersistence(dbName: string) {
         },
         {
           kind: 'assertExpression', opId: 'op-assert', id: 'expression-2', expectedRevision: 1,
-          assertion: {
-            id: 'assertion-1', expressionId: 'expression-2', field: 'text', value: 'TNF-α',
-            recordRevision: 2, kind: 'user-confirmed', actor: 'local-user', assertedAt: TS,
-          },
+          assertion: assertionFixture('assertion-1', 'expression-2', 'TNF-α', 2),
         },
         {
           kind: 'retainDocument', opId: 'op-retain',
@@ -99,17 +99,15 @@ export async function runMultiBatchPersistence(dbName: string) {
     });
     const abortBefore = await abortRepo.snapshot();
     const abortProposal = await proposeChange(abortBefore, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: abortBefore.libraryGeneration,
       batchId: 'batch-abort-multibatch',
       baseLibraryRevision: abortBefore.libraryRevision,
       ops: [{
         kind: 'createConcept', opId: 'op-abort',
-        concept: { id: 'concept-abort', revision: 0, createdAt: TS, updatedAt: TS },
-        firstExpression: {
-          id: 'expression-abort', conceptId: 'concept-abort', revision: 0, text: 'rollback',
-          language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: TS, updatedAt: TS,
-        },
-        provenance: { id: 'provenance-abort', expressionId: 'expression-abort', kind: 'manual', createdAt: TS, source: null },
+        concept: conceptFixture('concept-abort'),
+        firstExpression: expressionFixture('expression-abort', 'concept-abort', 'rollback'),
+        provenance: provenanceFixture('provenance-abort', 'expression-abort'),
       }],
     });
     const abortResult = await applyChange(abortRepo, abortProposal, approveChange(abortProposal));

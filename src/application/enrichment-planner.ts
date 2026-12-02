@@ -16,6 +16,8 @@ import {
   formatLanguageUse,
   isExpressionProtected,
   parseLibrarySnapshot,
+  createExpressionRecord,
+  createProvenanceRecord,
   type ExpressionRole,
   type LanguageUse,
   type LibrarySnapshot,
@@ -35,6 +37,9 @@ export interface EnrichmentProposalSelectionItem {
   readonly text: string;
   readonly language: LanguageUse;
   readonly role: ExpressionRole;
+  readonly responseDigest: string;
+  readonly suggestionId: string;
+  readonly slotId: string;
 }
 
 export interface EnrichmentBeforeAfterPreview {
@@ -63,7 +68,7 @@ export interface PlannedEnrichmentChange {
 }
 
 export const ENRICHMENT_PROVENANCE_LIMITATION_DISCLOSURE =
-  'Approved enrichment expressions commit with canonical v1 manual provenance (kind: "manual", source: null) and create zero verification assertions. Canonical LibrarySnapshot v1 cannot retain AI model names, reviewer slot tallies, or external source evidence; export the separate Non-Canonical Session Evidence Report if needed.';
+  'Approved enrichment expressions retain the canonical response digest, task packet ID, reviewer slot, and a content-derived suggestion ID as structured provenance. Raw responses, prompts, model claims, and source excerpts are not persisted; this provenance does not establish scientific validity.';
 
 const FORBIDDEN_EXTERNAL_ID_KEYS = new Set([
   'id',
@@ -222,23 +227,31 @@ export async function buildEnrichmentProposalPlan(params: {
       kind: 'addExpression',
       opId,
       expectedConceptRevision: expectedRevForOp,
-      expression: {
+      expression: createExpressionRecord({
         id: exprId,
         conceptId: concept.id,
-        revision: 0,
         text: item.text,
         language: item.language,
         role: item.role,
         createdAt: now,
         updatedAt: now,
-      },
-      provenance: {
+      }),
+      provenance: createProvenanceRecord({
         id: provId,
         expressionId: exprId,
-        kind: 'manual',
+        kind: 'reviewed-enrichment',
         createdAt: now,
         source: null,
-      },
+        externalRef: {
+          origin: 'reviewed-enrichment',
+          packetId: packet.taskId,
+          taskId: packet.taskId,
+          slotId: item.slotId,
+          responseDigest: item.responseDigest,
+          suggestionId: item.suggestionId,
+          sourceLabel: 'Reviewed synthetic enrichment suggestion',
+        },
+      }),
     });
 
     normalizedSelected.push({
@@ -248,6 +261,9 @@ export async function buildEnrichmentProposalPlan(params: {
       text: item.text,
       language: item.language,
       role: item.role,
+      responseDigest: item.responseDigest,
+      suggestionId: item.suggestionId,
+      slotId: item.slotId,
     });
 
     beforeAfterPreviews.push({
@@ -269,7 +285,8 @@ export async function buildEnrichmentProposalPlan(params: {
   }
 
   const payload: ChangePayload = {
-    schemaVersion: 1,
+    schemaVersion: 2,
+    libraryGeneration: validSnapshot.libraryGeneration,
     batchId,
     baseLibraryRevision: validSnapshot.libraryRevision,
     ops,

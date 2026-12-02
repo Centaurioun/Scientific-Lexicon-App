@@ -30,6 +30,7 @@ import {
   parseLibrarySnapshot,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 import {
   applyStagingMapping,
   STAGING_MAPPING_SCHEMA_VERSION,
@@ -64,13 +65,13 @@ class DrillLibraryRepository implements RecoveryRepository {
       throw new Error('AbortError: Simulated mid-transaction IndexedDB abort during batch commit.');
     }
     if (evaluated.kind === 'replay') {
-      return { status: 'replay' as const, revision: evaluated.revision };
+      return { status: 'replay' as const, revision: evaluated.revision, generation: evaluated.generation };
     }
     if (evaluated.kind === 'error') {
       return evaluated.result;
     }
     this.state = parseLibrarySnapshot(structuredClone(evaluated.nextSnapshot));
-    return { status: 'applied' as const, revision: evaluated.nextRevision };
+    return { status: 'applied' as const, revision: evaluated.nextRevision, generation: evaluated.generation };
   }
 
   async restoreEmpty(envelope: BackupEnvelope, _approval: RestoreApproval) {
@@ -93,7 +94,7 @@ class DrillLibraryRepository implements RecoveryRepository {
     }
 
     this.state = parseLibrarySnapshot(structuredClone(envelope.snapshot));
-    return { status: 'applied' as const, revision: this.state.libraryRevision };
+    return { status: 'applied' as const, revision: this.state.libraryRevision, generation: this.state.libraryGeneration };
   }
 }
 
@@ -113,41 +114,22 @@ describe('WP03 E8: Recovery, privacy, and atomic failure drill', () => {
     // 1. Seed initial baseline concept so pre-commit backup captures non-empty state
     const initialSnap = await listLibrary(primaryRepo);
     const seedProposal = await proposeChange(initialSnap, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: initialSnap.libraryGeneration,
       batchId: '00000000-0000-4000-8000-000000000001',
       baseLibraryRevision: 0,
       ops: [
         {
           kind: 'createConcept',
           opId: '00000000-0000-4000-8000-000000000002',
-          concept: {
-            id: '00000000-0000-4000-8000-000000000010',
-            revision: 0,
-            createdAt: '2026-11-27T10:00:00.000Z',
-            updatedAt: '2026-11-27T10:00:00.000Z',
-          },
-          firstExpression: {
-            id: '00000000-0000-4000-8000-000000000011',
-            conceptId: '00000000-0000-4000-8000-000000000010',
-            revision: 0,
-            text: 'Baseline Synthetic Term',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: '2026-11-27T10:00:00.000Z',
-            updatedAt: '2026-11-27T10:00:00.000Z',
-          },
-          provenance: {
-            id: '00000000-0000-4000-8000-000000000012',
-            expressionId: '00000000-0000-4000-8000-000000000011',
-            kind: 'manual',
-            createdAt: '2026-11-27T10:00:00.000Z',
-            source: null,
-          },
+          concept: conceptFixture('00000000-0000-4000-8000-000000000010', { createdAt: '2026-11-27T10:00:00.000Z' }),
+          firstExpression: expressionFixture('00000000-0000-4000-8000-000000000011', '00000000-0000-4000-8000-000000000010', 'Baseline Synthetic Term', { createdAt: '2026-11-27T10:00:00.000Z' }),
+          provenance: provenanceFixture('00000000-0000-4000-8000-000000000012', '00000000-0000-4000-8000-000000000011', { createdAt: '2026-11-27T10:00:00.000Z' }),
         },
       ],
     });
     const seedResult = await applyChange(primaryRepo, seedProposal, approveChange(seedProposal));
-    expect(seedResult).toEqual({ status: 'applied', revision: 1 });
+    expect(seedResult).toEqual({ status: 'applied', revision: 1, generation: initialSnap.libraryGeneration });
 
     // 2. Stage synthetic privacy & recovery drill fixture
     const rev1Snap = await listLibrary(primaryRepo);
@@ -189,7 +171,7 @@ describe('WP03 E8: Recovery, privacy, and atomic failure drill', () => {
     expect(validatedPreCommit.snapshot.libraryRevision).toBe(1);
 
     // 5. Build additive import proposal & commit atomically
-    const planned = await buildAdditiveImportPlan(review, rev1Snap);
+    const planned = await buildAdditiveImportPlan(review, rev1Snap, { importFormat: 'csv' });
     // row-1 creates concept with firstExpression (1 createConcept op), row-2 links second expression (1 addExpression op) -> 2 ops total
     expect(planned.summary.totalOperations).toBe(2);
     expect(planned.summary.createConceptCount).toBe(1);
@@ -202,7 +184,7 @@ describe('WP03 E8: Recovery, privacy, and atomic failure drill', () => {
       planned.proposal,
       approveChange(planned.proposal)
     );
-    expect(applyRes).toEqual({ status: 'applied', revision: 2 });
+    expect(applyRes).toEqual({ status: 'applied', revision: 2, generation: rev1Snap.libraryGeneration });
 
     // Idempotent replay check: re-submitting identical proposal returns replay at rev 2
     const replayRes = await applyChange(
@@ -210,7 +192,7 @@ describe('WP03 E8: Recovery, privacy, and atomic failure drill', () => {
       planned.proposal,
       approveChange(planned.proposal)
     );
-    expect(replayRes).toEqual({ status: 'replay', revision: 2 });
+    expect(replayRes).toEqual({ status: 'replay', revision: 2, generation: rev1Snap.libraryGeneration });
 
     // 6. Reload & inspect persisted snapshot at Rev 2
     const rev2Snap = await listLibrary(primaryRepo);
@@ -266,7 +248,7 @@ describe('WP03 E8: Recovery, privacy, and atomic failure drill', () => {
       parsedPostBackup,
       approveRestore(parsedPostBackup)
     );
-    expect(restoreRes).toEqual({ status: 'applied', revision: 2 });
+    expect(restoreRes).toEqual({ status: 'applied', revision: 2, generation: rev2Snap.libraryGeneration });
 
     const restoredSnap = await listLibrary(independentEmptyRepo);
     expect(canonicalJson(restoredSnap)).toBe(canonicalJson(rev2Snap));
@@ -293,7 +275,7 @@ describe('WP03 E8: Recovery, privacy, and atomic failure drill', () => {
     );
     const decisions = buildSuggestedInitialDecisions(stagedTable, initialSnap);
     const review = evaluateStagingReview(stagedTable, initialSnap, decisions);
-    const planned = await buildAdditiveImportPlan(review, initialSnap);
+    const planned = await buildAdditiveImportPlan(review, initialSnap, { importFormat: 'csv' });
 
     // 1. Simulated mid-transaction abort leaves all stores at Rev 0 untouched
     repo.injectAbortOnNextCommit();
@@ -310,36 +292,17 @@ describe('WP03 E8: Recovery, privacy, and atomic failure drill', () => {
 
     // 2. Competing commit advances library to Rev 1; stale proposal at baseLibraryRevision 0 is rejected
     const competingProposal = await proposeChange(initialSnap, {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: initialSnap.libraryGeneration,
       batchId: '00000000-0000-4000-8000-000000000099',
       baseLibraryRevision: 0,
       ops: [
         {
           kind: 'createConcept',
           opId: '00000000-0000-4000-8000-000000000098',
-          concept: {
-            id: '00000000-0000-4000-8000-000000000097',
-            revision: 0,
-            createdAt: '2026-11-27T10:00:00.000Z',
-            updatedAt: '2026-11-27T10:00:00.000Z',
-          },
-          firstExpression: {
-            id: '00000000-0000-4000-8000-000000000096',
-            conceptId: '00000000-0000-4000-8000-000000000097',
-            revision: 0,
-            text: 'Competing Concept Term',
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: '2026-11-27T10:00:00.000Z',
-            updatedAt: '2026-11-27T10:00:00.000Z',
-          },
-          provenance: {
-            id: '00000000-0000-4000-8000-000000000095',
-            expressionId: '00000000-0000-4000-8000-000000000096',
-            kind: 'manual',
-            createdAt: '2026-11-27T10:00:00.000Z',
-            source: null,
-          },
+          concept: conceptFixture('00000000-0000-4000-8000-000000000097', { createdAt: '2026-11-27T10:00:00.000Z' }),
+          firstExpression: expressionFixture('00000000-0000-4000-8000-000000000096', '00000000-0000-4000-8000-000000000097', 'Competing Concept Term', { createdAt: '2026-11-27T10:00:00.000Z' }),
+          provenance: provenanceFixture('00000000-0000-4000-8000-000000000095', '00000000-0000-4000-8000-000000000096', { createdAt: '2026-11-27T10:00:00.000Z' }),
         },
       ],
     });
@@ -348,7 +311,7 @@ describe('WP03 E8: Recovery, privacy, and atomic failure drill', () => {
       competingProposal,
       approveChange(competingProposal)
     );
-    expect(competingRes).toEqual({ status: 'applied', revision: 1 });
+    expect(competingRes).toEqual({ status: 'applied', revision: 1, generation: initialSnap.libraryGeneration });
 
     const staleRes = await applyChange(
       repo,

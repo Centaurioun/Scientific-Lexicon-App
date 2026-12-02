@@ -7,7 +7,7 @@ import {
   type RetainedRunMeta,
 } from '@/features/extraction/concurrency-controller';
 import type { ApplyResult, ProposedChange } from '@/domain/changes';
-import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { createEmptySnapshot, DEFAULT_EMPTY_GENERATION, type LibrarySnapshot } from '@/domain/schema';
 
 interface Deferred<T> {
   promise: Promise<T>;
@@ -30,7 +30,8 @@ function makeProposal(batchId: string, baseLibraryRevision: number): ProposedCha
     digest: 'a'.repeat(64),
     preview: [`Test proposal ${batchId}`],
     payload: {
-      schemaVersion: 1,
+      schemaVersion: 2,
+      libraryGeneration: DEFAULT_EMPTY_GENERATION,
       batchId,
       baseLibraryRevision,
       ops: [],
@@ -315,7 +316,7 @@ describe('QC05 + FH01: ExtractionWorkspace async concurrency and lossless revisi
     });
 
     // Own commit applies Rev 1
-    applyDeferred.resolve({ status: 'applied', revision: 1 });
+    applyDeferred.resolve({ status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION });
     await Promise.resolve();
     await Promise.resolve();
 
@@ -361,7 +362,7 @@ describe('QC05 + FH01: ExtractionWorkspace async concurrency and lossless revisi
         getActiveRunId: () => 'run-2',
         getActivePendingEntry: () => pendingEntry,
         isMounted: () => true,
-        applyProposal: async () => ({ status: 'replay', revision: 1 }),
+        applyProposal: async () => ({ status: 'replay', revision: 1, generation: DEFAULT_EMPTY_GENERATION }),
         loadSnapshot: async () => makeSnapshot(1),
         invalidateMatcher: () => {},
         abortActiveAnalysis: () => {},
@@ -406,7 +407,7 @@ describe('QC05 + FH01: ExtractionWorkspace async concurrency and lossless revisi
         isMounted: () => true,
         applyProposal: async () => {
           controller.observeRevisionNotification(2);
-          return { status: 'applied', revision: 2 };
+          return { status: 'applied', revision: 2, generation: DEFAULT_EMPTY_GENERATION };
         },
         loadSnapshot: async () => makeSnapshot(2),
         invalidateMatcher: () => {},
@@ -480,7 +481,7 @@ describe('QC05 + FH01: ExtractionWorkspace async concurrency and lossless revisi
 
     // Unmount while IndexedDB commit is in flight
     mounted = false;
-    applyDeferred.resolve({ status: 'applied', revision: 1 });
+    applyDeferred.resolve({ status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION });
     await commitPromise;
 
     expect(committedInRepo).toBe(true);
@@ -529,7 +530,7 @@ describe('QC05 + FH01: ExtractionWorkspace async concurrency and lossless revisi
       isMounted: () => true,
       applyProposal: async () => {
         controller.observeRevisionNotification(1);
-        return { status: 'applied', revision: 1 };
+        return { status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION };
       },
       loadSnapshot,
       invalidateMatcher: () => {
@@ -596,7 +597,7 @@ describe('QC05 + FH01: ExtractionWorkspace async concurrency and lossless revisi
       isMounted: () => true,
       applyProposal: async () => {
         controller.observeRevisionNotification(1);
-        return { status: 'applied', revision: 1 };
+        return { status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION };
       },
       loadSnapshot,
       invalidateMatcher: () => {},

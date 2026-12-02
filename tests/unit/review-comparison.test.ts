@@ -7,6 +7,7 @@ import { selectEnrichmentTargets } from '@/application/enrichment-tasks';
 import { generateSyntheticSimulatedReviewResponses } from '@/application/review-response';
 import { buildReviewTaskPacket, type ReviewResponseV1 } from '@/domain/review-exchange';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-27T12:00:00.000Z';
 
@@ -15,46 +16,19 @@ function makeSnapshot(rev = 5): LibrarySnapshot {
     ...createEmptySnapshot(),
     libraryRevision: rev,
     concepts: [
-      { id: 'c-sulcus', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-homonym-a', revision: 0, createdAt: TS, updatedAt: TS },
-      { id: 'c-homonym-b', revision: 1, createdAt: TS, updatedAt: TS },
+      conceptFixture('c-sulcus', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-homonym-a', { createdAt: TS, updatedAt: TS }),
+      conceptFixture('c-homonym-b', { revision: 1, createdAt: TS, updatedAt: TS }),
     ],
     expressions: [
-      {
-        id: 'e-1',
-        conceptId: 'c-sulcus',
-        revision: 0,
-        text: 'gingival sulcus',
-        language: { kind: 'language', tag: 'en' },
-        role: 'preferred',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-2',
-        conceptId: 'c-homonym-a',
-        revision: 0,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
-      {
-        id: 'e-3',
-        conceptId: 'c-homonym-b',
-        revision: 0,
-        text: 'PD',
-        language: { kind: 'language', tag: 'en' },
-        role: 'abbreviation',
-        createdAt: TS,
-        updatedAt: TS,
-      },
+      expressionFixture('e-1', 'c-sulcus', 'gingival sulcus', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-2', 'c-homonym-a', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-3', 'c-homonym-b', 'PD', { role: 'abbreviation', createdAt: TS, updatedAt: TS }),
     ],
     provenance: [
-      { id: 'p-1', expressionId: 'e-1', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-2', expressionId: 'e-2', kind: 'manual', createdAt: TS, source: null },
-      { id: 'p-3', expressionId: 'e-3', kind: 'manual', createdAt: TS, source: null },
+      provenanceFixture('p-1', 'e-1', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-2', 'e-2', { kind: 'manual', createdAt: TS }),
+      provenanceFixture('p-3', 'e-3', { kind: 'manual', createdAt: TS }),
     ],
   };
 }
@@ -106,7 +80,7 @@ describe('WP04 F6: Independent-slot comparison & evidence validity review', () =
       createdAt: TS,
     });
 
-    const summary = buildReviewComparisonSummary({
+    const summary = await buildReviewComparisonSummary({
       packet,
       acceptedResponses: bundle.responses,
       rejectedResponseErrors: [],
@@ -193,7 +167,7 @@ describe('WP04 F6: Independent-slot comparison & evidence validity review', () =
       },
     ]);
 
-    const mixedSummary = buildReviewComparisonSummary({
+    const mixedSummary = await buildReviewComparisonSummary({
       packet,
       acceptedResponses: [r1, r2, r3Abstain],
       rejectedResponseErrors: ['slot-3 tampered invalid upload'],
@@ -231,7 +205,7 @@ describe('WP04 F6: Independent-slot comparison & evidence validity review', () =
         ],
       },
     ]);
-    const contraSummary = buildReviewComparisonSummary({
+    const contraSummary = await buildReviewComparisonSummary({
       packet,
       acceptedResponses: [r1, r2Contra], // slot-3 missing
       rejectedResponseErrors: [],
@@ -326,7 +300,7 @@ describe('WP04 F6: Independent-slot comparison & evidence validity review', () =
       },
     ]);
 
-    const summary = buildReviewComparisonSummary({
+    const summary = await buildReviewComparisonSummary({
       packet,
       acceptedResponses: [forgedLang, forgedRole, forgedUriAndQuote],
       rejectedResponseErrors: [],
@@ -393,7 +367,7 @@ describe('WP04 F6: Independent-slot comparison & evidence validity review', () =
       },
     ]);
 
-    const summary = buildReviewComparisonSummary({
+    const summary = await buildReviewComparisonSummary({
       packet,
       acceptedResponses: [r1, r2],
       rejectedResponseErrors: [],
@@ -417,13 +391,13 @@ describe('WP04 F6: Independent-slot comparison & evidence validity review', () =
 
     // Duplicate slot in input throws fail-closed rather than inflating votes
     const r1Dup = makeSlotResponse(packet, 'slot-1', 'r-u1-dup', r1.suggestions);
-    expect(() =>
+    await expect(
       buildReviewComparisonSummary({
         packet,
         acceptedResponses: [r1, r1Dup],
         rejectedResponseErrors: [],
         allowlistedEvidenceCandidates: [],
       }),
-    ).toThrow(/duplicate.*slot/i);
+    ).rejects.toThrow(/duplicate.*slot/i);
   });
 });

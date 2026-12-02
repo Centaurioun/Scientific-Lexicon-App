@@ -14,13 +14,15 @@ export const TURKISH_ANALYSIS_SCHEMA_VERSION = 1 as const;
 export const TURKISH_ANALYSIS_ENGINE_VERSION = 'turkish-analysis-v1' as const;
 export const TURKISH_MORPHOLOGY_POLICY_V1 = 'tr-morph-v1' as const;
 export const TURKISH_MORPHOLOGY_POLICY_V2 = 'tr-morph-v2' as const;
-export const TURKISH_MORPHOLOGY_POLICY_VERSION = TURKISH_MORPHOLOGY_POLICY_V2;
+export const TURKISH_MORPHOLOGY_POLICY_V3 = 'tr-morph-v3' as const;
+export const TURKISH_MORPHOLOGY_POLICY_VERSION = TURKISH_MORPHOLOGY_POLICY_V3;
 export const TURKISH_DISCOVERY_POLICY_VERSION = 'tr-surface-ngram-v1' as const;
 export const TURKISH_REPORT_FORMAT = 'termforge-turkish-analysis-report' as const;
 
 export const TurkishMorphologyPolicyVersionSchema = z.enum([
   TURKISH_MORPHOLOGY_POLICY_V1,
   TURKISH_MORPHOLOGY_POLICY_V2,
+  TURKISH_MORPHOLOGY_POLICY_V3,
 ]);
 export type TurkishMorphologyPolicyVersion = z.infer<typeof TurkishMorphologyPolicyVersionSchema>;
 
