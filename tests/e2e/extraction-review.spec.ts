@@ -157,4 +157,77 @@ test('PR01: collapses 100 identical occurrences into one compact review group wi
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 });
 
+test('PR02: reviewing candidates on page >= 2 retains active page anchor across compact and raw modes and prioritizes explicit source reveal', async ({ page }) => {
+  await page.goto('/extraction');
+
+  // 28 distinct symbol candidates -> 28 compact review groups (25 on Page 1, 3 on Page 2: SYM26+, SYM27+, SYM28+)
+  const symbols28 = Array.from({ length: 28 }, (_, i) => `SYM${i + 1}+.`).join(' ');
+  await page.getByLabel('English scientific source text').fill(symbols28);
+  await page.getByRole('button', { name: 'Analyze locally' }).click();
+
+  await expect(page.getByTestId('review-group-total')).toHaveText('28');
+  await expect(page.getByTestId('occurrence-total')).toHaveText('28');
+
+  // Switch to "New candidates" filter tab so approved candidates leave the filtered list
+  await page.getByRole('tab', { name: /New candidates \(28\)/i }).click();
+  await expect(page.getByTestId('group-pagination')).toContainText('Showing 1–25 of 28 (Page 1 of 2)');
+
+  // Navigate to Page 2 (SYM26+, SYM27+, SYM28+) while SourceContext selection remains SYM1+ on Page 1
+  await page.getByTestId('group-pagination').getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByTestId('group-pagination')).toContainText('Showing 26–28 of 28 (Page 2 of 2)');
+
+  // Expand SYM27+ (second card on Page 2) and test Stage + Reject without canonical write or page reset
+  const sym27Card = page.getByTestId('review-group-card').filter({ hasText: 'SYM27+' });
+  await sym27Card.getByTestId('review-group-toggle').click();
+  await sym27Card.getByRole('button', { name: 'Reject' }).click();
+  await expect(page.getByTestId('group-pagination')).toContainText('Page 2 of 2');
+  await expect(sym27Card).toContainText('1 rejected (session)');
+  await sym27Card.getByRole('button', { name: 'Undo reject' }).click();
+
+  await sym27Card.getByTestId('stage-concept-btn').click();
+  await expect(page.getByTestId('group-pagination')).toContainText('Page 2 of 2');
+  await expect(sym27Card.getByTestId('staged-cart-badge').first()).toBeVisible();
+  await page.getByTestId('clear-staged-cart-btn').click();
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+
+  // Approve Create concept on SYM27+ -> removed from New candidates (28 -> 27), stays on Page 2!
+  await sym27Card.getByRole('button', { name: 'Create concept' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve and save' }).click();
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 1');
+  await expect(page.getByTestId('group-pagination')).toContainText('Showing 26–27 of 27 (Page 2 of 2)');
+  await expect(page.getByTestId('review-group-card')).toHaveCount(2);
+
+  // Approve Link form on SYM26+ -> removed from New candidates (27 -> 26), stays on Page 2 with 1 remaining group (SYM28+)!
+  const sym26Card = page.getByTestId('review-group-card').filter({ hasText: 'SYM26+' });
+  await sym26Card.getByTestId('review-group-toggle').click();
+  await sym26Card.getByRole('button', { name: 'Link form' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve and save' }).click();
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 2');
+  await expect(page.getByTestId('group-pagination')).toContainText('Showing 26–26 of 26 (Page 2 of 2)');
+  await expect(page.getByTestId('review-group-card')).toHaveCount(1);
+
+  // Approve the sole remaining item on Page 2 (SYM28+) -> clamps cleanly to Page 1 of 1 (25 groups)
+  const sym28Card = page.getByTestId('review-group-card').filter({ hasText: 'SYM28+' });
+  await sym28Card.getByTestId('review-group-toggle').click();
+  await sym28Card.getByRole('button', { name: 'Create concept' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Approve and save' }).click();
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 3');
+  await expect(page.getByTestId('visible-review-group-count')).toContainText('25 review groups');
+  await expect(page.getByTestId('group-pagination')).toHaveCount(0);
+
+  // Explicit source reveal of hidden known-form SYM27+ switches filter to All, jumps to Page 2, and expands SYM27+
+  await page.getByTestId('source-context').getByRole('button', { name: 'SYM27+' }).click();
+  await expect(page.getByRole('tab', { name: /All \(28\)/i })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('group-pagination')).toContainText('Showing 26–28 of 28 (Page 2 of 2)');
+  const revealedSym27 = page.locator('[data-testid="review-group-card"][data-group-key*="\\"SYM27+\\""]');
+  await expect(revealedSym27).toHaveAttribute('data-expanded', 'true');
+
+  // Repeated click on the same occurrence in SourceContext after collapsing re-expands the group
+  await revealedSym27.getByTestId('review-group-toggle').click();
+  await expect(revealedSym27).toHaveAttribute('data-expanded', 'false');
+  await page.getByTestId('source-context').getByRole('button', { name: 'SYM27+' }).click();
+  await expect(revealedSym27).toHaveAttribute('data-expanded', 'true');
+});
+
+
 

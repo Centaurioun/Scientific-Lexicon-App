@@ -170,7 +170,7 @@ export const SourceContext = memo(function SourceContext({
 
   useEffect(() => {
     setChunkPage(1);
-  }, [text, occurrences.length]);
+  }, [text]);
 
   useEffect(() => {
     if (!selectedOccurrenceId || selectedOccurrenceId === prevSelectedRef.current) {

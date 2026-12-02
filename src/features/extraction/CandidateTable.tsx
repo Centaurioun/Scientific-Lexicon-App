@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   findReviewGroupForOccurrence,
+  makeReviewGroupKey,
   projectReviewGroups,
   REVIEW_GROUP_CASE_POLICY_VERSION,
   type ReviewGroup,
@@ -14,6 +15,7 @@ import {
   type CandidateEvidence,
 } from '@/domain/candidate-evidence';
 import type { DictionaryPackSuggestion } from '@/domain/dictionary-pack';
+import type { CandidateFilter } from '@/domain/extraction';
 import type { RankedCandidate, RankMode } from '@/domain/ranking';
 import type { LibrarySnapshot, Occurrence } from '@/domain/schema';
 import {
@@ -22,6 +24,9 @@ import {
   DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
   findPageForIndex,
   paginateItems,
+  reconcileSubgroupOccurrencePages,
+  resolveAnchoredPage,
+  type PreviousSubgroupPaginationState,
 } from './pagination';
 
 const MAX_DISPLAY_PACK_ENTRIES = 5;
@@ -32,6 +37,7 @@ interface CandidateTableProps {
   occurrences: readonly Occurrence[];
   snapshot: LibrarySnapshot;
   scopeId?: string;
+  filter?: CandidateFilter;
   sourceText?: string;
   selectedOccurrenceId: string | null;
   revealOccurrenceSeq?: number;
@@ -191,48 +197,20 @@ function ReviewSubgroupTable({
   subgroup,
   showSubgroupHeader,
   rankMode,
-  selectedOccurrenceId,
-  revealOccurrenceSeq,
+  page,
+  onPageChange,
   renderOccurrenceRow,
 }: {
   subgroup: ReviewGroupSubgroup;
   showSubgroupHeader: boolean;
   rankMode: RankMode;
-  selectedOccurrenceId: string | null;
-  revealOccurrenceSeq: number;
+  page: number;
+  onPageChange: (nextPage: number) => void;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
-  const [occPage, setOccPage] = useState(() => {
-    if (!selectedOccurrenceId) return 1;
-    const idx = subgroup.occurrences.findIndex((o) => o.id === selectedOccurrenceId);
-    if (idx === -1) return 1;
-    return findPageForIndex(
-      idx,
-      DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
-      subgroup.occurrences.length,
-    );
-  });
-  const lastRevealRef = useRef<number>(revealOccurrenceSeq);
-
-  useEffect(() => {
-    if (!selectedOccurrenceId) return;
-    if (revealOccurrenceSeq === lastRevealRef.current) return;
-    lastRevealRef.current = revealOccurrenceSeq;
-    const idx = subgroup.occurrences.findIndex((o) => o.id === selectedOccurrenceId);
-    if (idx !== -1) {
-      setOccPage(
-        findPageForIndex(
-          idx,
-          DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
-          subgroup.occurrences.length,
-        ),
-      );
-    }
-  }, [selectedOccurrenceId, revealOccurrenceSeq, subgroup.occurrences]);
-
   const occSlice = paginateItems(
     subgroup.occurrences,
-    occPage,
+    page,
     DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
   );
   const rc = subgroup.rankedCandidate;
@@ -280,7 +258,7 @@ function ReviewSubgroupTable({
           totalItems={occSlice.totalItems}
           startIndex={occSlice.startIndex}
           endIndex={occSlice.endIndex}
-          onPageChange={setOccPage}
+          onPageChange={onPageChange}
         />
       )}
 
@@ -317,7 +295,9 @@ function ReviewGroupCard({
   onToggleExpand,
   rankMode,
   selectedOccurrenceId,
+  actedOccurrenceId,
   revealOccurrenceSeq,
+  onSubgroupPageAnchorChange,
   rejectedIds,
   sessionResolvedMap,
   stagedSurfaces,
@@ -329,13 +309,107 @@ function ReviewGroupCard({
   onToggleExpand: () => void;
   rankMode: RankMode;
   selectedOccurrenceId: string | null;
+  actedOccurrenceId: string | null;
   revealOccurrenceSeq: number;
+  onSubgroupPageAnchorChange: (occurrenceId: string | null) => void;
   rejectedIds: ReadonlySet<string>;
   sessionResolvedMap: ReadonlyMap<string, string>;
   stagedSurfaces?: ReadonlySet<string>;
   evidenceBySpan?: ReadonlyMap<string, CandidateEvidence>;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
+  const [subgroupPageByKey, setSubgroupPageByKey] = useState<Record<string, number>>({});
+  const prevSubgroupsRef = useRef<PreviousSubgroupPaginationState[]>([]);
+  const lastRevealRef = useRef<number>(revealOccurrenceSeq);
+
+  const isExplicitReveal = revealOccurrenceSeq !== lastRevealRef.current;
+
+  const reconciledSubgroups = useMemo(
+    () =>
+      reconcileSubgroupOccurrencePages({
+        prevSubgroups: prevSubgroupsRef.current,
+        nextSubgroups: group.subgroups,
+        pageSize: DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE,
+        preferredAnchorOccurrenceId: actedOccurrenceId,
+        explicitRevealOccurrenceId:
+          isExplicitReveal || prevSubgroupsRef.current.length === 0
+            ? selectedOccurrenceId
+            : null,
+      }),
+    [group.subgroups, actedOccurrenceId, isExplicitReveal, selectedOccurrenceId],
+  );
+
+  const resolveEffectiveSubgroupPage = (subgroup: ReviewGroupSubgroup): number => {
+    const reconciled = reconciledSubgroups.get(subgroup.subgroupKey);
+    if (isExplicitReveal && selectedOccurrenceId) {
+      if (subgroup.occurrences.some((o) => o.id === selectedOccurrenceId)) {
+        return reconciled?.page ?? 1;
+      }
+    }
+    const prevMatch = prevSubgroupsRef.current.find(
+      (p) =>
+        p.subgroupKey === subgroup.subgroupKey &&
+        p.occurrenceIds.length === subgroup.occurrences.length,
+    );
+    const storedPage = subgroupPageByKey[subgroup.subgroupKey];
+    if (prevMatch && storedPage !== undefined) {
+      const totalPages = Math.max(
+        1,
+        Math.ceil(subgroup.occurrences.length / DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE),
+      );
+      return Math.min(totalPages, Math.max(1, storedPage));
+    }
+    return reconciled?.page ?? 1;
+  };
+
+  useEffect(() => {
+    const revealChanged = revealOccurrenceSeq !== lastRevealRef.current;
+    lastRevealRef.current = revealOccurrenceSeq;
+
+    const nextPageMap: Record<string, number> = {};
+    const nextPrevState: PreviousSubgroupPaginationState[] = [];
+    let mapChanged =
+      Object.keys(subgroupPageByKey).length !== group.subgroups.length || revealChanged;
+
+    for (const sg of group.subgroups) {
+      const effectivePage = resolveEffectiveSubgroupPage(sg);
+      nextPageMap[sg.subgroupKey] = effectivePage;
+      if (subgroupPageByKey[sg.subgroupKey] !== effectivePage) {
+        mapChanged = true;
+      }
+      const reconciled = reconciledSubgroups.get(sg.subgroupKey);
+      const startIdx = (effectivePage - 1) * DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE;
+      const defaultAnchor = sg.occurrences[startIdx]?.id ?? sg.occurrences[0]?.id ?? null;
+      nextPrevState.push({
+        subgroupKey: sg.subgroupKey,
+        surface: sg.surface,
+        occurrenceIds: sg.occurrences.map((o) => o.id),
+        page: effectivePage,
+        preferredAnchorOccurrenceId: reconciled?.anchorOccurrenceId ?? defaultAnchor,
+      });
+    }
+
+    prevSubgroupsRef.current = nextPrevState;
+    if (mapChanged) {
+      setSubgroupPageByKey(nextPageMap);
+    }
+  });
+
+  const handleSubgroupPageChange = (subgroup: ReviewGroupSubgroup, nextPage: number) => {
+    const startIdx = (nextPage - 1) * DEFAULT_REVIEW_GROUP_OCCURRENCE_PAGE_SIZE;
+    const nextAnchorId = subgroup.occurrences[startIdx]?.id ?? subgroup.occurrences[0]?.id ?? null;
+    setSubgroupPageByKey((prev) => ({
+      ...prev,
+      [subgroup.subgroupKey]: nextPage,
+    }));
+    prevSubgroupsRef.current = prevSubgroupsRef.current.map((item) =>
+      item.subgroupKey === subgroup.subgroupKey
+        ? { ...item, page: nextPage, preferredAnchorOccurrenceId: nextAnchorId }
+        : item,
+    );
+    onSubgroupPageAnchorChange(nextAnchorId);
+  };
+
   const containsSelected = Boolean(
     selectedOccurrenceId && group.occurrences.some((o) => o.id === selectedOccurrenceId),
   );
@@ -477,8 +551,8 @@ function ReviewGroupCard({
               subgroup={subgroup}
               showSubgroupHeader={group.subgroups.length > 1}
               rankMode={rankMode}
-              selectedOccurrenceId={selectedOccurrenceId}
-              revealOccurrenceSeq={revealOccurrenceSeq}
+              page={resolveEffectiveSubgroupPage(subgroup)}
+              onPageChange={(nextPage) => handleSubgroupPageChange(subgroup, nextPage)}
               renderOccurrenceRow={renderOccurrenceRow}
             />
           ))}
@@ -492,6 +566,7 @@ export function CandidateTable({
   occurrences,
   snapshot,
   scopeId = 'session',
+  filter = 'all',
   sourceText,
   selectedOccurrenceId,
   revealOccurrenceSeq = 0,
@@ -519,9 +594,26 @@ export function CandidateTable({
   const [flatPage, setFlatPage] = useState<number>(1);
   const [groupPage, setGroupPage] = useState<number>(1);
   const [expandedGroupKeys, setExpandedGroupKeys] = useState<Set<string>>(() => new Set());
-  const prevSelectedIdRef = useRef<string | null>(selectedOccurrenceId);
+  const [actedOccurrenceId, setActedOccurrenceId] = useState<string | null>(null);
+
+  const prevContextRef = useRef<{
+    scopeId: string;
+    filter: CandidateFilter;
+    rankMode: RankMode;
+    groupedView: boolean;
+  }>({
+    scopeId,
+    filter,
+    rankMode,
+    groupedView,
+  });
   const prevRevealSeqRef = useRef<number>(revealOccurrenceSeq);
-  const prevScopeIdRef = useRef<string>(scopeId);
+  const prevGroupOrderRef = useRef<readonly string[]>([]);
+  const prevFlatOrderRef = useRef<readonly string[]>([]);
+  const prevGroupPageRef = useRef<number>(1);
+  const prevFlatPageRef = useRef<number>(1);
+  const groupAnchorKeyRef = useRef<string | null>(null);
+  const flatAnchorIdRef = useRef<string | null>(null);
 
   // Precompute concept display labels in O(concepts + expressions) instead of per-row O(C * E).
   const conceptLabelById = useMemo(() => {
@@ -592,59 +684,189 @@ export function CandidateTable({
     });
   }, [reviewGroups, scopeId, occurrences, rankedGroups, rankMode]);
 
-  // Reset expansion state only when a new run/document scope starts
-  useEffect(() => {
-    if (prevScopeIdRef.current !== scopeId) {
-      prevScopeIdRef.current = scopeId;
-      setExpandedGroupKeys(new Set());
-    }
-  }, [scopeId]);
+  const nextGroupOrder = useMemo(
+    () => effectiveReviewGroups.map((g) => g.key),
+    [effectiveReviewGroups],
+  );
+  const nextFlatOrder = useMemo(
+    () => orderedOccurrences.map((o) => o.id),
+    [orderedOccurrences],
+  );
 
-  // Reset to page 1 when rank mode, grouped toggle, or result set identity changes
-  const firstOccId = orderedOccurrences[0]?.id ?? '';
-  const occCount = orderedOccurrences.length;
+  // Narrowly scoped review navigation state:
+  // 1. New run/document scope resets safely.
+  // 2. Explicit SourceContext selection (revealOccurrenceSeq) takes priority even if filter changed.
+  // 3. Explicit filter/rankMode/groupedView change resets to page 1 of the chosen view.
+  // 4. Same-session mutations, rejections, staging, or own-commit rematches retain the active visible anchor
+  //    (or nearest surviving neighbor from previous order).
   useEffect(() => {
-    setFlatPage(1);
-    setGroupPage(1);
-  }, [rankMode, groupedView, occCount, firstOccId]);
-
-  // Jump deterministically to the page/group containing an externally selected occurrence
-  useEffect(() => {
+    const prevCtx = prevContextRef.current;
+    const scopeChanged = prevCtx.scopeId !== scopeId;
+    const viewControlChanged =
+      prevCtx.filter !== filter ||
+      prevCtx.rankMode !== rankMode ||
+      prevCtx.groupedView !== groupedView;
     const isExplicitReveal = revealOccurrenceSeq !== prevRevealSeqRef.current;
-    const isSelectionChanged = selectedOccurrenceId !== prevSelectedIdRef.current;
-    if (!selectedOccurrenceId || (!isExplicitReveal && !isSelectionChanged)) {
-      prevSelectedIdRef.current = selectedOccurrenceId;
+
+    prevContextRef.current = { scopeId, filter, rankMode, groupedView };
+
+    if (scopeChanged) {
+      setExpandedGroupKeys(new Set());
+      setActedOccurrenceId(null);
+
+      if (isExplicitReveal && selectedOccurrenceId) {
+        const flatIdx = nextFlatOrder.indexOf(selectedOccurrenceId);
+        const nextFlatP =
+          flatIdx !== -1
+            ? findPageForIndex(flatIdx, DEFAULT_CANDIDATE_PAGE_SIZE, nextFlatOrder.length)
+            : 1;
+        const loc = findReviewGroupForOccurrence(effectiveReviewGroups, selectedOccurrenceId);
+        const nextGroupP = loc
+          ? findPageForIndex(loc.groupIndex, DEFAULT_GROUP_PAGE_SIZE, effectiveReviewGroups.length)
+          : 1;
+
+        setFlatPage(nextFlatP);
+        setGroupPage(nextGroupP);
+        prevFlatPageRef.current = nextFlatP;
+        prevGroupPageRef.current = nextGroupP;
+        flatAnchorIdRef.current = selectedOccurrenceId;
+        groupAnchorKeyRef.current = loc?.group.key ?? nextGroupOrder[0] ?? null;
+        if (loc) {
+          setExpandedGroupKeys(new Set([loc.group.key]));
+          prevRevealSeqRef.current = revealOccurrenceSeq;
+        }
+      } else {
+        setFlatPage(1);
+        setGroupPage(1);
+        prevFlatPageRef.current = 1;
+        prevGroupPageRef.current = 1;
+        flatAnchorIdRef.current = nextFlatOrder[0] ?? null;
+        groupAnchorKeyRef.current = nextGroupOrder[0] ?? null;
+        prevRevealSeqRef.current = revealOccurrenceSeq;
+      }
+
+      prevFlatOrderRef.current = nextFlatOrder;
+      prevGroupOrderRef.current = nextGroupOrder;
       return;
     }
 
-    const flatIdx = orderedOccurrences.findIndex((o) => o.id === selectedOccurrenceId);
-    if (flatIdx !== -1) {
-      setFlatPage(
-        findPageForIndex(flatIdx, DEFAULT_CANDIDATE_PAGE_SIZE, orderedOccurrences.length),
-      );
-    }
+    if (isExplicitReveal && selectedOccurrenceId) {
+      const flatIdx = nextFlatOrder.indexOf(selectedOccurrenceId);
+      if (flatIdx !== -1) {
+        const nextFlatP = findPageForIndex(
+          flatIdx,
+          DEFAULT_CANDIDATE_PAGE_SIZE,
+          nextFlatOrder.length,
+        );
+        setFlatPage(nextFlatP);
+        prevFlatPageRef.current = nextFlatP;
+        flatAnchorIdRef.current = selectedOccurrenceId;
+      }
 
-    const loc = findReviewGroupForOccurrence(effectiveReviewGroups, selectedOccurrenceId);
-    if (loc) {
-      setGroupPage(
-        findPageForIndex(loc.groupIndex, DEFAULT_GROUP_PAGE_SIZE, effectiveReviewGroups.length),
-      );
-      if (isExplicitReveal) {
+      const loc = findReviewGroupForOccurrence(effectiveReviewGroups, selectedOccurrenceId);
+      if (loc) {
+        const nextGroupP = findPageForIndex(
+          loc.groupIndex,
+          DEFAULT_GROUP_PAGE_SIZE,
+          effectiveReviewGroups.length,
+        );
+        setGroupPage(nextGroupP);
+        prevGroupPageRef.current = nextGroupP;
+        groupAnchorKeyRef.current = loc.group.key;
+        setActedOccurrenceId(selectedOccurrenceId);
         setExpandedGroupKeys((prev) => {
           if (prev.has(loc.group.key)) return prev;
           const next = new Set(prev);
           next.add(loc.group.key);
           return next;
         });
+        prevRevealSeqRef.current = revealOccurrenceSeq;
       }
-      prevSelectedIdRef.current = selectedOccurrenceId;
-      prevRevealSeqRef.current = revealOccurrenceSeq;
-    } else if (!isExplicitReveal) {
-      prevSelectedIdRef.current = selectedOccurrenceId;
+
+      prevFlatOrderRef.current = nextFlatOrder;
+      prevGroupOrderRef.current = nextGroupOrder;
+      return;
     }
-  }, [selectedOccurrenceId, revealOccurrenceSeq, orderedOccurrences, effectiveReviewGroups]);
+
+    if (viewControlChanged) {
+      setFlatPage(1);
+      setGroupPage(1);
+      prevFlatPageRef.current = 1;
+      prevGroupPageRef.current = 1;
+      flatAnchorIdRef.current = nextFlatOrder[0] ?? null;
+      groupAnchorKeyRef.current = nextGroupOrder[0] ?? null;
+      prevFlatOrderRef.current = nextFlatOrder;
+      prevGroupOrderRef.current = nextGroupOrder;
+      return;
+    }
+
+    // Same (scopeId, filter, rankMode, groupedView): resolve active visible page anchor
+    const resolvedGroup = resolveAnchoredPage({
+      prevOrder: prevGroupOrderRef.current,
+      nextOrder: nextGroupOrder,
+      currentPage: prevGroupPageRef.current,
+      pageSize: DEFAULT_GROUP_PAGE_SIZE,
+      preferredAnchorKey: groupAnchorKeyRef.current,
+    });
+    if (resolvedGroup.page !== groupPage) {
+      setGroupPage(resolvedGroup.page);
+    }
+    prevGroupPageRef.current = resolvedGroup.page;
+    groupAnchorKeyRef.current = resolvedGroup.anchorKey;
+
+    const resolvedFlat = resolveAnchoredPage({
+      prevOrder: prevFlatOrderRef.current,
+      nextOrder: nextFlatOrder,
+      currentPage: prevFlatPageRef.current,
+      pageSize: DEFAULT_CANDIDATE_PAGE_SIZE,
+      preferredAnchorKey: flatAnchorIdRef.current,
+    });
+    if (resolvedFlat.page !== flatPage) {
+      setFlatPage(resolvedFlat.page);
+    }
+    prevFlatPageRef.current = resolvedFlat.page;
+    flatAnchorIdRef.current = resolvedFlat.anchorKey;
+
+    prevGroupOrderRef.current = nextGroupOrder;
+    prevFlatOrderRef.current = nextFlatOrder;
+  }, [
+    scopeId,
+    filter,
+    rankMode,
+    groupedView,
+    selectedOccurrenceId,
+    revealOccurrenceSeq,
+    nextGroupOrder,
+    nextFlatOrder,
+    effectiveReviewGroups,
+    groupPage,
+    flatPage,
+  ]);
+
+  const handleGroupPageChange = (nextPage: number) => {
+    setGroupPage(nextPage);
+    prevGroupPageRef.current = nextPage;
+    const firstIdx = (nextPage - 1) * DEFAULT_GROUP_PAGE_SIZE;
+    groupAnchorKeyRef.current =
+      effectiveReviewGroups[firstIdx]?.key ?? effectiveReviewGroups[0]?.key ?? null;
+  };
+
+  const handleFlatPageChange = (nextPage: number) => {
+    setFlatPage(nextPage);
+    prevFlatPageRef.current = nextPage;
+    const firstIdx = (nextPage - 1) * DEFAULT_CANDIDATE_PAGE_SIZE;
+    flatAnchorIdRef.current =
+      orderedOccurrences[firstIdx]?.id ?? orderedOccurrences[0]?.id ?? null;
+  };
+
+  const recordOccurrenceActionAnchor = (occ: Occurrence) => {
+    setActedOccurrenceId(occ.id);
+    flatAnchorIdRef.current = occ.id;
+    groupAnchorKeyRef.current = makeReviewGroupKey(scopeId, occ.surface);
+  };
 
   const toggleGroupExpanded = (groupKey: string) => {
+    groupAnchorKeyRef.current = groupKey;
     setExpandedGroupKeys((prev) => {
       const next = new Set(prev);
       if (next.has(groupKey)) next.delete(groupKey);
@@ -688,7 +910,10 @@ export function CandidateTable({
           <button
             type="button"
             className="btn btn-sm btn-subtle"
-            onClick={() => onSelectOccurrence(occ.id)}
+            onClick={() => {
+              recordOccurrenceActionAnchor(occ);
+              onSelectOccurrence(occ.id);
+            }}
             style={{ fontWeight: 700, marginBottom: '0.25rem' }}
           >
             {occ.surface}
@@ -809,7 +1034,10 @@ export function CandidateTable({
                 type="button"
                 className="btn btn-sm btn-primary"
                 disabled={staleWarning}
-                onClick={() => onCreateConcept(occ)}
+                onClick={() => {
+                  recordOccurrenceActionAnchor(occ);
+                  onCreateConcept(occ);
+                }}
               >
                 Create concept
               </button>
@@ -820,7 +1048,10 @@ export function CandidateTable({
                   className="btn btn-sm btn-subtle"
                   data-testid="stage-concept-btn"
                   disabled={staleWarning}
-                  onClick={() => onStageCreateConcept(occ)}
+                  onClick={() => {
+                    recordOccurrenceActionAnchor(occ);
+                    onStageCreateConcept(occ);
+                  }}
                 >
                   Stage concept
                 </button>
@@ -829,7 +1060,10 @@ export function CandidateTable({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => onRejectSession(occ)}
+                onClick={() => {
+                  recordOccurrenceActionAnchor(occ);
+                  onRejectSession(occ);
+                }}
               >
                 {isRejected ? 'Undo reject' : 'Reject'}
               </button>
@@ -840,7 +1074,10 @@ export function CandidateTable({
                   className="btn btn-sm btn-subtle"
                   disabled={staleWarning || !effectiveLinkConceptId}
                   title={`Link "${occ.surface}" to ${effectiveLinkConceptLabel}`}
-                  onClick={() => onLinkToConcept(occ, effectiveLinkConceptId)}
+                  onClick={() => {
+                    recordOccurrenceActionAnchor(occ);
+                    onLinkToConcept(occ, effectiveLinkConceptId);
+                  }}
                 >
                   Link form
                 </button>
@@ -853,7 +1090,10 @@ export function CandidateTable({
                   data-testid="stage-link-btn"
                   disabled={staleWarning || !effectiveLinkConceptId}
                   title={`Stage linking "${occ.surface}" to ${effectiveLinkConceptLabel}`}
-                  onClick={() => onStageLinkToConcept(occ, effectiveLinkConceptId)}
+                  onClick={() => {
+                    recordOccurrenceActionAnchor(occ);
+                    onStageLinkToConcept(occ, effectiveLinkConceptId);
+                  }}
                 >
                   Stage link
                 </button>
@@ -884,7 +1124,10 @@ export function CandidateTable({
                   type="button"
                   className="btn btn-sm"
                   disabled={!defaultResolveConcept}
-                  onClick={() => onResolveAmbiguous(occ, defaultResolveConcept)}
+                  onClick={() => {
+                    recordOccurrenceActionAnchor(occ);
+                    onResolveAmbiguous(occ, defaultResolveConcept);
+                  }}
                 >
                   Resolve in session
                 </button>
@@ -982,7 +1225,7 @@ export function CandidateTable({
           totalItems={groupSlice.totalItems}
           startIndex={groupSlice.startIndex}
           endIndex={groupSlice.endIndex}
-          onPageChange={setGroupPage}
+          onPageChange={handleGroupPageChange}
         />
         {groupSlice.items.map((group) => (
           <ReviewGroupCard
@@ -992,7 +1235,9 @@ export function CandidateTable({
             onToggleExpand={() => toggleGroupExpanded(group.key)}
             rankMode={rankMode}
             selectedOccurrenceId={selectedOccurrenceId}
+            actedOccurrenceId={actedOccurrenceId}
             revealOccurrenceSeq={revealOccurrenceSeq}
+            onSubgroupPageAnchorChange={(occId) => setActedOccurrenceId(occId)}
             rejectedIds={rejectedIds}
             sessionResolvedMap={sessionResolvedMap}
             stagedSurfaces={stagedSurfaces}
@@ -1008,7 +1253,7 @@ export function CandidateTable({
           totalItems={groupSlice.totalItems}
           startIndex={groupSlice.startIndex}
           endIndex={groupSlice.endIndex}
-          onPageChange={setGroupPage}
+          onPageChange={handleGroupPageChange}
         />
       </div>
     );
@@ -1028,7 +1273,7 @@ export function CandidateTable({
         totalItems={flatSlice.totalItems}
         startIndex={flatSlice.startIndex}
         endIndex={flatSlice.endIndex}
-        onPageChange={setFlatPage}
+        onPageChange={handleFlatPageChange}
       />
       <div className="table-wrap">
         <table className="data-table">
@@ -1051,7 +1296,7 @@ export function CandidateTable({
         totalItems={flatSlice.totalItems}
         startIndex={flatSlice.startIndex}
         endIndex={flatSlice.endIndex}
-        onPageChange={setFlatPage}
+        onPageChange={handleFlatPageChange}
       />
     </div>
   );

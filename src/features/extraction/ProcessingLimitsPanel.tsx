@@ -115,7 +115,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
         </div>
       </form>
       {error && <div className="banner banner-error" role="alert">{error}</div>}
-      {notice && <div className="banner banner-info" role="status">{notice}</div>}
+      {!error && notice && <div className="banner banner-info" role="status">{notice}</div>}
     </section>
   );
 }

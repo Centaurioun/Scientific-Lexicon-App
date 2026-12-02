@@ -49,6 +49,10 @@ for (const count of [5_000, 10_000]) {
       await page.getByRole('button', { name: 'Save processing limits' }).click();
       await expect(page.getByRole('status')).toContainText(/processing limits saved/i);
     }
+    const groupedToggle = page.locator('#grouped-view-toggle');
+    await expect(groupedToggle).toBeEnabled();
+    await groupedToggle.uncheck();
+    await expect(groupedToggle).not.toBeChecked();
     await page.getByLabel('English scientific source text').fill('CD4+. '.repeat(count));
     const rows = page.getByTestId('candidate-row');
     const expectedPages = Math.ceil(count / 100);

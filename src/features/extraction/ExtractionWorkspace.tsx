@@ -285,6 +285,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleSaveProcessingLimits = (nextLimits: ProcessingLimits) => {
+    setProcessingLimitsNotice(null);
     const saved = writeProcessingLimits(nextLimits);
     clearActiveRunForPolicyChange();
     setProcessingLimits(saved);
@@ -1326,6 +1327,7 @@ export function ExtractionWorkspace() {
                     occurrences={visibleOccurrences}
                     snapshot={snapshot}
                     scopeId={run.id}
+                    filter={filter}
                     sourceText={run.text}
                     selectedOccurrenceId={selectedOccurrenceId}
                     revealOccurrenceSeq={revealOccurrenceSeq}

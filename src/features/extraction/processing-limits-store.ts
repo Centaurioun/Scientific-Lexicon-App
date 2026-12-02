@@ -44,6 +44,10 @@ export function writeProcessingLimits(
 ): ProcessingLimits {
   const limits = parseProcessingLimits(input);
   if (!storage) throw new Error('Browser storage is unavailable; processing limits were not saved.');
-  storage.setItem(PROCESSING_LIMITS_STORAGE_KEY, JSON.stringify(limits));
+  try {
+    storage.setItem(PROCESSING_LIMITS_STORAGE_KEY, JSON.stringify(limits));
+  } catch {
+    throw new Error('Browser storage is unavailable; processing limits were not saved.');
+  }
   return limits;
 }
