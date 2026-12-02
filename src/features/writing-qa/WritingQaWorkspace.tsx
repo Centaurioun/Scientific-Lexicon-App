@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
+import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
@@ -93,7 +94,7 @@ function HighlightedTextBox({
   }
   if (!span || span.start < 0 || span.end > text.length || span.end <= span.start) {
     return (
-      <div className="source-context-box" data-testid={testId}>
+      <div className="source-context-box reading-passage" data-testid={testId}>
         {text}
       </div>
     );
@@ -103,7 +104,7 @@ function HighlightedTextBox({
   const after = text.slice(span.end);
 
   return (
-    <div className="source-context-box" data-testid={testId}>
+    <div className="source-context-box reading-passage" data-testid={testId}>
       {before}
       <mark className="occ-mark occ-ambiguous occ-active" data-testid="qa-highlighted-span">
         {exact}
@@ -132,6 +133,7 @@ export function WritingQaWorkspace() {
 
   // Results inspection state
   const [resultTab, setResultTab] = useState<ResultTab>('findings');
+  const [findingsViewMode, setFindingsViewMode] = useState<'grouped' | 'table'>('grouped');
   const [categoryFilter, setCategoryFilter] = useState<QaFindingCategory | 'all'>('all');
   const [severityFilter, setSeverityFilter] = useState<QaFindingSeverity | 'all'>('all');
   const [findingsPage, setFindingsPage] = useState(1);
@@ -209,6 +211,11 @@ export function WritingQaWorkspace() {
     const start = (safePage - 1) * FINDINGS_PAGE_SIZE;
     return filteredFindings.slice(start, start + FINDINGS_PAGE_SIZE);
   }, [filteredFindings, safePage]);
+
+  const groupedPageFindings = useMemo(
+    () => groupQaFindingsBySpan(pageFindings),
+    [pageFindings],
+  );
 
   const selectedFinding: QaFinding | null = useMemo(() => {
     if (!state.result) return null;
@@ -301,27 +308,144 @@ export function WritingQaWorkspace() {
     <>
       <AppHeader revision={browserSnapshot?.libraryRevision ?? null} />
       <main className="workspace-container stack-md">
-        {/* Workspace Header */}
+        {/* Workspace Header (Unified Design D Frame 10: Academic Studio) */}
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">SCIENTIFIC WRITING &amp; TRANSLATION QA (WP06)</p>
-            <h1>Scientific Writing QA</h1>
+            <p className="eyebrow">ACADEMIC STUDIO</p>
+            <h1>Academic writing and translation support</h1>
             <p className="muted small">
-              Deterministic, session-only advisory checks for canonical terminology consistency,
-              optional WP05 literal editorial policies, and manually paired EN/TR scientific
-              segments. Runs 100% locally in your browser with zero canonical writes and zero
-              network transfers.
+              Check terminology consistency in manuscripts, compare English and Turkish sections,
+              and save reusable phrasing without mixing it into your Lexicon.
             </p>
           </div>
           <div className="row-inline">
             <Link href="/phrasebank" className="btn">
               Phrasebank &amp; Editorial
             </Link>
+            <Link href="/turkish" className="btn">
+              Turkish Morphology
+            </Link>
             <Link href="/exchange" className="btn">
-              Export &amp; Recovery
+              Data Management
             </Link>
           </div>
         </div>
+
+        {/* Academic Studio 3-task overview strip (Frame 10) */}
+        <section
+          aria-label="Academic Studio tasks"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: '0.75rem',
+          }}
+        >
+          <button
+            type="button"
+            className="panel stack-xs"
+            style={{
+              textAlign: 'left',
+              cursor: 'pointer',
+              borderColor:
+                state.mode === 'single-document' ? 'var(--d-primary)' : 'var(--d-border)',
+              backgroundColor:
+                state.mode === 'single-document' ? 'var(--d-primary-soft)' : 'var(--d-surface)',
+              padding: '0.9rem 1rem',
+            }}
+            onClick={() => controller.setMode('single-document')}
+          >
+            <span className="status-label">01 / MANUSCRIPT QA</span>
+            <strong style={{ fontSize: '1rem', color: 'var(--d-text)' }}>
+              Check a manuscript
+            </strong>
+            <span className="small muted">
+              Advisory terminology, protected expression, and editorial rule checks.
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="panel stack-xs"
+            style={{
+              textAlign: 'left',
+              cursor: 'pointer',
+              borderColor:
+                state.mode === 'bilingual-pair' ? 'var(--d-primary)' : 'var(--d-border)',
+              backgroundColor:
+                state.mode === 'bilingual-pair' ? 'var(--d-primary-soft)' : 'var(--d-surface)',
+              padding: '0.9rem 1rem',
+            }}
+            onClick={() => controller.setMode('bilingual-pair')}
+          >
+            <span className="status-label">02 / EN–TR ALIGNMENT</span>
+            <strong style={{ fontSize: '1rem', color: 'var(--d-text)' }}>
+              Compare English and Turkish
+            </strong>
+            <span className="small muted">
+              Review paragraph pairs before running bilingual terminology and surface parity QA.
+            </span>
+          </button>
+
+          <Link
+            href="/phrasebank"
+            className="panel stack-xs"
+            style={{
+              textDecoration: 'none',
+              padding: '0.9rem 1rem',
+              backgroundColor: 'var(--d-surface)',
+              borderColor: 'var(--d-border)',
+              color: 'var(--d-text)',
+            }}
+          >
+            <span className="status-label">03 / PHRASEBANK</span>
+            <strong style={{ fontSize: '1rem' }}>Browse Academic Phrasebank &rarr;</strong>
+            <span className="small muted">
+              Reusable IMRaD academic phrasing and house-style rules kept separate from Lexicon.
+            </span>
+          </Link>
+        </section>
+
+        {/* Shared Temporary Document Session Strip (OP01b / Frame 10 & Frame 18) */}
+        {documentContext.source && (
+          <div className="d-session-strip" data-testid="studio-shared-document-strip">
+            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+              <span className="tag tag-green">Temporary document loaded</span>
+              <strong className="small">
+                {documentContext.discoverSession.sourceTitle ||
+                  `Shared ${documentContext.source.parsedDocument.format.toUpperCase()} document`}
+              </strong>
+              <span className="small muted">
+                {documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16
+                chars · in browser memory only
+              </span>
+            </div>
+            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                onClick={() => {
+                  controller.setMode('single-document');
+                  controller.setFormat(
+                    documentContext.source!.parsedDocument.format as QaDocumentFormat,
+                  );
+                  controller.setSingleText(documentContext.source!.parsedDocument.text);
+                }}
+              >
+                Use in Manuscript QA
+              </button>
+              <Link href="/extraction" className="btn btn-sm">
+                Return to Discover
+              </Link>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() => documentContext.clear('source')}
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Mandatory Session-Only & Synthetic-Only Warning Banner */}
         <div
@@ -1041,16 +1165,157 @@ export function WritingQaWorkspace() {
                       <option value="info">Info</option>
                     </select>
                   </div>
-                  <span className="small muted">
-                    Showing {pageFindings.length} of {filteredFindings.length} filtered finding(s)
-                    (Page {safePage} / {totalPages})
-                  </span>
+                  <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+                    <div className="tabs" role="tablist" aria-label="Findings layout">
+                      <button
+                        type="button"
+                        role="tab"
+                        className="tab-btn"
+                        aria-selected={findingsViewMode === 'grouped'}
+                        data-testid="qa-findings-grouped-toggle"
+                        onClick={() => setFindingsViewMode('grouped')}
+                      >
+                        Grouped by passage ({groupedPageFindings.length})
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        className="tab-btn"
+                        aria-selected={findingsViewMode === 'table'}
+                        data-testid="qa-findings-table-toggle"
+                        onClick={() => setFindingsViewMode('table')}
+                      >
+                        Flat table ({pageFindings.length})
+                      </button>
+                    </div>
+                    <span className="small muted">
+                      Showing {pageFindings.length} of {filteredFindings.length} filtered finding(s)
+                      (Page {safePage} / {totalPages})
+                    </span>
+                  </div>
                 </div>
 
                 {pageFindings.length === 0 ? (
                   <div className="empty-state">
                     <h3>No findings match the current filter</h3>
                     <p>Adjust the category/severity filter or run checks with another input.</p>
+                  </div>
+                ) : findingsViewMode === 'grouped' ? (
+                  <div className="stack-sm" data-testid="qa-passage-grouped-list">
+                    {groupedPageFindings.map((group) => (
+                      <article
+                        key={group.groupId}
+                        className="concept-card stack-xs"
+                        data-testid="qa-passage-group-card"
+                      >
+                        <div
+                          className="row-inline"
+                          style={{
+                            justifyContent: 'space-between',
+                            flexWrap: 'wrap',
+                            gap: '0.5rem',
+                            borderBottom: '1px solid var(--d-border)',
+                            paddingBottom: '0.45rem',
+                          }}
+                        >
+                          <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+                            <span className={severityTagClass(group.highestSeverity)}>
+                              {group.highestSeverity}
+                            </span>
+                            <strong className="mono">{group.primarySurface}</strong>
+                            <span className="tag">
+                              {group.findings.length}{' '}
+                              {group.findings.length === 1 ? 'finding' : 'findings on this span'}
+                            </span>
+                            {group.hasProtectedOverlap && (
+                              <span className="tag tag-amber">PROTECTED</span>
+                            )}
+                            {group.hasAmbiguousHomonym && (
+                              <span className="tag tag-amber">Homonym — needs manual choice</span>
+                            )}
+                          </div>
+                          <span className="mono small muted">
+                            {group.segmentId ? `${group.segmentId} · ` : ''}
+                            {group.sourceSpan
+                              ? `src [${group.sourceSpan.start}, ${group.sourceSpan.end})`
+                              : ''}
+                            {group.targetSpan
+                              ? ` tgt [${group.targetSpan.start}, ${group.targetSpan.end})`
+                              : ''}
+                            {!group.sourceSpan && !group.targetSpan ? 'segment-level' : ''}
+                          </span>
+                        </div>
+
+                        <div className="stack-xs">
+                          {group.findings.map((f) => {
+                            const isSelected = selectedFinding?.key === f.key;
+                            return (
+                              <div
+                                key={f.key}
+                                role="button"
+                                tabIndex={0}
+                                data-testid={`qa-finding-row-${f.kind}`}
+                                onClick={() => controller.setSelectedFindingKey(f.key)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' || e.key === ' ') {
+                                    e.preventDefault();
+                                    controller.setSelectedFindingKey(f.key);
+                                  }
+                                }}
+                                style={{
+                                  cursor: 'pointer',
+                                  padding: '0.55rem 0.7rem',
+                                  borderRadius: '6px',
+                                  border: `1px solid ${
+                                    isSelected ? 'var(--d-primary)' : 'var(--d-border)'
+                                  }`,
+                                  backgroundColor: isSelected ? 'var(--d-primary-soft)' : '#ffffff',
+                                }}
+                              >
+                                <div
+                                  className="row-inline"
+                                  style={{
+                                    justifyContent: 'space-between',
+                                    flexWrap: 'wrap',
+                                    gap: '0.4rem',
+                                  }}
+                                >
+                                  <div
+                                    className="row-inline"
+                                    style={{ flexWrap: 'wrap', gap: '0.4rem' }}
+                                  >
+                                    <span className={severityTagClass(f.severity)}>
+                                      {f.severity}
+                                    </span>
+                                    <span className="mono small">{f.kind}</span>
+                                    <strong className="mono small">
+                                      {f.observedSurface || '—'}
+                                    </strong>
+                                    {f.protectedOverlap && (
+                                      <span className="tag tag-amber">PROTECTED</span>
+                                    )}
+                                  </div>
+                                  <div>
+                                    {f.suggestedForm ? (
+                                      <span className="tag tag-accent">
+                                        Suggestion: {f.suggestedForm}
+                                      </span>
+                                    ) : (
+                                      <span className="small muted">
+                                        Suggestion: None (protected/disallowed/N/A)
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="small" style={{ marginTop: '0.3rem' }}>
+                                  {f.rationale}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </article>
+                    ))}
                   </div>
                 ) : (
                   <div className="table-wrap">

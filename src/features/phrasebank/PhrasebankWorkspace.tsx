@@ -356,17 +356,20 @@ export function PhrasebankWorkspace() {
       <main className="workspace-container stack-md">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">PHRASEBANK &amp; EDITORIAL GUIDANCE (WP05)</p>
+            <p className="eyebrow">ACADEMIC STUDIO / PHRASEBANK</p>
             <h1>Academic Phrasebank &amp; Editorial Profiles</h1>
             <p className="muted small">
-              Session-only by default, synthetic-safe workspace for reusable IMRaD phrases, collocations,
-              declarative literal house-style profiles, and bounded local 2–5 token n-gram
-              demonstrations. Strictly isolated from the canonical terminology library.
+              Reusable academic phrasing organized by manuscript section and rhetorical function,
+              plus declarative house-style rules. Saved separately from your Lexicon — phrases never
+              enter your terminology concepts or canonical library backups.
             </p>
           </div>
           <div className="row-inline">
+            <Link href="/writing-qa" className="btn">
+              Back to Academic Studio
+            </Link>
             <Link href="/exchange" className="btn">
-              Back to Export &amp; Recovery
+              Data Management
             </Link>
             <button
               type="button"
@@ -723,6 +726,43 @@ export function PhrasebankWorkspace() {
                 <span className="tag">
                   Mode: {searchResult.matchMode === 'exact' ? 'Exact UTF-16' : 'Advisory Folded'}
                 </span>
+              </div>
+
+              {/* Unified Design D Frame 13: Quick manuscript section filter buttons */}
+              <div
+                className="row-inline"
+                role="group"
+                aria-label="Filter phrases by manuscript section"
+                data-testid="phrasebank-section-quick-filters"
+                style={{ flexWrap: 'wrap', gap: '0.4rem' }}
+              >
+                <button
+                  type="button"
+                  className={sectionFilter === 'all' ? 'btn btn-sm btn-primary' : 'btn btn-sm'}
+                  onClick={() => {
+                    setSectionFilter('all');
+                    setPageIndex(0);
+                  }}
+                >
+                  All sections
+                </button>
+                {(Object.entries(IMRAD_SECTION_LABELS) as Array<[ImradSection, string]>).map(
+                  ([secKey, label]) => (
+                    <button
+                      key={secKey}
+                      type="button"
+                      className={
+                        sectionFilter === secKey ? 'btn btn-sm btn-primary' : 'btn btn-sm'
+                      }
+                      onClick={() => {
+                        setSectionFilter(secKey);
+                        setPageIndex(0);
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ),
+                )}
               </div>
 
               <div

@@ -16,7 +16,7 @@ export const IMPLEMENTED_NAV_ITEMS: NavItem[] = [
 ];
 
 export function routeMatchesHub(href: string, pathname: string): boolean {
-  if (href === '/extraction') return ['/', '/extraction', '/turkish'].includes(pathname);
+  if (href === '/extraction') return ['/extraction', '/turkish'].includes(pathname);
   if (href === '/library') return ['/library', '/enrichment'].includes(pathname);
   if (href === '/writing-qa') return ['/writing-qa', '/phrasebank'].includes(pathname);
   if (href === '/exchange') return pathname === '/exchange';

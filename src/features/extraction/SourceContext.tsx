@@ -268,9 +268,9 @@ export const SourceContext = memo(function SourceContext({
               <option value="" disabled>
                 Jump to section ({parsedDocument.sections.length})…
               </option>
-              {parsedDocument.sections.map((sec) => (
-                <option key={sec.id} value={sec.start}>
-                  {sec.heading ?? `Section ${sec.index + 1}`}
+              {parsedDocument.sections.map((sec, idx) => (
+                <option key={`${sec.kind}-${sec.start}-${idx}`} value={sec.start}>
+                  {sec.label ?? `${sec.kind.charAt(0).toUpperCase()}${sec.kind.slice(1)} ${idx + 1}`}
                 </option>
               ))}
             </select>

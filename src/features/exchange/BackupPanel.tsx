@@ -20,6 +20,10 @@ import {
   resetLibraryToEmpty,
   restoreEmptyLibrary,
 } from '@/application/library';
+import {
+  createWorkspaceBundleEnvelope,
+  serializeWorkspaceBundleEnvelope,
+} from '@/application/workspace-bundle';
 import { recoveryConfirmationPhrase, recoveryLossCounts } from '@/domain/backup';
 import type { LibrarySnapshot } from '@/domain/schema';
 import type { LibraryStorageInspection } from '@/domain/repository';
@@ -138,6 +142,38 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
       );
     } catch (error) {
       setBackupError(error instanceof Error ? error.message : 'Unable to generate portable backup.');
+    } finally {
+      setCreatingBackup(false);
+    }
+  };
+
+  const handleDownloadWorkspaceBundle = async () => {
+    if (!snapshot) return;
+    setCreatingBackup(true);
+    setBackupError(null);
+    setBackupInfo(null);
+    try {
+      const repo = getBrowserLibraryRepository();
+      const savedPhrasebank = await repo.readPhrasebankWorkspace().catch(() => null);
+      const bundle = await createWorkspaceBundleEnvelope({
+        lexiconSnapshot: snapshot,
+        phrasebankSnapshot: savedPhrasebank?.snapshot ?? null,
+      });
+      const serialized = serializeWorkspaceBundleEnvelope(bundle);
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const filename = `termforge-workspace-bundle-rev${snapshot.libraryRevision}-${stamp}.json`;
+      triggerUtf8Download(filename, serialized, 'application/json');
+      setBackupInfo(
+        `Workspace bundle "${filename}" offered for download (Lexicon Rev ${snapshot.libraryRevision}${
+          bundle.coverage.phrasebankIncluded
+            ? ' + saved Phrasebank'
+            : ' · no saved local Phrasebank'
+        }, Bundle SHA-256 ${bundle.bundleDigest.slice(0, 16)}…).`,
+      );
+    } catch (error) {
+      setBackupError(
+        error instanceof Error ? error.message : 'Unable to generate workspace bundle archive.',
+      );
     } finally {
       setCreatingBackup(false);
     }
@@ -429,9 +465,37 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         </div>
       )}
 
-      {/* Generate Backup */}
+      {/* Generate Backup (Unified Design D Frame 16: Clear backup coverage) */}
       <div className="stack-sm">
         <h3>1. Create complete portable backup</h3>
+        <div
+          data-testid="backup-coverage-summary"
+          style={{
+            padding: '0.75rem',
+            backgroundColor: '#f8faf7',
+            border: '1px solid var(--d-border)',
+            borderRadius: '6px',
+            fontSize: '0.82rem',
+          }}
+          className="stack-xs"
+        >
+          <strong>What is included in backups (F10 coverage transparency):</strong>
+          <div>
+            &bull; <strong>Canonical Lexicon Backup (<code>termforge-backup</code>):</strong>{' '}
+            Restorable JSON containing all concepts, expressions, relations, assertions, provenance,
+            retained sources, and audit history.
+          </div>
+          <div>
+            &bull; <strong>Versioned Workspace Bundle (<code>termforge-workspace-bundle</code> v1):</strong>{' '}
+            Packages the Lexicon backup plus your locally saved Phrasebank snapshot (when present)
+            with independent SHA-256 digests.
+          </div>
+          <div className="muted">
+            &bull; <strong>Excluded by design:</strong> Temporary session documents, unapproved AI
+            drafts, and human-readable CSV/TSV presentation exports (which are not restorable
+            backups).
+          </div>
+        </div>
         <p className="muted small" style={{ margin: 0 }}>
           Recoverable backups are limited to {MAX_BACKUP_FILE_MIB} MiB. Larger libraries cannot be offered as a backup;
           the file is never truncated.
@@ -446,7 +510,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             {backupInfo}
           </div>
         )}
-        <div className="row-inline">
+        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
           <button
             type="button"
             className="btn btn-primary"
@@ -454,6 +518,15 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             onClick={() => void handleDownloadBackup()}
           >
             {creatingBackup ? 'Generating backup…' : 'Download complete backup (.json)'}
+          </button>
+          <button
+            type="button"
+            className="btn"
+            data-testid="download-workspace-bundle-btn"
+            disabled={disabled || !snapshot || creatingBackup}
+            onClick={() => void handleDownloadWorkspaceBundle()}
+          >
+            {creatingBackup ? 'Packaging bundle…' : 'Download workspace bundle (.json)'}
           </button>
           {snapshot && (
             <span className="muted small">
@@ -469,7 +542,13 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
 
       {/* Validate & Restore */}
       <div className="stack-sm">
-        <h3>2. Validate &amp; recover a canonical library backup</h3>
+        <h3 id="restore-section-heading">2. Validate &amp; recover a canonical library backup</h3>
+        <div className="banner banner-info small" data-testid="cross-store-restore-gate-disclosure">
+          <strong>Independent store safety boundary:</strong> Restoring a canonical Lexicon backup
+          validates its SHA-256 digest and preserves your separate Phrasebank store untouched.
+          Combined cross-store destructive restore remains safely gated until atomic cross-store
+          rollback qualification is completed.
+        </div>
         <p className="muted small" style={{ margin: 0 }}>
           Empty libraries can restore a verified backup directly. Replacing a non-empty library or
           resetting it requires an exact current-library backup offer, explicit acknowledgment,

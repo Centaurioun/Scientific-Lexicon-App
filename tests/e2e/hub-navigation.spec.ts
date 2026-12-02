@@ -17,7 +17,7 @@ test('four task hubs retain direct access to all eight existing routes', async (
     ['Discover', '/extraction'],
     ['Lexicon', '/library'],
     ['Academic Studio', '/writing-qa'],
-    ['Data & Recovery', '/exchange'],
+    ['Data Management', '/exchange'],
   ] as const) {
     await expect(page.getByRole('link', { name, exact: true })).toHaveAttribute('href', href);
   }

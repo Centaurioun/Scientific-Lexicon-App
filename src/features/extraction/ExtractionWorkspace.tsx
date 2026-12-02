@@ -87,7 +87,7 @@ import {
 import {
   createEmptyPhraseEditorialWorkspace,
   parsePhraseEditorialWorkspaceSnapshot,
-  type ManuscriptSection,
+  type ImradSection,
   type PhraseRecord,
   type PhraseVariantRecord,
 } from '@/domain/phrasebank';
@@ -201,8 +201,8 @@ export function ExtractionWorkspace() {
   );
 
   // PR04 / OP03: Multi-selection & sequential batch queue with batch accounting
-  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() =>
-    getSessionSelectedGroupKeys(),
+  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(
+    () => new Set(getSessionSelectedGroupKeys()),
   );
   const [queuedBatchDrafts, setQueuedBatchDrafts] = useState<readonly (readonly CurationCartItemDraft[])[]>([]);
   const [totalBulkBatchesPlanned, setTotalBulkBatchesPlanned] = useState<number>(0);
@@ -545,7 +545,7 @@ export function ExtractionWorkspace() {
         enableAcademicMarkupExclusion,
       });
       const scopedResult = applyDocumentScopePreset(baseParsedDoc, documentScope);
-      const parsedDoc = scopedResult.document;
+      const parsedDoc = scopedResult.parsedDocument;
       setExcludedSectionLabels(scopedResult.excludedSectionLabels);
       const result = await analyzeText(
         parsedDoc.text,
@@ -584,7 +584,7 @@ export function ExtractionWorkspace() {
       setSelectedGroupKey(null);
       setSessionSelectedGroupKey(null);
       setSelectedGroupKeys(new Set());
-      setSessionSelectedGroupKeys(new Set());
+      setSessionSelectedGroupKeys([]);
       setTotalBulkBatchesPlanned(0);
       setCommittedBulkBatchesCount(0);
       setRejectedIds(new Set());
@@ -592,7 +592,8 @@ export function ExtractionWorkspace() {
       setRetainedRunLink(null);
       documentContext.bindDiscoverRun({
         runId: result.id,
-        snapshot,
+        libraryGeneration: snapshot.libraryGeneration,
+        libraryRevision: snapshot.libraryRevision,
         policyIdentity: result.algorithmVersion,
         sourceTitle: retentionTitle.trim() || 'Temporary manuscript session',
       });
@@ -648,13 +649,13 @@ export function ExtractionWorkspace() {
   useEffect(() => {
     setSessionSelectedOccurrenceId(selectedOccurrenceId);
     setSessionSelectedGroupKey(selectedGroupKey);
-    setSessionSelectedGroupKeys(selectedGroupKeys);
+    setSessionSelectedGroupKeys(Array.from(selectedGroupKeys));
     documentContext.updateDiscoverLayoutAndSelection({
       layoutMode: discoverLayoutMode,
       selectedGroupKey,
       selectedOccurrenceId,
       selectedGroupKeys: Array.from(selectedGroupKeys),
-      sourceTitle: retentionTitle.trim() || null,
+      sourceTitle: retentionTitle.trim() || undefined,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [discoverLayoutMode, selectedGroupKey, selectedOccurrenceId, selectedGroupKeys]);
@@ -727,16 +728,12 @@ export function ExtractionWorkspace() {
     if (!run || allRunReviewGroups.length === 0) {
       return {
         recommendedGroups: [] as readonly ReviewGroup[],
-        totalEligibleScientificGroups: 0,
-        totalAnalyzedGroups: 0,
-        topN,
+        recommendedGroupKeys: new Set<string>() as ReadonlySet<string>,
+        eligibleCount: 0,
+        totalEvaluatedGroups: 0,
       };
     }
-    return selectTopNRecommendedReviewGroups({
-      groups: allRunReviewGroups,
-      assessmentsByGroupKey: qualityByGroupKey,
-      topN,
-    });
+    return selectTopNRecommendedReviewGroups(allRunReviewGroups, qualityByGroupKey, topN);
   }, [run, allRunReviewGroups, qualityByGroupKey, topN]);
 
   const visibleReviewGroups = useMemo(() => {
@@ -1401,7 +1398,7 @@ export function ExtractionWorkspace() {
 
   const handleRoutePhrasesToPhrasebank = async (
     phrases: readonly (string | { readonly surface: string; readonly rationale?: string })[],
-    section: ManuscriptSection = 'methods',
+    section: ImradSection = 'methods',
   ) => {
     const cleaned = Array.from(
       new Set(
@@ -1422,13 +1419,14 @@ export function ExtractionWorkspace() {
       const now = new Date().toISOString();
       const newPhrases: PhraseRecord[] = [];
       const newVariants: PhraseVariantRecord[] = [];
-      const rhetoricalBySection: Record<ManuscriptSection, PhraseRecord['rhetoricalFunction']> = {
-        introduction: 'background-context',
+      const rhetoricalBySection: Record<ImradSection, PhraseRecord['rhetoricalFunction']> = {
+        abstract: 'introduction-aim',
+        introduction: 'introduction-gap',
         methods: 'methods-procedure',
-        results: 'results-reporting',
-        discussion: 'interpretation',
-        conclusion: 'interpretation',
-        general: 'transition-discourse',
+        results: 'results-finding',
+        discussion: 'discussion-interpretation',
+        conclusion: 'conclusion-implication',
+        general: 'general-hedging',
       };
 
       for (const text of cleaned) {
@@ -2040,8 +2038,8 @@ export function ExtractionWorkspace() {
                 <span className="tag tag-accent" data-testid="top-n-summary-tag">
                   Top-{topN === 'all' ? 'All' : topN} shortlist:{' '}
                   {topNRecommendationResult.recommendedGroups.length} of{' '}
-                  {topNRecommendationResult.totalEligibleScientificGroups} scientific terms (
-                  {topNRecommendationResult.totalAnalyzedGroups} total groups analyzed)
+                  {topNRecommendationResult.eligibleCount} scientific terms (
+                  {topNRecommendationResult.totalEvaluatedGroups} total groups analyzed)
                 </span>
               </div>
               <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>

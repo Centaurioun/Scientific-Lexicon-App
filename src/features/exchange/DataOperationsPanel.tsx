@@ -366,14 +366,18 @@ export function DataOperationsPanel({
         </span>
       </div>
 
-      {/* Prominent G4 Synthetic-Only Gate Banner */}
+      {/* Prominent G4 Synthetic-Only Gate & Bounded Safety Limits Banner (OP07a / F09) */}
       <div className="banner banner-warning" data-testid="wp03-synthetic-only-banner">
-        <strong>Synthetic-only data boundary (G4 NOT READY):</strong> Only SHA-256 allowlisted
-        synthetic CSV/TSV fixtures (maximum 2 MiB, {DELIMITED_INTAKE_LIMITS.maxDataRows} rows,{' '}
-        {DELIMITED_INTAKE_LIMITS.maxColumns} columns) may be staged or imported. Arbitrary or real
-        user spreadsheets are rejected fail-closed before staging. Staged tables, unmapped columns,
-        and skipped rows remain strictly in memory and are never persisted to IndexedDB, Web
-        Storage, logs, or network requests.
+        <strong>Synthetic-only data boundary (G4 NOT READY — General untrusted import gated):</strong>{' '}
+        Only SHA-256 allowlisted synthetic CSV/TSV fixtures (maximum 2 MiB,{' '}
+        {DELIMITED_INTAKE_LIMITS.maxDataRows} rows, {DELIMITED_INTAKE_LIMITS.maxColumns} columns,{' '}
+        {DELIMITED_INTAKE_LIMITS.maxCellUtf16CodeUnits} UTF-16 chars/cell, and{' '}
+        {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} atomic operations per commit) may be
+        staged or imported. Arbitrary or real user spreadsheets remain safely gated and are rejected
+        fail-closed before staging. Spreadsheet formula prefixes (<code>=</code>, <code>+</code>,{' '}
+        <code>-</code>, <code>@</code>, tab/CR) are neutralized on export and inspected during
+        staging. Staged tables, unmapped columns, and skipped rows remain strictly in memory and are
+        never persisted to IndexedDB, Web Storage, logs, or network requests.
       </div>
 
       {!freshnessConfirmed && (

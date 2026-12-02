@@ -161,12 +161,11 @@ export function ExportWorkspace() {
       <main className="workspace-container stack-md">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">INTERCHANGE &amp; DURABILITY</p>
-            <h1>Export &amp; Recovery Workspace</h1>
+            <p className="eyebrow">DATA MANAGEMENT</p>
+            <h1>Import, export and protect your workspace</h1>
             <p className="muted small">
-              Deterministic presentation exports (TXT, Markdown, CSV, JSON), complete SHA-256
-              verified portable backups, reviewed synthetic CSV/TSV staging &amp; additive import,
-              and read-only library quality diagnostics. All operations occur locally in your browser.
+              Import structured terminology tables, export human-readable spreadsheets, create
+              verifiable JSON backups, and safely restore your browser-local workspace.
             </p>
           </div>
           <div className="row-inline">
@@ -193,6 +192,62 @@ export function ExportWorkspace() {
           </div>
         </div>
 
+        {/* Unified Design D Frame 14: 4 Data Management Task Cards */}
+        <section
+          aria-label="Data Management tasks"
+          data-testid="data-management-task-cards"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gap: '0.75rem',
+          }}
+        >
+          <a
+            href="#data-operations-heading"
+            className="panel stack-xs"
+            style={{ textDecoration: 'none', padding: '0.9rem 1rem', color: 'var(--d-text)' }}
+          >
+            <span className="status-label">01 / IMPORT</span>
+            <strong>Import terminology</strong>
+            <span className="small muted">
+              Bounded CSV/TSV staging, positional column mapping, and reviewed additive commit.
+            </span>
+          </a>
+          <a
+            href="#presentation-export-heading"
+            className="panel stack-xs"
+            style={{ textDecoration: 'none', padding: '0.9rem 1rem', color: 'var(--d-text)' }}
+          >
+            <span className="status-label">02 / EXPORT TABLES</span>
+            <strong>Export readable tables</strong>
+            <span className="small muted">
+              Formula-safe CSV, Markdown, TXT, and JSON views for sharing (not restorable backups).
+            </span>
+          </a>
+          <a
+            href="#backup-recovery-heading"
+            className="panel stack-xs"
+            style={{ textDecoration: 'none', padding: '0.9rem 1rem', color: 'var(--d-text)' }}
+          >
+            <span className="status-label">03 / BACK UP</span>
+            <strong>Back up workspace</strong>
+            <span className="small muted">
+              SHA-256 verified Lexicon backup and versioned workspace bundle with clear coverage.
+            </span>
+          </a>
+          <a
+            href="#restore-section-heading"
+            className="panel stack-xs"
+            style={{ textDecoration: 'none', padding: '0.9rem 1rem', color: 'var(--d-text)' }}
+          >
+            <span className="status-label">04 / RESTORE</span>
+            <strong>Restore from backup</strong>
+            <span className="small muted">
+              Validate digest before restoring into an empty or pre-backed-up Lexicon.
+            </span>
+          </a>
+        </section>
+
         {storageError && (
           <div className="banner banner-error" role="alert">
             <strong>Local storage unavailable:</strong> {storageError}
@@ -203,7 +258,7 @@ export function ExportWorkspace() {
           {/* C1 Presentation Exports */}
           <section className="panel sticky-panel stack-md" aria-labelledby="presentation-export-heading">
             <div>
-              <p className="status-label">PRESENTATION EXPORTS (C1)</p>
+              <p className="status-label">HUMAN-READABLE TABLE EXPORTS (NOT RESTORABLE BACKUPS)</p>
               <h2 id="presentation-export-heading">Deterministic table &amp; list exports</h2>
               <p className="muted small">
                 Presentation exports are deterministic read-only projections (CSV cells apply

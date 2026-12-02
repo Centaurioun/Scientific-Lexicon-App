@@ -15,9 +15,9 @@ import {
   mergeEvaluatedDiscoverAiReviews,
   runCompleteLocalRuleReview,
   validateAndGroundDiscoverAiReviewResponse,
-  type AiReviewCoverageSummary,
-  type DiscoverAiPacketBatchStatus,
-  type DiscoverAiReviewPacketPlan,
+  type DiscoverAiCoverageSummary,
+  type DiscoverAiMultiPacketPlan,
+  type DiscoverAiPacketExecutionStatus,
   type EvaluatedDiscoverAiReview,
   type GroundedAiGroupRecommendation,
   type GroundedAiMissingTermProposal,
@@ -29,7 +29,7 @@ import type {
   DiscoverAiReviewPacketV1,
 } from '@/domain/discover-ai-review';
 import type { ExtractionRun } from '@/domain/extraction';
-import type { ManuscriptSection } from '@/domain/phrasebank';
+import type { ImradSection } from '@/domain/phrasebank';
 import type { LanguageUse, LibrarySnapshot } from '@/domain/schema';
 
 export interface AiReviewPanelProps {
@@ -45,7 +45,7 @@ export interface AiReviewPanelProps {
   ) => Promise<void>;
   onRouteToPhrasebank: (
     surfaces: Array<{ surface: string; rationale: string }>,
-    section?: ManuscriptSection,
+    section?: ImradSection,
   ) => Promise<void>;
   onProposedRelationsChange?: (relations: readonly GroundedAiRelationProposal[]) => void;
 }
@@ -70,7 +70,7 @@ export function AiReviewPanel({
   const [consentedPlanDigest, setConsentedPlanDigest] = useState<string | null>(null);
   const [chatgptOauthToken, setChatgptOauthToken] = useState('');
 
-  const [packetPlan, setPacketPlan] = useState<DiscoverAiReviewPacketPlan | null>(null);
+  const [packetPlan, setPacketPlan] = useState<DiscoverAiMultiPacketPlan | null>(null);
   const [packetEvaluationsByIndex, setPacketEvaluationsByIndex] = useState<
     Map<number, EvaluatedDiscoverAiReview>
   >(new Map());
@@ -114,6 +114,8 @@ export function AiReviewPanel({
         groups,
         qualityByGroupKey,
         snapshot,
+        providerId: selectedProvider,
+        modelId: 'default',
         refinementInstruction,
       });
       setPacketPlan(plan);
@@ -123,7 +125,7 @@ export function AiReviewPanel({
       setErrorMessage(err instanceof Error ? err.message : 'Failed to build AI review packet plan.');
       return null;
     }
-  }, [run, groups, qualityByGroupKey, snapshot, refinementInstruction]);
+  }, [run, groups, qualityByGroupKey, snapshot, selectedProvider, refinementInstruction]);
 
   useEffect(() => {
     void refreshPacketPlan();
@@ -132,8 +134,8 @@ export function AiReviewPanel({
   // Consent is strictly bound to the current plan digest + selected provider
   const activeConsentKey = useMemo(() => {
     if (!packetPlan) return null;
-    return `${selectedProvider}:${packetPlan.planDigest}:${snapshot.libraryGeneration}:${snapshot.revision}`;
-  }, [packetPlan, selectedProvider, snapshot.libraryGeneration, snapshot.revision]);
+    return `${selectedProvider}:${packetPlan.planDigest}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}`;
+  }, [packetPlan, selectedProvider, snapshot.libraryGeneration, snapshot.libraryRevision]);
 
   const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
 
@@ -153,15 +155,15 @@ export function AiReviewPanel({
     return packetPlan?.totalByteLength ?? 0;
   }, [packetPlan]);
 
-  const coverageSummary: AiReviewCoverageSummary = useMemo(() => {
+  const coverageSummary: DiscoverAiCoverageSummary = useMemo(() => {
     if (reviewOriginMode === 'local' && evaluatedReview) {
       return {
-        totalCandidateGroups: groups.length,
-        pendingGroups: 0,
-        runningGroups: 0,
-        reviewedGroups: evaluatedReview.groundedGroups.length,
-        failedGroups: 0,
-        excludedOrCancelledGroups: Math.max(
+        totalEligibleGroups: groups.length,
+        pendingCount: 0,
+        runningCount: 0,
+        reviewedCount: evaluatedReview.groundedGroups.length,
+        failedCount: 0,
+        excludedOrCancelledCount: Math.max(
           0,
           groups.length - evaluatedReview.groundedGroups.length,
         ),
@@ -173,17 +175,17 @@ export function AiReviewPanel({
     }
     if (packetPlan) {
       return computeAiReviewCoverageSummary({
-        totalScopeGroups: groups.length,
+        totalEligibleGroups: groups.length,
         packets: packetPlan.packets,
       });
     }
     return {
-      totalCandidateGroups: groups.length,
-      pendingGroups: groups.length,
-      runningGroups: 0,
-      reviewedGroups: 0,
-      failedGroups: 0,
-      excludedOrCancelledGroups: 0,
+      totalEligibleGroups: groups.length,
+      pendingCount: groups.length,
+      runningCount: 0,
+      reviewedCount: 0,
+      failedCount: 0,
+      excludedOrCancelledCount: 0,
       isComplete: groups.length === 0,
       isPartial: false,
     };
@@ -235,43 +237,44 @@ export function AiReviewPanel({
     setErrorMessage(null);
     setStatusMessage(null);
 
-    const localResult = await runCompleteLocalRuleReview({
-      run,
-      groups,
-      qualityByGroupKey,
-      snapshot,
-    });
-
-    if (!localResult.ok) {
-      setErrorMessage(localResult.error);
-      return;
-    }
-
-    // Also mark all packets in plan as completed locally for consistent UI state
-    if (packetPlan) {
-      setPacketPlan({
-        ...packetPlan,
-        packets: packetPlan.packets.map((p) => ({
-          ...p,
-          status: 'completed' as DiscoverAiPacketBatchStatus,
-          errorMessage: undefined,
-        })),
+    try {
+      const evaluated = await runCompleteLocalRuleReview({
+        run,
+        groups,
+        qualityByGroupKey,
+        snapshot,
       });
+
+      // Also mark all packets in plan as completed locally for consistent UI state
+      if (packetPlan) {
+        setPacketPlan({
+          ...packetPlan,
+          packets: packetPlan.packets.map((p) => ({
+            ...p,
+            status: 'completed' as DiscoverAiPacketExecutionStatus,
+            errorMessage: undefined,
+          })),
+        });
+      }
+
+      // Do NOT pre-check items automatically; user uses "Select recommended" or manual checkboxes
+      applyEvaluatedReview(evaluated, {
+        autoSelectLowRisk: false,
+        origin: 'local',
+      });
+
+      const recommendedCount = evaluated.groundedGroups.filter(
+        (g) => g.defaultSelected,
+      ).length;
+
+      setStatusMessage(
+        `Local rule review complete across all ${evaluated.groundedGroups.length} candidate groups (${recommendedCount} recommended low-risk items). Use "Select recommended" or review individual items below.`,
+      );
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Local rule review could not complete.',
+      );
     }
-
-    // Do NOT pre-check items automatically; user uses "Select recommended" or manual checkboxes
-    applyEvaluatedReview(localResult.evaluated, {
-      autoSelectLowRisk: false,
-      origin: 'local',
-    });
-
-    const recommendedCount = localResult.evaluated.groundedGroups.filter(
-      (g) => g.defaultSelected,
-    ).length;
-
-    setStatusMessage(
-      `Local rule review complete across all ${localResult.evaluated.groundedGroups.length} candidate groups (${recommendedCount} recommended low-risk items). Use "Select recommended" or review individual items below.`,
-    );
   };
 
   const executeExternalPackets = async (targetPacketIndexes: readonly number[]) => {
@@ -290,8 +293,12 @@ export function AiReviewPanel({
       !currentPlan ||
       !isDiscoverAiPacketPlanFresh({
         plan: currentPlan,
-        currentRunId: run.runId,
-        currentSnapshot: snapshot,
+        run,
+        snapshot,
+        providerId: selectedProvider,
+        modelId: 'default',
+        refinementInstruction,
+        totalEligibleGroups: groups.length,
       })
     ) {
       currentPlan = await refreshPacketPlan();
@@ -355,8 +362,12 @@ export function AiReviewPanel({
         if (
           !isDiscoverAiPacketPlanFresh({
             plan: currentPlan,
-            currentRunId: run.runId,
-            currentSnapshot: snapshot,
+            run,
+            snapshot,
+            providerId: selectedProvider,
+            modelId: 'default',
+            refinementInstruction,
+            totalEligibleGroups: groups.length,
           })
         ) {
           updatedPackets[packetIdx] = {
@@ -400,6 +411,7 @@ export function AiReviewPanel({
         } catch {
           data = {
             ok: false,
+            configured: Boolean(activeProviderMeta?.configured),
             providerId: selectedProvider,
             modelId: 'unknown',
             errorCode: 'UPSTREAM_HTML_INTERCEPTED',
@@ -458,7 +470,7 @@ export function AiReviewPanel({
       const failedCount = updatedPackets.filter((p) => p.status === 'failed').length;
       if (completedCount === updatedPackets.length && updatedPackets.length > 0) {
         setStatusMessage(
-          `Completed external review across all ${updatedPackets.length} packet(s) (${currentPlan.coveredCandidateGroupCount} candidate groups).`,
+          `Completed external review across all ${updatedPackets.length} packet(s) (${currentPlan.totalEligibleGroups} candidate groups).`,
         );
       } else if (completedCount > 0 && failedCount > 0) {
         setStatusMessage(
@@ -477,15 +489,15 @@ export function AiReviewPanel({
   const handleInvokeExternalProvider = async () => {
     const plan = packetPlan ?? (await refreshPacketPlan());
     if (!plan) return;
-    const allIndexes = plan.packets.map((p) => p.packetIndex);
+    const allIndexes = plan.packets.map((_, idx) => idx);
     await executeExternalPackets(allIndexes);
   };
 
   const handleRetryFailedPacketsOnly = async () => {
     if (!packetPlan) return;
     const failedIndexes = packetPlan.packets
-      .filter((p) => p.status === 'failed')
-      .map((p) => p.packetIndex);
+      .map((p, idx) => (p.status === 'failed' ? idx : -1))
+      .filter((idx) => idx >= 0);
     if (failedIndexes.length === 0) return;
     await executeExternalPackets(failedIndexes);
   };
@@ -493,8 +505,8 @@ export function AiReviewPanel({
   const handleContinueRemainingPackets = async () => {
     if (!packetPlan) return;
     const remainingIndexes = packetPlan.packets
-      .filter((p) => p.status === 'pending' || p.status === 'cancelled')
-      .map((p) => p.packetIndex);
+      .map((p, idx) => (p.status === 'pending' || p.status === 'cancelled' ? idx : -1))
+      .filter((idx) => idx >= 0);
     if (remainingIndexes.length === 0) return;
     await executeExternalPackets(remainingIndexes);
   };
@@ -580,8 +592,12 @@ export function AiReviewPanel({
       return;
     }
 
+    const targetArrayIdx = Math.max(
+      0,
+      plan.packets.findIndex((p) => p.packetIndex === targetPacketItem.packetIndex),
+    );
     const nextEvals = new Map(packetEvaluationsByIndex);
-    nextEvals.set(targetPacketItem.packetIndex, grounded.evaluated);
+    nextEvals.set(targetArrayIdx, grounded.evaluated);
     setPacketEvaluationsByIndex(nextEvals);
 
     setPacketPlan({
@@ -605,7 +621,7 @@ export function AiReviewPanel({
     });
 
     setStatusMessage(
-      `Imported and grounded ${grounded.evaluated.groundedGroups.length} group recommendations for packet ${targetPacketItem.packetIndex + 1} of ${plan.packets.length}.`,
+      `Imported and grounded ${grounded.evaluated.groundedGroups.length} group recommendations for packet ${targetPacketItem.packetIndex} of ${plan.packets.length}.`,
     );
   };
 
@@ -761,7 +777,7 @@ export function AiReviewPanel({
     }
 
     const partialNotice = coverageSummary.isPartial
-      ? `Partial review coverage: ${coverageSummary.reviewedGroups} of ${coverageSummary.totalCandidateGroups} candidate groups were reviewed (${coverageSummary.pendingGroups} pending, ${coverageSummary.failedGroups} failed, ${coverageSummary.excludedOrCancelledGroups} cancelled).`
+      ? `Partial review coverage: ${coverageSummary.reviewedCount} of ${coverageSummary.totalEligibleGroups} candidate groups were reviewed (${coverageSummary.pendingCount} pending, ${coverageSummary.failedCount} failed, ${coverageSummary.excludedOrCancelledCount} cancelled).`
       : null;
 
     await onStageOrProposeDrafts(drafts, commitMode, partialNotice);
@@ -771,12 +787,12 @@ export function AiReviewPanel({
     return providerStatus?.providers[selectedProvider];
   }, [providerStatus, selectedProvider]);
 
-  const totalCount = Math.max(1, coverageSummary.totalCandidateGroups);
-  const reviewedPct = (coverageSummary.reviewedGroups / totalCount) * 100;
+  const totalCount = Math.max(1, coverageSummary.totalEligibleGroups);
+  const reviewedPct = (coverageSummary.reviewedCount / totalCount) * 100;
   const pendingPct =
-    ((coverageSummary.pendingGroups + coverageSummary.runningGroups) / totalCount) * 100;
-  const failedPct = (coverageSummary.failedGroups / totalCount) * 100;
-  const excludedPct = (coverageSummary.excludedOrCancelledGroups / totalCount) * 100;
+    ((coverageSummary.pendingCount + coverageSummary.runningCount) / totalCount) * 100;
+  const failedPct = (coverageSummary.failedCount / totalCount) * 100;
+  const excludedPct = (coverageSummary.excludedOrCancelledCount / totalCount) * 100;
 
   return (
     <div
@@ -820,7 +836,7 @@ export function AiReviewPanel({
               style={{ flexWrap: 'wrap', gap: '0.45rem' }}
             >
               <span className="tag">
-                Groups: <strong>{packetPlan.totalCandidateGroupCount}</strong>
+                Groups: <strong>{packetPlan.totalEligibleGroups}</strong>
               </span>
               <span className="tag">
                 Packets: <strong>{packetPlan.packets.length}</strong>
@@ -866,33 +882,33 @@ export function AiReviewPanel({
           }}
         >
           <strong style={{ fontSize: '0.95rem' }}>
-            {coverageSummary.totalCandidateGroups} candidate groups
+            {coverageSummary.totalEligibleGroups} candidate groups
           </strong>
           <span
             style={{
               fontSize: '0.85rem',
               fontWeight: 600,
               color:
-                coverageSummary.reviewedGroups > 0 ? 'var(--d-primary)' : 'var(--d-muted)',
+                coverageSummary.reviewedCount > 0 ? 'var(--d-primary)' : 'var(--d-muted)',
             }}
           >
-            {coverageSummary.reviewedGroups} reviewed
+            {coverageSummary.reviewedCount} reviewed
           </span>
           <span style={{ fontSize: '0.85rem', color: 'var(--d-text)' }}>
-            {coverageSummary.pendingGroups + coverageSummary.runningGroups} pending
+            {coverageSummary.pendingCount + coverageSummary.runningCount} pending
           </span>
           <span
             style={{
               fontSize: '0.85rem',
-              fontWeight: coverageSummary.failedGroups > 0 ? 600 : 400,
+              fontWeight: coverageSummary.failedCount > 0 ? 600 : 400,
               color:
-                coverageSummary.failedGroups > 0 ? 'var(--d-warning)' : 'var(--d-muted)',
+                coverageSummary.failedCount > 0 ? 'var(--d-warning)' : 'var(--d-muted)',
             }}
           >
-            {coverageSummary.failedGroups} failed
+            {coverageSummary.failedCount} failed
           </span>
           <span style={{ fontSize: '0.85rem', color: 'var(--d-muted)' }}>
-            {coverageSummary.excludedOrCancelledGroups} excluded / cancelled
+            {coverageSummary.excludedOrCancelledCount} excluded / cancelled
           </span>
         </div>
 
@@ -951,10 +967,10 @@ export function AiReviewPanel({
           }}
         >
           <span>
-            {coverageSummary.reviewedGroups} +{' '}
-            {coverageSummary.pendingGroups + coverageSummary.runningGroups} +{' '}
-            {coverageSummary.failedGroups} + {coverageSummary.excludedOrCancelledGroups} ={' '}
-            {coverageSummary.totalCandidateGroups}. Counts refer to candidate groups, not
+            {coverageSummary.reviewedCount} +{' '}
+            {coverageSummary.pendingCount + coverageSummary.runningCount} +{' '}
+            {coverageSummary.failedCount} + {coverageSummary.excludedOrCancelledCount} ={' '}
+            {coverageSummary.totalEligibleGroups}. Counts refer to candidate groups, not
             occurrences.
           </span>
           <span>
@@ -1195,7 +1211,7 @@ export function AiReviewPanel({
               }}
             >
               <span>
-                <strong>Candidate groups</strong> ({packetPlan?.coveredCandidateGroupCount ?? 0}{' '}
+                <strong>Candidate groups</strong> ({packetPlan?.totalEligibleGroups ?? 0}{' '}
                 groups across {packetPlan?.packets.length ?? 1} packet(s))
               </span>
               <span className="tag tag-green">Included</span>
@@ -1254,7 +1270,7 @@ export function AiReviewPanel({
               />
               <span>
                 <strong>Per-Run Transmission Consent:</strong> I consent to sending{' '}
-                {packetPlan?.coveredCandidateGroupCount ?? 0} candidate groups in{' '}
+                {packetPlan?.totalEligibleGroups ?? 0} candidate groups in{' '}
                 {packetPlan?.packets.length ?? 1} bounded packet(s) (
                 {(packetByteLength / 1024).toFixed(1)} KiB total) to{' '}
                 {activeProviderMeta?.displayName ?? selectedProvider}. Changing scope, instructions,
@@ -1278,7 +1294,7 @@ export function AiReviewPanel({
               </button>
             )}
 
-            {coverageSummary.failedGroups > 0 && (
+            {coverageSummary.failedCount > 0 && (
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
@@ -1290,8 +1306,8 @@ export function AiReviewPanel({
               </button>
             )}
 
-            {coverageSummary.pendingGroups > 0 &&
-              coverageSummary.reviewedGroups > 0 &&
+            {coverageSummary.pendingCount > 0 &&
+              coverageSummary.reviewedCount > 0 &&
               selectedProvider !== 'manual-packet' && (
                 <button
                   type="button"
@@ -1304,7 +1320,7 @@ export function AiReviewPanel({
               )}
 
             {(isRunningProvider ||
-              (coverageSummary.pendingGroups > 0 && coverageSummary.reviewedGroups > 0)) && (
+              (coverageSummary.pendingCount > 0 && coverageSummary.reviewedCount > 0)) && (
               <button
                 type="button"
                 className="btn btn-sm"
@@ -1367,7 +1383,7 @@ export function AiReviewPanel({
                   }}
                 >
                   <span>
-                    <strong>Packet {pkt.packetIndex + 1}</strong> ({pkt.groupKeys.length} groups ·{' '}
+                    <strong>Packet {pkt.packetIndex}</strong> ({pkt.groupCount} groups ·{' '}
                     {(pkt.byteLength / 1024).toFixed(1)} KiB)
                     {pkt.errorMessage ? ` — ${pkt.errorMessage}` : ''}
                   </span>
@@ -1487,8 +1503,8 @@ export function AiReviewPanel({
                 : ''}
               {coverageSummary.isPartial && (
                 <span className="tag tag-amber" style={{ marginLeft: '0.5rem' }}>
-                  Partial coverage ({coverageSummary.reviewedGroups}/
-                  {coverageSummary.totalCandidateGroups} groups reviewed)
+                  Partial coverage ({coverageSummary.reviewedCount}/
+                  {coverageSummary.totalEligibleGroups} groups reviewed)
                 </span>
               )}
             </div>

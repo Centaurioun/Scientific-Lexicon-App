@@ -1,3 +1,4 @@
+import type { TopNRecommendationLimit } from '@/application/candidate-quality';
 import type { CurationCartState } from '@/application/curation-cart';
 import type { DiscoverWorkspaceLayoutMode } from '@/application/document-session-context';
 import type { ExtractionRun } from '@/domain/extraction';
@@ -14,7 +15,7 @@ let currentSessionSelectedGroupKeys: readonly string[] = [];
 let currentSessionSelectedGroupKey: string | null = null;
 let currentSessionSelectedOccurrenceId: string | null = null;
 let currentSessionLayoutMode: DiscoverWorkspaceLayoutMode = 'research';
-let currentSessionTopN: number | 'all' = 100;
+let currentSessionTopN: TopNRecommendationLimit = 100;
 
 export function getSessionExtractionRun(): ExtractionRun | null {
   return currentSessionRun;
@@ -70,11 +71,11 @@ export function setSessionDiscoverLayoutMode(mode: DiscoverWorkspaceLayoutMode):
   currentSessionLayoutMode = mode;
 }
 
-export function getSessionTopN(): number | 'all' {
+export function getSessionTopN(): TopNRecommendationLimit {
   return currentSessionTopN;
 }
 
-export function setSessionTopN(topN: number | 'all'): void {
+export function setSessionTopN(topN: TopNRecommendationLimit): void {
   currentSessionTopN = topN;
 }
 

@@ -9,7 +9,7 @@ import {
   retrieveSemanticMatchesForSurface,
   type ScopedSemanticEmbeddingIndex,
 } from '@/application/semantic-similarity';
-import type { ManuscriptSection } from '@/domain/phrasebank';
+import type { ImradSection } from '@/domain/phrasebank';
 import type { RankedCandidate } from '@/domain/ranking';
 import type { LanguageUse, LibrarySnapshot, Occurrence } from '@/domain/schema';
 
@@ -29,7 +29,7 @@ export interface DiscoverInspectorProps {
   onStageCandidate: (occurrence: Occurrence, homonymOverrideReason?: string) => void;
   onRejectOccurrence: (occurrenceId: string) => void;
   onOpenFullSource?: () => void;
-  onRouteToPhrasebank?: (surface: string, section: ManuscriptSection) => void;
+  onRouteToPhrasebank?: (surface: string, section: ImradSection) => void;
 }
 
 export function DiscoverInspector({
@@ -51,7 +51,7 @@ export function DiscoverInspector({
   onRouteToPhrasebank,
 }: DiscoverInspectorProps) {
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
-  const [phraseSection, setPhraseSection] = useState<ManuscriptSection>('methods');
+  const [phraseSection, setPhraseSection] = useState<ImradSection>('methods');
 
   const activeOccurrence =
     selectedOccurrence ?? selectedGroup?.occurrences[0] ?? null;
@@ -233,9 +233,10 @@ export function DiscoverInspector({
             <span className="small muted">
               {activeMatchingConcepts.length > 0
                 ? 'Already saved or homonym review'
-                : qualityAssessment?.category === 'academic-phrase-candidate'
+                : qualityAssessment?.category === 'academic-phraseology'
                   ? 'Route to Academic Phrasebank'
-                  : qualityAssessment?.isLowPriorityGenericNoise
+                  : qualityAssessment?.category === 'low-priority-fragment-or-noise' ||
+                      qualityAssessment?.category === 'study-local-label'
                     ? 'Not recommended (study label / generic prose)'
                     : 'Save as new concept or link variant'}
             </span>
@@ -360,7 +361,7 @@ export function DiscoverInspector({
                 className="select"
                 style={{ width: 'auto', minHeight: '1.9rem', padding: '0.15rem 0.45rem', fontSize: '0.76rem' }}
                 value={phraseSection}
-                onChange={(e) => setPhraseSection(e.target.value as ManuscriptSection)}
+                onChange={(e) => setPhraseSection(e.target.value as ImradSection)}
               >
                 <option value="introduction">Introduction</option>
                 <option value="methods">Methods</option>
