@@ -1,3 +1,7 @@
+# Current product-refinement dispatch (2026-12-02)
+
+Block 03 terminal engineering acceptance TF-B03-ADR-004 applies to qualified commit `83ce34c239250c5f769284e3334a001059891e2d`; main has since integrated that exact source. The historical instructions below are preserved for provenance, not an active Block 03 assignment. Owner requests a new incremental product refinement. Read `docs/product-refinement/ROADMAP.md` for roadmap; execute ONLY the separately supplied microtask prompt. `docs/product-refinement/PR01-DISCOVER-REVIEW-GROUPS.md` is the first bounded execution packet. No other task or live provider call is authorized by the roadmap. PR01 preserves all previous safety constraints; later provider integrations need their own explicit scoped execution and consent. G4/G5/G6 remain unchanged. No unattended merge/release.
+
 # TermForge application instructions
 
 ## Active assignment status
