@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   EXPRESSION_ROLES,
   formatLanguageUse,
@@ -17,7 +17,11 @@ import {
   createExpressionRecord,
   createProvenanceRecord,
 } from '@/domain/schema';
-import type { ChangePayload } from '@/domain/changes';
+import type { ChangeOp, ChangePayload } from '@/domain/changes';
+import {
+  createHomonymOverrideDecisionOp,
+  evaluateCandidateDuplicatePreflight,
+} from '@/application/library';
 
 export type LanguageOptionValue = 'en' | 'en-US' | 'en-GB' | 'tr' | 'shared' | 'undetermined';
 
@@ -47,6 +51,7 @@ interface ConceptEditorProps {
   onCancel: () => void;
   onPropose: (payload: ChangePayload) => Promise<void>;
   onValidationError: (message: string) => void;
+  onSwitchToAddExpression?: (concept: Concept) => void;
 }
 
 export function ConceptEditor({
@@ -56,6 +61,7 @@ export function ConceptEditor({
   onCancel,
   onPropose,
   onValidationError,
+  onSwitchToAddExpression,
 }: ConceptEditorProps) {
   const initialText = mode.kind === 'edit-expression' ? mode.expression.text : '';
   const initialLang: LanguageOptionValue =
@@ -66,6 +72,7 @@ export function ConceptEditor({
   const [text, setText] = useState(initialText);
   const [language, setLanguage] = useState<LanguageOptionValue>(initialLang);
   const [role, setRole] = useState<ExpressionRole>(initialRole);
+  const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const conceptForMetadata = mode.kind === 'edit-concept-metadata' ? mode.concept : null;
   const expressionForMetadata = mode.kind === 'edit-expression-lexical-metadata' ? mode.expression : null;
@@ -80,6 +87,45 @@ export function ConceptEditor({
   const [lexicalNote, setLexicalNote] = useState(() => expressionForMetadata?.lexicalMetadata.note ?? '');
   const textInputRef = useRef<HTMLInputElement | null>(null);
 
+  const duplicatePreflight = useMemo(() => {
+    if (
+      mode.kind !== 'create-concept' &&
+      mode.kind !== 'add-expression' &&
+      mode.kind !== 'edit-expression'
+    ) {
+      return null;
+    }
+    if (text.trim().length === 0) return null;
+    const langUse = parseLanguageOption(language);
+    const trimmedReason = homonymOverrideReason.trim();
+    return evaluateCandidateDuplicatePreflight({
+      snapshot,
+      mode:
+        mode.kind === 'create-concept'
+          ? { kind: 'create-concept' }
+          : mode.kind === 'add-expression'
+            ? { kind: 'add-expression', targetConceptId: mode.concept.id }
+            : {
+                kind: 'edit-expression',
+                expressionId: mode.expression.id,
+                targetConceptId: mode.expression.conceptId,
+              },
+      text,
+      language: langUse,
+      homonymOverride:
+        trimmedReason.length >= 3
+          ? {
+              confirmed: true,
+              reason: trimmedReason,
+              libraryGeneration: snapshot.libraryGeneration,
+              baseLibraryRevision: snapshot.libraryRevision,
+              observedSurface: text.trim(),
+              language: langUse,
+            }
+          : null,
+    });
+  }, [mode, snapshot, text, language, homonymOverrideReason]);
+
   if (mode.kind === 'idle') {
     return (
       <section className="panel sticky-panel" aria-labelledby="editor-idle-heading">
@@ -93,7 +139,7 @@ export function ConceptEditor({
         <hr className="divider" />
         <div className="stack-sm small muted">
           <div>• Partial bilingual concepts (EN-only, TR-only, shared) are valid.</div>
-          <div>• Identical surface forms (e.g., PD) may belong to separate concepts.</div>
+          <div>• Identical surface forms (e.g., PD) may belong to separate concepts via explicit homonym override.</div>
           <div>• Original scientific Unicode, spelling, punctuation, and case are preserved.</div>
           <div>• Every canonical change requires immutable preview and explicit approval.</div>
         </div>
@@ -193,43 +239,87 @@ export function ConceptEditor({
     const now = new Date().toISOString();
     const langUse = parseLanguageOption(language);
 
+    if (duplicatePreflight?.status === 'same-concept-exact-duplicate') {
+      const msg = duplicatePreflight.message;
+      setLocalError(msg);
+      onValidationError(msg);
+      return;
+    }
+
     try {
       if (mode.kind === 'create-concept') {
+        const hasDuplicateCollision =
+          duplicatePreflight &&
+          (duplicatePreflight.status === 'existing-active-collision' ||
+            duplicatePreflight.status === 'homonym-override-ready' ||
+            duplicatePreflight.status === 'existing-inactive-collision');
+
+        let effectiveReason = homonymOverrideReason.trim();
+        if (
+          duplicatePreflight?.status === 'existing-active-collision' &&
+          effectiveReason.length < 3
+        ) {
+          if (role === 'abbreviation' || role === 'acronym') {
+            effectiveReason = `Distinct scientific abbreviation/acronym homonym (${text.trim()})`;
+          } else {
+            const msg = `${duplicatePreflight.message} Link to the existing concept instead, or enter a distinct homonym override reason below.`;
+            setLocalError(msg);
+            onValidationError(msg);
+            return;
+          }
+        }
+
         const conceptId = crypto.randomUUID();
         const expressionId = crypto.randomUUID();
         const provenanceId = crypto.randomUUID();
+        const ops: ChangeOp[] = [
+          {
+            kind: 'createConcept',
+            opId: crypto.randomUUID(),
+            concept: createConceptRecord({
+              id: conceptId,
+              createdAt: now,
+              updatedAt: now,
+            }),
+            firstExpression: createExpressionRecord({
+              id: expressionId,
+              conceptId,
+              text,
+              language: langUse,
+              role,
+              createdAt: now,
+              updatedAt: now,
+            }),
+            provenance: createProvenanceRecord({
+              id: provenanceId,
+              expressionId,
+              kind: 'manual',
+              createdAt: now,
+              source: null,
+            }),
+          },
+        ];
+
+        if (hasDuplicateCollision && effectiveReason.length >= 3) {
+          ops.push(
+            createHomonymOverrideDecisionOp({
+              opId: crypto.randomUUID(),
+              decisionId: crypto.randomUUID(),
+              conceptId,
+              observedSurface: text.trim(),
+              language: langUse,
+              reason: effectiveReason,
+              nowIso: now,
+            }),
+          );
+        }
+
         await onPropose({
           schemaVersion: 2,
           libraryGeneration: snapshot.libraryGeneration,
           batchId: crypto.randomUUID(),
           baseLibraryRevision: snapshot.libraryRevision,
-          ops: [
-            {
-              kind: 'createConcept',
-              opId: crypto.randomUUID(),
-              concept: createConceptRecord({
-                id: conceptId,
-                createdAt: now,
-                updatedAt: now,
-              }),
-              firstExpression: createExpressionRecord({
-                id: expressionId,
-                conceptId,
-                text,
-                language: langUse,
-                role,
-                createdAt: now,
-                updatedAt: now,
-              }),
-              provenance: createProvenanceRecord({
-                id: provenanceId,
-                expressionId,
-                kind: 'manual',
-                createdAt: now,
-                source: null,
-              }),
-            },
-          ],
+          ops,
         });
       } else if (mode.kind === 'add-expression') {
         const expressionId = crypto.randomUUID();
@@ -325,6 +415,65 @@ export function ConceptEditor({
         </div>
       )}
 
+      {duplicatePreflight && duplicatePreflight.status !== 'clear' && (
+        <div
+          className={`banner ${
+            duplicatePreflight.status === 'same-concept-exact-duplicate'
+              ? 'banner-error'
+              : 'banner-warning'
+          } stack-sm`}
+          data-testid="editor-duplicate-preflight-panel"
+        >
+          <div>
+            <strong>Duplicate / Homonym Preflight ({duplicatePreflight.status}):</strong>{' '}
+            {duplicatePreflight.message}
+          </div>
+          {duplicatePreflight.matchingConcepts.length > 0 && (
+            <div className="row-inline small" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+              {duplicatePreflight.matchingConcepts.map((mc) => {
+                const targetConcept = snapshot.concepts.find((c) => c.id === mc.conceptId);
+                return (
+                  <div key={mc.conceptId} className="row-inline" style={{ gap: '0.3rem' }}>
+                    <span className="tag tag-mono">
+                      {mc.preferredLabel} (concept {mc.conceptId.slice(0, 8)} ·{' '}
+                      {mc.conceptLifecycleStatus})
+                    </span>
+                    {mode.kind === 'create-concept' && targetConcept && onSwitchToAddExpression && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        data-testid={`switch-to-link-concept-${mc.conceptId.slice(0, 8)}`}
+                        onClick={() => onSwitchToAddExpression(targetConcept)}
+                      >
+                        Link to existing concept {mc.conceptId.slice(0, 8)} instead
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {mode.kind === 'create-concept' && duplicatePreflight.canOverrideAsHomonym && (
+            <div className="field">
+              <label htmlFor="editor-homonym-override-reason">
+                Distinct homonym override reason (required to create a separate concept with the same surface)
+              </label>
+              <input
+                id="editor-homonym-override-reason"
+                type="text"
+                className="input"
+                data-testid="editor-homonym-override-input"
+                value={homonymOverrideReason}
+                onChange={(e) => setHomonymOverrideReason(e.target.value)}
+                placeholder="e.g., Distinct scientific meaning (Probing Depth vs Parkinson Disease)"
+                disabled={disabled}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {localError && (
         <div className="banner banner-error" role="alert">
           {localError}
@@ -401,3 +550,4 @@ export function ConceptEditor({
     </section>
   );
 }
+

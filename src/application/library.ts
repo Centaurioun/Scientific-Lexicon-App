@@ -17,6 +17,24 @@ import {
   type ChangePayload,
   type ProposedChange,
 } from '@/domain/changes';
+import {
+  createHomonymOverrideDecisionOp,
+  DUPLICATE_POLICY_VERSION,
+  evaluateCandidateDuplicatePreflight,
+  HOMONYM_OVERRIDE_DOMAIN_SCOPE,
+  HOMONYM_OVERRIDE_POLICY_VERSION,
+  projectLexiconDuplicateReview,
+  verifyBatchDuplicatePolicy,
+  type BatchDuplicateVerificationOptions,
+  type DuplicateConceptMatch,
+  type DuplicateExpressionMatch,
+  type DuplicatePreflightResult,
+  type DuplicatePreflightStatus,
+  type HomonymOverrideIntent,
+  type LexiconDuplicateCluster,
+  type LexiconDuplicateClusterKind,
+  type LexiconDuplicateReviewSummary,
+} from '@/domain/duplicate-policy';
 import type { LibraryRepository, RecoveryRepository } from '@/domain/repository';
 import {
   compareCodeUnits,
@@ -26,6 +44,25 @@ import {
   type ExpressionRole,
   type LibrarySnapshot,
 } from '@/domain/schema';
+
+export {
+  createHomonymOverrideDecisionOp,
+  DUPLICATE_POLICY_VERSION,
+  evaluateCandidateDuplicatePreflight,
+  HOMONYM_OVERRIDE_DOMAIN_SCOPE,
+  HOMONYM_OVERRIDE_POLICY_VERSION,
+  projectLexiconDuplicateReview,
+  verifyBatchDuplicatePolicy,
+  type BatchDuplicateVerificationOptions,
+  type DuplicateConceptMatch,
+  type DuplicateExpressionMatch,
+  type DuplicatePreflightResult,
+  type DuplicatePreflightStatus,
+  type HomonymOverrideIntent,
+  type LexiconDuplicateCluster,
+  type LexiconDuplicateClusterKind,
+  type LexiconDuplicateReviewSummary,
+};
 
 export type LookupMode = 'substring' | 'exact' | 'prefix' | 'case-insensitive-view';
 export type LibraryLanguageFilter = 'all' | 'en' | 'tr' | 'shared' | 'undetermined';
@@ -148,6 +185,7 @@ export function findHomonymSiblings(
 export async function proposeChange(
   snapshot: LibrarySnapshot,
   payload: ChangePayload,
+  options: BatchDuplicateVerificationOptions = {},
 ): Promise<ProposedChange> {
   const validSnapshot = parseLibrarySnapshot(snapshot);
   const validPayload = parseChangePayload(payload);
@@ -155,6 +193,10 @@ export async function proposeChange(
     throw new Error(
       `Proposal libraryGeneration "${validPayload.libraryGeneration}" does not match snapshot generation "${validSnapshot.libraryGeneration}".`,
     );
+  }
+  const dupCheck = verifyBatchDuplicatePolicy(validSnapshot, validPayload, options);
+  if (!dupCheck.ok) {
+    throw new Error(dupCheck.reason);
   }
   const frozenPayload = cloneAndFreezeJson(validPayload);
   const payloadDigest = await digest(frozenPayload);

@@ -6,6 +6,10 @@ import {
   type ChangePayload,
   type ProposedChange,
 } from '@/domain/changes';
+import {
+  areLanguagesDuplicateCompatible,
+  computeConservativeDuplicateKey,
+} from '@/domain/duplicate-policy';
 import type { ReviewComparisonSummary } from '@/domain/review-comparison';
 import { REVIEW_EXCHANGE_LIMITS, type ReviewTaskPacketV1 } from '@/domain/review-exchange';
 import {
@@ -194,6 +198,7 @@ export async function buildEnrichmentProposalPlan(params: {
       );
     }
 
+    const itemKeyInfo = computeConservativeDuplicateKey(item.text, item.language);
     const existingConceptExprs = exprsByConcept.get(concept.id) ?? [];
     for (const existing of existingConceptExprs) {
       if (existing.text === item.text) {
@@ -206,9 +211,23 @@ export async function buildEnrichmentProposalPlan(params: {
           `Duplicate expression blocked on concept ${concept.id}: exact form "${item.text}" already exists.`,
         );
       }
+      if (
+        itemKeyInfo.kind !== 'exact' &&
+        areLanguagesDuplicateCompatible(existing.language, item.language)
+      ) {
+        const existingKey = computeConservativeDuplicateKey(existing.text, existing.language);
+        if (
+          existingKey.kind === itemKeyInfo.kind &&
+          existingKey.canonicalKey === itemKeyInfo.canonicalKey
+        ) {
+          throw new EnrichmentPlanningError(
+            `Duplicate case-variant blocked on concept ${concept.id}: "${item.text}" collides with existing expression "${existing.text}" under conservative case policy.`,
+          );
+        }
+      }
     }
 
-    const intraKey = `${concept.id}\u0000${item.text}`;
+    const intraKey = `${concept.id}\u0000${itemKeyInfo.kind}:${itemKeyInfo.canonicalKey}`;
     if (batchSeenConceptSurface.has(intraKey)) {
       throw new EnrichmentPlanningError(
         `Duplicate selection in batch: concept ${concept.id} already includes "${item.text}".`,

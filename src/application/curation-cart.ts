@@ -5,6 +5,13 @@ import {
   type ChangePayload,
 } from '@/domain/changes';
 import {
+  areLanguagesDuplicateCompatible,
+  computeConservativeDuplicateKey,
+  createHomonymOverrideDecisionOp,
+  evaluateCandidateDuplicatePreflight,
+  type DuplicateConceptMatch,
+} from '@/domain/duplicate-policy';
+import {
   compareOccurrences,
   makeOccurrenceId,
   type ExtractionRun,
@@ -27,6 +34,7 @@ import {
   createExpressionRecord,
   createProvenanceRecord,
 } from '@/domain/schema';
+import type { ReviewGroup } from './review-groups';
 import type { RetainedRunMeta } from '@/features/extraction/concurrency-controller';
 
 export const MAX_CURATION_CART_OPS = 250;
@@ -40,6 +48,7 @@ export interface CreateConceptCartItem {
   readonly surface: string;
   readonly language: LanguageUse;
   readonly role: ExpressionRole;
+  readonly homonymOverrideReason?: string | null;
 }
 
 export interface AddExpressionCartItem {
@@ -71,6 +80,7 @@ export interface CurationCartItemPatch {
   readonly language?: LanguageUse;
   readonly role?: ExpressionRole;
   readonly targetConceptId?: string;
+  readonly homonymOverrideReason?: string | null;
 }
 
 function makeCartItemDuplicateKey(draft: CurationCartItemDraft | CurationCartItem): string {
@@ -79,6 +89,24 @@ function makeCartItemDuplicateKey(draft: CurationCartItemDraft | CurationCartIte
     return `createConcept::${langKey}::${draft.surface}`;
   }
   return `addExpression::${draft.targetConceptId}::${langKey}::${draft.surface}`;
+}
+
+export function countRequiredOpsForCartItems(
+  items: readonly (CurationCartItem | CurationCartItemDraft)[],
+  includeRetainDocument = false,
+): number {
+  let count = includeRetainDocument ? 1 : 0;
+  for (const item of items) {
+    count += 1;
+    if (
+      item.kind === 'createConcept' &&
+      item.homonymOverrideReason &&
+      item.homonymOverrideReason.trim().length >= 3
+    ) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 export async function createEmptyCurationCart(run: ExtractionRun): Promise<CurationCartState> {
@@ -108,10 +136,11 @@ export function addCartItem(
   draft: CurationCartItemDraft,
   includeRetainDocumentReserved = false,
 ): CurationCartState {
-  const maxItems = includeRetainDocumentReserved
-    ? MAX_CURATION_CART_OPS - 1
-    : MAX_CURATION_CART_OPS;
-  if (cart.items.length >= maxItems) {
+  const projectedOps = countRequiredOpsForCartItems(
+    [...cart.items, draft],
+    includeRetainDocumentReserved,
+  );
+  if (projectedOps > MAX_CURATION_CART_OPS) {
     throw new RangeError(
       `Staged curation cart exceeds the ${MAX_CURATION_CART_OPS}-operation batch limit. Propose and commit the current batch before staging additional items.`,
     );
@@ -122,7 +151,10 @@ export function addCartItem(
   if (draft.start < 0 || draft.end <= draft.start) {
     throw new RangeError(`Invalid span [${draft.start}, ${draft.end}) for staged curation item.`);
   }
-  if (draft.kind === 'addExpression' && (!draft.targetConceptId || draft.targetConceptId.trim().length === 0)) {
+  if (
+    draft.kind === 'addExpression' &&
+    (!draft.targetConceptId || draft.targetConceptId.trim().length === 0)
+  ) {
     throw new RangeError('Target concept ID is required when staging a linked form.');
   }
 
@@ -132,6 +164,26 @@ export function addCartItem(
     throw new Error(
       `Candidate "${draft.surface}" (${formatLanguageUse(draft.language)}) is already staged in the curation cart with the same action.`,
     );
+  }
+
+  // Conservative safe-case intra-cart collision prevention for createConcept
+  if (draft.kind === 'createConcept') {
+    const draftKey = computeConservativeDuplicateKey(draft.surface, draft.language);
+    const hasOverride =
+      draft.homonymOverrideReason && draft.homonymOverrideReason.trim().length >= 3;
+    if (!hasOverride) {
+      const safeCaseCollision = cart.items.find((item) => {
+        if (item.kind !== 'createConcept') return false;
+        if (!areLanguagesDuplicateCompatible(draft.language, item.language)) return false;
+        const itemKey = computeConservativeDuplicateKey(item.surface, item.language);
+        return itemKey.kind === draftKey.kind && itemKey.canonicalKey === draftKey.canonicalKey;
+      });
+      if (safeCaseCollision) {
+        throw new Error(
+          `Candidate "${draft.surface}" collides with already-staged concept "${safeCaseCollision.surface}" under conservative case policy (${draftKey.canonicalKey}). Remove the duplicate or specify an explicit homonym override reason.`,
+        );
+      }
+    }
   }
 
   const itemId = crypto.randomUUID();
@@ -146,6 +198,9 @@ export function addCartItem(
           surface: draft.surface,
           language: draft.language,
           role: draft.role,
+          ...(draft.homonymOverrideReason
+            ? { homonymOverrideReason: draft.homonymOverrideReason.trim() }
+            : {}),
         }
       : {
           itemId,
@@ -173,10 +228,15 @@ export function updateCartItem(
   const nextItems = cart.items.map((item): CurationCartItem => {
     if (item.itemId !== itemId) return item;
     if (item.kind === 'createConcept') {
+      const nextReason =
+        patch.homonymOverrideReason !== undefined
+          ? patch.homonymOverrideReason
+          : item.homonymOverrideReason;
       return {
         ...item,
         language: patch.language ?? item.language,
         role: patch.role ?? item.role,
+        ...(nextReason ? { homonymOverrideReason: nextReason } : { homonymOverrideReason: null }),
       };
     }
     return {
@@ -247,7 +307,7 @@ export function buildCurationCartProposalPayload(
     throw new Error('Staged curation cart is empty.');
   }
 
-  const totalOps = cart.items.length + (input.includeRetainDocument ? 1 : 0);
+  const totalOps = countRequiredOpsForCartItems(cart.items, input.includeRetainDocument);
   if (totalOps > MAX_CURATION_CART_OPS) {
     throw new RangeError(
       `Staged batch requires ${totalOps} operations, which exceeds the ${MAX_CURATION_CART_OPS}-operation batch limit. Remove at least ${totalOps - MAX_CURATION_CART_OPS} item(s) before proposing.`,
@@ -329,6 +389,27 @@ export function buildCurationCartProposalPayload(
         : null;
 
     if (item.kind === 'createConcept') {
+      const preflight = evaluateCandidateDuplicatePreflight({
+        snapshot,
+        mode: { kind: 'create-concept' },
+        text: item.surface,
+        language: item.language,
+        homonymOverride:
+          item.homonymOverrideReason && item.homonymOverrideReason.trim().length >= 3
+            ? {
+                confirmed: true,
+                reason: item.homonymOverrideReason.trim(),
+                libraryGeneration: snapshot.libraryGeneration,
+                baseLibraryRevision: snapshot.libraryRevision,
+                observedSurface: item.surface,
+                language: item.language,
+              }
+            : null,
+      });
+      if (preflight.blocking) {
+        throw new Error(preflight.message);
+      }
+
       const conceptId = crypto.randomUUID();
       const expressionId = crypto.randomUUID();
       ops.push({
@@ -356,7 +437,31 @@ export function buildCurationCartProposalPayload(
           source: provenanceSource,
         }),
       });
+
+      if (item.homonymOverrideReason && item.homonymOverrideReason.trim().length >= 3) {
+        ops.push(
+          createHomonymOverrideDecisionOp({
+            opId: crypto.randomUUID(),
+            decisionId: crypto.randomUUID(),
+            conceptId,
+            observedSurface: item.surface,
+            language: item.language,
+            reason: item.homonymOverrideReason.trim(),
+            nowIso: now,
+          }),
+        );
+      }
     } else {
+      const preflight = evaluateCandidateDuplicatePreflight({
+        snapshot,
+        mode: { kind: 'add-expression', targetConceptId: item.targetConceptId },
+        text: item.surface,
+        language: item.language,
+      });
+      if (preflight.blocking) {
+        throw new Error(preflight.message);
+      }
+
       const expectedRev = nextExpectedConceptRev.get(item.targetConceptId);
       if (expectedRev === undefined) {
         throw new Error(
@@ -399,6 +504,429 @@ export function buildCurationCartProposalPayload(
     },
     retainMeta,
     stagedItemIds: cart.items.map((item) => item.itemId),
+  };
+}
+
+// --- PR04: Multi-Selection & Unique-Level Bulk Curation Planner ---
+
+export type BulkGroupActionOverride =
+  | { readonly kind: 'auto' }
+  | {
+      readonly kind: 'create-concept';
+      readonly surface?: string;
+      readonly language?: LanguageUse;
+      readonly role?: ExpressionRole;
+      readonly homonymOverrideReason?: string;
+    }
+  | {
+      readonly kind: 'link-existing';
+      readonly targetConceptId: string;
+      readonly surface?: string;
+      readonly language?: LanguageUse;
+      readonly role?: ExpressionRole;
+    }
+  | { readonly kind: 'split-subgroups' }
+  | { readonly kind: 'exclude' };
+
+export interface BulkPlannedItem {
+  readonly groupKey: string;
+  readonly subgroupKey: string | null;
+  readonly displaySurface: string;
+  readonly occurrenceCount: number;
+  readonly draft: CurationCartItemDraft;
+  readonly matchedConcepts: readonly DuplicateConceptMatch[];
+  readonly explanation: string;
+}
+
+export interface BulkExcludedItem {
+  readonly groupKey: string;
+  readonly displaySurface: string;
+  readonly reasonKind:
+    | 'excluded-by-user'
+    | 'already-registered'
+    | 'ambiguous-existing-match'
+    | 'mixed-group-requires-split-or-target'
+    | 'duplicate-conflict'
+    | 'intra-batch-duplicate';
+  readonly message: string;
+  readonly matchingConcepts: readonly DuplicateConceptMatch[];
+}
+
+export interface BulkCurationBatchSlice {
+  readonly batchIndex: number;
+  readonly totalBatches: number;
+  readonly items: readonly BulkPlannedItem[];
+  readonly operationCount: number;
+}
+
+export interface BulkCurationPlan {
+  readonly baseLibraryRevision: number;
+  readonly libraryGeneration: string;
+  readonly eligibleItems: readonly BulkPlannedItem[];
+  readonly excludedItems: readonly BulkExcludedItem[];
+  readonly batches: readonly BulkCurationBatchSlice[];
+  readonly totalOperations: number;
+  readonly requiresMultipleBatches: boolean;
+}
+
+/**
+ * Evaluates a set of selected ReviewGroups at the unique expression/meaning level
+ * (never generating redundant per-occurrence operations) and partitions eligible
+ * operations into explicit <= 250-op atomic batches.
+ */
+export function planBulkCurationForGroups(params: {
+  readonly selectedGroups: readonly ReviewGroup[];
+  readonly snapshot: LibrarySnapshot;
+  readonly defaultLanguage?: LanguageUse;
+  readonly defaultCreateRole?: ExpressionRole;
+  readonly defaultLinkRole?: ExpressionRole;
+  readonly overridesByGroupKey?: Readonly<Record<string, BulkGroupActionOverride>>;
+  readonly includeRetainInFirstBatch?: boolean;
+}): BulkCurationPlan {
+  const {
+    selectedGroups,
+    snapshot,
+    defaultLanguage = { kind: 'language', tag: 'en' },
+    defaultCreateRole = 'preferred',
+    defaultLinkRole = 'alternative',
+    overridesByGroupKey = {},
+    includeRetainInFirstBatch = false,
+  } = params;
+
+  const eligibleItems: BulkPlannedItem[] = [];
+  const excludedItems: BulkExcludedItem[] = [];
+  const seenKeysInPlan = new Set<string>();
+
+  const tryQueueSurface = (input: {
+    groupKey: string;
+    subgroupKey: string | null;
+    surface: string;
+    repOcc: Occurrence;
+    occurrenceCount: number;
+    override: BulkGroupActionOverride;
+  }) => {
+    const { groupKey, subgroupKey, surface, repOcc, occurrenceCount, override } = input;
+    if (override.kind === 'exclude') {
+      excludedItems.push({
+        groupKey,
+        displaySurface: surface,
+        reasonKind: 'excluded-by-user',
+        message: 'Explicitly excluded from bulk selection by researcher.',
+        matchingConcepts: [],
+      });
+      return;
+    }
+
+    const lang =
+      (override.kind === 'create-concept' || override.kind === 'link-existing') &&
+      override.language
+        ? override.language
+        : defaultLanguage;
+
+    if (override.kind === 'link-existing') {
+      const role = override.role ?? defaultLinkRole;
+      const preflight = evaluateCandidateDuplicatePreflight({
+        snapshot,
+        mode: { kind: 'add-expression', targetConceptId: override.targetConceptId },
+        text: surface,
+        language: lang,
+      });
+      if (preflight.blocking) {
+        excludedItems.push({
+          groupKey,
+          displaySurface: surface,
+          reasonKind:
+            preflight.status === 'same-concept-exact-duplicate'
+              ? 'already-registered'
+              : 'duplicate-conflict',
+          message: preflight.message,
+          matchingConcepts: preflight.matchingConcepts,
+        });
+        return;
+      }
+      const planKey = `link::${override.targetConceptId}::${formatLanguageUse(lang)}::${surface}`;
+      if (seenKeysInPlan.has(planKey)) {
+        excludedItems.push({
+          groupKey,
+          displaySurface: surface,
+          reasonKind: 'intra-batch-duplicate',
+          message: `Duplicate link operation for "${surface}" → ${override.targetConceptId.slice(0, 8)} already queued in this selection.`,
+          matchingConcepts: preflight.matchingConcepts,
+        });
+        return;
+      }
+      seenKeysInPlan.add(planKey);
+      eligibleItems.push({
+        groupKey,
+        subgroupKey,
+        displaySurface: surface,
+        occurrenceCount,
+        draft: {
+          kind: 'addExpression',
+          occurrenceId: repOcc.id,
+          start: repOcc.start,
+          end: repOcc.end,
+          surface,
+          targetConceptId: override.targetConceptId,
+          language: lang,
+          role,
+        },
+        matchedConcepts: preflight.matchingConcepts,
+        explanation: `Link "${surface}" (${occurrenceCount} occ.) as ${role} to existing concept ${override.targetConceptId.slice(0, 8)}.`,
+      });
+      return;
+    }
+
+    // Check create-concept preflight
+    const homonymReason =
+      override.kind === 'create-concept' ? override.homonymOverrideReason : undefined;
+    const createPreflight = evaluateCandidateDuplicatePreflight({
+      snapshot,
+      mode: { kind: 'create-concept' },
+      text: surface,
+      language: lang,
+      homonymOverride:
+        homonymReason && homonymReason.trim().length >= 3
+          ? {
+              confirmed: true,
+              reason: homonymReason.trim(),
+              libraryGeneration: snapshot.libraryGeneration,
+              baseLibraryRevision: snapshot.libraryRevision,
+              observedSurface: surface,
+              language: lang,
+            }
+          : null,
+    });
+
+    const activeMatches = createPreflight.matchingConcepts.filter(
+      (c) => c.hasExactActiveMatch || c.hasSafeCaseActiveMatch,
+    );
+
+    // In 'auto' mode, if a single existing active concept matches:
+    // - If exact form + language is already registered on that concept -> skip as already-registered
+    // - If it is a new case/surface variant not yet on that concept -> default to linking to that concept!
+    // - If > 1 existing active concepts match -> exclude as ambiguous until researcher selects a target concept
+    if (override.kind === 'auto' && activeMatches.length > 0) {
+      if (activeMatches.length > 1) {
+        excludedItems.push({
+          groupKey,
+          displaySurface: surface,
+          reasonKind: 'ambiguous-existing-match',
+          message: `"${surface}" matches ${activeMatches.length} distinct active concepts (${activeMatches.map((c) => `${c.preferredLabel} [${c.conceptId.slice(0, 8)}]`).join(', ')}). Disambiguate target concept or specify a homonym override.`,
+          matchingConcepts: activeMatches,
+        });
+        return;
+      }
+
+      const singleMatch = activeMatches[0];
+      const alreadyHasExact = singleMatch.matchingExpressions.some(
+        (m) =>
+          m.text === surface &&
+          formatLanguageUse(m.language) === formatLanguageUse(lang) &&
+          m.lifecycleStatus === 'active',
+      );
+      if (alreadyHasExact) {
+        excludedItems.push({
+          groupKey,
+          displaySurface: surface,
+          reasonKind: 'already-registered',
+          message: `"${surface}" (${formatLanguageUse(lang)}) is already registered on concept ${singleMatch.preferredLabel} (${singleMatch.conceptId.slice(0, 8)}).`,
+          matchingConcepts: [singleMatch],
+        });
+        return;
+      }
+
+      // Safe-case or new variant of single existing concept -> link as alternative expression instead of creating a duplicate concept
+      const planKey = `link::${singleMatch.conceptId}::${formatLanguageUse(lang)}::${surface}`;
+      if (seenKeysInPlan.has(planKey)) {
+        return;
+      }
+      seenKeysInPlan.add(planKey);
+      eligibleItems.push({
+        groupKey,
+        subgroupKey,
+        displaySurface: surface,
+        occurrenceCount,
+        draft: {
+          kind: 'addExpression',
+          occurrenceId: repOcc.id,
+          start: repOcc.start,
+          end: repOcc.end,
+          surface,
+          targetConceptId: singleMatch.conceptId,
+          language: lang,
+          role: defaultLinkRole,
+        },
+        matchedConcepts: [singleMatch],
+        explanation: `Auto-linked variant "${surface}" (${occurrenceCount} occ.) to existing concept "${singleMatch.preferredLabel}" (${singleMatch.conceptId.slice(0, 8)}) instead of creating a duplicate concept.`,
+      });
+      return;
+    }
+
+    if (createPreflight.blocking) {
+      excludedItems.push({
+        groupKey,
+        displaySurface: surface,
+        reasonKind: 'duplicate-conflict',
+        message: createPreflight.message,
+        matchingConcepts: createPreflight.matchingConcepts,
+      });
+      return;
+    }
+
+    const dupKey = computeConservativeDuplicateKey(surface, lang);
+    const planKey =
+      homonymReason && homonymReason.trim().length >= 3
+        ? `create-homonym::${formatLanguageUse(lang)}::${surface}::${homonymReason.trim()}`
+        : `create::${dupKey.kind}::${dupKey.canonicalKey}`;
+
+    if (seenKeysInPlan.has(planKey)) {
+      excludedItems.push({
+        groupKey,
+        displaySurface: surface,
+        reasonKind: 'intra-batch-duplicate',
+        message: `"${surface}" collides with another selected candidate under conservative case policy (${dupKey.canonicalKey}).`,
+        matchingConcepts: createPreflight.matchingConcepts,
+      });
+      return;
+    }
+    seenKeysInPlan.add(planKey);
+
+    const role =
+      override.kind === 'create-concept' && override.role ? override.role : defaultCreateRole;
+    eligibleItems.push({
+      groupKey,
+      subgroupKey,
+      displaySurface: surface,
+      occurrenceCount,
+      draft: {
+        kind: 'createConcept',
+        occurrenceId: repOcc.id,
+        start: repOcc.start,
+        end: repOcc.end,
+        surface,
+        language: lang,
+        role,
+        ...(homonymReason && homonymReason.trim().length >= 3
+          ? { homonymOverrideReason: homonymReason.trim() }
+          : {}),
+      },
+      matchedConcepts: createPreflight.matchingConcepts,
+      explanation:
+        homonymReason && homonymReason.trim().length >= 3
+          ? `Create distinct homonym concept "${surface}" (${occurrenceCount} occ., reason: "${homonymReason.trim()}").`
+          : `Create new concept "${surface}" (${occurrenceCount} occ., ${formatLanguageUse(lang)} · ${role}).`,
+    });
+  };
+
+  for (const group of selectedGroups) {
+    const override = overridesByGroupKey[group.key] ?? { kind: 'auto' };
+    if (override.kind === 'exclude') {
+      excludedItems.push({
+        groupKey: group.key,
+        displaySurface: group.displaySurface,
+        reasonKind: 'excluded-by-user',
+        message: 'Explicitly excluded from bulk selection by researcher.',
+        matchingConcepts: [],
+      });
+      continue;
+    }
+
+    if (override.kind === 'split-subgroups') {
+      for (const sg of group.subgroups) {
+        const repOcc = sg.occurrences[0];
+        if (!repOcc) continue;
+        const sgOverride: BulkGroupActionOverride =
+          sg.conceptIds.length === 1
+            ? { kind: 'link-existing', targetConceptId: sg.conceptIds[0] }
+            : { kind: 'auto' };
+        tryQueueSurface({
+          groupKey: group.key,
+          subgroupKey: sg.subgroupKey,
+          surface: sg.surface,
+          repOcc,
+          occurrenceCount: sg.count,
+          override: sgOverride,
+        });
+      }
+      continue;
+    }
+
+    // Never silently collapse mixed-association or ambiguous multi-concept groups in auto mode
+    if (
+      override.kind === 'auto' &&
+      (group.hasMixedAssociations ||
+        group.occurrences.some((o) => o.state === 'ambiguous' && o.conceptIds.length > 1))
+    ) {
+      excludedItems.push({
+        groupKey: group.key,
+        displaySurface: group.displaySurface,
+        reasonKind: 'mixed-group-requires-split-or-target',
+        message: `Review group "${group.displaySurface}" has mixed concept associations or ambiguous occurrences (${group.subgroups.length} subgroups). Split subgroups or choose an explicit target concept before bulk commit.`,
+        matchingConcepts: [],
+      });
+      continue;
+    }
+
+    const repOcc = group.occurrences[0];
+    if (!repOcc) continue;
+    const chosenSurface =
+      (override.kind === 'create-concept' || override.kind === 'link-existing') && override.surface
+        ? override.surface
+        : group.displaySurface;
+
+    tryQueueSurface({
+      groupKey: group.key,
+      subgroupKey: null,
+      surface: chosenSurface,
+      repOcc,
+      occurrenceCount: group.occurrenceCount,
+      override,
+    });
+  }
+
+  // Partition eligibleItems into bounded atomic batches where each batch requires <= MAX_CURATION_CART_OPS operations
+  const rawSlices: Array<{ items: BulkPlannedItem[]; opCount: number }> = [];
+  let currentItems: BulkPlannedItem[] = [];
+  let currentOpCount = includeRetainInFirstBatch ? 1 : 0;
+
+  for (const item of eligibleItems) {
+    const itemOps =
+      item.draft.kind === 'createConcept' &&
+      item.draft.homonymOverrideReason &&
+      item.draft.homonymOverrideReason.trim().length >= 3
+        ? 2
+        : 1;
+    if (currentItems.length > 0 && currentOpCount + itemOps > MAX_CURATION_CART_OPS) {
+      rawSlices.push({ items: currentItems, opCount: currentOpCount });
+      currentItems = [];
+      currentOpCount = 0;
+    }
+    currentItems.push(item);
+    currentOpCount += itemOps;
+  }
+  if (currentItems.length > 0) {
+    rawSlices.push({ items: currentItems, opCount: currentOpCount });
+  }
+
+  const totalBatches = rawSlices.length;
+  const batches: BulkCurationBatchSlice[] = rawSlices.map((slice, idx) => ({
+    batchIndex: idx + 1,
+    totalBatches,
+    items: slice.items,
+    operationCount: slice.opCount,
+  }));
+
+  const totalOperations = batches.reduce((sum, b) => sum + b.operationCount, 0);
+
+  return {
+    baseLibraryRevision: snapshot.libraryRevision,
+    libraryGeneration: snapshot.libraryGeneration,
+    eligibleItems,
+    excludedItems,
+    batches,
+    totalOperations,
+    requiresMultipleBatches: batches.length > 1,
   };
 }
 

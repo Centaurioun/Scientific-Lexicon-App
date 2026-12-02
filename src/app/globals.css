@@ -905,3 +905,78 @@ footer {
   color: var(--muted);
   font-size: 0.85rem;
 }
+
+/* PR05: Full-Width Scientific Workspace & Multi-Pane Layouts */
+.workspace-container-wide {
+  width: min(100% - 2rem, 110rem);
+  margin: 0 auto;
+  padding: 1.25rem 0 3rem;
+}
+
+.discover-three-pane-grid {
+  display: grid;
+  grid-template-columns: minmax(22rem, 0.92fr) minmax(26rem, 1.35fr) minmax(20rem, 0.82fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.discover-two-pane-grid {
+  display: grid;
+  grid-template-columns: minmax(24rem, 1fr) minmax(28rem, 1.25fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+.lexicon-split-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(23rem, 0.95fr);
+  gap: 1.15rem;
+  align-items: start;
+}
+
+@media (max-width: 1420px) {
+  .discover-three-pane-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  }
+  .discover-three-pane-grid > .discover-inspector-col {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 1024px) {
+  .discover-three-pane-grid,
+  .discover-two-pane-grid,
+  .lexicon-split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* PR04: Bulk Selection Bar */
+.bulk-selection-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.65rem;
+  padding: 0.65rem 0.85rem;
+  background: var(--accent-soft);
+  border: 1px solid #b1d7c5;
+  border-radius: var(--radius-md);
+}
+
+/* PR05: Collapsible Advanced Settings Drawer */
+.collapsible-drawer {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--paper);
+  padding: 0.65rem 0.85rem;
+}
+
+.collapsible-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+

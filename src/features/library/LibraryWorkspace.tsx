@@ -9,10 +9,20 @@ import {
   findHomonymSiblings,
   listLibrary,
   lookupExpressions,
+  projectLexiconDuplicateReview,
   proposeChange,
   type LibraryLanguageFilter,
   type LookupMode,
 } from '@/application/library';
+import {
+  ScopedSemanticEmbeddingIndex,
+  buildEmbeddingBatchItems,
+} from '@/application/semantic-similarity';
+import {
+  DEFAULT_GEMINI_EMBEDDING_DIMENSION,
+  DEFAULT_GEMINI_EMBEDDING_MODEL,
+  type EmbeddingVectorEntry,
+} from '@/domain/semantic-embeddings';
 import { AppHeader } from '@/components/AppHeader';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
 import type { ChangePayload, ProposedChange } from '@/domain/changes';
@@ -27,6 +37,8 @@ import {
 import { ConceptEditor, type EditorMode } from './ConceptEditor';
 import { ExpressionList } from './ExpressionList';
 import { CurationPanel } from './CurationPanel';
+import { DuplicateReviewPanel } from './DuplicateReviewPanel';
+import { ConceptGraphPanel } from './ConceptGraphPanel';
 import {
   LibraryMutationGuard,
   shouldApplyLibraryProposal,
@@ -34,6 +46,7 @@ import {
 } from './library-guards';
 
 type LanguageFilter = LibraryLanguageFilter;
+type LexiconPrimaryView = 'concepts' | 'expressions' | 'duplicates' | 'graph';
 
 export function LibraryWorkspace() {
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
@@ -42,7 +55,7 @@ export function LibraryWorkspace() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const [viewMode, setViewMode] = useState<'concepts' | 'expressions'>('concepts');
+  const [viewMode, setViewMode] = useState<LexiconPrimaryView>('concepts');
   const [searchQuery, setSearchQuery] = useState('');
   const [lookupMode, setLookupMode] = useState<LookupMode>('substring');
   const [languageFilter, setLanguageFilter] = useState<LanguageFilter>('all');
@@ -54,6 +67,11 @@ export function LibraryWorkspace() {
 
   const [pendingProposal, setPendingProposal] = useState<ProposedChange | null>(null);
   const [applying, setApplying] = useState(false);
+
+  // PR11/PR12: Session-scoped Gemini Embedding 2 index for Lexicon semantic similarity & graph proposals
+  const [semanticIndex, setSemanticIndex] = useState<ScopedSemanticEmbeddingIndex | null>(null);
+  const [embeddingConsent, setEmbeddingConsent] = useState(false);
+  const [computingEmbeddings, setComputingEmbeddings] = useState(false);
 
   const mountedRef = useRef(true);
   const snapshotLoadSeqRef = useRef(0);
@@ -159,14 +177,64 @@ export function LibraryWorkspace() {
     });
   }, [snapshot, searchQuery, lookupMode, languageFilter, roleFilter]);
 
+  const duplicateProjection = useMemo(() => {
+    if (!snapshot) return null;
+    return projectLexiconDuplicateReview(snapshot);
+  }, [snapshot]);
+
   const selectedConceptDetails = useMemo(() => {
     if (!snapshot || !selectedConceptId) return null;
     const concept = snapshot.concepts.find((c) => c.id === selectedConceptId);
     if (!concept) return null;
     const expressions = snapshot.expressions.filter((e) => e.conceptId === concept.id);
     const siblings = findHomonymSiblings(snapshot, concept.id);
-    return { concept, expressions, siblings };
+    const relations = snapshot.relations.filter(
+      (r) => r.fromConceptId === concept.id || r.toConceptId === concept.id,
+    );
+    return { concept, expressions, siblings, relations };
   }, [snapshot, selectedConceptId]);
+
+  const handleComputeLexiconEmbeddings = async () => {
+    if (!snapshot || !embeddingConsent) return;
+    setComputingEmbeddings(true);
+    setActionError(null);
+    setStatusNotice(null);
+    try {
+      const items = buildEmbeddingBatchItems(snapshot, []).slice(0, 64);
+      if (items.length === 0) {
+        setStatusNotice('No active expressions available for embedding computation.');
+        return;
+      }
+      const res = await fetch('/api/embeddings/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userConsented: true,
+          modelId: DEFAULT_GEMINI_EMBEDDING_MODEL,
+          outputDimensionality: DEFAULT_GEMINI_EMBEDDING_DIMENSION,
+          items,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(
+          data.errorMessage || data.error || `Gemini Embedding 2 request failed (${res.status})`,
+        );
+      }
+      const idx = new ScopedSemanticEmbeddingIndex();
+      idx.ingestValidatedRecords((data.records ?? data.entries ?? []) as EmbeddingVectorEntry[]);
+      setSemanticIndex(idx);
+      setStatusNotice(
+        `Computed ${idx.size()} Gemini Embedding 2 vectors (${data.modelId} · ${data.dimension}d) in browser session RAM.`,
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : 'Unable to compute Gemini Embedding 2 vectors.',
+      );
+    } finally {
+      setComputingEmbeddings(false);
+    }
+  };
 
   const handlePropose = async (payload: ChangePayload) => {
     if (!snapshot || mutationGuardRef.current.isApplying()) return;
@@ -276,14 +344,14 @@ export function LibraryWorkspace() {
   return (
     <>
       <AppHeader revision={snapshot?.libraryRevision ?? null} />
-      <main className="workspace-container">
+      <main className="workspace-container-wide">
         <div className="workspace-header">
           <div>
             <p className="eyebrow">CONCEPT-CENTRIC LEXICON</p>
             <h1>Terminology Library</h1>
             <p className="muted small">
-              Private, browser-local English and Turkish concept records with explicit change
-              approval.
+              Private, browser-local English and Turkish concept records, duplicate integrity review,
+              and concept relation graph with explicit change approval.
             </p>
           </div>
           <div className="row-inline">
@@ -361,6 +429,16 @@ export function LibraryWorkspace() {
               <strong>{snapshot.expressions.length}</strong>
             </div>
             <div className="metric-chip">
+              <span>Relations</span>
+              <strong>{snapshot.relations.length}</strong>
+            </div>
+            <div className="metric-chip">
+              <span>Duplicate clusters</span>
+              <strong data-testid="duplicate-cluster-count">
+                {duplicateProjection?.clusters.length ?? 0}
+              </strong>
+            </div>
+            <div className="metric-chip">
               <span>User-confirmed</span>
               <strong>{snapshot.assertions.length}</strong>
             </div>
@@ -381,17 +459,48 @@ export function LibraryWorkspace() {
               <div>
                 <strong>Inspecting concept {selectedConceptDetails.concept.id.slice(0, 8)}</strong>{' '}
                 <span className="tag tag-mono">rev {selectedConceptDetails.concept.revision}</span>{' '}
+                <span className="tag tag-mono">
+                  {selectedConceptDetails.concept.lifecycleStatus}
+                </span>{' '}
                 <span className="muted small">
                   (read-only inspection; no automatic link or edit applied)
                 </span>
               </div>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => setSelectedConceptId(null)}
-              >
-                Clear focus
-              </button>
+              <div className="row-inline">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setEditorMode({
+                      kind: 'add-expression',
+                      concept: selectedConceptDetails.concept,
+                    });
+                    setEditorKey((k) => k + 1);
+                  }}
+                >
+                  + Add expression
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => {
+                    setEditorMode({
+                      kind: 'edit-concept-metadata',
+                      concept: selectedConceptDetails.concept,
+                    });
+                    setEditorKey((k) => k + 1);
+                  }}
+                >
+                  Edit metadata
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setSelectedConceptId(null)}
+                >
+                  Clear focus
+                </button>
+              </div>
             </div>
             <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
               {selectedConceptDetails.expressions.map((expr) => (
@@ -403,6 +512,16 @@ export function LibraryWorkspace() {
                 </span>
               ))}
             </div>
+            {selectedConceptDetails.concept.subjectFields.length > 0 && (
+              <div className="row-inline small">
+                <span className="muted">Subject fields:</span>
+                {selectedConceptDetails.concept.subjectFields.map((sf) => (
+                  <span key={sf} className="tag tag-accent">
+                    {sf}
+                  </span>
+                ))}
+              </div>
+            )}
             {selectedConceptDetails.siblings.length > 0 && (
               <div className="row-inline small" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
                 <span className="tag tag-amber">Homonym siblings (distinct concepts):</span>
@@ -421,164 +540,250 @@ export function LibraryWorkspace() {
           </section>
         )}
 
-        <div className="workbench-grid">
-          <section className="panel" aria-label="Library records">
-            <div className="toolbar" style={{ alignItems: 'flex-end' }}>
-              <div className="field field-grow">
-                <label htmlFor="library-search">
-                  {lookupMode === 'case-insensitive-view'
-                    ? 'Search (case-insensitive view)'
-                    : 'Search expressions (case-sensitive)'}
-                </label>
-                <input
-                  id="library-search"
-                  type="search"
-                  className="input"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder="Exact literal substring, e.g., TNF-α, p53, PD"
-                  disabled={storageUnavailable}
-                />
-              </div>
+        <div className="lexicon-split-grid">
+          <div className="stack-md">
+            <section className="panel" aria-label="Library records">
+              <div className="toolbar" style={{ alignItems: 'flex-end' }}>
+                <div className="field field-grow">
+                  <label htmlFor="library-search">
+                    {lookupMode === 'case-insensitive-view'
+                      ? 'Search (case-insensitive view)'
+                      : 'Search expressions (case-sensitive)'}
+                  </label>
+                  <input
+                    id="library-search"
+                    type="search"
+                    className="input"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Exact literal substring, e.g., TNF-α, p53, PD"
+                    disabled={storageUnavailable}
+                  />
+                </div>
 
-              <div className="field">
-                <label htmlFor="library-lookup-mode">Lookup mode</label>
-                <select
-                  id="library-lookup-mode"
-                  className="select"
-                  value={lookupMode}
-                  onChange={(event) => setLookupMode(event.target.value as LookupMode)}
-                  disabled={storageUnavailable}
-                >
-                  <option value="substring">Literal substring (case-sensitive)</option>
-                  <option value="exact">Exact surface (case-sensitive)</option>
-                  <option value="prefix">Prefix (case-sensitive)</option>
-                  <option value="case-insensitive-view">
-                    Case-insensitive view (search-only)
-                  </option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label htmlFor="library-lang-filter">Language filter</label>
-                <select
-                  id="library-lang-filter"
-                  className="select"
-                  value={languageFilter}
-                  onChange={(event) => setLanguageFilter(event.target.value as LanguageFilter)}
-                  disabled={storageUnavailable}
-                >
-                  <option value="all">All languages</option>
-                  <option value="en">English (en / US / GB)</option>
-                  <option value="tr">Turkish (tr)</option>
-                  <option value="shared">Shared</option>
-                  <option value="undetermined">Undetermined</option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label htmlFor="library-role-filter">Role filter</label>
-                <select
-                  id="library-role-filter"
-                  className="select"
-                  value={roleFilter}
-                  onChange={(event) => setRoleFilter(event.target.value as 'all' | ExpressionRole)}
-                  disabled={storageUnavailable}
-                >
-                  <option value="all">All roles</option>
-                  {EXPRESSION_ROLES.map((role) => (
-                    <option key={role} value={role}>
-                      {role}
+                <div className="field">
+                  <label htmlFor="library-lookup-mode">Lookup mode</label>
+                  <select
+                    id="library-lookup-mode"
+                    className="select"
+                    value={lookupMode}
+                    onChange={(event) => setLookupMode(event.target.value as LookupMode)}
+                    disabled={storageUnavailable}
+                  >
+                    <option value="substring">Literal substring (case-sensitive)</option>
+                    <option value="exact">Exact surface (case-sensitive)</option>
+                    <option value="prefix">Prefix (case-sensitive)</option>
+                    <option value="case-insensitive-view">
+                      Case-insensitive view (search-only)
                     </option>
-                  ))}
-                </select>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="library-lang-filter">Language filter</label>
+                  <select
+                    id="library-lang-filter"
+                    className="select"
+                    value={languageFilter}
+                    onChange={(event) => setLanguageFilter(event.target.value as LanguageFilter)}
+                    disabled={storageUnavailable}
+                  >
+                    <option value="all">All languages</option>
+                    <option value="en">English (en / US / GB)</option>
+                    <option value="tr">Turkish (tr)</option>
+                    <option value="shared">Shared</option>
+                    <option value="undetermined">Undetermined</option>
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label htmlFor="library-role-filter">Role filter</label>
+                  <select
+                    id="library-role-filter"
+                    className="select"
+                    value={roleFilter}
+                    onChange={(event) => setRoleFilter(event.target.value as 'all' | ExpressionRole)}
+                    disabled={storageUnavailable}
+                  >
+                    <option value="all">All roles</option>
+                    {EXPRESSION_ROLES.map((role) => (
+                      <option key={role} value={role}>
+                        {role}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="tabs" role="tablist" aria-label="Library view mode">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'concepts'}
+                    className="tab-btn"
+                    onClick={() => setViewMode('concepts')}
+                  >
+                    Concepts
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={viewMode === 'expressions'}
+                    className="tab-btn"
+                    onClick={() => setViewMode('expressions')}
+                  >
+                    Expressions
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="lexicon-tab-duplicates"
+                    aria-selected={viewMode === 'duplicates'}
+                    className="tab-btn"
+                    onClick={() => setViewMode('duplicates')}
+                  >
+                    Duplicate Review ({duplicateProjection?.clusters.length ?? 0})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="lexicon-tab-graph"
+                    aria-selected={viewMode === 'graph'}
+                    className="tab-btn"
+                    onClick={() => setViewMode('graph')}
+                  >
+                    Concept Graph ({snapshot?.relations.length ?? 0})
+                  </button>
+                </div>
               </div>
 
-              <div className="tabs" role="tablist" aria-label="Library view mode">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === 'concepts'}
-                  className="tab-btn"
-                  onClick={() => setViewMode('concepts')}
-                >
-                  Concepts
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={viewMode === 'expressions'}
-                  className="tab-btn"
-                  onClick={() => setViewMode('expressions')}
-                >
-                  Expressions
-                </button>
-              </div>
-            </div>
-
-            {loading ? (
-              <div className="empty-state">
-                <p>Loading local IndexedDB snapshot…</p>
-              </div>
-            ) : !snapshot ? (
-              <div className="empty-state">
-                <h3>Library inaccessible</h3>
-                <p>Local IndexedDB could not be opened.</p>
-              </div>
-            ) : snapshot.concepts.length === 0 ? (
-              <div className="empty-state">
-                <h3>Your terminology library is empty</h3>
-                <p>
-                  No concepts or expressions are stored in this browser origin yet. Create your
-                  first concept manually or review candidates from local scientific text.
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    setEditorMode({ kind: 'create-concept' });
+              {loading ? (
+                <div className="empty-state">
+                  <p>Loading local IndexedDB snapshot…</p>
+                </div>
+              ) : !snapshot ? (
+                <div className="empty-state">
+                  <h3>Library inaccessible</h3>
+                  <p>Local IndexedDB could not be opened.</p>
+                </div>
+              ) : viewMode === 'duplicates' ? (
+                <DuplicateReviewPanel
+                  snapshot={snapshot}
+                  disabled={storageUnavailable || applying}
+                  onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
+                  onPropose={handlePropose}
+                />
+              ) : viewMode === 'graph' ? (
+                <div className="stack-md">
+                  <div className="collapsible-drawer stack-sm">
+                    <div className="collapsible-drawer-header">
+                      <div>
+                        <strong className="small">
+                          Optional Gemini Embedding 2 Semantic Neighbor Proposals (PR11/PR12)
+                        </strong>
+                        <p className="muted small" style={{ margin: 0 }}>
+                          Opt-in to send up to 64 active Lexicon surface strings to Gemini Embedding
+                          2 (<code>{DEFAULT_GEMINI_EMBEDDING_MODEL}</code>) to project advisory
+                          semantic similarity edges in the Concept Graph.
+                        </p>
+                      </div>
+                      <div className="row-inline">
+                        <label className="checkbox-row small">
+                          <input
+                            type="checkbox"
+                            data-testid="lexicon-embedding-consent-checkbox"
+                            checked={embeddingConsent}
+                            onChange={(e) => setEmbeddingConsent(e.target.checked)}
+                          />
+                          <span>Consent to send active Lexicon terms</span>
+                        </label>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid="lexicon-compute-embeddings-btn"
+                          disabled={!embeddingConsent || computingEmbeddings}
+                          onClick={() => void handleComputeLexiconEmbeddings()}
+                        >
+                          {computingEmbeddings
+                            ? 'Computing vectors…'
+                            : semanticIndex
+                              ? `Refresh Vectors (${semanticIndex.size()})`
+                              : 'Compute Gemini Embedding 2'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <ConceptGraphPanel
+                    snapshot={snapshot}
+                    selectedConceptId={selectedConceptId}
+                    embeddingIndex={semanticIndex ?? undefined}
+                    disabled={storageUnavailable || applying}
+                    onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
+                    onPropose={handlePropose}
+                  />
+                </div>
+              ) : snapshot.concepts.length === 0 ? (
+                <div className="empty-state">
+                  <h3>Your terminology library is empty</h3>
+                  <p>
+                    No concepts or expressions are stored in this browser origin yet. Create your
+                    first concept manually or review candidates from local scientific text.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      setEditorMode({ kind: 'create-concept' });
+                      setEditorKey((k) => k + 1);
+                    }}
+                  >
+                    Create first concept
+                  </button>
+                </div>
+              ) : (
+                <ExpressionList
+                  viewMode={viewMode}
+                  snapshot={snapshot}
+                  filteredExpressions={filteredExpressions}
+                  selectedConceptId={selectedConceptId}
+                  disabled={storageUnavailable}
+                  onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
+                  onAddExpression={(concept) => {
+                    setActionError(null);
+                    setSelectedConceptId(concept.id);
+                    setEditorMode({ kind: 'add-expression', concept });
                     setEditorKey((k) => k + 1);
                   }}
-                >
-                  Create first concept
-                </button>
-              </div>
-            ) : (
-              <ExpressionList
-                viewMode={viewMode}
+                  onEditConceptMetadata={(concept) => {
+                    setActionError(null);
+                    setSelectedConceptId(concept.id);
+                    setEditorMode({ kind: 'edit-concept-metadata', concept });
+                    setEditorKey((k) => k + 1);
+                  }}
+                  onEditExpression={(expression) => {
+                    setActionError(null);
+                    setSelectedConceptId(expression.conceptId);
+                    setEditorMode({ kind: 'edit-expression', expression });
+                    setEditorKey((k) => k + 1);
+                  }}
+                  onEditLexicalMetadata={(expression) => {
+                    setActionError(null);
+                    setSelectedConceptId(expression.conceptId);
+                    setEditorMode({ kind: 'edit-expression-lexical-metadata', expression });
+                    setEditorKey((k) => k + 1);
+                  }}
+                  onAssertExpression={(expression) => void handleAssertExpression(expression)}
+                />
+              )}
+            </section>
+
+            {snapshot && (
+              <CurationPanel
                 snapshot={snapshot}
-                filteredExpressions={filteredExpressions}
-                selectedConceptId={selectedConceptId}
-                disabled={storageUnavailable}
-                onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
-                onAddExpression={(concept) => {
-                  setActionError(null);
-                  setSelectedConceptId(concept.id);
-                  setEditorMode({ kind: 'add-expression', concept });
-                  setEditorKey((k) => k + 1);
-                }}
-                onEditConceptMetadata={(concept) => {
-                  setActionError(null);
-                  setSelectedConceptId(concept.id);
-                  setEditorMode({ kind: 'edit-concept-metadata', concept });
-                  setEditorKey((k) => k + 1);
-                }}
-                onEditExpression={(expression) => {
-                  setActionError(null);
-                  setSelectedConceptId(expression.conceptId);
-                  setEditorMode({ kind: 'edit-expression', expression });
-                  setEditorKey((k) => k + 1);
-                }}
-                onEditLexicalMetadata={(expression) => {
-                  setActionError(null);
-                  setSelectedConceptId(expression.conceptId);
-                  setEditorMode({ kind: 'edit-expression-lexical-metadata', expression });
-                  setEditorKey((k) => k + 1);
-                }}
-                onAssertExpression={(expression) => void handleAssertExpression(expression)}
+                disabled={storageUnavailable || applying}
+                onPropose={handlePropose}
               />
             )}
-          </section>
+          </div>
 
           {snapshot ? (
             <ConceptEditor
@@ -589,6 +794,12 @@ export function LibraryWorkspace() {
               onCancel={() => setEditorMode({ kind: 'idle' })}
               onPropose={handlePropose}
               onValidationError={(msg) => setActionError(msg)}
+              onSwitchToAddExpression={(targetConcept) => {
+                setActionError(null);
+                setSelectedConceptId(targetConcept.id);
+                setEditorMode({ kind: 'add-expression', concept: targetConcept });
+                setEditorKey((k) => k + 1);
+              }}
             />
           ) : (
             <section className="panel">
@@ -598,7 +809,6 @@ export function LibraryWorkspace() {
             </section>
           )}
         </div>
-        {snapshot && <CurationPanel snapshot={snapshot} disabled={storageUnavailable || applying} onPropose={handlePropose} />}
       </main>
 
       <ChangeApprovalDialog
@@ -610,3 +820,4 @@ export function LibraryWorkspace() {
     </>
   );
 }
+

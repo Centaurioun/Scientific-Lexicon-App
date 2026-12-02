@@ -10,10 +10,12 @@ import {
   buildCurationCartProposalPayload,
   createEmptyCurationCart,
   MAX_CURATION_CART_OPS,
+  planBulkCurationForGroups,
   reconcileCurationCartAfterOwnCommit,
   reconcileExtractionRunAfterOwnCommit,
   removeCartItem,
   updateCartItem,
+  type CurationCartItemDraft,
   type CurationCartItemPatch,
   type CurationCartState,
 } from '@/application/curation-cart';
@@ -24,17 +26,34 @@ import {
 import {
   applyChange,
   approveChange,
+  createHomonymOverrideDecisionOp,
+  evaluateCandidateDuplicatePreflight,
   listLibrary,
   proposeChange,
 } from '@/application/library';
+import {
+  assessReviewGroupsScientificQuality,
+  matchesScientificQualityFilter,
+  sortReviewGroupsByScientificPriority,
+  type ScientificQualityFilterMode,
+} from '@/application/candidate-quality';
+import {
+  ScopedSemanticEmbeddingIndex,
+  buildEmbeddingBatchItems,
+} from '@/application/semantic-similarity';
+import {
+  DEFAULT_GEMINI_EMBEDDING_DIMENSION,
+  DEFAULT_GEMINI_EMBEDDING_MODEL,
+  type EmbeddingVectorEntry,
+} from '@/domain/semantic-embeddings';
 import { parseDocumentText, readDocument } from '@/application/document-input';
 import { rankCandidates } from '@/application/ranking';
-import { projectReviewGroups } from '@/application/review-groups';
+import { projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
 import { readDictionaryPackFile } from '@/application/dictionary-pack-file';
 import { AppHeader } from '@/components/AppHeader';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
 import type { CandidateGrammarMode } from '@/domain/candidate-evidence';
-import type { ChangePayload } from '@/domain/changes';
+import type { ChangeOp, ChangePayload } from '@/domain/changes';
 import {
   type DictionaryPack,
 } from '@/domain/dictionary-pack';
@@ -55,7 +74,15 @@ import {
   createExpressionRecord,
   createProvenanceRecord,
 } from '@/domain/schema';
+import {
+  createEmptyPhraseEditorialWorkspace,
+  parsePhraseEditorialWorkspaceSnapshot,
+  type PhraseRecord,
+  type PhraseVariantRecord,
+} from '@/domain/phrasebank';
 import { CandidateTable } from './CandidateTable';
+import { AiReviewPanel } from './AiReviewPanel';
+import { DiscoverInspector } from './DiscoverInspector';
 import {
   clearSessionDictionaryPack,
   getSessionDictionaryPack,
@@ -89,6 +116,8 @@ const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
   'possible-new-form',
 ];
 
+type DiscoverCenterViewMode = 'candidates' | 'ai-review';
+
 export function ExtractionWorkspace() {
   const documentContext = useDocumentContext();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
@@ -104,6 +133,10 @@ export function ExtractionWorkspace() {
   const [processingLimitsReady, setProcessingLimitsReady] = useState(false);
   const [processingLimitsNotice, setProcessingLimitsNotice] = useState<string | null>(null);
 
+  // PR05: Collapsible advanced settings drawer (open by default so existing settings controls stay accessible)
+  const [showAdvancedSettings, setShowAdvancedSettings] = useState(true);
+  const [centerViewMode, setCenterViewMode] = useState<DiscoverCenterViewMode>('candidates');
+
   const [filter, setFilter] = useState<CandidateFilter>('all');
   const [grammarMode, setGrammarMode] = useState<CandidateGrammarMode>('s1-grammar-1');
   const [inputFormat, setInputFormat] = useState<Exclude<DocumentFormat, 'docx'>>('txt');
@@ -117,11 +150,25 @@ export function ExtractionWorkspace() {
   const [usePackAsHints, setUsePackAsHints] = useState(false);
   const [packError, setPackError] = useState<string | null>(null);
   const [selectedOccurrenceId, setSelectedOccurrenceId] = useState<string | null>(null);
+  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(null);
   const [revealOccurrenceSeq, setRevealOccurrenceSeq] = useState(0);
   const [rejectedIds, setRejectedIds] = useState<Set<string>>(() => new Set());
   const [sessionResolvedMap, setSessionResolvedMap] = useState<Map<string, string>>(
     () => new Map(),
   );
+
+  // PR04: Multi-selection & sequential batch queue
+  const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(() => new Set());
+  const [queuedBatchDrafts, setQueuedBatchDrafts] = useState<readonly (readonly CurationCartItemDraft[])[]>([]);
+
+  // PR10: Reversible scientific quality filter & priority sort
+  const [qualityFilter, setQualityFilter] = useState<ScientificQualityFilterMode>('all');
+  const [prioritizeScientificQuality, setPrioritizeScientificQuality] = useState(false);
+
+  // PR11/PR12: Session-scoped Gemini Embedding 2 semantic similarity index
+  const [semanticIndex, setSemanticIndex] = useState<ScopedSemanticEmbeddingIndex | null>(null);
+  const [embeddingConsent, setEmbeddingConsent] = useState(false);
+  const [computingEmbeddings, setComputingEmbeddings] = useState(false);
 
   // Explicit opt-in retention state (session-only by default!)
   const [retentionTitle, setRetentionTitle] = useState('');
@@ -210,6 +257,7 @@ export function ExtractionWorkspace() {
       proposalSeqRef.current += 1;
       setAnalyzing(false);
       setPendingEntry(null);
+      setQueuedBatchDrafts([]);
       setStatusNotice('Library revision changed; active extraction and pending proposals were invalidated.');
       void loadSnapshot();
     });
@@ -250,6 +298,7 @@ export function ExtractionWorkspace() {
     setSourceText(nextText);
     setAnalysisError(null);
     setPendingEntry(null);
+    setQueuedBatchDrafts([]);
     setRetainedRunLink(null);
     setRetentionConsent(false);
     setRetentionTitle('');
@@ -260,6 +309,8 @@ export function ExtractionWorkspace() {
       setIncludeRetainInCart(false);
       clearSessionExtractionRun();
       setSelectedOccurrenceId(null);
+      setSelectedGroupKey(null);
+      setSelectedGroupKeys(new Set());
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
       setStatusNotice('Source changed. Previous analysis and review state were cleared; analyze the updated text before acting.');
@@ -276,6 +327,9 @@ export function ExtractionWorkspace() {
     setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
+    setSelectedGroupKey(null);
+    setSelectedGroupKeys(new Set());
+    setQueuedBatchDrafts([]);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setPendingEntry(null);
@@ -381,12 +435,15 @@ export function ExtractionWorkspace() {
     setAnalysisError(null);
     setStatusNotice(null);
     setPendingEntry(null);
+    setQueuedBatchDrafts([]);
     setRetainedRunLink(null);
     setRetentionConsent(false);
     setRetentionTitle('');
     setRun(null);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
+    setSelectedGroupKey(null);
+    setSelectedGroupKeys(new Set());
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setSourceText('');
@@ -427,6 +484,9 @@ export function ExtractionWorkspace() {
     setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
+    setSelectedGroupKey(null);
+    setSelectedGroupKeys(new Set());
+    setQueuedBatchDrafts([]);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setPendingEntry(null);
@@ -454,7 +514,6 @@ export function ExtractionWorkspace() {
         },
       );
 
-      // Guard against stale async completion
       if (seq !== requestSeqRef.current || controller.signal.aborted) {
         return;
       }
@@ -469,6 +528,8 @@ export function ExtractionWorkspace() {
       setCurationCart(emptyCart);
       setSessionCurationCart(emptyCart);
       setSelectedOccurrenceId(result.occurrences[0]?.id ?? null);
+      setSelectedGroupKey(null);
+      setSelectedGroupKeys(new Set());
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
       setRetainedRunLink(null);
@@ -505,6 +566,9 @@ export function ExtractionWorkspace() {
     setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
+    setSelectedGroupKey(null);
+    setSelectedGroupKeys(new Set());
+    setQueuedBatchDrafts([]);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setRetentionTitle('');
@@ -524,7 +588,6 @@ export function ExtractionWorkspace() {
       return { groups: [], error: null as string | null };
     }
     try {
-      // Corpus statistics are based on the full analysis run; the table applies its display filter.
       return {
         groups: rankCandidates(run.occurrences, rankMode, run.tokens),
         error: null as string | null,
@@ -543,7 +606,17 @@ export function ExtractionWorkspace() {
   const rankedGroups = rankingResult.groups;
   const rankingError = rankingResult.error;
 
-  const visibleReviewGroups = useMemo(() => {
+  const allRunReviewGroups = useMemo(() => {
+    if (!run || run.occurrences.length === 0) return [];
+    return projectReviewGroups({
+      scopeId: run.id,
+      occurrences: run.occurrences,
+      rankedGroups,
+      rankMode,
+    });
+  }, [run, rankedGroups, rankMode]);
+
+  const rawVisibleReviewGroups = useMemo(() => {
     if (!run || visibleOccurrences.length === 0) return [];
     return projectReviewGroups({
       scopeId: run.id,
@@ -553,16 +626,47 @@ export function ExtractionWorkspace() {
     });
   }, [run, visibleOccurrences, rankedGroups, rankMode]);
 
-  const totalReviewGroupsCount = useMemo(() => {
-    if (!run || run.occurrences.length === 0) return 0;
-    if (filter === 'all') return visibleReviewGroups.length;
-    return projectReviewGroups({
-      scopeId: run.id,
-      occurrences: run.occurrences,
-      rankedGroups,
-      rankMode,
-    }).length;
-  }, [run, filter, visibleReviewGroups.length, rankedGroups, rankMode]);
+  // PR10: Compute reversible scientific quality assessments
+  const qualityByGroupKey = useMemo(() => {
+    if (!run || allRunReviewGroups.length === 0) return new Map();
+    return assessReviewGroupsScientificQuality(allRunReviewGroups, run.text);
+  }, [run, allRunReviewGroups]);
+
+  const visibleReviewGroups = useMemo(() => {
+    const filtered =
+      qualityFilter === 'all'
+        ? rawVisibleReviewGroups
+        : rawVisibleReviewGroups.filter((g) => {
+            const assessment = qualityByGroupKey.get(g.key);
+            return assessment ? matchesScientificQualityFilter(assessment, qualityFilter) : true;
+          });
+    if (!prioritizeScientificQuality) {
+      return filtered;
+    }
+    return sortReviewGroupsByScientificPriority(filtered, qualityByGroupKey);
+  }, [rawVisibleReviewGroups, qualityFilter, prioritizeScientificQuality, qualityByGroupKey]);
+
+  const totalReviewGroupsCount = allRunReviewGroups.length;
+
+  const selectedOccurrence = useMemo(() => {
+    if (!run || !selectedOccurrenceId) return null;
+    return run.occurrences.find((o) => o.id === selectedOccurrenceId) ?? null;
+  }, [run, selectedOccurrenceId]);
+
+  const selectedGroup = useMemo<ReviewGroup | null>(() => {
+    if (selectedGroupKey) {
+      const explicit = allRunReviewGroups.find((g) => g.key === selectedGroupKey);
+      if (explicit) return explicit;
+    }
+    if (selectedOccurrenceId) {
+      return (
+        allRunReviewGroups.find((g) =>
+          g.occurrences.some((o) => o.id === selectedOccurrenceId),
+        ) ?? null
+      );
+    }
+    return visibleReviewGroups[0] ?? null;
+  }, [selectedGroupKey, selectedOccurrenceId, allRunReviewGroups, visibleReviewGroups]);
 
   const handleSelectOccurrenceFromSource = useCallback(
     (occurrenceId: string) => {
@@ -571,6 +675,7 @@ export function ExtractionWorkspace() {
       }
       setSelectedOccurrenceId(occurrenceId);
       setRevealOccurrenceSeq((seq) => seq + 1);
+      setCenterViewMode('candidates');
     },
     [filter, visibleOccurrences],
   );
@@ -603,7 +708,12 @@ export function ExtractionWorkspace() {
     };
   }, [run]);
 
-  const runIsStale = Boolean(run && snapshot && (run.libraryGeneration !== snapshot.libraryGeneration || run.libraryRevision !== snapshot.libraryRevision));
+  const runIsStale = Boolean(
+    run &&
+      snapshot &&
+      (run.libraryGeneration !== snapshot.libraryGeneration ||
+        run.libraryRevision !== snapshot.libraryRevision),
+  );
 
   const openProposal = async (
     payload: ChangePayload,
@@ -653,7 +763,6 @@ export function ExtractionWorkspace() {
 
   const activeRetainedSourceFor = (occ: Occurrence) => {
     if (!run || !retainedRunLink || retainedRunLink.forRunId !== run.id) return null;
-    // Verify the retained document/run still exists in current snapshot
     const docExists = snapshot?.documents.some((d) => d.id === retainedRunLink.documentId);
     const runExists = snapshot?.runs.some((r) => r.id === retainedRunLink.runId);
     if (!docExists || !runExists) return null;
@@ -670,7 +779,7 @@ export function ExtractionWorkspace() {
     return new Set(curationCart.items.map((item) => item.surface));
   }, [curationCart]);
 
-  const handleStageCreateConcept = async (occ: Occurrence) => {
+  const handleStageCreateConcept = async (occ: Occurrence, homonymOverrideReason?: string) => {
     if (!run || !snapshot) return;
     setAnalysisError(null);
     setStatusNotice(null);
@@ -689,6 +798,9 @@ export function ExtractionWorkspace() {
           surface: occ.surface,
           language: { kind: 'language', tag: 'en' },
           role: 'preferred',
+          ...(homonymOverrideReason && homonymOverrideReason.trim().length >= 3
+            ? { homonymOverrideReason: homonymOverrideReason.trim() }
+            : {}),
         },
         includeRetainInCart,
       );
@@ -785,39 +897,87 @@ export function ExtractionWorkspace() {
     }
   };
 
-  const handleCreateConceptFromOcc = async (occ: Occurrence) => {
+  const handleCreateConceptFromOcc = async (occ: Occurrence, homonymOverrideReason?: string) => {
     if (!snapshot) return;
+    const langUse: LanguageUse = { kind: 'language', tag: 'en' };
+    const trimmedReason = homonymOverrideReason?.trim() ?? '';
+    const preflight = evaluateCandidateDuplicatePreflight({
+      snapshot,
+      mode: { kind: 'create-concept' },
+      text: occ.surface,
+      language: langUse,
+      homonymOverride:
+        trimmedReason.length >= 3
+          ? {
+              confirmed: true,
+              reason: trimmedReason,
+              libraryGeneration: snapshot.libraryGeneration,
+              baseLibraryRevision: snapshot.libraryRevision,
+              observedSurface: occ.surface,
+              language: langUse,
+            }
+          : null,
+    });
+    const hasCollision =
+      preflight.status === 'existing-active-collision' ||
+      preflight.status === 'homonym-override-ready' ||
+      preflight.status === 'existing-inactive-collision';
+
+    if (preflight.status === 'existing-active-collision' && trimmedReason.length < 3) {
+      setSelectedOccurrenceId(occ.id);
+      setAnalysisError(
+        `${preflight.message} Link "${occ.surface}" to the existing concept instead, or provide a homonym override reason in the Right Inspector.`,
+      );
+      return;
+    }
+
     const now = new Date().toISOString();
     const conceptId = crypto.randomUUID();
     const expressionId = crypto.randomUUID();
+    const ops: ChangeOp[] = [
+      {
+        kind: 'createConcept',
+        opId: crypto.randomUUID(),
+        concept: createConceptRecord({ id: conceptId, createdAt: now, updatedAt: now }),
+        firstExpression: createExpressionRecord({
+          id: expressionId,
+          conceptId,
+          text: occ.surface,
+          language: langUse,
+          role: 'preferred',
+          createdAt: now,
+          updatedAt: now,
+        }),
+        provenance: createProvenanceRecord({
+          id: crypto.randomUUID(),
+          expressionId,
+          kind: 'reviewed-candidate',
+          createdAt: now,
+          source: activeRetainedSourceFor(occ),
+        }),
+      },
+    ];
+
+    if (hasCollision && trimmedReason.length >= 3) {
+      ops.push(
+        createHomonymOverrideDecisionOp({
+          opId: crypto.randomUUID(),
+          decisionId: crypto.randomUUID(),
+          conceptId,
+          observedSurface: occ.surface,
+          language: langUse,
+          reason: trimmedReason,
+          nowIso: now,
+        }),
+      );
+    }
+
     await openProposal({
       schemaVersion: 2,
       libraryGeneration: snapshot.libraryGeneration,
       batchId: crypto.randomUUID(),
       baseLibraryRevision: snapshot.libraryRevision,
-      ops: [
-        {
-          kind: 'createConcept',
-          opId: crypto.randomUUID(),
-          concept: createConceptRecord({ id: conceptId, createdAt: now, updatedAt: now }),
-          firstExpression: createExpressionRecord({
-            id: expressionId,
-            conceptId,
-            text: occ.surface,
-            language: { kind: 'language', tag: 'en' },
-            role: 'preferred',
-            createdAt: now,
-            updatedAt: now,
-          }),
-          provenance: createProvenanceRecord({
-            id: crypto.randomUUID(),
-            expressionId,
-            kind: 'reviewed-candidate',
-            createdAt: now,
-            source: activeRetainedSourceFor(occ),
-          }),
-        },
-      ],
+      ops,
     });
   };
 
@@ -864,7 +1024,6 @@ export function ExtractionWorkspace() {
       next.set(occ.id, conceptId);
       return next;
     });
-    // Also update the session-only run's resolvedConceptId so current-run exports reflect explicit user resolution
     if (run) {
       const updatedRun: ExtractionRun = {
         ...run,
@@ -887,6 +1046,379 @@ export function ExtractionWorkspace() {
       else next.add(occ.id);
       return next;
     });
+  };
+
+  // PR04: Multi-selection & bulk curation handlers
+  const handleToggleSelectGroup = (groupKey: string) => {
+    setSelectedGroupKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+      return next;
+    });
+  };
+
+  const handleSelectVisibleGroups = (visibleGroupKeys: readonly string[]) => {
+    setSelectedGroupKeys((prev) => {
+      const next = new Set(prev);
+      for (const k of visibleGroupKeys) next.add(k);
+      return next;
+    });
+  };
+
+  const handleSelectAllEligibleGroups = (allGroupKeys: readonly string[]) => {
+    setSelectedGroupKeys(new Set(allGroupKeys));
+  };
+
+  const handleDeselectAllGroups = () => {
+    setSelectedGroupKeys(new Set());
+  };
+
+  const getSelectedReviewGroups = (): ReviewGroup[] => {
+    return allRunReviewGroups.filter((g) => selectedGroupKeys.has(g.key));
+  };
+
+  const proposeDraftBatchNow = async (
+    drafts: readonly CurationCartItemDraft[],
+    latestSnap: LibrarySnapshot,
+    currentRun: ExtractionRun,
+  ) => {
+    const tempCart = await createEmptyCurationCart(currentRun);
+    let workingCart: CurationCartState = {
+      ...tempCart,
+      baseLibraryRevision: latestSnap.libraryRevision,
+    };
+    for (const draft of drafts) {
+      workingCart = addCartItem(workingCart, draft, false);
+    }
+    const built = buildCurationCartProposalPayload({
+      cart: workingCart,
+      run: currentRun,
+      snapshot: latestSnap,
+      existingRetainedRunLink: retainedRunLink,
+      includeRetainDocument: false,
+      retentionTitle: '',
+      retentionConsent: false,
+    });
+    await openProposal(built.payload, built.retainMeta);
+  };
+
+  const handleExecuteBulkDraftBatches = async (
+    batches: readonly (readonly CurationCartItemDraft[])[],
+    summaryPrefix: string,
+  ) => {
+    if (!snapshot || !run || batches.length === 0) return;
+    const [firstBatch, ...remainingBatches] = batches;
+    setQueuedBatchDrafts(remainingBatches);
+    setSelectedGroupKeys(new Set());
+    if (remainingBatches.length > 0) {
+      setStatusNotice(
+        `${summaryPrefix}: Prepared ${batches.length} atomic batches (<= 250 ops each). Opening Batch 1 of ${batches.length} for review.`,
+      );
+    } else {
+      setStatusNotice(`${summaryPrefix}: Prepared ${firstBatch.length} operation(s) for review.`);
+    }
+    await proposeDraftBatchNow(firstBatch, snapshot, run);
+  };
+
+  const handleBulkCreateSelected = async () => {
+    if (!snapshot || !run) return;
+    setAnalysisError(null);
+    const groups = getSelectedReviewGroups();
+    const plan = planBulkCurationForGroups({
+      selectedGroups: groups,
+      snapshot,
+      includeRetainInFirstBatch: false,
+    });
+    if (plan.eligibleItems.length === 0) {
+      setAnalysisError(
+        `No eligible unique candidates to create (${plan.excludedItems.length} skipped due to existing concept match, ambiguity, or duplicate surface).`,
+      );
+      return;
+    }
+    await handleExecuteBulkDraftBatches(
+      plan.batches.map((b) => b.items.map((i) => i.draft)),
+      `Bulk Create Concepts (${plan.eligibleItems.length} eligible, ${plan.excludedItems.length} skipped)`,
+    );
+  };
+
+  const handleBulkLinkSelected = async (targetConceptId: string) => {
+    if (!snapshot || !run) return;
+    setAnalysisError(null);
+    const groups = getSelectedReviewGroups();
+    const overridesByGroupKey = Object.fromEntries(
+      groups.map((g) => [
+        g.key,
+        {
+          kind: 'link-existing' as const,
+          targetConceptId,
+          language: { kind: 'language' as const, tag: 'en' as const },
+          role: 'alternative' as const,
+        },
+      ]),
+    );
+    const plan = planBulkCurationForGroups({
+      selectedGroups: groups,
+      snapshot,
+      overridesByGroupKey,
+      includeRetainInFirstBatch: false,
+    });
+    if (plan.eligibleItems.length === 0) {
+      setAnalysisError(
+        `No eligible unique forms to link (${plan.excludedItems.length} skipped due to existing match or collision).`,
+      );
+      return;
+    }
+    await handleExecuteBulkDraftBatches(
+      plan.batches.map((b) => b.items.map((i) => i.draft)),
+      `Bulk Link Forms (${plan.eligibleItems.length} eligible, ${plan.excludedItems.length} skipped)`,
+    );
+  };
+
+  const handleBulkStageDrafts = async (drafts: readonly CurationCartItemDraft[]) => {
+    if (!run || !snapshot) return;
+    setAnalysisError(null);
+    let workingCart =
+      curationCart && curationCart.forRunId === run.id
+        ? curationCart
+        : await createEmptyCurationCart(run);
+    let added = 0;
+    const skippedReasons: string[] = [];
+    for (const draft of drafts) {
+      try {
+        workingCart = addCartItem(workingCart, draft, includeRetainInCart);
+        added += 1;
+      } catch (err) {
+        skippedReasons.push(err instanceof Error ? err.message : 'Skipped item');
+      }
+    }
+    setCurationCart(workingCart);
+    setSessionCurationCart(workingCart);
+    setSelectedGroupKeys(new Set());
+    if (added > 0) {
+      setStatusNotice(
+        `Staged ${added} unique candidate operation(s) into session curation cart (${workingCart.items.length} total)${
+          skippedReasons.length > 0 ? `; ${skippedReasons.length} skipped.` : '.'
+        }`,
+      );
+    } else if (skippedReasons.length > 0) {
+      setAnalysisError(skippedReasons[0]);
+    }
+  };
+
+  const handleBulkStageCreateSelected = async () => {
+    if (!snapshot || !run) return;
+    const groups = getSelectedReviewGroups();
+    const plan = planBulkCurationForGroups({
+      selectedGroups: groups,
+      snapshot,
+      includeRetainInFirstBatch: includeRetainInCart,
+    });
+    if (plan.eligibleItems.length === 0) {
+      setAnalysisError(
+        `No eligible candidates to stage (${plan.excludedItems.length} skipped).`,
+      );
+      return;
+    }
+    await handleBulkStageDrafts(plan.eligibleItems.map((i) => i.draft));
+  };
+
+  const handleBulkStageLinkSelected = async (targetConceptId: string) => {
+    if (!snapshot || !run) return;
+    const groups = getSelectedReviewGroups();
+    const overridesByGroupKey = Object.fromEntries(
+      groups.map((g) => [
+        g.key,
+        {
+          kind: 'link-existing' as const,
+          targetConceptId,
+          language: { kind: 'language' as const, tag: 'en' as const },
+          role: 'alternative' as const,
+        },
+      ]),
+    );
+    const plan = planBulkCurationForGroups({
+      selectedGroups: groups,
+      snapshot,
+      overridesByGroupKey,
+      includeRetainInFirstBatch: includeRetainInCart,
+    });
+    if (plan.eligibleItems.length === 0) {
+      setAnalysisError(
+        `No eligible forms to stage (${plan.excludedItems.length} skipped).`,
+      );
+      return;
+    }
+    await handleBulkStageDrafts(plan.eligibleItems.map((i) => i.draft));
+  };
+
+  const handleBulkRejectSelected = () => {
+    const groups = getSelectedReviewGroups();
+    if (groups.length === 0) return;
+    setRejectedIds((prev) => {
+      const next = new Set(prev);
+      for (const g of groups) {
+        for (const occ of g.occurrences) {
+          next.add(occ.id);
+        }
+      }
+      return next;
+    });
+    setSelectedGroupKeys(new Set());
+    setStatusNotice(
+      `Rejected ${groups.length} selected review group(s) across all their occurrences in the current session.`,
+    );
+  };
+
+  const handleRoutePhrasesToPhrasebank = async (
+    phrases: readonly (string | { readonly surface: string; readonly rationale?: string })[],
+  ) => {
+    const cleaned = Array.from(
+      new Set(
+        phrases
+          .map((p) => (typeof p === 'string' ? p.trim() : p.surface.trim()))
+          .filter(Boolean),
+      ),
+    );
+    if (cleaned.length === 0) return;
+    setAnalysisError(null);
+    try {
+      const repo = getBrowserLibraryRepository();
+      const existingRecord = await repo.readPhrasebankWorkspace();
+      const baseWs = existingRecord ? existingRecord.snapshot : createEmptyPhraseEditorialWorkspace();
+      const existingNormalized = new Set(
+        baseWs.variants.map((v) => v.text.trim().toLowerCase()),
+      );
+      const now = new Date().toISOString();
+      const newPhrases: PhraseRecord[] = [];
+      const newVariants: PhraseVariantRecord[] = [];
+
+      for (const text of cleaned) {
+        if (existingNormalized.has(text.toLowerCase())) continue;
+        const phraseId = crypto.randomUUID();
+        const variantId = crypto.randomUUID();
+        newPhrases.push({
+          id: phraseId,
+          revision: 1,
+          kind: 'phrase',
+          rhetoricalFunction: 'methods-procedure',
+          section: 'methods',
+          register: 'formal-academic',
+          equivalenceKind: 'unpaired',
+          relatedCanonicalConceptIds: [],
+          archived: false,
+          sourceMarker: 'user-authored',
+          createdAt: now,
+          updatedAt: now,
+        });
+        newVariants.push({
+          id: variantId,
+          phraseId,
+          revision: 1,
+          text,
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          usageNote: 'Routed from Discover review workspace (separate from Lexicon concepts).',
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+
+      if (newPhrases.length === 0) {
+        setStatusNotice('Selected phrase(s) already exist in the Academic Phrasebank.');
+        return;
+      }
+
+      const nextWs = parsePhraseEditorialWorkspaceSnapshot({
+        ...baseWs,
+        workspaceRevision: existingRecord ? baseWs.workspaceRevision + 1 : 1,
+        phrases: [...baseWs.phrases, ...newPhrases],
+        variants: [...baseWs.variants, ...newVariants],
+      });
+
+      if (!existingRecord) {
+        const res = await repo.createPhrasebankWorkspace(nextWs, now);
+        if (res.status === 'created') {
+          setSelectedGroupKeys(new Set());
+          setStatusNotice(
+            `Routed ${newPhrases.length} phrase(s) to Academic Phrasebank (Revision ${res.record.workspaceRevision}) without polluting Lexicon concepts.`,
+          );
+        } else {
+          setAnalysisError('Phrasebank workspace already initialized concurrently; retry routing.');
+        }
+      } else {
+        const res = await repo.compareAndSwapPhrasebankWorkspace(
+          {
+            workspaceId: existingRecord.workspaceId,
+            workspaceGeneration: existingRecord.workspaceGeneration,
+            workspaceRevision: existingRecord.workspaceRevision,
+            snapshotDigest: existingRecord.snapshotDigest,
+          },
+          nextWs,
+          now,
+        );
+        if (res.status === 'saved') {
+          setSelectedGroupKeys(new Set());
+          setStatusNotice(
+            `Routed ${newPhrases.length} phrase(s) to Academic Phrasebank (Revision ${res.record.workspaceRevision}) without polluting Lexicon concepts.`,
+          );
+        } else {
+          setAnalysisError('Phrasebank workspace update encountered a concurrent revision conflict.');
+        }
+      }
+    } catch (err) {
+      setAnalysisError(
+        err instanceof Error ? err.message : 'Unable to save phrases to Academic Phrasebank.',
+      );
+    }
+  };
+
+  const handleBulkRoutePhrasebankSelected = async () => {
+    const groups = getSelectedReviewGroups();
+    await handleRoutePhrasesToPhrasebank(groups.map((g) => g.displaySurface));
+  };
+
+  // PR11/PR12: Compute Gemini Embedding 2 vectors for current Discover run + active Lexicon
+  const handleComputeDiscoverEmbeddings = async () => {
+    if (!snapshot || !run || !embeddingConsent) return;
+    setComputingEmbeddings(true);
+    setAnalysisError(null);
+    setStatusNotice(null);
+    try {
+      const items = buildEmbeddingBatchItems(snapshot, visibleReviewGroups).slice(0, 64);
+      if (items.length === 0) {
+        setStatusNotice('No candidate or concept strings available for embedding.');
+        return;
+      }
+      const res = await fetch('/api/embeddings/gemini', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userConsented: true,
+          modelId: DEFAULT_GEMINI_EMBEDDING_MODEL,
+          outputDimensionality: DEFAULT_GEMINI_EMBEDDING_DIMENSION,
+          items,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        throw new Error(
+          data.errorMessage || data.error || `Gemini Embedding 2 request failed (${res.status})`,
+        );
+      }
+      const idx = new ScopedSemanticEmbeddingIndex();
+      idx.ingestValidatedRecords((data.records ?? data.entries ?? []) as EmbeddingVectorEntry[]);
+      setSemanticIndex(idx);
+      setStatusNotice(
+        `Computed ${idx.size()} Gemini Embedding 2 vectors (${data.modelId} · ${data.dimension}d) for semantic similarity lookup in the Right Inspector.`,
+      );
+    } catch (err) {
+      setAnalysisError(
+        err instanceof Error ? err.message : 'Unable to compute Gemini Embedding 2 vectors.',
+      );
+    } finally {
+      setComputingEmbeddings(false);
+    }
   };
 
   const handleProposeRetainSource = async () => {
@@ -992,6 +1524,7 @@ export function ExtractionWorkspace() {
       invalidateStalePendingProposal: (reason) => {
         proposalSeqRef.current += 1;
         setPendingEntry(null);
+        setQueuedBatchDrafts([]);
         setStatusNotice(reason);
       },
       attachRetainedRunLink: (meta) => setRetainedRunLink(meta),
@@ -1037,6 +1570,13 @@ export function ExtractionWorkspace() {
               setIncludeRetainInCart(false);
             }
           }
+
+          // PR04: If additional sequential <=250-op batches remain queued, advance to next batch
+          if (queuedBatchDrafts.length > 0) {
+            const [nextBatch, ...restBatches] = queuedBatchDrafts;
+            setQueuedBatchDrafts(restBatches);
+            await proposeDraftBatchNow(nextBatch, latestSnapshot, reconciledRun);
+          }
         } catch {
           // If post-commit working-view matching exceeds bounds, fail closed by leaving run at old revision
         }
@@ -1067,18 +1607,30 @@ export function ExtractionWorkspace() {
   return (
     <>
       <AppHeader revision={snapshot?.libraryRevision ?? null} />
-      <main className="workspace-container stack-md">
+      <main className="workspace-container-wide stack-md">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">LOCAL ENGLISH EXTRACTION &amp; REVIEW</p>
+            <p className="eyebrow">LOCAL ENGLISH EXTRACTION &amp; AI-ASSISTED REVIEW</p>
             <h1>Scientific Extraction Workbench</h1>
             <p className="muted small">
-              Independent registered-term matching (Aho–Corasick) and unknown scientific candidate
-              discovery (Wink NLP + deterministic grammar s1-grammar-1). Session-only by default; no
-              text leaves your browser.
+              Independent registered-term matching (Aho–Corasick), deterministic candidate
+              discovery (Wink NLP + s1-grammar-1), compact review groups, bulk curation, and
+              optional AI/semantic assistance. Session-only by default; no text leaves your browser
+              without explicit opt-in consent.
             </p>
           </div>
           <div className="row-inline">
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="toggle-advanced-settings-btn"
+              aria-expanded={showAdvancedSettings}
+              onClick={() => setShowAdvancedSettings((v) => !v)}
+            >
+              {showAdvancedSettings
+                ? 'Hide Processing Limits & Grammar Settings'
+                : 'Show Processing Limits & Grammar Settings'}
+            </button>
             <span className="tag">Session-only default</span>
             <span className="tag tag-amber">Unvalidated ATE (pre-G5)</span>
           </div>
@@ -1110,34 +1662,38 @@ export function ExtractionWorkspace() {
           </div>
         )}
 
-        <ProcessingLimitsPanel
-          limits={processingLimits}
-          disabled={!processingLimitsReady || analyzing || applying}
-          notice={processingLimitsNotice}
-          onSave={handleSaveProcessingLimits}
-        />
+        {showAdvancedSettings && (
+          <>
+            <ProcessingLimitsPanel
+              limits={processingLimits}
+              disabled={!processingLimitsReady || analyzing || applying}
+              notice={processingLimitsNotice}
+              onSave={handleSaveProcessingLimits}
+            />
 
-        <RankingControls
-          grammarMode={grammarMode}
-          inputFormat={inputFormat}
-          rankMode={rankMode}
-          groupedView={groupedView}
-          enableEnglishAdvisoryMorphology={enableEnglishAdvisoryMorphology}
-          enableAcademicMarkupExclusion={enableAcademicMarkupExclusion}
-          dictionaryPack={dictionaryPack}
-          usePackAsHints={usePackAsHints}
-          packError={packError}
-          disabled={!processingLimitsReady || analyzing || applying}
-          onGrammarModeChange={handleGrammarModeChange}
-          onInputFormatChange={handleInputFormatChange}
-          onRankModeChange={(nextRank) => setRankMode(nextRank)}
-          onGroupedViewChange={(grouped) => setGroupedView(grouped)}
-          onEnableEnglishAdvisoryMorphologyChange={handleEnableEnglishAdvisoryMorphologyChange}
-          onEnableAcademicMarkupExclusionChange={handleEnableAcademicMarkupExclusionChange}
-          onDictionaryPackUpload={(file) => void handleDictionaryPackUpload(file)}
-          onClearDictionaryPack={handleClearDictionaryPack}
-          onUsePackAsHintsChange={handleUsePackAsHintsChange}
-        />
+            <RankingControls
+              grammarMode={grammarMode}
+              inputFormat={inputFormat}
+              rankMode={rankMode}
+              groupedView={groupedView}
+              enableEnglishAdvisoryMorphology={enableEnglishAdvisoryMorphology}
+              enableAcademicMarkupExclusion={enableAcademicMarkupExclusion}
+              dictionaryPack={dictionaryPack}
+              usePackAsHints={usePackAsHints}
+              packError={packError}
+              disabled={!processingLimitsReady || analyzing || applying}
+              onGrammarModeChange={handleGrammarModeChange}
+              onInputFormatChange={handleInputFormatChange}
+              onRankModeChange={(nextRank) => setRankMode(nextRank)}
+              onGroupedViewChange={(grouped) => setGroupedView(grouped)}
+              onEnableEnglishAdvisoryMorphologyChange={handleEnableEnglishAdvisoryMorphologyChange}
+              onEnableAcademicMarkupExclusionChange={handleEnableAcademicMarkupExclusionChange}
+              onDictionaryPackUpload={(file) => void handleDictionaryPackUpload(file)}
+              onClearDictionaryPack={handleClearDictionaryPack}
+              onUsePackAsHintsChange={handleUsePackAsHintsChange}
+            />
+          </>
+        )}
 
         {/* Input panel */}
         <section className="panel stack-md" aria-labelledby="source-input-heading">
@@ -1204,7 +1760,7 @@ export function ExtractionWorkspace() {
           </div>
         </section>
 
-        {/* Results split view */}
+        {/* Results full-width 3-pane scientific workspace */}
         {run && snapshot && (
           <>
             <div className="metrics-strip" style={{ marginBottom: 0 }}>
@@ -1236,9 +1792,87 @@ export function ExtractionWorkspace() {
                 <span>Ambiguous / possible</span>
                 <strong>{counts.ambiguous}</strong>
               </div>
+              {queuedBatchDrafts.length > 0 && (
+                <div className="metric-chip">
+                  <span>Queued bulk batches</span>
+                  <strong data-testid="queued-bulk-batches-count">{queuedBatchDrafts.length}</strong>
+                </div>
+              )}
             </div>
 
-            <div className="workbench-grid-equal">
+            {/* PR10 & PR11 Controls Bar */}
+            <div className="collapsible-drawer stack-sm" data-testid="scientific-quality-and-embedding-bar">
+              <div className="collapsible-drawer-header">
+                <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
+                  <label htmlFor="scientific-quality-filter-select" className="small">
+                    <strong>Scientific candidate filter (PR10):</strong>
+                  </label>
+                  <select
+                    id="scientific-quality-filter-select"
+                    className="select"
+                    data-testid="scientific-quality-filter-select"
+                    style={{ width: 'auto', padding: '0.28rem 0.55rem', fontSize: '0.8rem' }}
+                    value={qualityFilter}
+                    onChange={(e) =>
+                      setQualityFilter(e.target.value as ScientificQualityFilterMode)
+                    }
+                  >
+                    <option value="all">All extracted candidates (unfiltered)</option>
+                    <option value="hide-low-priority-noise">
+                      Hide low-priority generic prose noise
+                    </option>
+                    <option value="scientific-and-symbols-only">
+                      Scientific terms &amp; symbols/formulas only
+                    </option>
+                    <option value="academic-phrases-only">
+                      Academic phrase candidates only
+                    </option>
+                    <option value="low-priority-noise-only">
+                      Inspect low-priority generic noise only
+                    </option>
+                  </select>
+
+                  <label className="checkbox-row small">
+                    <input
+                      type="checkbox"
+                      data-testid="prioritize-scientific-quality-checkbox"
+                      checked={prioritizeScientificQuality}
+                      onChange={(e) => setPrioritizeScientificQuality(e.target.checked)}
+                    />
+                    <span>Prioritize scientific specificity &amp; technical symbols</span>
+                  </label>
+                </div>
+
+                <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <label className="checkbox-row small">
+                    <input
+                      type="checkbox"
+                      data-testid="discover-embedding-consent-checkbox"
+                      checked={embeddingConsent}
+                      onChange={(e) => setEmbeddingConsent(e.target.checked)}
+                    />
+                    <span>
+                      Opt-in Gemini Embedding 2 (<code>{DEFAULT_GEMINI_EMBEDDING_MODEL}</code>)
+                    </span>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="discover-compute-embeddings-btn"
+                    disabled={!embeddingConsent || computingEmbeddings}
+                    onClick={() => void handleComputeDiscoverEmbeddings()}
+                  >
+                    {computingEmbeddings
+                      ? 'Computing Vectors…'
+                      : semanticIndex
+                        ? `Refresh Vectors (${semanticIndex.size()})`
+                        : 'Compute Semantic Vectors (PR11)'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="discover-three-pane-grid">
               <SourceContext
                 text={run.text}
                 occurrences={run.occurrences}
@@ -1252,106 +1886,251 @@ export function ExtractionWorkspace() {
               <section className="panel stack-md" aria-labelledby="candidate-review-heading">
                 <div className="panel-header" style={{ marginBottom: 0 }}>
                   <div>
-                    <p className="status-label">CANDIDATE REVIEW</p>
+                    <p className="status-label">CANDIDATE &amp; AI REVIEW WORKSPACE</p>
                     <h2 id="candidate-review-heading">
-                      {groupedView ? 'Compact review groups' : 'Discovered & matched occurrences'}
+                      {centerViewMode === 'ai-review'
+                        ? 'AI Terminology Review & Bulk Recommendations'
+                        : groupedView
+                          ? 'Compact review groups'
+                          : 'Discovered & matched occurrences'}
                     </h2>
                   </div>
-                  <span className="tag tag-mono">{run.algorithmVersion}</span>
+                  <div className="row-inline">
+                    <div className="tabs" role="group" aria-label="Discover center workspace mode">
+                      <button
+                        type="button"
+                        className="tab-btn"
+                        data-testid="discover-mode-candidates-btn"
+                        aria-pressed={centerViewMode === 'candidates'}
+                        onClick={() => setCenterViewMode('candidates')}
+                      >
+                        Manual &amp; Bulk Review
+                      </button>
+                      <button
+                        type="button"
+                        className="tab-btn"
+                        data-testid="discover-mode-ai-review-btn"
+                        aria-pressed={centerViewMode === 'ai-review'}
+                        onClick={() => setCenterViewMode('ai-review')}
+                      >
+                        AI Review (PR06–PR09)
+                      </button>
+                    </div>
+                    <span className="tag tag-mono">{run.algorithmVersion}</span>
+                  </div>
                 </div>
+
                 {run.parsedDocument && !runIsStale && (
                   <div className="row-inline">
-                    <button type="button" className="button button-secondary" onClick={() => documentContext.share(run.parsedDocument!, 'source', snapshot, run.algorithmVersion, 'en')}>
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={() =>
+                        documentContext.share(
+                          run.parsedDocument!,
+                          'source',
+                          snapshot,
+                          run.algorithmVersion,
+                          'en',
+                        )
+                      }
+                    >
                       Select as source document for Academic Studio
                     </button>
-                    <button type="button" className="button button-secondary" onClick={() => documentContext.share(run.parsedDocument!, 'target', snapshot, run.algorithmVersion, 'en')}>
+                    <button
+                      type="button"
+                      className="button button-secondary"
+                      onClick={() =>
+                        documentContext.share(
+                          run.parsedDocument!,
+                          'target',
+                          snapshot,
+                          run.algorithmVersion,
+                          'en',
+                        )
+                      }
+                    >
                       Select as target document for Academic Studio
                     </button>
-                    <Link className="button button-ghost" href="/turkish">Open Turkish analysis</Link>
-                    <Link className="button button-ghost" href="/writing-qa">Open Writing QA &amp; alignment</Link>
+                    <Link className="button button-ghost" href="/turkish">
+                      Open Turkish analysis
+                    </Link>
+                    <Link className="button button-ghost" href="/writing-qa">
+                      Open Writing QA &amp; alignment
+                    </Link>
                   </div>
                 )}
 
-                <div className="tabs" role="tablist" aria-label="Candidate state filter">
-                  {(
-                    [
-                      ['all', `All (${run.occurrences.length})`],
-                      ['new-candidate', `New candidates (${counts.newCand})`],
-                      ['known-form', `Known forms (${counts.known})`],
-                      ['ambiguous', 'Ambiguous'],
-                      ['possible-new-form', 'Possible new'],
-                    ] as const
-                  ).map(([value, label], index) => (
-                    <button
-                      key={value}
-                      ref={(el) => {
-                        tabButtonRefs.current[index] = el;
-                      }}
-                      type="button"
-                      role="tab"
-                      aria-selected={filter === value}
-                      tabIndex={filter === value ? 0 : -1}
-                      className="tab-btn"
-                      onClick={() => setFilter(value)}
-                      onKeyDown={(event) => handleFilterTabKeyDown(event, index)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                {rankingError ? (
-                  <div className="banner banner-error stack-sm" role="alert">
-                    <div>
-                      <strong>Ranking bound exceeded:</strong> {rankingError}
-                    </div>
-                    <div className="row-inline">
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => setRankMode('source-order')}
-                      >
-                        Switch to source-order
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => setRankMode('frequency')}
-                      >
-                        Switch to frequency
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <CandidateTable
-                    occurrences={visibleOccurrences}
+                {centerViewMode === 'ai-review' ? (
+                  <AiReviewPanel
+                    run={run}
+                    groups={visibleReviewGroups}
                     snapshot={snapshot}
-                    scopeId={run.id}
-                    filter={filter}
-                    sourceText={run.text}
-                    selectedOccurrenceId={selectedOccurrenceId}
-                    revealOccurrenceSeq={revealOccurrenceSeq}
-                    rejectedIds={rejectedIds}
-                    sessionResolvedMap={sessionResolvedMap}
-                    stagedSurfaces={stagedSurfacesSet}
-                    staleWarning={runIsStale}
-                    evidenceBySpan={run.evidenceBySpan}
-                    packSuggestionsBySpan={run.packSuggestionsBySpan}
-                    rankMode={rankMode}
-                    groupedView={groupedView}
-                    rankedGroups={rankedGroups}
-                    reviewGroups={visibleReviewGroups}
-                    onGroupedViewChange={(grouped) => setGroupedView(grouped)}
-                    onSelectOccurrence={(id) => setSelectedOccurrenceId(id)}
-                    onCreateConcept={(occ) => void handleCreateConceptFromOcc(occ)}
-                    onLinkToConcept={(occ, cid) => void handleLinkToConcept(occ, cid)}
-                    onStageCreateConcept={(occ) => void handleStageCreateConcept(occ)}
-                    onStageLinkToConcept={(occ, cid) => void handleStageLinkToConcept(occ, cid)}
-                    onResolveAmbiguous={handleResolveAmbiguous}
-                    onRejectSession={handleRejectSession}
+                    qualityByGroupKey={qualityByGroupKey}
+                    onSelectGroupAndOccurrence={(groupKey, occurrenceId) => {
+                      setSelectedGroupKey(groupKey);
+                      setSelectedOccurrenceId(occurrenceId);
+                      setRevealOccurrenceSeq((s) => s + 1);
+                      setCenterViewMode('candidates');
+                    }}
+                    onStageOrProposeDrafts={async (drafts, mode) => {
+                      if (mode === 'stage-cart') {
+                        await handleBulkStageDrafts(drafts);
+                      } else {
+                        const slices: CurationCartItemDraft[][] = [];
+                        for (let i = 0; i < drafts.length; i += MAX_CURATION_CART_OPS) {
+                          slices.push(drafts.slice(i, i + MAX_CURATION_CART_OPS));
+                        }
+                        await handleExecuteBulkDraftBatches(
+                          slices,
+                          'AI Recommendation Bulk Approval',
+                        );
+                      }
+                    }}
+                    onRouteToPhrasebank={handleRoutePhrasesToPhrasebank}
                   />
+                ) : (
+                  <>
+                    <div className="tabs" role="tablist" aria-label="Candidate state filter">
+                      {(
+                        [
+                          ['all', `All (${run.occurrences.length})`],
+                          ['new-candidate', `New candidates (${counts.newCand})`],
+                          ['known-form', `Known forms (${counts.known})`],
+                          ['ambiguous', 'Ambiguous'],
+                          ['possible-new-form', 'Possible new'],
+                        ] as const
+                      ).map(([value, label], index) => (
+                        <button
+                          key={value}
+                          ref={(el) => {
+                            tabButtonRefs.current[index] = el;
+                          }}
+                          type="button"
+                          role="tab"
+                          aria-selected={filter === value}
+                          tabIndex={filter === value ? 0 : -1}
+                          className="tab-btn"
+                          onClick={() => setFilter(value)}
+                          onKeyDown={(event) => handleFilterTabKeyDown(event, index)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {rankingError ? (
+                      <div className="banner banner-error stack-sm" role="alert">
+                        <div>
+                          <strong>Ranking bound exceeded:</strong> {rankingError}
+                        </div>
+                        <div className="row-inline">
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setRankMode('source-order')}
+                          >
+                            Switch to source-order
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => setRankMode('frequency')}
+                          >
+                            Switch to frequency
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <CandidateTable
+                        occurrences={visibleOccurrences}
+                        snapshot={snapshot}
+                        scopeId={run.id}
+                        filter={filter}
+                        sourceText={run.text}
+                        selectedOccurrenceId={selectedOccurrenceId}
+                        revealOccurrenceSeq={revealOccurrenceSeq}
+                        rejectedIds={rejectedIds}
+                        sessionResolvedMap={sessionResolvedMap}
+                        stagedSurfaces={stagedSurfacesSet}
+                        staleWarning={runIsStale}
+                        evidenceBySpan={run.evidenceBySpan}
+                        packSuggestionsBySpan={run.packSuggestionsBySpan}
+                        rankMode={rankMode}
+                        groupedView={groupedView}
+                        rankedGroups={rankedGroups}
+                        reviewGroups={visibleReviewGroups}
+                        onGroupedViewChange={(grouped) => setGroupedView(grouped)}
+                        onSelectOccurrence={(id) => setSelectedOccurrenceId(id)}
+                        onCreateConcept={(occ) => void handleCreateConceptFromOcc(occ)}
+                        onLinkToConcept={(occ, cid) => void handleLinkToConcept(occ, cid)}
+                        onStageCreateConcept={(occ) => void handleStageCreateConcept(occ)}
+                        onStageLinkToConcept={(occ, cid) => void handleStageLinkToConcept(occ, cid)}
+                        onResolveAmbiguous={handleResolveAmbiguous}
+                        onRejectSession={handleRejectSession}
+                        selectedGroupKeys={selectedGroupKeys}
+                        onToggleSelectGroup={handleToggleSelectGroup}
+                        onSelectVisibleGroups={handleSelectVisibleGroups}
+                        onSelectAllEligibleGroups={handleSelectAllEligibleGroups}
+                        onDeselectAllGroups={handleDeselectAllGroups}
+                        onBulkCreateSelected={() => void handleBulkCreateSelected()}
+                        onBulkLinkSelected={(cid) => void handleBulkLinkSelected(cid)}
+                        onBulkStageCreateSelected={() => void handleBulkStageCreateSelected()}
+                        onBulkStageLinkSelected={(cid) => void handleBulkStageLinkSelected(cid)}
+                        onBulkRejectSelected={handleBulkRejectSelected}
+                        onBulkRoutePhrasebankSelected={() =>
+                          void handleBulkRoutePhrasebankSelected()
+                        }
+                        selectedGroupKey={selectedGroup?.key ?? null}
+                        onSelectGroup={(group) => {
+                          setSelectedGroupKey(group.key);
+                          if (group.occurrences[0]) {
+                            setSelectedOccurrenceId(group.occurrences[0].id);
+                          }
+                        }}
+                        qualityByGroupKey={qualityByGroupKey}
+                      />
+                    )}
+                  </>
                 )}
               </section>
+
+              <div className="discover-inspector-col">
+                <DiscoverInspector
+                  selectedGroup={selectedGroup}
+                  selectedOccurrence={selectedOccurrence}
+                  selectedRanked={selectedGroup?.primaryRankedCandidate ?? null}
+                  sourceText={run.text}
+                  snapshot={snapshot}
+                  cartItems={curationCart?.items ?? []}
+                  rejectedOccurrenceIds={rejectedIds}
+                  qualityAssessment={
+                    selectedGroup ? qualityByGroupKey.get(selectedGroup.key) : undefined
+                  }
+                  embeddingIndex={semanticIndex ?? undefined}
+                  onSelectOccurrence={(occId) => {
+                    setSelectedOccurrenceId(occId);
+                    setRevealOccurrenceSeq((s) => s + 1);
+                  }}
+                  onCreateConcept={(occ, homonymReason) =>
+                    void handleCreateConceptFromOcc(occ, homonymReason)
+                  }
+                  onLinkToExistingConcept={(occ, cid) => {
+                    const fallbackConceptId =
+                      cid ?? snapshot.concepts.find((c) => c.lifecycleStatus === 'active')?.id;
+                    if (fallbackConceptId) {
+                      void handleLinkToConcept(occ, fallbackConceptId);
+                    }
+                  }}
+                  onStageCandidate={(occ, homonymReason) =>
+                    void handleStageCreateConcept(occ, homonymReason)
+                  }
+                  onRejectOccurrence={(occId) => {
+                    const target = run.occurrences.find((o) => o.id === occId);
+                    if (target) handleRejectSession(target);
+                  }}
+                />
+              </div>
             </div>
 
             {/* B1-03: Session Staged Curation Cart */}
@@ -1662,8 +2441,10 @@ export function ExtractionWorkspace() {
         onCancel={() => {
           proposalSeqRef.current += 1;
           setPendingEntry(null);
+          setQueuedBatchDrafts([]);
         }}
       />
     </>
   );
 }
+

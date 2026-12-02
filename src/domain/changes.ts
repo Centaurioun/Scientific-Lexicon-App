@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import {
+  HOMONYM_OVERRIDE_POLICY_VERSION,
+  verifyBatchDuplicatePolicy,
+  type BatchDuplicateVerificationOptions,
+} from './duplicate-policy';
+import {
   BoundedNoteTextSchema,
   BoundedShortTextSchema,
   CANONICAL_SCHEMA_VERSION,
@@ -618,9 +623,15 @@ export function buildChangePreview(snapshot: LibrarySnapshot, payload: ChangePay
         );
         break;
       case 'recordCurationDecision':
-        lines.push(
-          `Record advisory curation decision (${op.decision.action}) for "${op.decision.observedSurface}" in scope "${op.decision.domainScope}"`,
-        );
+        if (op.decision.policyVersion === HOMONYM_OVERRIDE_POLICY_VERSION) {
+          lines.push(
+            `Record reviewed distinct homonym override for "${op.decision.observedSurface}" on concept ${op.decision.conceptId?.slice(0, 8) ?? 'new'}: "${op.decision.reason}"`,
+          );
+        } else {
+          lines.push(
+            `Record advisory curation decision (${op.decision.action}) for "${op.decision.observedSurface}" in scope "${op.decision.domainScope}"`,
+          );
+        }
         break;
       case 'setDecisionStatus':
         lines.push(`Set curation decision ${op.id} status -> ${op.status}`);
@@ -669,6 +680,7 @@ export function evaluateChangeOnSnapshot(
   currentSnapshot: LibrarySnapshot,
   payload: ChangePayload,
   approval: Approval,
+  options: BatchDuplicateVerificationOptions = {},
 ): TransitionOutcome {
   // 1. Strict generation check FIRST (precedes replay and revision checks!)
   if (
@@ -743,6 +755,18 @@ export function evaluateChangeOnSnapshot(
         },
       };
     }
+  }
+
+  // 5b. Sequential batch duplicate & homonym override invariant verification (PR03)
+  const dupVerification = verifyBatchDuplicatePolicy(currentSnapshot, payload, options);
+  if (!dupVerification.ok) {
+    return {
+      kind: 'error',
+      result: {
+        status: 'invalid',
+        reason: dupVerification.reason,
+      },
+    };
   }
 
   // Working copies of maps

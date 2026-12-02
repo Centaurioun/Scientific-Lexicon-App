@@ -10,6 +10,7 @@ import {
   type ReviewGroup,
   type ReviewGroupSubgroup,
 } from '@/application/review-groups';
+import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import {
   formatCandidateReason,
   type CandidateEvidence,
@@ -59,6 +60,23 @@ interface CandidateTableProps {
   onStageLinkToConcept?: (occ: Occurrence, conceptId: string) => void;
   onResolveAmbiguous: (occ: Occurrence, conceptId: string) => void;
   onRejectSession: (occ: Occurrence) => void;
+  // PR04: Multi-selection & bulk curation
+  selectedGroupKeys?: ReadonlySet<string>;
+  onToggleSelectGroup?: (groupKey: string) => void;
+  onSelectVisibleGroups?: (visibleGroupKeys: readonly string[]) => void;
+  onSelectAllEligibleGroups?: (allGroupKeys: readonly string[]) => void;
+  onDeselectAllGroups?: () => void;
+  onBulkCreateSelected?: () => void;
+  onBulkLinkSelected?: (targetConceptId: string) => void;
+  onBulkStageCreateSelected?: () => void;
+  onBulkStageLinkSelected?: (targetConceptId: string) => void;
+  onBulkRejectSelected?: () => void;
+  onBulkRoutePhrasebankSelected?: () => void;
+  // PR05: Right-pane inspector focus
+  selectedGroupKey?: string | null;
+  onSelectGroup?: (group: ReviewGroup) => void;
+  // PR10: Scientific candidate quality & prioritization
+  qualityByGroupKey?: ReadonlyMap<string, ScientificCandidateAssessment>;
 }
 
 function buildBoundedOccurrenceSnippet(
@@ -85,6 +103,30 @@ function stateBadgeClass(state: Occurrence['state']): string {
     case 'possible-new-form':
     case 'ambiguous':
       return 'tag tag-amber';
+  }
+}
+
+function qualityBadgeInfo(
+  assessment: ScientificCandidateAssessment | undefined,
+): { label: string; className: string } | null {
+  if (!assessment) return null;
+  switch (assessment.category) {
+    case 'domain-terminology':
+      return {
+        label:
+          assessment.priorityTier === 'high-priority'
+            ? 'High-priority term'
+            : 'Scientific candidate',
+        className: 'tag tag-accent',
+      };
+    case 'abbreviation-or-symbol':
+      return { label: 'Symbol / formula', className: 'tag tag-indigo' };
+    case 'academic-phraseology':
+      return { label: 'Academic phrase', className: 'tag tag-amber' };
+    case 'nested-subterm':
+      return { label: 'Nested subterm', className: 'tag tag-indigo' };
+    case 'low-priority-fragment-or-noise':
+      return { label: 'Low-priority noise', className: 'tag' };
   }
 }
 
@@ -293,6 +335,11 @@ function ReviewGroupCard({
   group,
   isExpanded,
   onToggleExpand,
+  isChecked,
+  onToggleSelect,
+  isFocused,
+  onSelectGroup,
+  qualityAssessment,
   rankMode,
   selectedOccurrenceId,
   actedOccurrenceId,
@@ -307,6 +354,11 @@ function ReviewGroupCard({
   group: ReviewGroup;
   isExpanded: boolean;
   onToggleExpand: () => void;
+  isChecked?: boolean;
+  onToggleSelect?: () => void;
+  isFocused?: boolean;
+  onSelectGroup?: () => void;
+  qualityAssessment?: ScientificCandidateAssessment;
   rankMode: RankMode;
   selectedOccurrenceId: string | null;
   actedOccurrenceId: string | null;
@@ -411,7 +463,8 @@ function ReviewGroupCard({
   };
 
   const containsSelected = Boolean(
-    selectedOccurrenceId && group.occurrences.some((o) => o.id === selectedOccurrenceId),
+    isFocused ||
+      (selectedOccurrenceId && group.occurrences.some((o) => o.id === selectedOccurrenceId)),
   );
 
   let rejectedCount = 0;
@@ -433,6 +486,7 @@ function ReviewGroupCard({
 
   const primaryRank = group.primaryRankedCandidate;
   const showExactScoreQualifier = group.variants.length > 1 || group.subgroups.length > 1;
+  const qualityBadge = qualityBadgeInfo(qualityAssessment);
 
   return (
     <article
@@ -442,7 +496,21 @@ function ReviewGroupCard({
       data-expanded={isExpanded ? 'true' : 'false'}
     >
       <div className="review-group-header">
-        <div className="review-group-main">
+        {onToggleSelect && (
+          <input
+            type="checkbox"
+            aria-label={`Select review group ${group.displaySurface}`}
+            data-testid={`select-review-group-${group.displaySurface}`}
+            checked={Boolean(isChecked)}
+            onChange={onToggleSelect}
+            style={{ marginTop: '0.2rem', flexShrink: 0 }}
+          />
+        )}
+        <div
+          className="review-group-main"
+          onClick={onSelectGroup}
+          style={onSelectGroup ? { cursor: 'pointer' } : undefined}
+        >
           <div className="row-inline" style={{ gap: '0.4rem' }}>
             <strong className="review-group-title">{group.displaySurface}</strong>
             <span className="tag tag-mono" data-testid="review-group-occurrence-count">
@@ -465,6 +533,12 @@ function ReviewGroupCard({
               group.states[0] && (
                 <span className={stateBadgeClass(group.states[0])}>{group.states[0]}</span>
               )
+            )}
+
+            {qualityBadge && (
+              <span className={qualityBadge.className} data-testid="review-group-quality-badge">
+                {qualityBadge.label}
+              </span>
             )}
 
             {group.hasMixedAssociations && (
@@ -588,6 +662,20 @@ export function CandidateTable({
   onStageLinkToConcept,
   onResolveAmbiguous,
   onRejectSession,
+  selectedGroupKeys,
+  onToggleSelectGroup,
+  onSelectVisibleGroups,
+  onSelectAllEligibleGroups,
+  onDeselectAllGroups,
+  onBulkCreateSelected,
+  onBulkLinkSelected,
+  onBulkStageCreateSelected,
+  onBulkStageLinkSelected,
+  onBulkRejectSelected,
+  onBulkRoutePhrasebankSelected,
+  selectedGroupKey,
+  onSelectGroup,
+  qualityByGroupKey,
 }: CandidateTableProps) {
   const [selectedLinkConceptId, setSelectedLinkConceptId] = useState<string>('');
   const [resolveTargetByOcc, setResolveTargetByOcc] = useState<Record<string, string>>({});
@@ -693,12 +781,6 @@ export function CandidateTable({
     [orderedOccurrences],
   );
 
-  // Narrowly scoped review navigation state:
-  // 1. New run/document scope resets safely.
-  // 2. Explicit SourceContext selection (revealOccurrenceSeq) takes priority even if filter changed.
-  // 3. Explicit filter/rankMode/groupedView change resets to page 1 of the chosen view.
-  // 4. Same-session mutations, rejections, staging, or own-commit rematches retain the active visible anchor
-  //    (or nearest surviving neighbor from previous order).
   useEffect(() => {
     const prevCtx = prevContextRef.current;
     const scopeChanged = prevCtx.scopeId !== scopeId;
@@ -800,7 +882,6 @@ export function CandidateTable({
       return;
     }
 
-    // Same (scopeId, filter, rankMode, groupedView): resolve active visible page anchor
     const resolvedGroup = resolveAnchoredPage({
       prevOrder: prevGroupOrderRef.current,
       nextOrder: nextGroupOrder,
@@ -1213,10 +1294,125 @@ export function CandidateTable({
 
   if (groupedView && effectiveReviewGroups.length > 0) {
     const groupSlice = paginateItems(effectiveReviewGroups, groupPage, DEFAULT_GROUP_PAGE_SIZE);
+    const selectedCount = selectedGroupKeys?.size ?? 0;
+
     return (
       <div className="stack-sm" data-testid="grouped-candidate-list">
         {viewModeBar}
         {sharedLinkTargetBar}
+
+        {onToggleSelectGroup && (
+          <div className="bulk-selection-bar" data-testid="bulk-selection-bar">
+            <div className="row-inline small" style={{ gap: '0.45rem' }}>
+              <strong data-testid="bulk-selected-count">{selectedCount} selected</strong>
+              {onSelectVisibleGroups && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="bulk-select-visible-btn"
+                  onClick={() => onSelectVisibleGroups(groupSlice.items.map((g) => g.key))}
+                >
+                  Select page ({groupSlice.items.length})
+                </button>
+              )}
+              {onSelectAllEligibleGroups && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="bulk-select-all-btn"
+                  onClick={() =>
+                    onSelectAllEligibleGroups(effectiveReviewGroups.map((g) => g.key))
+                  }
+                >
+                  Select all ({effectiveReviewGroups.length})
+                </button>
+              )}
+              {onDeselectAllGroups && selectedCount > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="bulk-deselect-all-btn"
+                  onClick={onDeselectAllGroups}
+                >
+                  Deselect all
+                </button>
+              )}
+            </div>
+
+            {selectedCount > 0 && (
+              <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
+                {onBulkCreateSelected && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    data-testid="bulk-create-concepts-btn"
+                    disabled={staleWarning}
+                    onClick={onBulkCreateSelected}
+                  >
+                    Approve Selected as Concepts ({selectedCount})
+                  </button>
+                )}
+                {onBulkStageCreateSelected && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="bulk-stage-concepts-btn"
+                    disabled={staleWarning}
+                    onClick={onBulkStageCreateSelected}
+                  >
+                    Stage Selected Concepts
+                  </button>
+                )}
+                {snapshot.concepts.length > 0 && onBulkLinkSelected && effectiveLinkConceptId && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="bulk-link-forms-btn"
+                    disabled={staleWarning}
+                    onClick={() => onBulkLinkSelected(effectiveLinkConceptId)}
+                  >
+                    Approve Link to {effectiveLinkConceptLabel}
+                  </button>
+                )}
+                {snapshot.concepts.length > 0 &&
+                  onBulkStageLinkSelected &&
+                  effectiveLinkConceptId && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="bulk-stage-links-btn"
+                      disabled={staleWarning}
+                      onClick={() => onBulkStageLinkSelected(effectiveLinkConceptId)}
+                    >
+                      Stage Links
+                    </button>
+                  )}
+                {onBulkRoutePhrasebankSelected && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="bulk-route-phrasebank-btn"
+                    disabled={staleWarning}
+                    onClick={onBulkRoutePhrasebankSelected}
+                  >
+                    Route to Phrasebank
+                  </button>
+                )}
+                {onBulkRejectSelected && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    data-testid="bulk-reject-session-btn"
+                    onClick={onBulkRejectSelected}
+                  >
+                    Reject Selected (session)
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
         <PaginationBar
           testId="group-pagination"
           label="Compact review groups pagination"
@@ -1233,6 +1429,13 @@ export function CandidateTable({
             group={group}
             isExpanded={expandedGroupKeys.has(group.key)}
             onToggleExpand={() => toggleGroupExpanded(group.key)}
+            isChecked={selectedGroupKeys?.has(group.key)}
+            onToggleSelect={
+              onToggleSelectGroup ? () => onToggleSelectGroup(group.key) : undefined
+            }
+            isFocused={selectedGroupKey === group.key}
+            onSelectGroup={onSelectGroup ? () => onSelectGroup(group) : undefined}
+            qualityAssessment={qualityByGroupKey?.get(group.key)}
             rankMode={rankMode}
             selectedOccurrenceId={selectedOccurrenceId}
             actedOccurrenceId={actedOccurrenceId}
@@ -1301,3 +1504,4 @@ export function CandidateTable({
     </div>
   );
 }
+
