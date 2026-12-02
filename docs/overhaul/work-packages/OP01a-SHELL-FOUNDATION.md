@@ -1,4 +1,5 @@
-# OP01a — Shell and shared visual foundation (ACTIVE only when execution prompt supplied)
+# OP01a — Shell and shared visual foundation (stage 1 of consolidated assignment)
+Execution mode superseded by ../CONSOLIDATED-IMPLEMENTATION.md. Stage boundaries still apply; no separate owner stop.
 Goal: establish the common D visual system and task-oriented home without touching extraction or data behavior. Base source fc6d6cd13172ba62add39f385479a762562d4e91; current main handoff commit will differ only in docs/AGENTS. Read README.md, FUNCTIONAL-SPECIFICATION.md (F01/F10), UI-UX-SPECIFICATION.md, DESIGN-TOKENS.json, FIGMA-FRAME-INDEX.md. Use previews 01-home.png and 22-narrow-review.png for shell/nav; 03-research.png for palette and hierarchy only, not new Discover functionality. Read existing source and CSS before edits.
 ## Scope
 Allowed source edits: src/components/AppHeader.tsx, src/app/page.tsx, src/app/globals.css; src/app/layout.tsx only if needed for presentation (preserve DocumentContextProvider and metadata). Optional narrowly scoped presentation-only component under src/components with justification; existing targeted tests for shell/home labels/accessibility only, no wholesale rewrite. Do not touch package.json/lockfile/workflows, canonical schema/IndexedDB, import, backup, extraction/ranking, AI or semantic engine, API routes, review state, controllers, other workspace components. No new dependency, external font fetch, network request, provider setup, private data, deployment or auto merge.
@@ -13,4 +14,4 @@ Allowed source edits: src/components/AppHeader.tsx, src/app/page.tsx, src/app/gl
 2. Home contains four understandable task cards and synthetic limitation. No fake functionality or new provider calls.
 3. D tokens match design and existing controls preserve warning/danger/focus. Layout reflows at 390 and 1280; no claims of browser verification unless actually observed.
 4. No production data model, persistence, extraction, AI, dependency or workflow changes. Report changed files and actual verification limits.
-Stop after OP01a. Report source diff, known risks and any unsupported verification. No OP01b until separately dispatched. Do not publish/deploy.
+Record OP01a source diff, known risks and unsupported verification in the shared ledger; continue OP01b under consolidated authorization. Do not publish/deploy.
