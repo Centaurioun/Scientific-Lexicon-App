@@ -1,0 +1,10 @@
+{
+  "figma_file": "https://www.figma.com/design/jvo7qDAZ25MgjHHWmZDxNE/TermForge-Codex-Discover-design-exploration",
+  "synthetic_only": true,
+  "exports": [
+    {"frame":"Discover Setup","node_id":"2:6","path":"previews/01-discover-setup.png","width":1440,"height":900,"sha256":"2584b93a5aa6ba3f49a78e33c5461bb1b917877269742a372db420014a03e843"},
+    {"frame":"Scientific Editorial","node_id":"7:2","path":"previews/02-scientific-editorial.png","width":1440,"height":900,"sha256":"a74b1fb8508cd30a40cd97f8c7695baa8cd72a662dc25cf1dfdb48638b69f992"},
+    {"frame":"Professional Research Workspace","node_id":"9:112","path":"previews/03-professional-workspace.png","width":1440,"height":900,"sha256":"fd4446a4f9654323cbe91dd614bd13d07322d754236c6d6ab562c89a81bb094c"},
+    {"frame":"AI-assisted Academic Workspace","node_id":"8:126","path":"previews/04-ai-assisted-workspace.png","width":1440,"height":900,"sha256":"7ff62eae64a409410ccbf1c9eeb354e107d15650af1b6083de5ea262842ece0e"}
+  ]
+}
