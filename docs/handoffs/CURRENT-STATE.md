@@ -1,3 +1,9 @@
+# Current checkpoint — FC-B05R (2026-12-03)
+
+FC-B05 source 04cd9902c04886c414936499678de0758f4c9fce; 366/366 units/typecheck/build reported PASS in AI Studio, native [47181975865](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47181975865) failed at npm ci EUSAGE due to old authoritative lock, downstream checks skipped. Status PARTIAL. Active on Owner prompt: [FC-B05R](../overhaul/work-packages/FC-B05R-NATIVE-RUNTIME-QUALIFICATION.md), targeted local Codex lock reconciliation and actual browser inference with existing model. FC06–10 pending; no new features before closure review. G4/G5/G6 unchanged. Earlier checkpoints historical.
+
+---
+
 # Current checkpoint — FC-B05 (2026-12-03)
 
 FC-B04 delivered at a3f218bf0f8d698eff1807108073b4db26c23d28; ledger 361/361 units, typecheck/build PASS, local source bridge and managed disk fallback implemented with synthetic verification. Native [47177619907](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47177619907) gate/typecheck/units/build PASS at inspection, final pending. FC-B03 native run cancelled. Active on explicit Owner dispatch: [FC-B05 (FC05)](../overhaul/work-packages/FC-B05-LOCAL-EMBEDDING-INFERENCE.md). Exact Transformers.js 4.3.2 and actual inference adapter only, genuine lock admission required; browser/Mac real model inference unverified. FC06–10 pending. G4/G5/G6 unchanged. Earlier checkpoints historical.
