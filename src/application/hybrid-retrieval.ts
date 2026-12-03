@@ -12,6 +12,7 @@ import type {
   PhraseRecord,
   PhraseVariantRecord,
 } from '../domain/phrasebank';
+import type { PhrasebankWorkspaceRecord } from '../domain/phrasebank-persistence';
 import {
   areEmbeddingSpacesCompatible,
   areStorageScopesIdentical,
@@ -22,6 +23,8 @@ import {
   computeEmbeddingContentDigest,
   formatEmbeddingRecordKey,
   formatEmbeddingScopeKey,
+  LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION,
+  renderStructuredEmbeddingRuntimeInput,
   SemanticEmbeddingContractError,
   validateEmbeddingComparisonCompatibility,
   type EmbeddingIndexScopeKey,
@@ -380,8 +383,14 @@ export interface RetrievalCandidateRecord {
   readonly freshness?: {
     readonly libraryGeneration?: string;
     readonly libraryRevision?: number;
+    readonly phrasebankWorkspaceId?: string;
+    readonly phrasebankWorkspaceGeneration?: string;
     readonly phrasebankRevision?: number;
+    readonly phrasebankSnapshotDigest?: string;
     readonly sessionRunId?: string;
+    readonly sessionEpoch?: number;
+    readonly sessionDocumentId?: string;
+    readonly sessionPolicyIdentity?: string;
   };
 }
 
@@ -526,6 +535,9 @@ export function buildRetrievalCandidatesFromPhrasebank(
   options?: {
     readonly includeArchived?: boolean;
     readonly includeRules?: boolean;
+    readonly workspaceId?: string;
+    readonly workspaceGeneration?: string;
+    readonly snapshotDigest?: string;
   },
 ): RetrievalCandidateRecord[] {
   const includeArchived = options?.includeArchived ?? false;
@@ -574,7 +586,10 @@ export function buildRetrievalCandidatesFromPhrasebank(
       archived: phrase.archived,
       protectedForm: false,
       freshness: {
+        phrasebankWorkspaceId: options?.workspaceId,
+        phrasebankWorkspaceGeneration: options?.workspaceGeneration,
         phrasebankRevision: workspace.workspaceRevision,
+        phrasebankSnapshotDigest: options?.snapshotDigest,
       },
     });
   }
@@ -602,7 +617,10 @@ export function buildRetrievalCandidatesFromPhrasebank(
         archived: !rule.active,
         protectedForm: false,
         freshness: {
+          phrasebankWorkspaceId: options?.workspaceId,
+          phrasebankWorkspaceGeneration: options?.workspaceGeneration,
           phrasebankRevision: workspace.workspaceRevision,
+          phrasebankSnapshotDigest: options?.snapshotDigest,
         },
       });
     }
@@ -612,16 +630,44 @@ export function buildRetrievalCandidatesFromPhrasebank(
 }
 
 /**
+ * Extracts eligible Phrasebank entries and rules directly from a verified
+ * persistent `PhrasebankWorkspaceRecord`, binding exact `workspaceId`,
+ * `workspaceGeneration`, `workspaceRevision`, and `snapshotDigest`.
+ */
+export function buildRetrievalCandidatesFromPhrasebankRecord(
+  record: PhrasebankWorkspaceRecord,
+  options?: {
+    readonly includeArchived?: boolean;
+    readonly includeRules?: boolean;
+  },
+): RetrievalCandidateRecord[] {
+  return buildRetrievalCandidatesFromPhrasebank(record.snapshot, {
+    includeArchived: options?.includeArchived,
+    includeRules: options?.includeRules,
+    workspaceId: record.workspaceId,
+    workspaceGeneration: record.workspaceGeneration,
+    snapshotDigest: record.snapshotDigest,
+  });
+}
+
+/**
  * Extracts active session Discover review groups strictly in memory (no source retention).
+ * Binds full run/document/policy/language context rather than only displayed surface.
  */
 export function buildRetrievalCandidatesFromReviewGroups(
   groups: readonly ReviewGroup[],
   options?: {
     readonly language?: string;
     readonly sessionRunId?: string;
+    readonly sessionEpoch?: number;
+    readonly sessionDocumentId?: string;
+    readonly sessionPolicyIdentity?: string;
   },
 ): RetrievalCandidateRecord[] {
   const language = options?.language ?? 'undetermined';
+  const contextNote = options?.sessionPolicyIdentity
+    ? `Discover session candidate · ${options.sessionPolicyIdentity}`
+    : 'Discover session candidate';
   return groups.map((group) => {
     const aliasSet = new Set<string>();
     for (const variant of group.variants) {
@@ -638,21 +684,25 @@ export function buildRetrievalCandidatesFromReviewGroups(
       primarySurface: group.displaySurface,
       aliases: Array.from(aliasSet),
       language,
-      domainContext: 'Discover session candidate',
-      definitionText: `Occurrences: ${group.occurrenceCount}`,
+      domainContext: contextNote,
+      definitionText: `States: ${group.states.join(', ')}`,
       lifecycleStatus: 'active',
       archived: false,
       protectedForm: false,
       freshness: {
         sessionRunId: options?.sessionRunId,
+        sessionEpoch: options?.sessionEpoch,
+        sessionDocumentId: options?.sessionDocumentId,
+        sessionPolicyIdentity: options?.sessionPolicyIdentity,
       },
     };
   });
 }
 
 /**
- * Prepares structured embedding input items with deterministic SHA-256 content
+ * Prepares structured embedding input items with deterministic v2 SHA-256 content
  * digests across the full provided candidate collection (zero silent truncation).
+ * Computes digests in bounded chunks with optional yield to avoid blocking UI.
  */
 export async function buildStructuredEmbeddingInputsFromCandidates(
   candidates: readonly RetrievalCandidateRecord[],
@@ -660,38 +710,86 @@ export async function buildStructuredEmbeddingInputsFromCandidates(
     readonly sourceKind: 'local-directory' | 'browser-cache';
     readonly sourceGeneration: number;
   },
+  options?: {
+    readonly taskProfile?: EmbeddingTaskProfile;
+    readonly chunkSize?: number;
+    readonly signal?: AbortSignal;
+    readonly yieldBetweenChunks?: () => Promise<void>;
+  },
 ): Promise<StructuredEmbeddingInputItem[]> {
+  const taskProfile = options?.taskProfile ?? 'retrieval-document';
+  const chunkSize = Math.max(1, options?.chunkSize ?? 64);
   const out: StructuredEmbeddingInputItem[] = [];
-  for (const cand of candidates) {
-    const title = cand.domainContext || null;
+
+  for (let i = 0; i < candidates.length; i++) {
+    if (options?.signal?.aborted) {
+      throw new DOMException('Embedding input preparation aborted.', 'AbortError');
+    }
+    const cand = candidates[i]!;
+    const rendered = renderStructuredEmbeddingRuntimeInput({
+      kind: cand.kind,
+      surface: cand.primarySurface,
+      aliases: cand.aliases,
+      language: cand.language,
+      title: cand.domainContext || null,
+      domainContext: cand.domainContext,
+      definitionText: cand.definitionText,
+      taskProfile,
+    });
     const contentDigest = await computeEmbeddingContentDigest({
       kind: cand.kind,
       itemId: cand.itemId,
       surface: cand.primarySurface,
+      aliases: rendered.aliasesUsed,
       language: cand.language,
-      title,
+      title: rendered.title,
       domainContext: cand.domainContext,
       definitionText: cand.definitionText,
+      taskProfile,
+      inputSerializationVersion: LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION,
+      renderedText: rendered.text,
+      renderedTitle: rendered.title,
     });
     out.push({
       itemId: cand.itemId,
       kind: cand.kind,
       surface: cand.primarySurface,
+      aliases: rendered.aliasesUsed,
       language: cand.language,
       conceptId: cand.conceptId,
-      title,
+      title: rendered.title,
       domainContext: cand.domainContext,
       definitionText: cand.definitionText,
+      taskProfile,
+      inputSerializationVersion: LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION,
+      renderedText: rendered.text,
+      renderedTitle: rendered.title,
+      compacted: rendered.compacted,
+      oversizedReason: rendered.skippedReason,
       contentDigest,
       freshness: {
         sourceKind: sourceFreshness.sourceKind,
         sourceGeneration: sourceFreshness.sourceGeneration,
         libraryGeneration: cand.freshness?.libraryGeneration,
         libraryRevision: cand.freshness?.libraryRevision,
+        phrasebankWorkspaceId: cand.freshness?.phrasebankWorkspaceId,
+        phrasebankWorkspaceGeneration: cand.freshness?.phrasebankWorkspaceGeneration,
         phrasebankRevision: cand.freshness?.phrasebankRevision,
+        phrasebankSnapshotDigest: cand.freshness?.phrasebankSnapshotDigest,
         sessionRunId: cand.freshness?.sessionRunId,
+        sessionEpoch: cand.freshness?.sessionEpoch,
+        sessionDocumentId: cand.freshness?.sessionDocumentId,
+        sessionPolicyIdentity: cand.freshness?.sessionPolicyIdentity,
       },
     });
+
+    if ((i + 1) % chunkSize === 0 && i + 1 < candidates.length) {
+      if (options?.yieldBetweenChunks) {
+        await options.yieldBetweenChunks();
+      } else {
+        await Promise.resolve();
+      }
+    }
   }
   return out;
 }

@@ -3,6 +3,7 @@ import './globals.css';
 import { AiSessionProvider } from '@/features/ai-session/AiSessionProvider';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
+import { SemanticIndexProvider } from '@/features/semantic-index/SemanticIndexProvider';
 
 export const metadata: Metadata = {
   title: 'TermForge — Scientific Lexicon',
@@ -15,7 +16,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       <body>
         <AiSessionProvider>
           <LocalModelProvider>
-            <DocumentContextProvider>{children}</DocumentContextProvider>
+            <DocumentContextProvider>
+              <SemanticIndexProvider>{children}</SemanticIndexProvider>
+            </DocumentContextProvider>
           </LocalModelProvider>
         </AiSessionProvider>
       </body>

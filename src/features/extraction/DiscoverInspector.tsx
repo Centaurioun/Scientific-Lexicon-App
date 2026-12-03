@@ -1,8 +1,12 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItem } from '@/application/curation-cart';
+import {
+  buildRetrievalCandidatesFromLibrarySnapshot,
+  retrieveHybridMatches,
+} from '@/application/hybrid-retrieval';
 import { evaluateCandidateDuplicatePreflight } from '@/application/library';
 import type { ReviewGroup } from '@/application/review-groups';
 import {
@@ -12,6 +16,10 @@ import {
 import type { ImradSection } from '@/domain/phrasebank';
 import type { RankedCandidate } from '@/domain/ranking';
 import type { LanguageUse, LibrarySnapshot, Occurrence } from '@/domain/schema';
+import type {
+  EmbeddingIndexScopeKey,
+  ValidatedEmbeddingRecord,
+} from '@/domain/semantic-embeddings';
 import {
   inferDiscoverExpressionLanguage,
   type DiscoverSourceLanguageMode,
@@ -28,6 +36,14 @@ export interface DiscoverInspectorProps {
   cartItems: readonly CurationCartItem[];
   rejectedOccurrenceIds: ReadonlySet<string>;
   embeddingIndex?: ScopedSemanticEmbeddingIndex;
+  indexVersion?: number;
+  activeDocumentScope?: EmbeddingIndexScopeKey | null;
+  runtimeReady?: boolean;
+  onEmbedFocusedQuery?: (
+    queryText: string,
+    language?: string,
+    signal?: AbortSignal,
+  ) => Promise<ValidatedEmbeddingRecord>;
   onSelectOccurrence: (occurrenceId: string) => void;
   onCreateConcept: (occurrence: Occurrence, homonymOverrideReason?: string) => void;
   onLinkToExistingConcept: (occurrence: Occurrence, targetConceptId?: string) => void;
@@ -48,6 +64,10 @@ export function DiscoverInspector({
   cartItems,
   rejectedOccurrenceIds,
   embeddingIndex,
+  indexVersion = 0,
+  activeDocumentScope = null,
+  runtimeReady = false,
+  onEmbedFocusedQuery,
   onSelectOccurrence,
   onCreateConcept,
   onLinkToExistingConcept,
@@ -58,6 +78,11 @@ export function DiscoverInspector({
 }: DiscoverInspectorProps) {
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
   const [phraseSection, setPhraseSection] = useState<ImradSection | ''>('');
+  const [ephemeralQueryRecord, setEphemeralQueryRecord] =
+    useState<ValidatedEmbeddingRecord | null>(null);
+  const [queryLoading, setQueryLoading] = useState(false);
+  const [queryError, setQueryError] = useState<string | null>(null);
+  const querySeqRef = useRef(0);
 
   const activeOccurrence =
     selectedOccurrence ?? selectedGroup?.occurrences[0] ?? null;
@@ -67,6 +92,44 @@ export function DiscoverInspector({
     activeSurface,
     sourceLanguage,
   );
+
+  // Clear ephemeral query vector whenever focused surface or index version changes
+  useEffect(() => {
+    querySeqRef.current++;
+    setEphemeralQueryRecord(null);
+    setQueryError(null);
+    setQueryLoading(false);
+  }, [activeSurface, indexVersion]);
+
+  const handleRunFocusedHybridQuery = async () => {
+    if (!activeSurface || !onEmbedFocusedQuery || !runtimeReady) return;
+    const seq = ++querySeqRef.current;
+    setQueryLoading(true);
+    setQueryError(null);
+    try {
+      const langTag =
+        activeLanguage.kind === 'language'
+          ? activeLanguage.tag
+          : activeLanguage.kind === 'shared'
+            ? 'shared'
+            : 'undetermined';
+      const rec = await onEmbedFocusedQuery(activeSurface, langTag);
+      if (seq !== querySeqRef.current) return;
+      setEphemeralQueryRecord(rec);
+    } catch (err) {
+      if (seq !== querySeqRef.current) return;
+      setEphemeralQueryRecord(null);
+      setQueryError(
+        err instanceof Error
+          ? err.message
+          : 'Could not compute local query vector; lexical matches stay active.',
+      );
+    } finally {
+      if (seq === querySeqRef.current) {
+        setQueryLoading(false);
+      }
+    }
+  };
 
   const duplicatePreflight = useMemo(() => {
     if (!snapshot || !activeSurface) return null;
@@ -97,6 +160,36 @@ export function DiscoverInspector({
     [duplicatePreflight],
   );
 
+  const hybridCoverage = useMemo(() => {
+    if (!snapshot || !activeSurface) return null;
+    const candidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
+      includeArchived: false,
+      mode: 'concept',
+    });
+    const res = retrieveHybridMatches({
+      query: activeSurface,
+      candidates,
+      embeddingIndex,
+      documentScope: activeDocumentScope ?? undefined,
+      queryEmbedding: ephemeralQueryRecord ?? undefined,
+      includeArchived: false,
+      topK: 5,
+    });
+    return {
+      mode: res.mode,
+      denseIndexedCount: res.coverage.denseIndexedCount,
+      totalEligibleCount: res.coverage.totalEligibleCount,
+      denseMissingCount: res.coverage.denseMissingCount,
+    };
+  }, [
+    snapshot,
+    activeSurface,
+    embeddingIndex,
+    indexVersion,
+    activeDocumentScope,
+    ephemeralQueryRecord,
+  ]);
+
   const semanticSuggestions = useMemo(() => {
     if (!snapshot || !activeSurface) return [];
     return retrieveSemanticMatchesForSurface({
@@ -104,9 +197,19 @@ export function DiscoverInspector({
       groupKey: selectedGroup?.key,
       snapshot,
       embeddingIndex,
+      documentScope: activeDocumentScope ?? undefined,
+      queryEmbedding: ephemeralQueryRecord ?? undefined,
       topK: 5,
     });
-  }, [snapshot, activeSurface, selectedGroup?.key, embeddingIndex]);
+  }, [
+    snapshot,
+    activeSurface,
+    selectedGroup?.key,
+    embeddingIndex,
+    indexVersion,
+    activeDocumentScope,
+    ephemeralQueryRecord,
+  ]);
 
   const isStagedInCart = useMemo(() => {
     if (!activeSurface) return false;
@@ -552,9 +655,50 @@ export function DiscoverInspector({
           border: '1px solid var(--d-border)',
         }}
       >
-        <strong className="small" style={{ textTransform: 'uppercase' }}>
-          Existing Lexicon Matches &amp; Similarity
-        </strong>
+        <div
+          className="row-inline"
+          style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
+        >
+          <strong className="small" style={{ textTransform: 'uppercase' }}>
+            Existing Lexicon Matches &amp; Similarity
+          </strong>
+          {onEmbedFocusedQuery && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="inspector-run-hybrid-btn"
+              disabled={!runtimeReady || !activeSurface || queryLoading}
+              onClick={() => void handleRunFocusedHybridQuery()}
+              title={
+                runtimeReady
+                  ? 'Compute an ephemeral local query vector for RRF hybrid retrieval against indexed Lexicon concepts'
+                  : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+              }
+            >
+              {queryLoading
+                ? 'Embedding query…'
+                : ephemeralQueryRecord
+                  ? 'Re-run local hybrid RRF'
+                  : 'Run local hybrid RRF'}
+            </button>
+          )}
+        </div>
+        {hybridCoverage && (
+          <div
+            className="muted small"
+            data-testid="inspector-semantic-coverage"
+            style={{ marginTop: '0.2rem', fontSize: '0.74rem' }}
+          >
+            {hybridCoverage.mode === 'hybrid-rrf'
+              ? `Hybrid RRF (k=60) active: ${hybridCoverage.denseIndexedCount}/${hybridCoverage.totalEligibleCount} active Lexicon concepts indexed (${hybridCoverage.denseMissingCount} lexical-only).`
+              : `Exact & deterministic lexical retrieval active (${hybridCoverage.totalEligibleCount} active Lexicon concepts; ephemeral query ${ephemeralQueryRecord ? 'ready' : 'not run'}).`}
+          </div>
+        )}
+        {queryError && (
+          <p className="small" style={{ color: 'var(--danger)', margin: '0.25rem 0 0 0' }}>
+            {queryError}
+          </p>
+        )}
         {semanticSuggestions.length === 0 ? (
           <p className="muted small" style={{ margin: '0.3rem 0 0 0' }}>
             No similar concepts above threshold in the active Lexicon.

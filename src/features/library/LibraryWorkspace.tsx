@@ -37,6 +37,8 @@ import {
   shouldApplyLibraryProposal,
   shouldApplyLibrarySnapshot,
 } from './library-guards';
+import { useLocalModel } from '@/features/local-model/LocalModelProvider';
+import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 
 type LanguageFilter = LibraryLanguageFilter;
 type LexiconPrimaryView = 'concepts' | 'expressions' | 'duplicates' | 'graph';
@@ -61,8 +63,12 @@ export function LibraryWorkspace() {
   const [pendingProposal, setPendingProposal] = useState<ProposedChange | null>(null);
   const [applying, setApplying] = useState(false);
 
-  // In-memory local EmbeddingGemma 2 retrieval index (populated on explicit inventory index in FC-B06B; lexical retrieval always active)
-  const [semanticIndex] = useState<ScopedSemanticEmbeddingIndex | null>(null);
+  // Shared local EmbeddingGemma 2 semantic index coordinator (bounded STS partition for Concept Graph)
+  const { runtimeState: localModelRuntimeState } = useLocalModel();
+  const semanticIdx = useOptionalSemanticIndex();
+  const semanticIndex: ScopedSemanticEmbeddingIndex | null =
+    semanticIdx?.index ?? null;
+  const localRuntimeReady = localModelRuntimeState.status === 'ready';
 
   const mountedRef = useRef(true);
   const snapshotLoadSeqRef = useRef(0);
@@ -573,20 +579,51 @@ export function LibraryWorkspace() {
                     <div className="collapsible-drawer-header">
                       <div>
                         <strong className="small">
-                          Local Semantic Neighbor Advisory (Deterministic Lexical Active)
+                          Local Semantic Neighbor Advisory (
+                          {semanticIdx && semanticIdx.state.stsSummary.indexedCount > 0
+                            ? `STS Vectors Ready: ${semanticIdx.state.stsSummary.indexedCount} concepts`
+                            : 'Deterministic Lexical Active'}
+                          )
                         </strong>
                         <p className="muted small" style={{ margin: 0 }}>
-                          Deterministic lexical similarity is active in the Concept Graph using
-                          bounded symmetric comparison (paid remote Gemini Embeddings permanently
-                          retired; local EmbeddingGemma 2 inventory indexing arrives in FC-B06B).
+                          Concept Graph comparisons use compatible local EmbeddingGemma 2{' '}
+                          <span className="mono">sts-similarity</span> vectors when computed for
+                          this bounded scope, and fall back to deterministic lexical similarity
+                          otherwise (never mixing retrieval vectors or paid remote APIs).
                         </p>
                       </div>
+                      {semanticIdx && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid="lexicon-compute-sts-btn"
+                          disabled={
+                            !localRuntimeReady ||
+                            semanticIdx.state.stsSummary.runningCount > 0 ||
+                            snapshot.concepts.length === 0
+                          }
+                          onClick={() =>
+                            void semanticIdx.buildBoundedStsVectors({ maxConcepts: 80 })
+                          }
+                          title={
+                            localRuntimeReady
+                              ? 'Compute bounded symmetric sts-similarity vectors for active concepts (max 80)'
+                              : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                          }
+                        >
+                          {semanticIdx.state.stsSummary.runningCount > 0
+                            ? 'Computing STS…'
+                            : 'Compute bounded STS vectors'}
+                        </button>
+                      )}
                     </div>
                   </div>
                   <ConceptGraphPanel
                     snapshot={snapshot}
                     selectedConceptId={selectedConceptId}
                     embeddingIndex={semanticIndex ?? undefined}
+                    indexVersion={semanticIdx?.indexVersion ?? 0}
+                    stsScope={semanticIdx?.state.activeStsScope ?? null}
                     disabled={storageUnavailable || applying}
                     onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
                     onPropose={handlePropose}

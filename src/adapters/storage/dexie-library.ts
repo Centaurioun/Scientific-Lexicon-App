@@ -200,6 +200,9 @@ export class DexieLibraryRepository implements RecoveryRepository {
   protected readonly dbName: string;
   protected readonly options: DexieRepositoryOptions;
   private readonly revisionListeners = new Set<(revision: number, generation: string) => void>();
+  private readonly phrasebankListeners = new Set<
+    (identity: PhrasebankWorkspaceIdentity | null) => void
+  >();
 
   constructor(dbName: string = DEFAULT_LIBRARY_DB_NAME, options: DexieRepositoryOptions = {}) {
     this.dbName = dbName;
@@ -223,11 +226,20 @@ export class DexieLibraryRepository implements RecoveryRepository {
   ): Promise<{ status: 'created'; record: PhrasebankWorkspaceRecord } | { status: 'exists' }> {
     await serializePhraseEditorialPortableWorkspace(snapshot, now);
     const record = await createPhrasebankWorkspaceRecord(snapshot, now);
-    return this.db.transaction('rw', this.db.phraseWorkspaces, async () => {
+    const result = await this.db.transaction('rw', this.db.phraseWorkspaces, async () => {
       if (await this.db.phraseWorkspaces.get(record.workspaceId)) return { status: 'exists' as const };
       await this.db.phraseWorkspaces.add(record);
       return { status: 'created' as const, record };
     });
+    if (result.status === 'created') {
+      this.notifyPhrasebankChanged({
+        workspaceId: result.record.workspaceId,
+        workspaceGeneration: result.record.workspaceGeneration,
+        workspaceRevision: result.record.workspaceRevision,
+        snapshotDigest: result.record.snapshotDigest,
+      });
+    }
+    return result;
   }
 
   async compareAndSwapPhrasebankWorkspace(
@@ -240,7 +252,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
     }
     await serializePhraseEditorialPortableWorkspace(snapshot, now);
     const next = await createPhrasebankWorkspaceRecord(snapshot, now, expected.workspaceGeneration);
-    return this.db.transaction('rw', this.db.phraseWorkspaces, async () => {
+    const result = await this.db.transaction('rw', this.db.phraseWorkspaces, async () => {
       const raw = await this.db.phraseWorkspaces.get(expected.workspaceId);
       if (!raw) return { status: 'conflict' as const };
       const live = await Dexie.waitFor(verifyPhrasebankWorkspaceRecord(raw));
@@ -252,12 +264,21 @@ export class DexieLibraryRepository implements RecoveryRepository {
       await this.db.phraseWorkspaces.put(next);
       return { status: 'saved' as const, record: next };
     });
+    if (result.status === 'saved') {
+      this.notifyPhrasebankChanged({
+        workspaceId: result.record.workspaceId,
+        workspaceGeneration: result.record.workspaceGeneration,
+        workspaceRevision: result.record.workspaceRevision,
+        snapshotDigest: result.record.snapshotDigest,
+      });
+    }
+    return result;
   }
 
   async deletePhrasebankWorkspace(
     expected: PhrasebankWorkspaceIdentity,
   ): Promise<'deleted' | 'conflict'> {
-    return this.db.transaction('rw', this.db.phraseWorkspaces, async () => {
+    const result = await this.db.transaction('rw', this.db.phraseWorkspaces, async () => {
       const raw = await this.db.phraseWorkspaces.get(expected.workspaceId);
       if (!raw) return 'conflict';
       const live = await Dexie.waitFor(verifyPhrasebankWorkspaceRecord(raw));
@@ -269,6 +290,10 @@ export class DexieLibraryRepository implements RecoveryRepository {
       await this.db.phraseWorkspaces.delete(expected.workspaceId);
       return 'deleted';
     });
+    if (result === 'deleted') {
+      this.notifyPhrasebankChanged(null);
+    }
+    return result;
   }
 
   protected get allTables() {
@@ -297,12 +322,31 @@ export class DexieLibraryRepository implements RecoveryRepository {
     };
   }
 
+  subscribePhrasebankChanged(
+    listener: (identity: PhrasebankWorkspaceIdentity | null) => void,
+  ): () => void {
+    this.phrasebankListeners.add(listener);
+    return () => {
+      this.phrasebankListeners.delete(listener);
+    };
+  }
+
   protected notifyRevisionCommitted(revision: number, generation: string): void {
     for (const listener of this.revisionListeners) {
       try {
         listener(revision, generation);
       } catch {
         // Cache invalidation callbacks must never corrupt committed repository outcomes.
+      }
+    }
+  }
+
+  protected notifyPhrasebankChanged(identity: PhrasebankWorkspaceIdentity | null): void {
+    for (const listener of this.phrasebankListeners) {
+      try {
+        listener(identity);
+      } catch {
+        // Derived cache listeners must never affect committed Phrasebank mutations.
       }
     }
   }

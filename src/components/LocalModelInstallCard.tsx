@@ -7,6 +7,8 @@ import type {
   LocalModelInstallStatus,
   LocalModelRuntimeStatus,
 } from '@/features/local-model/local-model-types';
+import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
+import type { SemanticIndexStatus } from '@/features/semantic-index/semantic-index-types';
 
 function resolveStatusTagClass(status: LocalModelInstallStatus): string {
   switch (status) {
@@ -45,6 +47,24 @@ function resolveRuntimeStatusTagClass(status: LocalModelRuntimeStatus): string {
   }
 }
 
+function resolveSemanticIndexStatusTagClass(status: SemanticIndexStatus): string {
+  switch (status) {
+    case 'ready':
+      return 'tag tag-green';
+    case 'building':
+    case 'checking':
+    case 'reconciling':
+    case 'partial':
+      return 'tag tag-amber';
+    case 'error':
+      return 'tag tag-danger';
+    case 'cancelled':
+    case 'disabled':
+    default:
+      return 'tag';
+  }
+}
+
 export function LocalModelInstallCard() {
   const {
     manifest,
@@ -63,8 +83,11 @@ export function LocalModelInstallCard() {
     cancelModelLoad,
   } = useLocalModel();
 
+  const semanticIdx = useOptionalSemanticIndex();
+
   const [confirmClearBrowserOpen, setConfirmClearBrowserOpen] = useState(false);
   const [confirmClearManagedOpen, setConfirmClearManagedOpen] = useState(false);
+  const [confirmClearIndexOpen, setConfirmClearIndexOpen] = useState(false);
 
   const totalRequired = Math.max(1, state.totalBytesRequired);
   const progressBytes = Math.min(state.downloadedBytes, totalRequired);
@@ -348,7 +371,7 @@ export function LocalModelInstallCard() {
                 {runtimeState.diagnostic.reusedLoadedInstance
                   ? 'Reused single loaded model instance'
                   : 'Initialized fresh single model instance'}{' '}
-                · Semantic indexing/global search remains pending FC06.
+                · Global search remains pending FC07.
               </div>
             </div>
           )}
@@ -414,6 +437,243 @@ export function LocalModelInstallCard() {
           <div className="muted" style={{ fontSize: '0.72rem' }}>
             Unloading frees in-memory ONNX sessions only; verified browser cache and
             local disk folders stay intact.
+          </div>
+        </div>
+      )}
+
+      {semanticIdx && (
+        <div
+          className="stack-xs"
+          style={{
+            padding: '0.5rem 0.6rem',
+            backgroundColor: '#f8f9fb',
+            border: '1px solid var(--d-border)',
+            borderRadius: '5px',
+          }}
+          data-testid="semantic-index-panel"
+        >
+          <div
+            className="row-inline"
+            style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
+          >
+            <span className="small" style={{ fontWeight: 600 }}>
+              Local Semantic Index (Rebuildable Derived Cache)
+            </span>
+            <span
+              className={resolveSemanticIndexStatusTagClass(semanticIdx.state.status)}
+              data-testid="semantic-index-status-badge"
+              role="status"
+              aria-live="polite"
+            >
+              {semanticIdx.state.statusLabel}
+            </span>
+          </div>
+
+          <label className="checkbox-row small">
+            <input
+              type="checkbox"
+              data-testid="semantic-index-persist-checkbox"
+              checked={semanticIdx.state.persistenceEnabled}
+              disabled={
+                !semanticIdx.state.storageSupported ||
+                semanticIdx.state.status === 'building'
+              }
+              onChange={(e) => void semanticIdx.setPersistenceEnabled(e.target.checked)}
+            />
+            <span>
+              Persist approved Lexicon &amp; Phrasebank vectors locally (separate
+              IndexedDB cache · Discover candidates &amp; queries stay RAM-only)
+            </span>
+          </label>
+
+          <div
+            className="small muted"
+            data-testid="semantic-index-coverage"
+            style={{ fontSize: '0.74rem' }}
+          >
+            <span>
+              Concepts:{' '}
+              <span className="mono">
+                {semanticIdx.state.collections.lexiconConcepts.indexed}/
+                {semanticIdx.state.collections.lexiconConcepts.eligible}
+              </span>
+            </span>{' '}
+            ·{' '}
+            <span>
+              Expressions:{' '}
+              <span className="mono">
+                {semanticIdx.state.collections.lexiconExpressions.indexed}/
+                {semanticIdx.state.collections.lexiconExpressions.eligible}
+              </span>
+            </span>{' '}
+            ·{' '}
+            <span>
+              Phrases:{' '}
+              <span className="mono">
+                {semanticIdx.state.collections.phrasebankEntries.indexed}/
+                {semanticIdx.state.collections.phrasebankEntries.eligible}
+              </span>
+            </span>{' '}
+            ·{' '}
+            <span>
+              Rules:{' '}
+              <span className="mono">
+                {semanticIdx.state.collections.phrasebankRules.indexed}/
+                {semanticIdx.state.collections.phrasebankRules.eligible}
+              </span>
+            </span>
+            {semanticIdx.state.collections.discoverGroups.eligible > 0 && (
+              <>
+                {' '}
+                ·{' '}
+                <span>
+                  Discover (RAM):{' '}
+                  <span className="mono">
+                    {semanticIdx.state.collections.discoverGroups.indexed}/
+                    {semanticIdx.state.collections.discoverGroups.eligible}
+                  </span>
+                </span>
+              </>
+            )}
+            {semanticIdx.state.durableTotals.validReused > 0 && (
+              <>
+                {' '}
+                · Reused:{' '}
+                <span className="mono">
+                  {semanticIdx.state.durableTotals.validReused}
+                </span>
+              </>
+            )}
+            {semanticIdx.state.durableTotals.skipped > 0 && (
+              <>
+                {' '}
+                · Skipped:{' '}
+                <span className="mono">
+                  {semanticIdx.state.durableTotals.skipped}
+                </span>
+              </>
+            )}
+            {semanticIdx.state.durableTotals.failed > 0 && (
+              <>
+                {' '}
+                · Failed:{' '}
+                <span className="mono">
+                  {semanticIdx.state.durableTotals.failed}
+                </span>
+              </>
+            )}
+          </div>
+
+          {semanticIdx.state.storageError && (
+            <div
+              className="small"
+              style={{ color: 'var(--amber)' }}
+              data-testid="semantic-index-storage-error"
+            >
+              {semanticIdx.state.storageError}
+            </div>
+          )}
+
+          {semanticIdx.state.errorMessage && (
+            <div
+              className="small"
+              style={{ color: 'var(--danger)' }}
+              data-testid="semantic-index-error"
+            >
+              {semanticIdx.state.errorMessage}
+            </div>
+          )}
+
+          <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+            {semanticIdx.state.status !== 'building' ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-testid="semantic-index-build-btn"
+                disabled={runtimeState.status !== 'ready'}
+                onClick={() => void semanticIdx.buildOrUpdateIndex()}
+              >
+                {semanticIdx.state.durableTotals.indexed > 0
+                  ? 'Update semantic index'
+                  : 'Build semantic index'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="semantic-index-cancel-btn"
+                onClick={() => semanticIdx.cancelJob()}
+              >
+                Cancel indexing
+              </button>
+            )}
+
+            {semanticIdx.state.status !== 'building' &&
+              runtimeState.status === 'ready' &&
+              (semanticIdx.state.durableTotals.failed > 0 ||
+                semanticIdx.state.durableTotals.cancelled > 0 ||
+                semanticIdx.state.status === 'partial') && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="semantic-index-retry-btn"
+                  onClick={() => void semanticIdx.retryFailedOrMissing()}
+                >
+                  Retry missing / failed
+                </button>
+              )}
+
+            {semanticIdx.state.status !== 'building' &&
+              !confirmClearIndexOpen &&
+              (semanticIdx.state.durableTotals.indexed > 0 ||
+                semanticIdx.state.persistenceEnabled ||
+                semanticIdx.state.collections.discoverGroups.indexed > 0) && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="semantic-index-clear-btn"
+                  onClick={() => setConfirmClearIndexOpen(true)}
+                >
+                  Clear derived index
+                </button>
+              )}
+
+            {confirmClearIndexOpen && (
+              <div
+                className="row-inline"
+                style={{ gap: '0.35rem', flexWrap: 'wrap' }}
+                data-testid="semantic-index-clear-confirmation"
+              >
+                <span className="small" style={{ color: 'var(--danger)' }}>
+                  Clear derived vectors only (model files &amp; canonical Lexicon untouched)?
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-danger"
+                  data-testid="semantic-index-confirm-clear-btn"
+                  onClick={async () => {
+                    setConfirmClearIndexOpen(false);
+                    await semanticIdx.clearDerivedIndex(true);
+                  }}
+                >
+                  Confirm clear
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="semantic-index-cancel-clear-btn"
+                  onClick={() => setConfirmClearIndexOpen(false)}
+                >
+                  Keep index
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="muted" style={{ fontSize: '0.72rem' }}>
+            {runtimeState.status !== 'ready'
+              ? 'Load the local runtime above to build/update vectors. Deterministic exact & lexical retrieval remains active offline.'
+              : `Ready on ${runtimeState.backend.toUpperCase()} · Indexed vectors reuse unchanged content digests across reloads without recomputation.`}
           </div>
         </div>
       )}

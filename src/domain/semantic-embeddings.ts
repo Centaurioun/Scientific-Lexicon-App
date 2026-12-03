@@ -44,6 +44,10 @@ export const LOCAL_EMBEDDING_ORT_WEB_VERSION =
   '1.31.0-dev.20260914-8d85527a0' as const;
 export const LOCAL_EMBEDDING_PREPROCESSING_VERSION =
   'tokenizer-q4-text-v1' as const;
+export const LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION =
+  'embeddinggemma2-input-v2' as const;
+export const MAX_EMBEDDING_INPUT_RENDERED_CHARS = 4_096 as const;
+export const MAX_EMBEDDING_PRIMARY_SURFACE_CHARS = 3_200 as const;
 
 /**
  * Documented unit L2 norm tolerance covering IEEE 754 float32 rounding of a
@@ -134,19 +138,41 @@ export interface EmbeddingSourceFreshness {
   readonly sourceGeneration: number;
   readonly libraryGeneration?: string;
   readonly libraryRevision?: number;
+  readonly phrasebankWorkspaceId?: string;
+  readonly phrasebankWorkspaceGeneration?: string;
   readonly phrasebankRevision?: number;
+  readonly phrasebankSnapshotDigest?: string;
   readonly sessionRunId?: string;
+  readonly sessionEpoch?: number;
+  readonly sessionDocumentId?: string;
+  readonly sessionPolicyIdentity?: string;
+}
+
+export interface RenderedEmbeddingRuntimeInput {
+  readonly text: string;
+  readonly title: string | null;
+  readonly aliasesUsed: readonly string[];
+  readonly inputSerializationVersion: typeof LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION;
+  readonly compacted: boolean;
+  readonly skippedReason: 'oversized-primary-surface' | 'empty-surface' | null;
 }
 
 export interface StructuredEmbeddingInputItem {
   readonly itemId: string;
   readonly kind: EmbeddingRecordKind;
   readonly surface: string;
+  readonly aliases?: readonly string[];
   readonly language: string;
   readonly conceptId?: string;
   readonly title?: string | null;
   readonly domainContext?: string;
   readonly definitionText?: string;
+  readonly taskProfile?: EmbeddingTaskProfile;
+  readonly inputSerializationVersion?: string;
+  readonly renderedText?: string;
+  readonly renderedTitle?: string | null;
+  readonly compacted?: boolean;
+  readonly oversizedReason?: 'oversized-primary-surface' | 'empty-surface' | null;
   readonly contentDigest: string;
   readonly freshness: EmbeddingSourceFreshness;
 }
@@ -160,6 +186,7 @@ export interface ValidatedEmbeddingRecord {
   readonly conceptId?: string;
   readonly title?: string | null;
   readonly contentDigest: string;
+  readonly inputSerializationVersion?: string;
   readonly vector: Float32Array;
   readonly scope: EmbeddingIndexScopeKey;
   readonly freshness: EmbeddingSourceFreshness;
@@ -889,29 +916,223 @@ export function computeSymmetricStsCosine(
   return computeScopedCosineSimilarity(a, b, 'symmetric-similarity');
 }
 
+function canonicalizeAliasesForEmbedding(
+  surface: string,
+  aliases?: readonly string[],
+): string[] {
+  if (!aliases || aliases.length === 0) return [];
+  const trimmedSurface = surface.trim();
+  const seen = new Set<string>([trimmedSurface]);
+  const cleaned: string[] = [];
+  for (const raw of aliases) {
+    const t = raw.trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    cleaned.push(t);
+  }
+  cleaned.sort(compareCodeUnits);
+  return cleaned;
+}
+
+function sanitizeTitleForPrompt(raw: string | null | undefined): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/[\r\n|]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return cleaned.length > 0 ? cleaned.slice(0, 180) : null;
+}
+
 /**
- * Computes a deterministic SHA-256 content digest over canonical structured
- * input fields so content edits invalidate stale embeddings cleanly without
- * storing or logging raw user text externally.
+ * Single canonical mapping from a structured TermForge item to the exact
+ * runtime text/title passed to EmbeddingGemma 2 (`embedTextBatch`).
+ *
+ * - Preserves exact scientific forms verbatim (no case-folding, no translation).
+ * - Includes canonicalized active aliases, domain/section context, language tag,
+ *   and approved definition/rule notes (never raw manuscript excerpts or unapproved evidence).
+ * - Bounds secondary context deterministically so inputs stay safely under the
+ *   runtime 2,048-token limit; refuses pathological oversized primary surfaces
+ *   with an explicit `skippedReason` instead of silently truncating them.
+ */
+export function renderStructuredEmbeddingRuntimeInput(params: {
+  readonly kind: EmbeddingRecordKind;
+  readonly surface: string;
+  readonly aliases?: readonly string[];
+  readonly language: string;
+  readonly title?: string | null;
+  readonly domainContext?: string;
+  readonly definitionText?: string;
+  readonly taskProfile: EmbeddingTaskProfile;
+}): RenderedEmbeddingRuntimeInput {
+  const primary = params.surface.trim();
+  if (!primary) {
+    return {
+      text: '',
+      title: null,
+      aliasesUsed: [],
+      inputSerializationVersion: LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION,
+      compacted: false,
+      skippedReason: 'empty-surface',
+    };
+  }
+  if (primary.length > MAX_EMBEDDING_PRIMARY_SURFACE_CHARS) {
+    return {
+      text: '',
+      title: null,
+      aliasesUsed: [],
+      inputSerializationVersion: LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION,
+      compacted: false,
+      skippedReason: 'oversized-primary-surface',
+    };
+  }
+
+  const orderedAliases = canonicalizeAliasesForEmbedding(primary, params.aliases);
+  const lang = params.language.trim() || 'undetermined';
+  const domain = (params.domainContext ?? '').replace(/\s+/g, ' ').trim();
+  const definition = (params.definitionText ?? '').replace(/\s+/g, ' ').trim();
+
+  const kindTitleMap: Record<EmbeddingRecordKind, string> = {
+    'lexicon-concept': 'Lexicon Concept',
+    'lexicon-expression': 'Lexicon Expression',
+    'phrasebank-entry': 'Academic Phrase',
+    'phrasebank-rule': 'Editorial Rule',
+    'candidate-group': 'Discover Candidate',
+    'ephemeral-query': 'Query',
+  };
+
+  const renderedTitle =
+    params.taskProfile === 'retrieval-document'
+      ? sanitizeTitleForPrompt(
+          params.title ?? (domain ? `${kindTitleMap[params.kind]}: ${domain}` : kindTitleMap[params.kind]),
+        )
+      : null;
+
+  const baseParts: string[] = [primary];
+  if (domain) {
+    baseParts.push(`Domain: ${domain}`);
+  }
+  baseParts.push(`Language: ${lang}`);
+
+  let compacted = false;
+  const aliasesUsed: string[] = [];
+
+  const baseHeader = baseParts.join(' | ');
+  let remainingBudget = Math.max(
+    0,
+    MAX_EMBEDDING_INPUT_RENDERED_CHARS - baseHeader.length,
+  );
+
+  // Add aliases deterministically within remaining budget
+  const aliasPrefix = ' | Aliases: ';
+  if (orderedAliases.length > 0 && remainingBudget > aliasPrefix.length + 12) {
+    let aliasBudget = remainingBudget - aliasPrefix.length;
+    for (const alias of orderedAliases) {
+      const sepLen = aliasesUsed.length > 0 ? 2 : 0;
+      if (alias.length + sepLen <= aliasBudget) {
+        aliasesUsed.push(alias);
+        aliasBudget -= alias.length + sepLen;
+      } else {
+        compacted = true;
+        break;
+      }
+    }
+    if (aliasesUsed.length > 0) {
+      remainingBudget -=
+        aliasPrefix.length + aliasesUsed.join(', ').length;
+    }
+  } else if (orderedAliases.length > 0) {
+    compacted = true;
+  }
+
+  // Add approved definition/usage context within remaining budget
+  let usedDefinition = '';
+  const defPrefix = ' | Context: ';
+  if (definition.length > 0 && remainingBudget > defPrefix.length + 16) {
+    const allowedDefChars = remainingBudget - defPrefix.length;
+    if (definition.length <= allowedDefChars) {
+      usedDefinition = definition;
+    } else {
+      usedDefinition = definition.slice(0, allowedDefChars).trimEnd();
+      compacted = true;
+    }
+  } else if (definition.length > 0) {
+    compacted = true;
+  }
+
+  const finalSegments: string[] = [baseHeader];
+  if (aliasesUsed.length > 0) {
+    finalSegments.push(`Aliases: ${aliasesUsed.join(', ')}`);
+  }
+  if (usedDefinition.length > 0) {
+    finalSegments.push(`Context: ${usedDefinition}`);
+  }
+
+  return {
+    text: finalSegments.join(' | '),
+    title: renderedTitle,
+    aliasesUsed,
+    inputSerializationVersion: LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION,
+    compacted,
+    skippedReason: null,
+  };
+}
+
+/**
+ * Computes a deterministic SHA-256 content digest over EVERY effective
+ * inference input (kind, itemId, verbatim surface, ordered aliases as rendered,
+ * language, taskProfile, title, domainContext, definitionText, rendered text &
+ * inputSerializationVersion) so any effective input change invalidates cached
+ * vectors cleanly while preserving exact scientific forms.
  */
 export async function computeEmbeddingContentDigest(params: {
   readonly kind: EmbeddingRecordKind;
   readonly itemId: string;
   readonly surface: string;
+  readonly aliases?: readonly string[];
   readonly language: string;
   readonly title?: string | null;
   readonly domainContext?: string;
   readonly definitionText?: string;
+  readonly taskProfile?: EmbeddingTaskProfile;
+  readonly inputSerializationVersion?: string;
+  readonly renderedText?: string;
+  readonly renderedTitle?: string | null;
 }): Promise<string> {
+  const effectiveTaskProfile = params.taskProfile ?? 'retrieval-document';
+  const rendered =
+    params.renderedText !== undefined
+      ? {
+          text: params.renderedText,
+          title: params.renderedTitle ?? params.title ?? null,
+          aliasesUsed: canonicalizeAliasesForEmbedding(
+            params.surface,
+            params.aliases,
+          ),
+          inputSerializationVersion:
+            params.inputSerializationVersion ??
+            LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION,
+        }
+      : renderStructuredEmbeddingRuntimeInput({
+          kind: params.kind,
+          surface: params.surface,
+          aliases: params.aliases,
+          language: params.language,
+          title: params.title,
+          domainContext: params.domainContext,
+          definitionText: params.definitionText,
+          taskProfile: effectiveTaskProfile,
+        });
+
   return digest({
-    schema: 'termforge-embedding-content-v1',
+    schema: 'termforge-embedding-content-v2',
+    inputSerializationVersion: rendered.inputSerializationVersion,
+    taskProfile: effectiveTaskProfile,
     kind: params.kind,
     itemId: params.itemId,
     surface: params.surface,
+    aliases: rendered.aliasesUsed,
     language: params.language,
-    title: params.title ?? null,
+    title: rendered.title,
     domainContext: params.domainContext ?? '',
     definitionText: params.definitionText ?? '',
+    renderedText: rendered.text,
   });
 }
 
@@ -1020,8 +1241,10 @@ export function convertLocalBatchResultToValidatedRecords(params: {
       surface: item.surface,
       language: item.language,
       conceptId: item.conceptId,
-      title: item.title ?? null,
+      title: item.renderedTitle ?? item.title ?? null,
       contentDigest: item.contentDigest,
+      inputSerializationVersion:
+        item.inputSerializationVersion ?? LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION,
       vector: vecCheck.vector,
       scope,
       freshness: item.freshness,

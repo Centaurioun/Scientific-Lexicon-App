@@ -18,6 +18,7 @@ import type {
   Expression,
   LibrarySnapshot,
 } from '@/domain/schema';
+import type { EmbeddingIndexScopeKey } from '@/domain/semantic-embeddings';
 
 export interface ConceptGraphPanelProps {
   snapshot: LibrarySnapshot;
@@ -26,6 +27,8 @@ export interface ConceptGraphPanelProps {
   onSelectConcept: (conceptId: string) => void;
   onPropose: (payload: ChangePayload) => Promise<void>;
   embeddingIndex?: ScopedSemanticEmbeddingIndex;
+  indexVersion?: number;
+  stsScope?: EmbeddingIndexScopeKey | null;
   aiProposedRelations?: ReadonlyArray<{
     readonly proposalId: string;
     readonly fromConceptId: string;
@@ -42,6 +45,8 @@ export function ConceptGraphPanel({
   onSelectConcept,
   onPropose,
   embeddingIndex,
+  indexVersion = 0,
+  stsScope = null,
   aiProposedRelations,
 }: ConceptGraphPanelProps) {
   const [domainFilter, setDomainFilter] = useState<string>('all');
@@ -60,10 +65,18 @@ export function ConceptGraphPanel({
     return retrieveLexiconSemanticClusterReport({
       snapshot,
       embeddingIndex,
+      stsScope: stsScope ?? undefined,
       focusConceptId: selectedConceptId ?? 'all',
       maxClusters: 24,
     });
-  }, [snapshot, embeddingIndex, includeProposedEdges, selectedConceptId]);
+  }, [
+    snapshot,
+    embeddingIndex,
+    indexVersion,
+    stsScope,
+    includeProposedEdges,
+    selectedConceptId,
+  ]);
 
   const semanticClusters = semanticClusterReport?.clusters ?? [];
 

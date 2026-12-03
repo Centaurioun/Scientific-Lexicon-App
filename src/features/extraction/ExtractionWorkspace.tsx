@@ -139,6 +139,8 @@ import {
   type BulkApprovalSequenceState,
 } from './bulk-approval-coordinator';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
+import { useLocalModel } from '@/features/local-model/LocalModelProvider';
+import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 
 const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
   'all',
@@ -230,8 +232,12 @@ export function ExtractionWorkspace() {
   const [qualityFilter, setQualityFilter] = useState<ScientificQualityFilterMode>('all');
   const [prioritizeScientificQuality, setPrioritizeScientificQuality] = useState(false);
 
-  // In-memory local EmbeddingGemma 2 retrieval index (populated on explicit inventory index in FC-B06B; lexical retrieval always active)
-  const [semanticIndex] = useState<ScopedSemanticEmbeddingIndex | null>(null);
+  // Shared local EmbeddingGemma 2 semantic index coordinator (Lexicon/Phrasebank derived cache + RAM-only Discover groups)
+  const { runtimeState: localModelRuntimeState } = useLocalModel();
+  const semanticIdx = useOptionalSemanticIndex();
+  const semanticIndex: ScopedSemanticEmbeddingIndex | null =
+    semanticIdx?.index ?? null;
+  const localRuntimeReady = localModelRuntimeState.status === 'ready';
 
   // Explicit opt-in retention state (session-only by default!)
   const [retentionTitle, setRetentionTitle] = useState('');
@@ -2243,9 +2249,51 @@ export function ExtractionWorkspace() {
                   </label>
                 </div>
 
-                <div className="small muted">
-                  Exact &amp; deterministic lexical retrieval active locally (paid remote
-                  embeddings retired).
+                <div
+                  className="row-inline"
+                  style={{ gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}
+                >
+                  <span className="small muted" data-testid="discover-semantic-status">
+                    {semanticIdx
+                      ? `Local retrieval: Lexicon ${semanticIdx.state.collections.lexiconConcepts.indexed}/${semanticIdx.state.collections.lexiconConcepts.eligible} concepts · Discover (RAM) ${semanticIdx.state.collections.discoverGroups.indexed}/${allRunReviewGroups.length} groups`
+                      : 'Exact & deterministic lexical retrieval active locally (paid remote embeddings retired).'}
+                  </span>
+                  {semanticIdx && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="discover-index-run-btn"
+                      disabled={!localRuntimeReady || allRunReviewGroups.length === 0}
+                      onClick={() =>
+                        void semanticIdx.indexDiscoverGroups(allRunReviewGroups, {
+                          sessionRunId: run.id,
+                          sessionEpoch: Math.max(
+                            documentContext.source?.epoch ?? 0,
+                            documentContext.discoverSession.epoch,
+                          ),
+                          sessionDocumentId:
+                            documentContext.source?.documentId ?? run.id,
+                          sessionPolicyIdentity:
+                            documentContext.discoverSession.policyIdentity ||
+                            documentContext.source?.policyIdentity ||
+                            sourceLanguage,
+                          language:
+                            sourceLanguage === 'en' ||
+                            sourceLanguage === 'tr' ||
+                            sourceLanguage === 'mixed'
+                              ? sourceLanguage
+                              : 'undetermined',
+                        })
+                      }
+                      title={
+                        localRuntimeReady
+                          ? 'Index all eligible candidate groups from this Discover run into RAM only (never persisted)'
+                          : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                      }
+                    >
+                      Index active run locally (RAM only)
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2499,6 +2547,10 @@ export function ExtractionWorkspace() {
                     selectedGroup ? qualityByGroupKey.get(selectedGroup.key) : undefined
                   }
                   embeddingIndex={semanticIndex ?? undefined}
+                  indexVersion={semanticIdx?.indexVersion ?? 0}
+                  activeDocumentScope={semanticIdx?.state.activeDocumentScope ?? null}
+                  runtimeReady={localRuntimeReady}
+                  onEmbedFocusedQuery={semanticIdx?.embedFocusedQuery}
                   onSelectOccurrence={(occId) => {
                     setSelectedOccurrenceId(occId);
                     setRevealOccurrenceSeq((s) => s + 1);
