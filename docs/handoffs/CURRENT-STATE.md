@@ -1,3 +1,9 @@
+# Current checkpoint — FC-B06B (2026-12-03)
+
+FC-B06A delivered at 8599a0e189d1fa5a929d4eaaaab8fe3107159dbb; ledger 371/371 units, typecheck/build PASS, strict local model space and hybrid RRF retrieval implemented with synthetic tests. Native [47200936571](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47200936571) gate/typecheck/units/build PASS at inspection, final pending. Prior FC05R CI cancelled; actual local WebGPU evidence retained, WASM/hosted cache/scientific quality unverified. Active on Owner prompt: [FC-B06B](../overhaul/work-packages/FC-B06B-INCREMENTAL-SEMANTIC-INDEX.md). FC06 partial pending incremental/persistent index; FC07–10 pending. G4/G5/G6 unchanged. Earlier checkpoints historical.
+
+---
+
 # Current checkpoint — FC-B06A (2026-12-03)
 
 FC-B05R delivered at 7024265b857584abd390a67c944a56d8b5b78312; actual local TermForge WebGPU [2,768], unit norms and zero external requests reported by Codex, genuine npm lock reconciled, local 366/366 unit tests/typecheck/build/gate passed. Native [47189329578](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47189329578) gate/typecheck/units/build PASS at inspection, final pending. WASM/hosted model download/desktop/scientific quality unverified. Active on Owner prompt: [FC-B06A](../overhaul/work-packages/FC-B06A-SEMANTIC-CONTRACT-AND-RETRIEVAL.md). FC06 part A only; FC-B06B incremental/persistent inventory and FC07–10 pending. G4/G5/G6 unchanged. Earlier checkpoints historical.
