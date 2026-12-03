@@ -1,5 +1,5 @@
 # Final Functional Completion — staged continuation (TF-FC-ADR-003, 2026-12-03)
-Owner replaces the previous single FC01–FC10 execution with short separately dispatched blocks after interrupted FC02. Do not repeat delivered work. Current frozen checkpoint 55a8fda493e59c1599e637aaf0597b2750ed53a4; native run 47140367096 failed 9 TS diagnostics, 3 units failed (332/335), build failed; 47/47 E2E passed. Original full spec and local model contract remain authoritative for behavior and safety. FC-B01 through FC-B04 delivered; FC-B05 delivered PARTIAL; only FC-B05R currently authorized on explicit owner prompt. Future rows are planning labels, not executable assignments; create a narrow task from actual latest source/ledger before dispatching each. Adjust split as evidence requires; do not auto-start next block.
+Owner replaces the previous single FC01–FC10 execution with short separately dispatched blocks after interrupted FC02. Do not repeat delivered work. Current frozen checkpoint 55a8fda493e59c1599e637aaf0597b2750ed53a4; native run 47140367096 failed 9 TS diagnostics, 3 units failed (332/335), build failed; 47/47 E2E passed. Original full spec and local model contract remain authoritative for behavior and safety. FC-B01 through FC-B05R delivered within measured scope; only FC-B06A currently authorized on explicit owner prompt. Future rows are planning labels, not executable assignments; create a narrow task from actual latest source/ledger before dispatching each. Adjust split as evidence requires; do not auto-start next block.
 
 | Block | Scope | Status |
 |---|---|---|
@@ -8,8 +8,9 @@ Owner replaces the previous single FC01–FC10 execution with short separately d
 | FC-B03 | FC04 browser model install/cache and exact pinned inventory | Delivered at 379588db8e3274da9eb2b2b83f049b255cacd264; native 47173420874 cancelled; completed steps remain historical evidence |
 | FC-B04 | FC04 trusted local model asset path/reuse and desktop adapter boundary | Delivered at a3f218bf0f8d698eff1807108073b4db26c23d28; native 47177619907 cancelled; completed steps remain historical evidence |
 | FC-B05 | FC05 exact JS runtime admission and real inference adapter | PARTIAL at 04cd9902c04886c414936499678de0758f4c9fce; native 47181975865 npm ci EUSAGE, real browser unverified |
-| FC-B05R | Targeted native lock and real local inference closure (Codex) | Ready: work-packages/FC-B05R-NATIVE-RUNTIME-QUALIFICATION.md |
-| FC-B06 | FC06 model-scoped semantic contracts, retire paid embeddings, full incremental index | Pending; split if needed |
+| FC-B05R | Targeted native lock and real local inference closure (Codex) | Delivered at 7024265b857584abd390a67c944a56d8b5b78312; actual local WebGPU and lock verified; native 47189329578 final pending |
+| FC-B06A | FC06 part A: model-scoped semantic contracts, hybrid retrieval/RRF, retire active legacy paths | Ready: work-packages/FC-B06A-SEMANTIC-CONTRACT-AND-RETRIEVAL.md |
+| FC-B06B | FC06 part B: full eligible inventory, bounded incremental indexing, derived persistence and lifecycle invalidation | Pending |
 | FC-B07 | FC07 global search/quick navigation | Pending |
 | FC-B08 | FC08 existing scientific workflow integration | Pending; split by modules if needed |
 | FC-B09 | FC09 remaining data operations | Pending |

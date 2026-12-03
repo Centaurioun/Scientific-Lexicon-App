@@ -1,3 +1,9 @@
+# Current checkpoint — FC-B06A (2026-12-03)
+
+FC-B05R delivered at 7024265b857584abd390a67c944a56d8b5b78312; actual local TermForge WebGPU [2,768], unit norms and zero external requests reported by Codex, genuine npm lock reconciled, local 366/366 unit tests/typecheck/build/gate passed. Native [47189329578](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47189329578) gate/typecheck/units/build PASS at inspection, final pending. WASM/hosted model download/desktop/scientific quality unverified. Active on Owner prompt: [FC-B06A](../overhaul/work-packages/FC-B06A-SEMANTIC-CONTRACT-AND-RETRIEVAL.md). FC06 part A only; FC-B06B incremental/persistent inventory and FC07–10 pending. G4/G5/G6 unchanged. Earlier checkpoints historical.
+
+---
+
 # Current checkpoint — FC-B05R (2026-12-03)
 
 FC-B05 source 04cd9902c04886c414936499678de0758f4c9fce; 366/366 units/typecheck/build reported PASS in AI Studio, native [47181975865](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47181975865) failed at npm ci EUSAGE due to old authoritative lock, downstream checks skipped. Status PARTIAL. Active on Owner prompt: [FC-B05R](../overhaul/work-packages/FC-B05R-NATIVE-RUNTIME-QUALIFICATION.md), targeted local Codex lock reconciliation and actual browser inference with existing model. FC06–10 pending; no new features before closure review. G4/G5/G6 unchanged. Earlier checkpoints historical.
