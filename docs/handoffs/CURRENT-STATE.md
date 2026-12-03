@@ -1,3 +1,9 @@
+# Current checkpoint — FC-B03 (2026-12-03)
+
+FC-B02 delivered at 2677ca9bbde5ea55c2d4a867f8829c6117b3c107; ledger reports 346/346 units, typecheck/build PASS; native run [47169834880](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47169834880) gate/typecheck/units/build PASS at inspection, final result pending. Prior FC-B01 native run cancelled, not failure. Active on explicit Owner dispatch: [FC-B03 (FC04 part A)](../overhaul/work-packages/FC-B03-BROWSER-MODEL-INSTALLATION.md). Browser installation/cache only; local disk adapter and inference pending. No runtime or model bytes in repository. G4/G5/G6 unchanged. Earlier checkpoints historical.
+
+---
+
 # Current checkpoint — FC-B02 (2026-12-03)
 
 FC-B01 delivered at 875597ba13aae67707d5a82dc521c66a7a767229; ledger reports 337/337 units, typecheck/build PASS; native run [47160021801](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47160021801) gate/typecheck/units/build/perf PASS at inspection, E2E ongoing; recheck final status. Active on explicit Owner dispatch: [FC-B02 (FC03)](../overhaul/work-packages/FC-B02-GUARDED-GENERATIVE-AI.md). FC04–10 pending. No new implementation or live activation authorized outside block. G4/G5/G6 unchanged. Earlier checkpoints historical.
