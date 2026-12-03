@@ -5,7 +5,7 @@ import {
   type AiProvidersStatusResponse,
   type ProviderReachabilityStatus,
 } from '@/application/ai-providers';
-import { DEFAULT_GEMINI_EMBEDDING_MODEL } from '@/domain/semantic-embeddings';
+import { RETIRED_GEMINI_EMBEDDING_MODEL } from '@/domain/semantic-embeddings';
 import {
   getProviderLastSuccessIso,
   isExternalAiEndpointAuthConfigured,
@@ -34,7 +34,7 @@ export async function GET() {
   const chatgptConfigured = hasOpenAiApiKey || siwcClientConfigured;
   const claudeConfigured = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
   const embeddingModel =
-    process.env.GEMINI_EMBEDDING_MODEL?.trim() || DEFAULT_GEMINI_EMBEDDING_MODEL;
+    process.env.GEMINI_EMBEDDING_MODEL?.trim() || RETIRED_GEMINI_EMBEDDING_MODEL;
 
   const geminiLast = getProviderLastSuccessIso('gemini');
   const chatgptLast = getProviderLastSuccessIso('chatgpt-siwc');
@@ -152,7 +152,7 @@ export async function GET() {
       modelId: embeddingModel,
       allowedModels: ALLOWED_EMBEDDING_MODELS,
       setupRequirementNote:
-        'Paid remote Gemini Embedding API is disabled by project policy (TF-FC-ADR-001). Local-only EmbeddingGemma 2 installation arrives in FC04–FC06; deterministic lexical similarity remains available offline.',
+        'Paid remote Gemini Embedding API is permanently retired by project policy (TF-FC-ADR-001). Local-only EmbeddingGemma 2 inference is managed in Local Model settings; deterministic lexical + hybrid retrieval stays offline.',
     },
   };
 

@@ -8,7 +8,7 @@ import {
 } from '@/application/concept-graph';
 import {
   resolvePreferredConceptLabel,
-  retrieveLexiconSemanticClusters,
+  retrieveLexiconSemanticClusterReport,
   type ScopedSemanticEmbeddingIndex,
 } from '@/application/semantic-similarity';
 import type { ChangeOp, ChangePayload } from '@/domain/changes';
@@ -55,14 +55,17 @@ export function ConceptGraphPanel({
   const [newToId, setNewToId] = useState<string>('');
   const [newRelationKind, setNewRelationKind] = useState<ConceptRelationKind>('related');
 
-  const semanticClusters = useMemo(() => {
-    if (!includeProposedEdges) return [];
-    return retrieveLexiconSemanticClusters({
+  const semanticClusterReport = useMemo(() => {
+    if (!includeProposedEdges) return null;
+    return retrieveLexiconSemanticClusterReport({
       snapshot,
       embeddingIndex,
+      focusConceptId: selectedConceptId ?? 'all',
       maxClusters: 24,
     });
-  }, [snapshot, embeddingIndex, includeProposedEdges]);
+  }, [snapshot, embeddingIndex, includeProposedEdges, selectedConceptId]);
+
+  const semanticClusters = semanticClusterReport?.clusters ?? [];
 
   const projection = useMemo(() => {
     return buildConceptGraphProjection({
@@ -550,6 +553,11 @@ export function ConceptGraphPanel({
           Accessible Structured Relation List ({projection.edges.length} edges across{' '}
           {projection.nodes.length} concepts)
         </h3>
+        {semanticClusterReport?.omissionSummary && (
+          <p className="muted small" style={{ margin: '0 0 0.35rem 0' }}>
+            {semanticClusterReport.omissionSummary}
+          </p>
+        )}
 
         {projection.edges.length === 0 ? (
           <div className="empty-state">

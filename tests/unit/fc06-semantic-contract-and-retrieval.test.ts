@@ -1,0 +1,1122 @@
+import { NextRequest } from 'next/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { POST as geminiEmbedPost } from '@/app/api/embeddings/gemini/route';
+import { GET as aiStatusGet } from '@/app/api/ai-review/status/route';
+import {
+  buildRetrievalCandidatesFromLibrarySnapshot,
+  buildRetrievalCandidatesFromPhrasebank,
+  buildRetrievalCandidatesFromReviewGroups,
+  buildStructuredEmbeddingInputsFromCandidates,
+  DEFAULT_RRF_K,
+  evaluateExactMatchTier,
+  retrieveHybridMatches,
+  ScopedSemanticEmbeddingIndex,
+} from '@/application/hybrid-retrieval';
+import {
+  retrieveLexiconSemanticClusterReport,
+  retrieveLexiconSemanticClusters,
+  retrieveSemanticMatchesForSurface,
+} from '@/application/semantic-similarity';
+import { projectReviewGroups } from '@/application/review-groups';
+import {
+  PINNED_EMBEDDING_MODEL_ID,
+  PINNED_EMBEDDING_REPO_ID,
+  PINNED_EMBEDDING_REVISION,
+} from '@/domain/local-model-manifest';
+import type { PhraseEditorialWorkspaceSnapshot } from '@/domain/phrasebank';
+import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import {
+  areEmbeddingSpacesCompatible,
+  areStorageScopesIdentical,
+  computeAsymmetricRetrievalCosine,
+  computeEmbeddingContentDigest,
+  computeScopedCosineSimilarity,
+  computeSymmetricStsCosine,
+  convertLocalBatchResultToValidatedRecords,
+  createLocalEmbeddingScopeKey,
+  createLocalEmbeddingSpaceIdentity,
+  formatEmbeddingRecordKey,
+  formatEmbeddingScopeKey,
+  formatEmbeddingSpaceKey,
+  LOCAL_EMBEDDING_DIMENSION,
+  LOCAL_EMBEDDING_NORMALIZATION,
+  LOCAL_EMBEDDING_PROMPT_PROFILE_VERSION,
+  SemanticEmbeddingContractError,
+  validateEmbeddingComparisonCompatibility,
+  type EmbeddingIndexScopeKey,
+  type EmbeddingTaskProfile,
+  type ValidatedEmbeddingRecord,
+} from '@/domain/semantic-embeddings';
+import { conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
+
+const TS = '2026-12-03T12:00:00.000Z';
+const REAL_FETCH = globalThis.fetch;
+
+/**
+ * Deterministic synthetic 768-dimensional unit vector helper for unit tests ONLY.
+ * Mocked vectors never constitute scientific quality evidence.
+ */
+function makeSyntheticUnitVector(weights: Readonly<Record<number, number>>): number[] {
+  const vec = new Array<number>(LOCAL_EMBEDDING_DIMENSION).fill(0);
+  for (const [idxStr, val] of Object.entries(weights)) {
+    vec[Number(idxStr)] = val;
+  }
+  let sumSq = 0;
+  for (let i = 0; i < vec.length; i++) {
+    sumSq += vec[i]! * vec[i]!;
+  }
+  if (sumSq === 0) {
+    vec[0] = 1;
+    return vec;
+  }
+  const norm = Math.sqrt(sumSq);
+  return vec.map((v) => v / norm);
+}
+
+async function makeRecord(params: {
+  itemId: string;
+  kind?: ValidatedEmbeddingRecord['kind'];
+  surface: string;
+  language?: string;
+  conceptId?: string;
+  title?: string | null;
+  domainContext?: string;
+  definitionText?: string;
+  weights: Readonly<Record<number, number>>;
+  backend?: 'webgpu' | 'wasm';
+  taskProfile?: EmbeddingTaskProfile;
+  sourceKind?: 'local-directory' | 'browser-cache';
+  sourceGeneration?: number;
+  contentDigest?: string;
+}): Promise<ValidatedEmbeddingRecord> {
+  const kind = params.kind ?? 'lexicon-concept';
+  const language = params.language ?? 'en';
+  const taskProfile = params.taskProfile ?? 'retrieval-document';
+  const space = createLocalEmbeddingSpaceIdentity({
+    backend: params.backend ?? 'webgpu',
+  });
+  const scope = createLocalEmbeddingScopeKey({ space, taskProfile });
+  const digestHex =
+    params.contentDigest ??
+    (await computeEmbeddingContentDigest({
+      kind,
+      itemId: params.itemId,
+      surface: params.surface,
+      language,
+      title: params.title ?? null,
+      domainContext: params.domainContext ?? '',
+      definitionText: params.definitionText ?? '',
+    }));
+
+  const unit = makeSyntheticUnitVector(params.weights);
+  return {
+    recordKey: formatEmbeddingRecordKey(kind, params.itemId),
+    itemId: params.itemId,
+    kind,
+    surface: params.surface,
+    language,
+    conceptId: params.conceptId,
+    title: params.title ?? null,
+    contentDigest: digestHex,
+    vector: new Float32Array(unit),
+    scope,
+    freshness: {
+      sourceKind: params.sourceKind ?? 'local-directory',
+      sourceGeneration: params.sourceGeneration ?? 1,
+    },
+    computedAtIso: TS,
+  };
+}
+
+function buildScientificFixtureSnapshot(): LibrarySnapshot {
+  return {
+    ...createEmptySnapshot(),
+    libraryRevision: 7,
+    concepts: [
+      {
+        ...conceptFixture('c-p53-lower', { createdAt: TS, updatedAt: TS }),
+        subjectFields: ['Oncology'],
+        definitions: [
+          {
+            id: 'def-p53',
+            language: { kind: 'language', tag: 'en' },
+            text: 'Tumor suppressor protein p53 symbol',
+            evidenceIds: [],
+          },
+        ],
+      },
+      {
+        ...conceptFixture('c-P53-upper', { createdAt: TS, updatedAt: TS }),
+        subjectFields: ['Genetics'],
+        definitions: [
+          {
+            id: 'def-P53',
+            language: { kind: 'language', tag: 'en' },
+            text: 'Uppercase P53 variant label',
+            evidenceIds: [],
+          },
+        ],
+      },
+      {
+        ...conceptFixture('c-cd4-plus', { createdAt: TS, updatedAt: TS }),
+        subjectFields: ['Immunology'],
+      },
+      {
+        ...conceptFixture('c-cd4-plus-plus', { createdAt: TS, updatedAt: TS }),
+        subjectFields: ['Immunology'],
+      },
+      {
+        ...conceptFixture('c-bank-river', { createdAt: TS, updatedAt: TS }),
+        subjectFields: ['Hydrology'],
+        definitions: [
+          {
+            id: 'def-bank-1',
+            language: { kind: 'language', tag: 'en' },
+            text: 'Sloping land bordering a river channel',
+            evidenceIds: [],
+          },
+        ],
+      },
+      {
+        ...conceptFixture('c-bank-finance', { createdAt: TS, updatedAt: TS }),
+        subjectFields: ['Economics'],
+        definitions: [
+          {
+            id: 'def-bank-2',
+            language: { kind: 'language', tag: 'en' },
+            text: 'Depository financial institution',
+            evidenceIds: [],
+          },
+        ],
+      },
+      {
+        ...conceptFixture('c-tr-hucre', { createdAt: TS, updatedAt: TS }),
+        subjectFields: ['Biyoloji'],
+        definitions: [
+          {
+            id: 'def-tr-hucre',
+            language: { kind: 'language', tag: 'tr' },
+            text: 'Canlıların en küçük yapısal ve işlevsel birimi',
+            evidenceIds: [],
+          },
+        ],
+      },
+      {
+        ...conceptFixture('c-archived', { createdAt: TS, updatedAt: TS }),
+        lifecycleStatus: 'archived',
+        subjectFields: ['Historical'],
+      },
+    ],
+    expressions: [
+      expressionFixture('e-p53-lower', 'c-p53-lower', 'p53', {
+        language: { kind: 'shared' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+      expressionFixture('e-P53-upper', 'c-P53-upper', 'P53', {
+        language: { kind: 'shared' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+      expressionFixture('e-cd4-plus', 'c-cd4-plus', 'CD4+', {
+        language: { kind: 'shared' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+      expressionFixture('e-cd4-plus-plus', 'c-cd4-plus-plus', 'CD4++', {
+        language: { kind: 'shared' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+      expressionFixture('e-bank-river', 'c-bank-river', 'bank', {
+        language: { kind: 'language', tag: 'en' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+      expressionFixture('e-bank-finance', 'c-bank-finance', 'bank', {
+        language: { kind: 'language', tag: 'en' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+      expressionFixture('e-tr-hucre', 'c-tr-hucre', 'hücre zarının seçici geçirgenliği', {
+        language: { kind: 'language', tag: 'tr' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+      expressionFixture('e-tr-hucre-alt', 'c-tr-hucre', 'hücre zarı', {
+        role: 'alternative',
+        language: { kind: 'language', tag: 'tr' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+      expressionFixture('e-archived', 'c-archived', 'obsolete p53 alias', {
+        lifecycleStatus: 'archived',
+        language: { kind: 'language', tag: 'en' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+    ],
+  };
+}
+
+describe('FC-B06A Unified local embedding contract and hybrid retrieval', () => {
+  afterEach(() => {
+    globalThis.fetch = REAL_FETCH;
+    vi.restoreAllMocks();
+  });
+
+  it('enforces strict local EmbeddingGemma 2 space identity, delimiter-safe canonical keys, and valid vs disallowed task pairs', async () => {
+    const webgpuSpace = createLocalEmbeddingSpaceIdentity({ backend: 'webgpu' });
+    const wasmSpace = createLocalEmbeddingSpaceIdentity({ backend: 'wasm' });
+    expect(webgpuSpace.modelId).toBe(PINNED_EMBEDDING_MODEL_ID);
+    expect(webgpuSpace.repoId).toBe(PINNED_EMBEDDING_REPO_ID);
+    expect(webgpuSpace.artifactRevision).toBe(PINNED_EMBEDDING_REVISION);
+    expect(webgpuSpace.quantization).toBe('q4');
+    expect(webgpuSpace.modality).toBe('text-only');
+    expect(webgpuSpace.promptProfileVersion).toBe(LOCAL_EMBEDDING_PROMPT_PROFILE_VERSION);
+    expect(webgpuSpace.dimension).toBe(LOCAL_EMBEDDING_DIMENSION);
+    expect(webgpuSpace.normalization).toBe(LOCAL_EMBEDDING_NORMALIZATION);
+
+    expect(areEmbeddingSpacesCompatible(webgpuSpace, wasmSpace)).toBe(false);
+
+    // Unambiguous canonical keys resist '::' / ':' delimiter collisions
+    const recKeyA = formatEmbeddingRecordKey('lexicon-concept', 'a::b');
+    const recKeyB = formatEmbeddingRecordKey('lexicon-expression', 'a::b');
+    const recKeyC = formatEmbeddingRecordKey('lexicon-concept', 'a:b');
+    expect(new Set([recKeyA, recKeyB, recKeyC]).size).toBe(3);
+    expect(formatEmbeddingSpaceKey(webgpuSpace)).not.toBe(
+      formatEmbeddingSpaceKey(wasmSpace),
+    );
+
+    const queryScope = createLocalEmbeddingScopeKey({
+      space: webgpuSpace,
+      taskProfile: 'retrieval-query',
+    });
+    const docScope = createLocalEmbeddingScopeKey({
+      space: webgpuSpace,
+      taskProfile: 'retrieval-document',
+    });
+    const stsScope = createLocalEmbeddingScopeKey({
+      space: webgpuSpace,
+      taskProfile: 'sts-similarity',
+    });
+    const clusterScope = createLocalEmbeddingScopeKey({
+      space: webgpuSpace,
+      taskProfile: 'clustering',
+    });
+    const wasmDocScope = createLocalEmbeddingScopeKey({
+      space: wasmSpace,
+      taskProfile: 'retrieval-document',
+    });
+
+    expect(formatEmbeddingScopeKey(queryScope)).not.toBe(
+      formatEmbeddingScopeKey(docScope),
+    );
+    expect(areStorageScopesIdentical(queryScope, docScope)).toBe(false);
+
+    // Allowed pairs
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        queryScope,
+        docScope,
+        'asymmetric-retrieval',
+      ).ok,
+    ).toBe(true);
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        stsScope,
+        stsScope,
+        'symmetric-similarity',
+      ).ok,
+    ).toBe(true);
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        clusterScope,
+        clusterScope,
+        'clustering',
+      ).ok,
+    ).toBe(true);
+
+    // Disallowed task pairings
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        queryScope,
+        queryScope,
+        'asymmetric-retrieval',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        docScope,
+        docScope,
+        'asymmetric-retrieval',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        docScope,
+        queryScope,
+        'asymmetric-retrieval',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        stsScope,
+        docScope,
+        'asymmetric-retrieval',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        docScope,
+        docScope,
+        'symmetric-similarity',
+      ).ok,
+    ).toBe(false);
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        clusterScope,
+        stsScope,
+        'symmetric-similarity',
+      ).ok,
+    ).toBe(false);
+
+    // Space mismatches across revision, runtimeVersion, backend, preprocessing, dimension, normalization
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        queryScope,
+        wasmDocScope,
+        'asymmetric-retrieval',
+      ),
+    ).toMatchObject({ ok: false, errorCode: 'INCOMPATIBLE_EMBEDDING_SPACE' });
+
+    const altRuntimeScope: EmbeddingIndexScopeKey = {
+      ...docScope,
+      space: { ...webgpuSpace, runtimeVersion: '4.3.1' },
+    };
+    const altPrepScope: EmbeddingIndexScopeKey = {
+      ...docScope,
+      space: { ...webgpuSpace, preprocessingVersion: 'other-tok-v2' },
+    };
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        queryScope,
+        altRuntimeScope,
+        'asymmetric-retrieval',
+      ),
+    ).toMatchObject({ ok: false, errorCode: 'INCOMPATIBLE_EMBEDDING_SPACE' });
+    expect(
+      validateEmbeddingComparisonCompatibility(
+        queryScope,
+        altPrepScope,
+        'asymmetric-retrieval',
+      ),
+    ).toMatchObject({ ok: false, errorCode: 'INCOMPATIBLE_EMBEDDING_SPACE' });
+
+    // Source location/generation differs for freshness, NOT embedding space equality
+    const dirDoc = await makeRecord({
+      itemId: 'c-1',
+      surface: 'apoptosis',
+      weights: { 0: 1 },
+      sourceKind: 'local-directory',
+      sourceGeneration: 1,
+      taskProfile: 'retrieval-document',
+    });
+    const cacheQuery = await makeRecord({
+      itemId: 'q-1',
+      kind: 'ephemeral-query',
+      surface: 'programmed cell death',
+      weights: { 0: 0.8, 1: 0.6 },
+      sourceKind: 'browser-cache',
+      sourceGeneration: 4,
+      taskProfile: 'retrieval-query',
+    });
+    expect(computeAsymmetricRetrievalCosine(cacheQuery, dirDoc)).toBeCloseTo(0.8, 4);
+
+    // STS vs STS works; STS vs retrieval throws
+    const stsA = await makeRecord({
+      itemId: 'c-1',
+      surface: 'mitochondrial membrane',
+      weights: { 0: 1 },
+      taskProfile: 'sts-similarity',
+    });
+    const stsB = await makeRecord({
+      itemId: 'c-2',
+      surface: 'mitokondri zarı',
+      language: 'tr',
+      weights: { 0: 0.9, 1: 0.4358899 },
+      taskProfile: 'sts-similarity',
+    });
+    expect(computeSymmetricStsCosine(stsA, stsB)).toBeCloseTo(0.9, 4);
+    expect(() =>
+      computeScopedCosineSimilarity(stsA, dirDoc, 'symmetric-similarity'),
+    ).toThrow(SemanticEmbeddingContractError);
+  });
+
+  it('atomically validates batch conversion and partitioned ScopedSemanticEmbeddingIndex without silent eviction or legacy Gemini leakage', async () => {
+    const snapshot = buildScientificFixtureSnapshot();
+    const candidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
+      mode: 'concept',
+    });
+    const inputs = await buildStructuredEmbeddingInputsFromCandidates(
+      candidates.slice(0, 2),
+      { sourceKind: 'local-directory', sourceGeneration: 3 },
+    );
+
+    const validVectors = [
+      makeSyntheticUnitVector({ 0: 1 }),
+      makeSyntheticUnitVector({ 1: 1 }),
+    ];
+    const baseMeta = {
+      modelId: PINNED_EMBEDDING_MODEL_ID,
+      repoId: PINNED_EMBEDDING_REPO_ID,
+      revision: PINNED_EMBEDDING_REVISION,
+      quantization: 'q4' as const,
+      modality: 'text-only' as const,
+      backend: 'webgpu' as const,
+      taskProfile: 'retrieval-document' as const,
+      taskType: 'RETRIEVAL_DOCUMENT' as const,
+      taskProfileVersion: 'embeddinggemma2-prompts-v1' as const,
+      dimension: 768 as const,
+      normalization: 'l2-unit-v1' as const,
+      sourceKind: 'local-directory' as const,
+      sourceGeneration: 3,
+    };
+
+    const converted = convertLocalBatchResultToValidatedRecords({
+      items: inputs,
+      batchResult: { vectors: validVectors, metadata: baseMeta },
+      expectedTaskProfile: 'retrieval-document',
+      expectedSourceGeneration: 3,
+      computedAtIso: TS,
+    });
+    expect(converted.records).toHaveLength(2);
+    expect(converted.records[0]!.vector).toBeInstanceOf(Float32Array);
+
+    // Reject stale generation, count mismatch, non-unit vector, wrong dimension, NaN, duplicate item
+    expect(() =>
+      convertLocalBatchResultToValidatedRecords({
+        items: inputs,
+        batchResult: { vectors: validVectors, metadata: baseMeta },
+        expectedTaskProfile: 'retrieval-document',
+        expectedSourceGeneration: 4,
+      }),
+    ).toThrow(/Stale embedding batch/i);
+
+    expect(() =>
+      convertLocalBatchResultToValidatedRecords({
+        items: inputs,
+        batchResult: { vectors: [validVectors[0]!], metadata: baseMeta },
+        expectedTaskProfile: 'retrieval-document',
+      }),
+    ).toThrow(/count mismatch/i);
+
+    const nonUnit = new Array<number>(768).fill(0);
+    nonUnit[0] = 2.0; // norm = 2.0 (unnormalized)
+    expect(() =>
+      convertLocalBatchResultToValidatedRecords({
+        items: inputs,
+        batchResult: { vectors: [validVectors[0]!, nonUnit], metadata: baseMeta },
+        expectedTaskProfile: 'retrieval-document',
+      }),
+    ).toThrow(/not unit L2-normalized/i);
+
+    const nanVec = makeSyntheticUnitVector({ 0: 1 });
+    nanVec[10] = Number.NaN;
+    expect(() =>
+      convertLocalBatchResultToValidatedRecords({
+        items: inputs,
+        batchResult: { vectors: [nanVec, validVectors[1]!], metadata: baseMeta },
+        expectedTaskProfile: 'retrieval-document',
+      }),
+    ).toThrow(/non-finite/i);
+
+    expect(() =>
+      convertLocalBatchResultToValidatedRecords({
+        items: [inputs[0]!, inputs[0]!],
+        batchResult: { vectors: validVectors, metadata: baseMeta },
+        expectedTaskProfile: 'retrieval-document',
+      }),
+    ).toThrow(/Duplicate item/i);
+
+    // Partitioned index: no silent clearing across task profiles or spaces, atomic failure on bad batch
+    const index = new ScopedSemanticEmbeddingIndex({
+      pinnedSpace: createLocalEmbeddingSpaceIdentity({ backend: 'webgpu' }),
+    });
+    index.ingestValidatedRecords(converted.records);
+    expect(index.getRecordCount()).toBe(2);
+
+    const stsRec = await makeRecord({
+      itemId: 'c-p53-lower',
+      surface: 'p53',
+      weights: { 0: 1 },
+      taskProfile: 'sts-similarity',
+      backend: 'webgpu',
+    });
+    index.upsert(stsRec);
+    // Both partitions coexist cleanly without evicting retrieval-document
+    expect(index.getPartitionScopes()).toHaveLength(2);
+    expect(index.getRecordCount()).toBe(3);
+
+    // Inserting WASM record when pinned to WebGPU throws without silent eviction
+    const wasmRec = await makeRecord({
+      itemId: 'c-other',
+      surface: 'other',
+      weights: { 2: 1 },
+      backend: 'wasm',
+    });
+    expect(() => index.ingestValidatedRecords([wasmRec])).toThrow(
+      SemanticEmbeddingContractError,
+    );
+    expect(index.getRecordCount()).toBe(3);
+
+    // Legacy Gemini record is rejected atomically with zero partial writes
+    const legacyFake = {
+      itemId: 'legacy-1',
+      surface: 'legacy',
+      language: 'en',
+      kind: 'lexicon-concept',
+      vector: makeSyntheticUnitVector({ 0: 1 }),
+      scope: {
+        modelId: 'gemini-embedding-2-preview',
+        modelVersion: '2026',
+        taskType: 'SEMANTIC_SIMILARITY',
+        dimension: 768,
+        normalization: 'l2-unit-v1',
+      },
+      computedAtIso: TS,
+    };
+    expect(() =>
+      index.ingestValidatedRecords([
+        converted.records[0]!,
+        legacyFake as unknown as ValidatedEmbeddingRecord,
+      ]),
+    ).toThrow(/Legacy/i);
+    expect(index.getRecordCount()).toBe(3);
+
+    // Ephemeral query vectors cannot be stored inside the document index
+    const ephemeralQ = await makeRecord({
+      itemId: 'q-temp',
+      kind: 'ephemeral-query',
+      surface: 'p53',
+      weights: { 0: 1 },
+      taskProfile: 'retrieval-query',
+    });
+    expect(() => index.upsert(ephemeralQ)).toThrow(/Ephemeral query/i);
+
+    // Remove by identity removes across all partitions
+    expect(index.removeByIdentity('lexicon-concept', 'c-p53-lower')).toBe(2);
+    expect(index.getRecordCount()).toBe(1);
+  });
+
+  it('extracts full-scope candidates across Lexicon, Phrasebank, and Review Groups preserving EN/TR/mixed language, lifecycle, and homonyms without silent 64 truncation', async () => {
+    // Build >150 concepts to verify zero first-64 or first-120 silent truncation
+    const manyConcepts = Array.from({ length: 150 }, (_, idx) =>
+      conceptFixture(`c-many-${String(idx).padStart(3, '0')}`, {
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+    );
+    const manyExprs = manyConcepts.map((c, idx) =>
+      expressionFixture(`e-many-${idx}`, c.id, `biomarker-${idx}`, {
+        language: { kind: 'language', tag: idx % 2 === 0 ? 'en' : 'tr' },
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+    );
+    const largeSnap: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 10,
+      concepts: manyConcepts,
+      expressions: manyExprs,
+    };
+
+    const allCandidates = buildRetrievalCandidatesFromLibrarySnapshot(largeSnap);
+    expect(allCandidates).toHaveLength(150);
+    expect(allCandidates[149]!.primarySurface).toBe('biomarker-149');
+    expect(allCandidates[0]!.language).toBe('en');
+    expect(allCandidates[1]!.language).toBe('tr');
+
+    // Verify full retrieval scans beyond item 64
+    const hit149 = retrieveHybridMatches({
+      query: 'biomarker-149',
+      candidates: allCandidates,
+      topK: 5,
+    });
+    expect(hit149.coverage.totalEligibleCount).toBe(150);
+    expect(hit149.results[0]?.itemId).toBe('c-many-149');
+    expect(hit149.results[0]?.exactMatchTier).toBe('exact-case-unicode');
+
+    // Scientific snapshot lifecycle & homonyms
+    const sciSnap = buildScientificFixtureSnapshot();
+    const activeOnly = buildRetrievalCandidatesFromLibrarySnapshot(sciSnap);
+    expect(activeOnly.some((c) => c.itemId === 'c-archived')).toBe(false);
+    const withArchived = buildRetrievalCandidatesFromLibrarySnapshot(sciSnap, {
+      includeArchived: true,
+    });
+    expect(withArchived.some((c) => c.itemId === 'c-archived')).toBe(true);
+
+    // True homonyms preserved as distinct concept identities
+    const bankRiver = activeOnly.find((c) => c.itemId === 'c-bank-river');
+    const bankFinance = activeOnly.find((c) => c.itemId === 'c-bank-finance');
+    expect(bankRiver).toBeDefined();
+    expect(bankFinance).toBeDefined();
+    expect(bankRiver!.resultIdentityKey).not.toBe(bankFinance!.resultIdentityKey);
+
+    // Turkish record retains 'tr' language (never hardcoded 'en')
+    const trConcept = activeOnly.find((c) => c.itemId === 'c-tr-hucre');
+    expect(trConcept?.language).toBe('tr');
+    expect(trConcept?.aliases).toContain('hücre zarı');
+
+    // Phrasebank extraction preserves active/archived rules & actual language
+    const pb: PhraseEditorialWorkspaceSnapshot = {
+      schemaVersion: 1,
+      workspaceRevision: 2,
+      phrases: [
+        {
+          id: 'ph-1',
+          revision: 1,
+          kind: 'phrase',
+          rhetoricalFunction: 'methods-analysis',
+          section: 'methods',
+          register: 'formal-academic',
+          grammaticalPattern: 'evaluated using [method]',
+          usageRestrictions: 'Methods prose only',
+          equivalenceKind: 'functional-equivalent',
+          equivalenceNote: 'TR counterpart: [yöntem] ile değerlendirildi',
+          relatedCanonicalConceptIds: [],
+          archived: false,
+          sourceMarker: 'user-authored',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'ph-arch',
+          revision: 1,
+          kind: 'phrase',
+          rhetoricalFunction: 'general-hedging',
+          section: 'discussion',
+          register: 'neutral',
+          equivalenceKind: 'unpaired',
+          relatedCanonicalConceptIds: [],
+          archived: true,
+          sourceMarker: 'synthetic-sample',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      variants: [
+        {
+          id: 'pv-1',
+          phraseId: 'ph-1',
+          revision: 1,
+          text: 'was evaluated using',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'pv-2',
+          phraseId: 'ph-1',
+          revision: 1,
+          text: 'kullanılarak değerlendirildi',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'alternative',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'pv-arch',
+          phraseId: 'ph-arch',
+          revision: 1,
+          text: 'archived hedge',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      rules: [
+        {
+          id: 'rule-1',
+          revision: 1,
+          kind: 'preferred-form',
+          language: { kind: 'shared' },
+          scopeSection: 'methods',
+          literalTarget: 'p53',
+          preferredReplacement: 'p53 protein',
+          rationale: 'Keep lowercase p53 symbol exact.',
+          caseSensitive: true,
+          active: true,
+          advisoryOnly: true,
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      profiles: [],
+      appliedBatchIds: [],
+    };
+    const pbCandidates = buildRetrievalCandidatesFromPhrasebank(pb);
+    expect(pbCandidates).toHaveLength(2);
+    expect(pbCandidates[0]!.language).toBe('mixed');
+    expect(pbCandidates[1]!.kind).toBe('phrasebank-rule');
+
+    // Discover session review groups extraction
+    const groups = projectReviewGroups({
+      scopeId: 'run-1',
+      occurrences: [
+        {
+          id: 'occ-1',
+          start: 0,
+          end: 3,
+          surface: 'p53',
+          state: 'new-candidate',
+          conceptIds: [],
+          expressionIds: [],
+          resolvedConceptId: null,
+        },
+      ],
+    });
+    const rgCandidates = buildRetrievalCandidatesFromReviewGroups(groups, {
+      language: 'en',
+      sessionRunId: 'run-1',
+    });
+    expect(rgCandidates).toHaveLength(1);
+    expect(rgCandidates[0]!.kind).toBe('candidate-group');
+  });
+
+  it('enforces exact-match priority (p53 vs P53, CD4+ vs CD4++), separate lexical/dense lists, RRF k=60 math, tie-breaks, and partial coverage without network calls', async () => {
+    const fetchSpy = vi.fn();
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    const snap = buildScientificFixtureSnapshot();
+    const candidates = buildRetrievalCandidatesFromLibrarySnapshot(snap);
+
+    // 1. Exact case/symbol distinction
+    expect(evaluateExactMatchTier('p53', ['P53'])).toMatchObject({
+      tier: 'case-insensitive-scientific',
+      exactCaseMatched: false,
+    });
+    expect(evaluateExactMatchTier('p53', ['p53'])).toMatchObject({
+      tier: 'exact-case-unicode',
+      exactCaseMatched: true,
+    });
+    expect(evaluateExactMatchTier('CD4+', ['CD4++'])).toMatchObject({
+      tier: 'exact-prefix',
+      exactCaseMatched: false,
+    });
+
+    // 2. Hybrid RRF with synthetic vectors where P53 gets HIGHER dense cosine than p53
+    //    Exact case 'p53' MUST STILL outrank 'P53' independently!
+    const index = new ScopedSemanticEmbeddingIndex();
+    const recP53Lower = await makeRecord({
+      itemId: 'c-p53-lower',
+      surface: 'p53',
+      language: 'shared',
+      weights: { 0: 0.7, 1: 0.7141428 },
+    });
+    const recP53Upper = await makeRecord({
+      itemId: 'c-P53-upper',
+      surface: 'P53',
+      language: 'shared',
+      weights: { 0: 0.99, 1: 0.14106736 },
+    });
+    const recBankRiver = await makeRecord({
+      itemId: 'c-bank-river',
+      surface: 'bank',
+      language: 'en',
+      weights: { 0: 0.8, 2: 0.6 },
+    });
+    const recBankFinance = await makeRecord({
+      itemId: 'c-bank-finance',
+      surface: 'bank',
+      language: 'en',
+      weights: { 0: 0.8, 2: 0.6 },
+    });
+    index.ingestValidatedRecords([
+      recP53Lower,
+      recP53Upper,
+      recBankRiver,
+      recBankFinance,
+    ]);
+
+    const queryP53 = await makeRecord({
+      itemId: 'q-p53',
+      kind: 'ephemeral-query',
+      surface: 'p53',
+      language: 'shared',
+      weights: { 0: 1 },
+      taskProfile: 'retrieval-query',
+    });
+
+    const p53Result = retrieveHybridMatches({
+      query: 'p53',
+      candidates,
+      embeddingIndex: index,
+      queryEmbedding: queryP53,
+      rrfK: DEFAULT_RRF_K,
+    });
+
+    expect(p53Result.mode).toBe('hybrid-rrf');
+    expect(p53Result.results[0]!.itemId).toBe('c-p53-lower');
+    expect(p53Result.results[0]!.exactMatchTier).toBe('exact-case-unicode');
+    expect(p53Result.results[0]!.exactCaseMatched).toBe(true);
+    expect(p53Result.results[1]!.itemId).toBe('c-P53-upper');
+    expect(p53Result.results[1]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(p53Result.results[1]!.exactCaseMatched).toBe(false);
+
+    // Dense list ranked P53 #1 (0.99 cosine) and p53 #4 (0.70 cosine), proving raw
+    // dense/lexical scores are tracked separately and RRF uses 1/(k+rank)
+    const p53DenseHit = p53Result.denseRankedList.find(
+      (d) => d.itemId === 'c-p53-lower',
+    )!;
+    const p53LexHit = p53Result.lexicalRankedList.find(
+      (l) => l.itemId === 'c-p53-lower',
+    )!;
+    const expectedRrf =
+      1 / (60 + p53LexHit.lexicalRank) + 1 / (60 + p53DenseHit.denseRank);
+    expect(p53Result.results[0]!.rrfScore).toBeCloseTo(expectedRrf, 9);
+
+    // Partial coverage disclosed honestly (CD4+, CD4++, hücre missing vectors)
+    expect(p53Result.coverage.denseIndexedCount).toBe(4);
+    expect(p53Result.coverage.denseMissingCount).toBe(3);
+    expect(
+      p53Result.coverage.omittedDenseItems.some(
+        (o) => o.itemId === 'c-cd4-plus' && o.reason === 'vector-missing',
+      ),
+    ).toBe(true);
+
+    // CD4+ vs CD4++ distinction
+    const cd4Res = retrieveHybridMatches({
+      query: 'CD4+',
+      candidates,
+    });
+    expect(cd4Res.mode).toBe('exact-and-lexical-only');
+    expect(cd4Res.results[0]!.itemId).toBe('c-cd4-plus');
+    expect(cd4Res.results[0]!.exactMatchTier).toBe('exact-case-unicode');
+    expect(cd4Res.results[1]!.itemId).toBe('c-cd4-plus-plus');
+    expect(cd4Res.results[1]!.exactMatchTier).toBe('exact-prefix');
+
+    // Homonym preservation + deterministic tie-break by stable identity key
+    const bankRes = retrieveHybridMatches({
+      query: 'bank',
+      candidates,
+      embeddingIndex: index,
+      queryEmbedding: queryP53,
+    });
+    const bankHits = bankRes.results.filter((r) => r.primarySurface === 'bank');
+    expect(bankHits).toHaveLength(2);
+    expect(bankHits.map((b) => b.itemId)).toEqual([
+      'c-bank-finance',
+      'c-bank-river',
+    ]);
+
+    // Stale contentDigest record omitted from dense without fake zero
+    const staleCandidates = candidates.map((c) =>
+      c.itemId === 'c-p53-lower'
+        ? { ...c, contentDigest: 'f'.repeat(64) }
+        : c,
+    );
+    const staleRes = retrieveHybridMatches({
+      query: 'p53',
+      candidates: staleCandidates,
+      embeddingIndex: index,
+      queryEmbedding: queryP53,
+    });
+    expect(staleRes.coverage.denseStaleCount).toBe(1);
+    expect(
+      staleRes.coverage.omittedDenseItems.some(
+        (o) => o.itemId === 'c-p53-lower' && o.reason === 'stale-content-digest',
+      ),
+    ).toBe(true);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('adapts existing semantic-similarity entrypoints without percent-match copy, word-count broader inference, or unbounded O(n^2) scans, and keeps paid /api/embeddings/gemini retired', async () => {
+    const fetchSpy = vi.fn();
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    const snap: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 4,
+      concepts: [
+        {
+          ...conceptFixture('c-short', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Cell Biology'],
+        },
+        {
+          ...conceptFixture('c-long', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Cell Biology'],
+        },
+        {
+          ...conceptFixture('c-related-already', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Cell Biology'],
+        },
+      ],
+      expressions: [
+        expressionFixture('e-short', 'c-short', 'cell division', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-long', 'c-long', 'mitotic cell division cycle', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-rel', 'c-related-already', 'cell division rate', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      relations: [
+        {
+          id: 'rel-existing',
+          fromConceptId: 'c-short',
+          toConceptId: 'c-related-already',
+          kind: 'related',
+          evidenceIds: [],
+          status: 'active',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+    };
+
+    const index = new ScopedSemanticEmbeddingIndex();
+    // Put retrieval-document vectors ONLY — symmetric clustering must NOT misuse them
+    index.ingestValidatedRecords([
+      await makeRecord({
+        itemId: 'c-short',
+        surface: 'cell division',
+        weights: { 0: 1 },
+        taskProfile: 'retrieval-document',
+      }),
+      await makeRecord({
+        itemId: 'c-long',
+        surface: 'mitotic cell division cycle',
+        weights: { 0: 0.99, 1: 0.14106736 },
+        taskProfile: 'retrieval-document',
+      }),
+    ]);
+
+    const queryVec = await makeRecord({
+      itemId: 'q-surface',
+      kind: 'ephemeral-query',
+      surface: 'mitotic cell division checkpoint pathway',
+      weights: { 0: 0.99, 1: 0.14106736 },
+      taskProfile: 'retrieval-query',
+    });
+
+    const matches = retrieveSemanticMatchesForSurface({
+      surface: 'mitotic cell division checkpoint pathway',
+      snapshot: snap,
+      embeddingIndex: index,
+      queryEmbedding: queryVec,
+      topK: 5,
+    });
+    expect(matches.length).toBeGreaterThan(0);
+    for (const m of matches) {
+      expect(m.sourceKind).not.toBe('gemini-embedding-2-cosine' as string);
+      expect(m.recommendedRelationType).toBe('related'); // no word-count 'broader' guess
+      expect(m.explanation).not.toMatch(/%\s*match|%\s*similarity/i);
+    }
+
+    // Concept graph symmetric clustering excludes existing active relation and falls
+    // back to lexical cleanly when index lacks sts-similarity vectors
+    const report = retrieveLexiconSemanticClusterReport({
+      snapshot: snap,
+      embeddingIndex: index,
+      maxCandidatePairs: 1, // bounded scan check
+    });
+    expect(report.densePairsEvaluated).toBe(0);
+    expect(report.boundedScanTruncated).toBe(true);
+    expect(report.omissionSummary).toMatch(/Bounded scan evaluated/i);
+
+    const fullLexClusters = retrieveLexiconSemanticClusters({
+      snapshot: snap,
+      embeddingIndex: index,
+      minSimilarity: 0.2,
+    });
+    expect(
+      fullLexClusters.some(
+        (c) =>
+          (c.conceptAId === 'c-short' && c.conceptBId === 'c-related-already') ||
+          (c.conceptAId === 'c-related-already' && c.conceptBId === 'c-short'),
+      ),
+    ).toBe(false);
+    for (const cl of fullLexClusters) {
+      expect(cl.sourceKind).toBe('lexical-trigram-advisory');
+      expect(cl.explanation).not.toMatch(/%\s*similarity/i);
+      expect(cl.suggestedAction).not.toBe('propose-broader-link' as string);
+    }
+
+    // Explicit wrong taskProfile passed as stsScope must throw fail-closed
+    const retrievalDocScope = index.getPartitionScopes()[0]!;
+    expect(() =>
+      retrieveLexiconSemanticClusterReport({
+        snapshot: snap,
+        embeddingIndex: index,
+        stsScope: retrievalDocScope,
+      }),
+    ).toThrow(SemanticEmbeddingContractError);
+
+    // With genuine sts-similarity vectors, symmetric cosine works cleanly
+    const stsA = await makeRecord({
+      itemId: 'c-short',
+      surface: 'cell division',
+      weights: { 3: 1 },
+      taskProfile: 'sts-similarity',
+    });
+    const stsB = await makeRecord({
+      itemId: 'c-long',
+      surface: 'mitotic cell division cycle',
+      weights: { 3: 0.9, 4: 0.4358899 },
+      taskProfile: 'sts-similarity',
+    });
+    index.ingestValidatedRecords([stsA, stsB]);
+    const stsClusters = retrieveLexiconSemanticClusters({
+      snapshot: snap,
+      embeddingIndex: index,
+    });
+    const densePair = stsClusters.find(
+      (c) => c.conceptAId === 'c-long' && c.conceptBId === 'c-short',
+    );
+    expect(densePair?.sourceKind).toBe('local-embeddinggemma2-sts');
+
+    // Retired paid Gemini route & status stay fail-closed 410
+    process.env.TERMFORGE_EXTERNAL_AI_ENABLED = 'true';
+    process.env.TERMFORGE_AI_ACCESS_TOKEN = 'test-caller-token';
+    const embedRes = await geminiEmbedPost(
+      new NextRequest('http://localhost:3000/api/embeddings/gemini', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-termforge-ai-token': 'test-caller-token',
+        },
+        body: JSON.stringify({
+          userConsented: true,
+          items: [
+            {
+              itemId: 'x',
+              surface: 'p53',
+              language: 'shared',
+              kind: 'candidate-group',
+            },
+          ],
+        }),
+      }),
+    );
+    expect(embedRes.status).toBe(410);
+    expect((await embedRes.json()).errorCode).toBe('PAID_EMBEDDING_RETIRED');
+
+    const statusRes = await aiStatusGet();
+    const statusBody = await statusRes.json();
+    expect(statusBody.embeddings.disabledByPolicy).toBe(true);
+    expect(statusBody.embeddings.configured).toBe(false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});

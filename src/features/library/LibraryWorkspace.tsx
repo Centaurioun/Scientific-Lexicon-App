@@ -61,10 +61,8 @@ export function LibraryWorkspace() {
   const [pendingProposal, setPendingProposal] = useState<ProposedChange | null>(null);
   const [applying, setApplying] = useState(false);
 
-  // Local semantic similarity index placeholder (paid remote Gemini embeddings disabled by policy; local EmbeddingGemma 2 arrives in FC04–FC06)
+  // In-memory local EmbeddingGemma 2 retrieval index (populated on explicit inventory index in FC-B06B; lexical retrieval always active)
   const [semanticIndex] = useState<ScopedSemanticEmbeddingIndex | null>(null);
-  const [embeddingConsent] = useState(false);
-  const [computingEmbeddings] = useState(false);
 
   const mountedRef = useRef(true);
   const snapshotLoadSeqRef = useRef(0);
@@ -187,12 +185,6 @@ export function LibraryWorkspace() {
     return { concept, expressions, siblings, relations };
   }, [snapshot, selectedConceptId]);
 
-  const handleComputeLexiconEmbeddings = () => {
-    setStatusNotice(null);
-    setActionError(
-      'Paid remote Gemini Embedding API is disabled by project policy (TF-FC-ADR-001). Local-only EmbeddingGemma 2 arrives in FC04–FC06; deterministic lexical similarity remains active.',
-    );
-  };
 
   const handlePropose = async (payload: ChangePayload) => {
     if (!snapshot || mutationGuardRef.current.isApplying()) return;
@@ -581,34 +573,13 @@ export function LibraryWorkspace() {
                     <div className="collapsible-drawer-header">
                       <div>
                         <strong className="small">
-                          Local Semantic Neighbor Proposals (EmbeddingGemma 2 · FC04–FC06 Pending)
+                          Local Semantic Neighbor Advisory (Deterministic Lexical Active)
                         </strong>
                         <p className="muted small" style={{ margin: 0 }}>
-                          Paid remote Gemini Embedding API is disabled by policy (TF-FC-ADR-001).
-                          Local-only EmbeddingGemma 2 arrives in FC04–FC06; deterministic lexical
-                          similarity remains active in the Concept Graph.
+                          Deterministic lexical similarity is active in the Concept Graph using
+                          bounded symmetric comparison (paid remote Gemini Embeddings permanently
+                          retired; local EmbeddingGemma 2 inventory indexing arrives in FC-B06B).
                         </p>
-                      </div>
-                      <div className="row-inline">
-                        <label className="checkbox-row small muted">
-                          <input
-                            type="checkbox"
-                            data-testid="lexicon-embedding-consent-checkbox"
-                            checked={embeddingConsent}
-                            disabled
-                            readOnly
-                          />
-                          <span>Remote embeddings disabled by policy</span>
-                        </label>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          data-testid="lexicon-compute-embeddings-btn"
-                          disabled
-                          onClick={handleComputeLexiconEmbeddings}
-                        >
-                          {computingEmbeddings ? 'Disabled' : 'Remote Embeddings Disabled'}
-                        </button>
                       </div>
                     </div>
                   </div>

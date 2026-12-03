@@ -230,10 +230,8 @@ export function ExtractionWorkspace() {
   const [qualityFilter, setQualityFilter] = useState<ScientificQualityFilterMode>('all');
   const [prioritizeScientificQuality, setPrioritizeScientificQuality] = useState(false);
 
-  // Local semantic similarity index placeholder (paid remote Gemini embeddings disabled by policy; local EmbeddingGemma 2 arrives in FC04–FC06)
+  // In-memory local EmbeddingGemma 2 retrieval index (populated on explicit inventory index in FC-B06B; lexical retrieval always active)
   const [semanticIndex] = useState<ScopedSemanticEmbeddingIndex | null>(null);
-  const [embeddingConsent] = useState(false);
-  const [computingEmbeddings] = useState(false);
 
   // Explicit opt-in retention state (session-only by default!)
   const [retentionTitle, setRetentionTitle] = useState('');
@@ -1567,13 +1565,6 @@ export function ExtractionWorkspace() {
     await handleRoutePhrasesToPhrasebank(groups.map((g) => g.displaySurface));
   };
 
-  // FC03: Paid remote Gemini Embedding invocation is disabled fail-closed by policy (TF-FC-ADR-001).
-  const handleComputeDiscoverEmbeddings = () => {
-    setStatusNotice(null);
-    setAnalysisError(
-      'Paid remote Gemini Embedding API is disabled by project policy (TF-FC-ADR-001). Local-only EmbeddingGemma 2 arrives in FC04–FC06; deterministic lexical similarity remains active.',
-    );
-  };
 
   const handleProposeRetainSource = async () => {
     if (!snapshot || !run) return;
@@ -2252,29 +2243,9 @@ export function ExtractionWorkspace() {
                   </label>
                 </div>
 
-                <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <label className="checkbox-row small muted">
-                    <input
-                      type="checkbox"
-                      data-testid="discover-embedding-consent-checkbox"
-                      checked={embeddingConsent}
-                      disabled
-                      readOnly
-                    />
-                    <span>
-                      Semantic vectors (Local EmbeddingGemma 2 pending FC04–FC06 · paid remote API
-                      disabled)
-                    </span>
-                  </label>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="discover-compute-embeddings-btn"
-                    disabled
-                    onClick={handleComputeDiscoverEmbeddings}
-                  >
-                    {computingEmbeddings ? 'Disabled' : 'Remote Embeddings Disabled'}
-                  </button>
+                <div className="small muted">
+                  Exact &amp; deterministic lexical retrieval active locally (paid remote
+                  embeddings retired).
                 </div>
               </div>
             </div>

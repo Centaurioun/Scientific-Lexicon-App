@@ -583,10 +583,11 @@ export function DiscoverInspector({
                     </span>
                   </strong>
                   <span className="tag">
-                    {(sug.similarity * 100).toFixed(0)}% &middot;{' '}
-                    {sug.sourceKind === 'gemini-embedding-2-cosine'
-                      ? 'Vector retrieval (Embedding 2)'
-                      : 'Lexical similarity'}
+                    {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
+                      ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
+                      : sug.sourceKind === 'local-embeddinggemma2-sts'
+                        ? `Cosine ${sug.similarity.toFixed(3)} · Local EmbeddingGemma 2 (STS)`
+                        : `${sug.exactCaseMatched ? 'Exact match' : `Lexical ${sug.similarity.toFixed(3)}`} · Lexical advisory`}
                   </span>
                 </div>
                 <div className="muted small" style={{ marginTop: '0.15rem' }}>

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  DEFAULT_GEMINI_EMBEDDING_MODEL,
+  RETIRED_GEMINI_EMBEDDING_MODEL,
   type GeminiEmbeddingBatchResponse,
 } from '@/domain/semantic-embeddings';
 import {
@@ -39,7 +39,7 @@ function disabledEmbeddingResponse(params: {
  */
 export async function POST(req: NextRequest) {
   const configuredModel =
-    process.env.GEMINI_EMBEDDING_MODEL?.trim() || DEFAULT_GEMINI_EMBEDDING_MODEL;
+    process.env.GEMINI_EMBEDDING_MODEL?.trim() || RETIRED_GEMINI_EMBEDDING_MODEL;
 
   const authCheck = verifyAuthorizedExternalCaller(req);
   if (!authCheck.ok) {
@@ -65,7 +65,7 @@ export async function POST(req: NextRequest) {
     modelId: configuredModel,
     errorCode: 'PAID_EMBEDDING_RETIRED',
     errorMessage:
-      'Paid remote Gemini Embedding API has been disabled by project policy (TF-FC-ADR-001). Local-only EmbeddingGemma 2 arrives in FC04–FC06; deterministic lexical similarity remains available offline.',
+      'Paid remote Gemini Embedding API has been permanently retired by project policy (TF-FC-ADR-001). Local-only EmbeddingGemma 2 runs locally via Local Model settings; deterministic lexical + hybrid retrieval stays offline.',
     httpStatus: 410,
   });
 }

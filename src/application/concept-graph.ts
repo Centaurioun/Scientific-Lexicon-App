@@ -150,8 +150,7 @@ export function buildConceptGraphProjection(params: {
 
   if (includeProposedEdges) {
     for (const sem of params.semanticClusters ?? []) {
-      const relationKind: ConceptRelationKind =
-        sem.suggestedAction === 'propose-broader-link' ? 'broader' : 'related';
+      const relationKind: ConceptRelationKind = 'related';
       if (
         opts.relationKindFilter &&
         opts.relationKindFilter !== 'all' &&
