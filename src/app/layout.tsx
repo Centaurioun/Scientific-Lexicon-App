@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { AiSessionProvider } from '@/features/ai-session/AiSessionProvider';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
+import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
 
 export const metadata: Metadata = {
   title: 'TermForge — Scientific Lexicon',
@@ -13,7 +14,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="en">
       <body>
         <AiSessionProvider>
-          <DocumentContextProvider>{children}</DocumentContextProvider>
+          <LocalModelProvider>
+            <DocumentContextProvider>{children}</DocumentContextProvider>
+          </LocalModelProvider>
         </AiSessionProvider>
       </body>
     </html>

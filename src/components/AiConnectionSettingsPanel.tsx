@@ -3,6 +3,7 @@
 import React from 'react';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
 import { describeProviderConnectionBadge } from '@/features/ai-session/ai-session-store';
+import { LocalModelInstallCard } from '@/components/LocalModelInstallCard';
 
 export interface AiConnectionSettingsPanelProps {
   readonly compact?: boolean;
@@ -114,27 +115,7 @@ export function AiConnectionSettingsPanel({
           </div>
         </div>
 
-        <div
-          style={{
-            padding: '0.65rem 0.75rem',
-            backgroundColor: '#ffffff',
-            border: '1px solid var(--d-border)',
-            borderRadius: '6px',
-            fontSize: '0.8rem',
-          }}
-        >
-          <div
-            className="row-inline"
-            style={{ justifyContent: 'space-between', marginBottom: '0.2rem' }}
-          >
-            <strong>Local EmbeddingGemma 2 (Semantic Model)</strong>
-            <span className="tag">Not installed · FC04–FC06</span>
-          </div>
-          <div className="muted">
-            {providerStatus?.embeddings?.setupRequirementNote ??
-              'Paid remote Gemini Embedding API is disabled by policy. Local-only EmbeddingGemma 2 arrives in FC04–FC06; deterministic lexical similarity remains available offline.'}
-          </div>
-        </div>
+        <LocalModelInstallCard />
       </div>
 
       {/* Tier 3: External Generative Providers */}

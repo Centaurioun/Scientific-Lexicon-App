@@ -1,0 +1,326 @@
+'use client';
+
+import React, { useState } from 'react';
+import { formatBytesCompact } from '@/domain/local-model-manifest';
+import { useLocalModel } from '@/features/local-model/LocalModelProvider';
+import type { LocalModelInstallStatus } from '@/features/local-model/local-model-types';
+
+function resolveStatusTagClass(status: LocalModelInstallStatus): string {
+  switch (status) {
+    case 'files-installed':
+      return 'tag tag-accent';
+    case 'downloading':
+    case 'validating':
+    case 'repair-required':
+    case 'checking':
+      return 'tag tag-amber';
+    case 'error':
+    case 'metadata-blocked':
+    case 'unsupported-storage':
+      return 'tag tag-danger';
+    case 'cancelled':
+    case 'not-installed':
+    default:
+      return 'tag';
+  }
+}
+
+export function LocalModelInstallCard() {
+  const {
+    manifest,
+    state,
+    installModel,
+    repairModel,
+    cancelInstall,
+    clearModel,
+    refreshStatus,
+  } = useLocalModel();
+
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+
+  const totalRequired = Math.max(1, state.totalBytesRequired);
+  const progressBytes = Math.min(state.downloadedBytes, totalRequired);
+  const progressPercent = Math.round((progressBytes / totalRequired) * 100);
+  const isBusy =
+    state.status === 'downloading' ||
+    state.status === 'validating' ||
+    state.status === 'checking';
+
+  const canInstall =
+    state.manifestAdmitted &&
+    state.storageSupported &&
+    (state.status === 'not-installed' ||
+      state.status === 'cancelled' ||
+      state.status === 'error');
+
+  const canRepair =
+    state.manifestAdmitted &&
+    state.storageSupported &&
+    state.status === 'repair-required';
+
+  const canCancel =
+    state.status === 'downloading' || state.status === 'validating';
+
+  const hasAnyCachedFiles =
+    state.status === 'files-installed' ||
+    state.status === 'repair-required' ||
+    state.verifiedFiles.length > 0;
+
+  const handleConfirmClear = async () => {
+    setConfirmClearOpen(false);
+    await clearModel();
+  };
+
+  return (
+    <div
+      data-testid="local-model-install-card"
+      style={{
+        padding: '0.65rem 0.75rem',
+        backgroundColor: '#ffffff',
+        border: '1px solid var(--d-border)',
+        borderRadius: '6px',
+        fontSize: '0.8rem',
+      }}
+      className="stack-xs"
+    >
+      <div
+        className="row-inline"
+        style={{
+          justifyContent: 'space-between',
+          gap: '0.35rem',
+          flexWrap: 'wrap',
+        }}
+      >
+        <strong>Local EmbeddingGemma 2 (ONNX Q4 · Text-only)</strong>
+        <span
+          className={resolveStatusTagClass(state.status)}
+          data-testid="local-model-status-badge"
+          role="status"
+          aria-live="polite"
+        >
+          {state.statusLabel}
+        </span>
+      </div>
+
+      <div className="muted">
+        Pinned repo <span className="mono">{manifest.repoId}</span> @{' '}
+        <span className="mono">{manifest.revision.slice(0, 8)}</span> ·{' '}
+        {formatBytesCompact(manifest.totalRequiredBytes)} ({manifest.assets.length}{' '}
+        verified files: 8 runtime + README) · License:{' '}
+        <strong>{manifest.license.spdxId}</strong> (declared in pinned README; no
+        standalone LICENSE file in repo).
+      </div>
+
+      <div className="muted" style={{ fontSize: '0.75rem' }}>
+        {state.storageScopeNote}
+        {state.quotaEstimate.availableBytes !== null && (
+          <>
+            {' '}
+            Available browser quota:{' '}
+            <span className="mono">
+              {formatBytesCompact(state.quotaEstimate.availableBytes)}
+            </span>
+            .
+          </>
+        )}
+      </div>
+
+      {(isBusy ||
+        state.verifiedFiles.length > 0 ||
+        state.status === 'files-installed') && (
+        <div className="stack-xs" style={{ marginTop: '0.15rem' }}>
+          <div
+            role="progressbar"
+            aria-label="Local model installation progress"
+            aria-valuemin={0}
+            aria-valuemax={totalRequired}
+            aria-valuenow={progressBytes}
+            style={{
+              width: '100%',
+              height: '0.45rem',
+              backgroundColor: 'var(--surface-subtle)',
+              border: '1px solid var(--line)',
+              borderRadius: '0.2rem',
+              overflow: 'hidden',
+            }}
+          >
+            <div
+              style={{
+                width: `${progressPercent}%`,
+                height: '100%',
+                backgroundColor:
+                  state.status === 'files-installed'
+                    ? 'var(--accent)'
+                    : 'var(--amber)',
+                transition: 'width 0.15s ease',
+              }}
+            />
+          </div>
+          <div
+            className="row-inline muted"
+            style={{
+              justifyContent: 'space-between',
+              fontSize: '0.75rem',
+              gap: '0.4rem',
+            }}
+          >
+            <span className="mono">
+              {formatBytesCompact(progressBytes)} /{' '}
+              {formatBytesCompact(manifest.totalRequiredBytes)} ({progressPercent}%)
+            </span>
+            <span>
+              {state.verifiedFiles.length}/{manifest.assets.length} verified
+            </span>
+          </div>
+          {state.currentFilePath && (
+            <div
+              className="mono muted"
+              style={{ fontSize: '0.73rem' }}
+              data-testid="local-model-current-file"
+            >
+              Active file: {state.currentFilePath}
+            </div>
+          )}
+        </div>
+      )}
+
+      {state.status === 'files-installed' && (
+        <div
+          className="small"
+          style={{ color: 'var(--accent)', fontWeight: 600 }}
+          data-testid="local-model-files-installed-note"
+        >
+          Files installed · inference not yet available (ONNX runtime adapter lands in
+          FC-B05). Deterministic lexical similarity remains available offline.
+        </div>
+      )}
+
+      {state.status === 'repair-required' && (
+        <div
+          className="small"
+          style={{ color: 'var(--amber)' }}
+          data-testid="local-model-repair-note"
+        >
+          {state.missingOrInvalidFiles.length} file(s) missing, evicted, or invalid.
+          Repair reuses {state.verifiedFiles.length} already-verified file(s) and
+          fetches only missing assets.
+        </div>
+      )}
+
+      {(state.status === 'error' ||
+        state.status === 'metadata-blocked' ||
+        state.status === 'unsupported-storage' ||
+        state.status === 'cancelled') &&
+        state.errorMessage && (
+          <div
+            className="small"
+            style={{
+              color:
+                state.status === 'cancelled' ? 'var(--muted)' : 'var(--danger)',
+            }}
+            data-testid="local-model-error-note"
+          >
+            {state.errorMessage} Deterministic lexical similarity remains unaffected.
+          </div>
+        )}
+
+      <div
+        className="row-inline"
+        style={{ gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.2rem' }}
+      >
+        {(canInstall || !state.manifestAdmitted || !state.storageSupported) &&
+          !canRepair &&
+          state.status !== 'files-installed' &&
+          !canCancel && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-testid="local-model-install-btn"
+              disabled={!canInstall}
+              onClick={() => void installModel()}
+            >
+              {state.status === 'error' || state.status === 'cancelled'
+                ? 'Retry local install'
+                : 'Install local model'}
+            </button>
+          )}
+
+        {canRepair && (
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            data-testid="local-model-repair-btn"
+            onClick={() => void repairModel()}
+          >
+            Repair / Resume ({state.missingOrInvalidFiles.length})
+          </button>
+        )}
+
+        {canCancel && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid="local-model-cancel-btn"
+            onClick={() => void cancelInstall()}
+          >
+            Cancel download
+          </button>
+        )}
+
+        {state.status === 'files-installed' && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid="local-model-refresh-btn"
+            onClick={() => void refreshStatus()}
+          >
+            Re-verify cache
+          </button>
+        )}
+
+        {hasAnyCachedFiles && !canCancel && !confirmClearOpen && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid="local-model-clear-btn"
+            onClick={() => setConfirmClearOpen(true)}
+          >
+            Remove cached files
+          </button>
+        )}
+
+        {confirmClearOpen && (
+          <div
+            className="row-inline"
+            style={{ gap: '0.35rem', flexWrap: 'wrap' }}
+            data-testid="local-model-clear-confirmation"
+          >
+            <span className="small" style={{ color: 'var(--danger)' }}>
+              Remove cached model namespace?
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              data-testid="local-model-confirm-clear-btn"
+              onClick={() => void handleConfirmClear()}
+            >
+              Confirm removal
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="local-model-cancel-clear-btn"
+              onClick={() => setConfirmClearOpen(false)}
+            >
+              Keep files
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="muted" style={{ fontSize: '0.72rem' }}>
+        {state.memoryBoundNote} {state.crossTabCoordinationNote}
+      </div>
+    </div>
+  );
+}
