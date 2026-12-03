@@ -84,18 +84,24 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     await page.getByLabel('Expression language').selectOption('tr');
     await page.getByRole('button', { name: 'Preview change' }).click();
     await page.getByRole('button', { name: 'Approve and save' }).click();
-    await expect(page.getByText('tümör nekroz faktörü alfa')).toBeVisible();
+    await expect(
+      page.getByTestId('expression-row').getByText('tümör nekroz faktörü alfa', { exact: true }),
+    ).toBeVisible();
     await expect(page.getByTestId('header-revision')).toContainText('Rev 2');
 
-    // Case-sensitive search preserves TNF-α vs tnf-α
-    await page.getByLabel('Search expressions (case-sensitive)').fill('tnf-α');
+    // Explicit exact scientific case-sensitive search preserves TNF-α vs tnf-α
+    await page.locator('#library-lookup-mode').selectOption('substring');
+    const searchInput = page.locator('#library-search');
+    await searchInput.fill('tnf-α');
     await expect(page.getByText(/No matching expressions/i)).toBeVisible();
-    await page.getByLabel('Search expressions (case-sensitive)').fill('TNF-α');
-    await expect(page.getByTestId('expression-row').filter({ hasText: 'TNF-α' }).first()).toBeVisible();
-    await page.getByLabel('Search expressions (case-sensitive)').fill('');
+    await searchInput.fill('TNF-α');
+    await expect(
+      page.getByTestId('expression-row').getByText('TNF-α', { exact: true }),
+    ).toBeVisible();
+    await searchInput.fill('');
 
     // 3. /exchange canonical CSV export + S3 staged additive import with fresh pre-commit backup -> Rev 3
-    await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
+    await page.getByRole('link', { name: 'Data Management', exact: true }).click();
     const csvPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: /Download CSV export/i }).click();
     const csvPath = await (await csvPromise).path();

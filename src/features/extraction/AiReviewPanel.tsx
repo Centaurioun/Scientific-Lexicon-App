@@ -3,14 +3,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AiProvidersStatusResponse,
-  ProviderReviewInvokeResponse,
 } from '@/application/ai-providers';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItemDraft } from '@/application/curation-cart';
 import {
   buildDiscoverAiReviewPacketPlan,
   buildProviderReviewPrompt,
-  computeAiReviewCoverageSummary,
   isDiscoverAiPacketPlanFresh,
   mergeEvaluatedDiscoverAiReviews,
   runCompleteLocalRuleReview,
@@ -23,6 +21,14 @@ import {
   type GroundedAiMissingTermProposal,
   type GroundedAiRelationProposal,
 } from '@/application/discover-ai-review';
+import {
+  createInitialAiReviewLedger,
+  DiscoverAiPlanExecutionController,
+  reduceAiReviewLedger,
+  summarizeAiReviewLedger,
+  type AiReviewLedgerState,
+  type AiReviewLiveIdentity,
+} from '@/features/extraction/ai-review-controller';
 import type { ReviewGroup } from '@/application/review-groups';
 import type {
   DiscoverAiProviderId,
@@ -69,11 +75,10 @@ export function AiReviewPanel({
   const [refinementInstruction, setRefinementInstruction] = useState('');
   const [consentedPlanDigest, setConsentedPlanDigest] = useState<string | null>(null);
   const [chatgptOauthToken, setChatgptOauthToken] = useState('');
+  const [callerAccessToken, setCallerAccessToken] = useState('');
+  const [inspectedPacketIdx, setInspectedPacketIdx] = useState(0);
 
-  const [packetPlan, setPacketPlan] = useState<DiscoverAiMultiPacketPlan | null>(null);
-  const [packetEvaluationsByIndex, setPacketEvaluationsByIndex] = useState<
-    Map<number, EvaluatedDiscoverAiReview>
-  >(new Map());
+  const [ledger, setLedger] = useState<AiReviewLedgerState | null>(null);
   const [evaluatedReview, setEvaluatedReview] = useState<EvaluatedDiscoverAiReview | null>(null);
   const [reviewOriginMode, setReviewOriginMode] = useState<'none' | 'local' | 'external' | 'imported'>('none');
 
@@ -88,7 +93,44 @@ export function AiReviewPanel({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const cancelRequestedRef = useRef(false);
+  const controllerRef = useRef<DiscoverAiPlanExecutionController | null>(null);
+  if (!controllerRef.current) {
+    controllerRef.current = new DiscoverAiPlanExecutionController();
+  }
+
+  const activeProviderMeta = useMemo(() => {
+    return providerStatus?.providers[selectedProvider];
+  }, [providerStatus, selectedProvider]);
+
+  const effectiveModelId = useMemo(() => {
+    if (selectedProvider === 'manual-packet') return 'local-rule-v1';
+    return activeProviderMeta?.defaultModelId ?? 'gemini-2.5-flash';
+  }, [selectedProvider, activeProviderMeta]);
+
+  const liveIdentityRef = useRef<AiReviewLiveIdentity>({
+    run,
+    groups,
+    snapshot,
+    providerId: selectedProvider,
+    modelId: effectiveModelId,
+    refinementInstruction,
+  });
+
+  liveIdentityRef.current = {
+    run,
+    groups,
+    snapshot,
+    providerId: selectedProvider,
+    modelId: effectiveModelId,
+    refinementInstruction,
+  };
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    return () => {
+      controller?.dispose();
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -107,7 +149,11 @@ export function AiReviewPanel({
     };
   }, []);
 
+  const packetPlan: DiscoverAiMultiPacketPlan | null = ledger?.plan ?? null;
+
   const refreshPacketPlan = useCallback(async () => {
+    controllerRef.current?.invalidateAndAbort();
+    setIsRunningProvider(false);
     try {
       const plan = await buildDiscoverAiReviewPacketPlan({
         run,
@@ -115,27 +161,39 @@ export function AiReviewPanel({
         qualityByGroupKey,
         snapshot,
         providerId: selectedProvider,
-        modelId: 'default',
+        modelId: effectiveModelId,
         refinementInstruction,
       });
-      setPacketPlan(plan);
-      setPacketEvaluationsByIndex(new Map());
+      setLedger(createInitialAiReviewLedger(plan));
+      setInspectedPacketIdx(0);
       return plan;
     } catch (err) {
       setErrorMessage(err instanceof Error ? err.message : 'Failed to build AI review packet plan.');
       return null;
     }
-  }, [run, groups, qualityByGroupKey, snapshot, selectedProvider, refinementInstruction]);
+  }, [run, groups, qualityByGroupKey, snapshot, selectedProvider, effectiveModelId, refinementInstruction]);
 
   useEffect(() => {
-    void refreshPacketPlan();
+    let cancelled = false;
+    void refreshPacketPlan().then((plan) => {
+      if (cancelled || !plan) return;
+      setEvaluatedReview(null);
+      setReviewOriginMode('none');
+      setSelectedGroupKeys(new Set());
+      setSelectedMissingIds(new Set());
+      setSelectedRelationIds(new Set());
+    });
+    return () => {
+      cancelled = true;
+      controllerRef.current?.invalidateAndAbort();
+    };
   }, [refreshPacketPlan]);
 
-  // Consent is strictly bound to the current plan digest + selected provider
+  // Consent is strictly bound to the current plan digest + selected provider + model + snapshot
   const activeConsentKey = useMemo(() => {
     if (!packetPlan) return null;
-    return `${selectedProvider}:${packetPlan.planDigest}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}`;
-  }, [packetPlan, selectedProvider, snapshot.libraryGeneration, snapshot.libraryRevision]);
+    return `${selectedProvider}:${effectiveModelId}:${packetPlan.planDigest}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}`;
+  }, [packetPlan, selectedProvider, effectiveModelId, snapshot.libraryGeneration, snapshot.libraryRevision]);
 
   const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
 
@@ -147,9 +205,14 @@ export function AiReviewPanel({
     }
   };
 
+  const safeInspectedIdx =
+    packetPlan && packetPlan.packets.length > 0
+      ? Math.min(inspectedPacketIdx, packetPlan.packets.length - 1)
+      : 0;
+
   const activePacket: DiscoverAiReviewPacketV1 | null = useMemo(() => {
-    return packetPlan?.packets[0]?.packet ?? null;
-  }, [packetPlan]);
+    return packetPlan?.packets[safeInspectedIdx]?.packet ?? null;
+  }, [packetPlan, safeInspectedIdx]);
 
   const packetByteLength = useMemo(() => {
     return packetPlan?.totalByteLength ?? 0;
@@ -173,11 +236,18 @@ export function AiReviewPanel({
           evaluatedReview.groundedGroups.length < groups.length,
       };
     }
-    if (packetPlan) {
-      return computeAiReviewCoverageSummary({
-        totalEligibleGroups: groups.length,
-        packets: packetPlan.packets,
-      });
+    if (ledger) {
+      const s = summarizeAiReviewLedger(ledger);
+      return {
+        totalEligibleGroups: s.totalEligibleGroups,
+        pendingCount: s.pendingGroups,
+        runningCount: s.runningGroups,
+        reviewedCount: s.reviewedGroups,
+        failedCount: s.failedGroups,
+        excludedOrCancelledCount: s.cancelledGroups + s.excludedOrOmittedGroups,
+        isComplete: s.isComplete,
+        isPartial: s.isPartial,
+      };
     }
     return {
       totalEligibleGroups: groups.length,
@@ -189,7 +259,7 @@ export function AiReviewPanel({
       isComplete: groups.length === 0,
       isPartial: false,
     };
-  }, [reviewOriginMode, evaluatedReview, packetPlan, groups.length]);
+  }, [reviewOriginMode, evaluatedReview, ledger, groups.length]);
 
   const applyEvaluatedReview = useCallback(
     (
@@ -246,14 +316,17 @@ export function AiReviewPanel({
       });
 
       // Also mark all packets in plan as completed locally for consistent UI state
-      if (packetPlan) {
-        setPacketPlan({
-          ...packetPlan,
-          packets: packetPlan.packets.map((p) => ({
-            ...p,
-            status: 'completed' as DiscoverAiPacketExecutionStatus,
-            errorMessage: undefined,
-          })),
+      if (ledger) {
+        setLedger({
+          ...ledger,
+          plan: {
+            ...ledger.plan,
+            packets: ledger.plan.packets.map((p) => ({
+              ...p,
+              status: 'completed' as DiscoverAiPacketExecutionStatus,
+              errorMessage: undefined,
+            })),
+          },
         });
       }
 
@@ -277,7 +350,9 @@ export function AiReviewPanel({
     }
   };
 
-  const executeExternalPackets = async (targetPacketIndexes: readonly number[]) => {
+  const runControlledExternalPlan = async (
+    mode: 'start-or-resume' | 'retry-failed' | 'continue-remaining',
+  ) => {
     setErrorMessage(null);
     setStatusMessage(null);
 
@@ -288,7 +363,7 @@ export function AiReviewPanel({
       return;
     }
 
-    let currentPlan = packetPlan;
+    const currentPlan = packetPlan;
     if (
       !currentPlan ||
       !isDiscoverAiPacketPlanFresh({
@@ -296,12 +371,12 @@ export function AiReviewPanel({
         run,
         snapshot,
         providerId: selectedProvider,
-        modelId: 'default',
+        modelId: effectiveModelId,
         refinementInstruction,
         totalEligibleGroups: groups.length,
       })
     ) {
-      currentPlan = await refreshPacketPlan();
+      await refreshPacketPlan();
       setErrorMessage(
         'Document or Lexicon state changed since the review plan was built. Re-verify the updated packet scope and check per-run consent before continuing.',
       );
@@ -321,207 +396,71 @@ export function AiReviewPanel({
       return;
     }
 
-    cancelRequestedRef.current = false;
+    const controller = controllerRef.current;
+    if (!controller) return;
+
     setIsRunningProvider(true);
     setReviewOriginMode('external');
 
-    const updatedPackets = [...currentPlan.packets];
-    const nextEvaluations = new Map(packetEvaluationsByIndex);
-
-    const commitPlanState = () => {
-      if (!currentPlan) return;
-      setPacketPlan({
-        ...currentPlan,
-        packets: [...updatedPackets],
-      });
-      const completedEvals = Array.from(nextEvaluations.entries())
-        .sort(([a], [b]) => a - b)
-        .map(([, ev]) => ev);
-      if (completedEvals.length > 0) {
-        const merged = mergeEvaluatedDiscoverAiReviews(completedEvals);
-        setEvaluatedReview(merged);
-        if (onProposedRelationsChange) {
-          onProposedRelationsChange(merged.groundedRelations.filter((r) => r.isValid));
-        }
-      }
-    };
-
     try {
-      for (const packetIdx of targetPacketIndexes) {
-        if (cancelRequestedRef.current) {
-          updatedPackets[packetIdx] = {
-            ...updatedPackets[packetIdx]!,
-            status: 'cancelled',
-            errorMessage: 'Cancelled by user.',
-          };
-          commitPlanState();
-          continue;
-        }
+      const outcome = await controller.execute({
+        plan: currentPlan,
+        initialLedger: ledger ?? createInitialAiReviewLedger(currentPlan),
+        mode,
+        endpoint,
+        getLiveIdentity: () => liveIdentityRef.current,
+        userConsented: true,
+        authHeaders: callerAccessToken.trim()
+          ? { 'x-termforge-ai-token': callerAccessToken.trim() }
+          : undefined,
+        oauthAccessToken:
+          selectedProvider === 'chatgpt-siwc' ? chatgptOauthToken.trim() || undefined : undefined,
+        onLedgerUpdate: (nextLedger) => {
+          setLedger(nextLedger);
+          if (nextLedger.mergedEvaluation) {
+            setEvaluatedReview(nextLedger.mergedEvaluation);
+            onProposedRelationsChange?.(
+              nextLedger.mergedEvaluation.groundedRelations.filter((r) => r.isValid),
+            );
+          }
+        },
+        onStatusMessage: (msg) => setStatusMessage(msg),
+        onErrorMessage: (msg) => setErrorMessage(msg),
+      });
 
-        // Check freshness before every packet
-        if (
-          !isDiscoverAiPacketPlanFresh({
-            plan: currentPlan,
-            run,
-            snapshot,
-            providerId: selectedProvider,
-            modelId: 'default',
-            refinementInstruction,
-            totalEligibleGroups: groups.length,
-          })
-        ) {
-          updatedPackets[packetIdx] = {
-            ...updatedPackets[packetIdx]!,
-            status: 'failed',
-            errorMessage:
-              'Lexicon or document revision changed mid-run. Remaining packets paused to prevent stale output.',
-          };
-          commitPlanState();
-          setErrorMessage(
-            'Lexicon or document state changed during multi-packet review. Stale packets were stopped.',
-          );
-          break;
-        }
-
-        const item = updatedPackets[packetIdx];
-        if (!item) continue;
-
-        updatedPackets[packetIdx] = {
-          ...item,
-          status: 'running',
-          errorMessage: undefined,
-        };
-        commitPlanState();
-
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            packet: item.packet,
-            userConsented: true,
-            ...(selectedProvider === 'chatgpt-siwc' && chatgptOauthToken.trim()
-              ? { oauthAccessToken: chatgptOauthToken.trim() }
-              : {}),
-          }),
-        });
-
-        let data: ProviderReviewInvokeResponse;
-        try {
-          data = (await res.json()) as ProviderReviewInvokeResponse;
-        } catch {
-          data = {
-            ok: false,
-            configured: Boolean(activeProviderMeta?.configured),
-            providerId: selectedProvider,
-            modelId: 'unknown',
-            errorCode: 'UPSTREAM_HTML_INTERCEPTED',
-            errorMessage: 'The endpoint did not return an expected structured JSON response.',
-          };
-        }
-
-        if (!res.ok || !data.ok || !data.rawResponseJson) {
-          const errText = `${data.errorMessage || 'Provider request failed.'}${
-            data.setupInstructions ? ` (${data.setupInstructions})` : ''
-          }`;
-          updatedPackets[packetIdx] = {
-            ...item,
-            status: 'failed',
-            errorMessage: errText,
-          };
-          commitPlanState();
-          setErrorMessage(
-            `Packet ${packetIdx + 1} of ${updatedPackets.length} failed: ${errText}`,
-          );
-          break;
-        }
-
-        const grounded = validateAndGroundDiscoverAiReviewResponse({
-          rawJsonText: data.rawResponseJson,
-          expectedPacket: item.packet,
-          run,
-          groups,
-          snapshot,
-        });
-
-        if (!grounded.ok) {
-          updatedPackets[packetIdx] = {
-            ...item,
-            status: 'failed',
-            errorMessage: grounded.error,
-          };
-          commitPlanState();
-          setErrorMessage(
-            `Packet ${packetIdx + 1} of ${updatedPackets.length} response could not be grounded: ${grounded.error}`,
-          );
-          break;
-        }
-
-        updatedPackets[packetIdx] = {
-          ...item,
-          status: 'completed',
-          errorMessage: undefined,
-        };
-        nextEvaluations.set(packetIdx, grounded.evaluated);
-        setPacketEvaluationsByIndex(new Map(nextEvaluations));
-        commitPlanState();
-      }
-
-      const completedCount = updatedPackets.filter((p) => p.status === 'completed').length;
-      const failedCount = updatedPackets.filter((p) => p.status === 'failed').length;
-      if (completedCount === updatedPackets.length && updatedPackets.length > 0) {
-        setStatusMessage(
-          `Completed external review across all ${updatedPackets.length} packet(s) (${currentPlan.totalEligibleGroups} candidate groups).`,
-        );
-      } else if (completedCount > 0 && failedCount > 0) {
-        setStatusMessage(
-          `Partial review paused: ${completedCount} of ${updatedPackets.length} packet(s) succeeded. You can retry failed packets or review the completed subset.`,
+      if (outcome.status === 'stale-discarded') {
+        setErrorMessage(
+          'Document, provider, or Lexicon state changed while the request was in flight. Stale output was safely discarded.',
         );
       }
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'External provider request failed.',
-      );
     } finally {
       setIsRunningProvider(false);
     }
   };
 
   const handleInvokeExternalProvider = async () => {
-    const plan = packetPlan ?? (await refreshPacketPlan());
-    if (!plan) return;
-    const allIndexes = plan.packets.map((_, idx) => idx);
-    await executeExternalPackets(allIndexes);
+    await runControlledExternalPlan('start-or-resume');
   };
 
   const handleRetryFailedPacketsOnly = async () => {
-    if (!packetPlan) return;
-    const failedIndexes = packetPlan.packets
-      .map((p, idx) => (p.status === 'failed' ? idx : -1))
-      .filter((idx) => idx >= 0);
-    if (failedIndexes.length === 0) return;
-    await executeExternalPackets(failedIndexes);
+    await runControlledExternalPlan('retry-failed');
   };
 
   const handleContinueRemainingPackets = async () => {
-    if (!packetPlan) return;
-    const remainingIndexes = packetPlan.packets
-      .map((p, idx) => (p.status === 'pending' || p.status === 'cancelled' ? idx : -1))
-      .filter((idx) => idx >= 0);
-    if (remainingIndexes.length === 0) return;
-    await executeExternalPackets(remainingIndexes);
+    await runControlledExternalPlan('continue-remaining');
   };
 
   const handleCancelRemainingPackets = () => {
-    cancelRequestedRef.current = true;
-    if (!packetPlan) return;
-    setPacketPlan({
-      ...packetPlan,
-      packets: packetPlan.packets.map((p) =>
-        p.status === 'pending' || p.status === 'running'
-          ? { ...p, status: 'cancelled', errorMessage: 'Cancelled by user.' }
-          : p,
-      ),
-    });
+    controllerRef.current?.invalidateAndAbort();
+    setIsRunningProvider(false);
+    setLedger((prev) =>
+      prev
+        ? reduceAiReviewLedger(prev, {
+            type: 'CANCEL_ALL_PENDING_AND_RUNNING',
+            errorMessage: 'Cancelled by user.',
+          })
+        : prev,
+    );
     setStatusMessage('Cancelled remaining unreviewed packets. Completed packets remain available.');
   };
 
@@ -534,10 +473,10 @@ export function AiReviewPanel({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `termforge-ai-review-packet-${packet.packetDigest.slice(0, 10)}.json`;
+    a.download = `termforge-ai-review-packet-${safeInspectedIdx + 1}-${packet.packetDigest.slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMessage('Exported DiscoverAiReviewPacketV1 JSON file.');
+    setStatusMessage(`Exported DiscoverAiReviewPacketV1 JSON file (Packet ${safeInspectedIdx + 1}).`);
   };
 
   const handleCopyProviderPrompt = async () => {
@@ -547,7 +486,7 @@ export function AiReviewPanel({
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(promptText);
       setStatusMessage(
-        'Copied provider prompt + bounded packet JSON to clipboard. Paste into Gemini, ChatGPT, or Claude and import the JSON response below.',
+        `Copied provider prompt + bounded packet ${safeInspectedIdx + 1} JSON to clipboard. Paste into Gemini, ChatGPT, or Claude and import the JSON response below.`,
       );
     }
   };
@@ -563,22 +502,23 @@ export function AiReviewPanel({
       return;
     }
 
-    // Match against whichever packet in the plan has matching packetDigest, or fallback to packet 0
-    let targetPacketItem = plan.packets[0]!;
+    // Match against whichever packet in the plan has matching packetDigest, or fallback to inspected packet
+    let targetArrayIdx = safeInspectedIdx;
     try {
       const parsed = JSON.parse(importJsonText.trim()) as { packetDigest?: string };
       if (parsed.packetDigest) {
-        const matched = plan.packets.find(
+        const matchedIdx = plan.packets.findIndex(
           (p) => p.packet.packetDigest === parsed.packetDigest,
         );
-        if (matched) {
-          targetPacketItem = matched;
+        if (matchedIdx >= 0) {
+          targetArrayIdx = matchedIdx;
         }
       }
     } catch {
       // Let validateAndGroundDiscoverAiReviewResponse report the syntax error
     }
 
+    const targetPacketItem = plan.packets[targetArrayIdx]!;
     const grounded = validateAndGroundDiscoverAiReviewResponse({
       rawJsonText: importJsonText.trim(),
       expectedPacket: targetPacketItem.packet,
@@ -592,28 +532,23 @@ export function AiReviewPanel({
       return;
     }
 
-    const targetArrayIdx = Math.max(
-      0,
-      plan.packets.findIndex((p) => p.packetIndex === targetPacketItem.packetIndex),
-    );
-    const nextEvals = new Map(packetEvaluationsByIndex);
-    nextEvals.set(targetArrayIdx, grounded.evaluated);
-    setPacketEvaluationsByIndex(nextEvals);
+    const returnedKeys = new Set(grounded.evaluated.groundedGroups.map((g) => g.group.key));
+    const omittedGroupKeys = targetPacketItem.packet.candidateGroups
+      .map((g) => g.groupKey)
+      .filter((key) => !returnedKeys.has(key));
 
-    setPacketPlan({
-      ...plan,
-      packets: plan.packets.map((p) =>
-        p.packetIndex === targetPacketItem.packetIndex
-          ? { ...p, status: 'completed', errorMessage: undefined }
-          : p,
-      ),
+    const baseLedger = ledger ?? createInitialAiReviewLedger(plan);
+    const nextLedger = reduceAiReviewLedger(baseLedger, {
+      type: 'MARK_COMPLETED',
+      packetIndex: targetArrayIdx,
+      evaluated: grounded.evaluated,
+      omittedGroupKeys,
     });
+    setLedger(nextLedger);
 
-    const merged = mergeEvaluatedDiscoverAiReviews(
-      Array.from(nextEvals.entries())
-        .sort(([a], [b]) => a - b)
-        .map(([, ev]) => ev),
-    );
+    const merged =
+      nextLedger.mergedEvaluation ??
+      mergeEvaluatedDiscoverAiReviews([grounded.evaluated]);
 
     applyEvaluatedReview(merged, {
       autoSelectLowRisk: false,
@@ -621,7 +556,9 @@ export function AiReviewPanel({
     });
 
     setStatusMessage(
-      `Imported and grounded ${grounded.evaluated.groundedGroups.length} group recommendations for packet ${targetPacketItem.packetIndex} of ${plan.packets.length}.`,
+      `Imported and grounded ${grounded.evaluated.groundedGroups.length} group recommendations for packet ${targetPacketItem.packetIndex} of ${plan.packets.length}${
+        omittedGroupKeys.length > 0 ? ` (${omittedGroupKeys.length} omitted group(s) not marked reviewed)` : ''
+      }.`,
     );
   };
 
@@ -782,10 +719,6 @@ export function AiReviewPanel({
 
     await onStageOrProposeDrafts(drafts, commitMode, partialNotice);
   };
-
-  const activeProviderMeta = useMemo(() => {
-    return providerStatus?.providers[selectedProvider];
-  }, [providerStatus, selectedProvider]);
 
   const totalCount = Math.max(1, coverageSummary.totalEligibleGroups);
   const reviewedPct = (coverageSummary.reviewedCount / totalCount) * 100;
@@ -1023,18 +956,42 @@ export function AiReviewPanel({
                   style={{ justifyContent: 'space-between', marginBottom: '0.2rem' }}
                 >
                   <strong>{p.displayName}</strong>
-                  <span className={p.configured ? 'tag tag-green' : 'tag'}>
+                  <span
+                    className={
+                      p.providerId === 'manual-packet' || p.reachabilityStatus === 'reachable'
+                        ? 'tag tag-green'
+                        : p.configured
+                          ? 'tag tag-amber'
+                          : 'tag'
+                    }
+                  >
                     {p.providerId === 'manual-packet'
                       ? 'Local · Available'
-                      : p.configured
-                        ? 'Configured · Unverified'
-                        : 'Not configured'}
+                      : p.reachabilityStatus === 'blocked-auth-unconfigured'
+                        ? 'Configured · Caller auth closed'
+                        : p.reachabilityStatus === 'reachable'
+                          ? 'Configured · Reachable'
+                          : p.configured
+                            ? 'Configured · Unverified'
+                            : 'Not configured'}
                   </span>
                 </div>
                 <div className="muted">{p.setupRequirementNote}</div>
               </div>
             ))}
           </div>
+          <label className="small" style={{ display: 'block', marginTop: '0.75rem' }}>
+            <strong>Optional server caller access token (session-only, never stored):</strong>
+            <input
+              type="password"
+              className="input"
+              data-testid="ai-caller-access-token-input"
+              placeholder="Provided by deployment operator when TERMFORGE_EXTERNAL_AI_ENABLED=true"
+              value={callerAccessToken}
+              onChange={(e) => setCallerAccessToken(e.target.value)}
+              style={{ width: '100%', marginTop: '0.25rem' }}
+            />
+          </label>
         </div>
       )}
 
@@ -1427,7 +1384,26 @@ export function AiReviewPanel({
           }}
         >
           <div>
-            <strong className="small">Outbound DiscoverAiReviewPacketV1 Preview:</strong>
+            <div className="row-inline" style={{ justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <strong className="small">Outbound DiscoverAiReviewPacketV1 Preview:</strong>
+              {packetPlan && packetPlan.packets.length > 1 && (
+                <label className="small">
+                  Packet:{' '}
+                  <select
+                    className="select"
+                    data-testid="ai-review-packet-inspector-select"
+                    value={safeInspectedIdx}
+                    onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
+                  >
+                    {packetPlan.packets.map((pkt, idx) => (
+                      <option key={pkt.packet.packetDigest} value={idx}>
+                        Packet {pkt.packetIndex} of {packetPlan.packets.length} ({pkt.groupCount} groups)
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+            </div>
             <textarea
               readOnly
               className="input mono"

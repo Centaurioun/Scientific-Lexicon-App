@@ -4,11 +4,11 @@ import {
 } from '../domain/discover-ai-review';
 
 /**
- * PR07, PR08, PR09, PR11 & OP04b — Provider Status, Reachability & Transport Safeguards
+ * PR07, PR08, PR09, PR11, OP04b & R1 (H02/H13) — Provider Status, Reachability & Transport Safeguards
  *
- * Truthfully separates configuration status from runtime reachability and last
- * successful request. Never makes live external network requests on page load
- * or fabricates credentials.
+ * Truthfully separates configuration status, caller authorization gate status,
+ * runtime reachability, and last successful request. Never makes live external
+ * network requests on page load or fabricates credentials.
  */
 
 export type ProviderReachabilityStatus =
@@ -16,12 +16,14 @@ export type ProviderReachabilityStatus =
   | 'unverified'
   | 'reachable'
   | 'unreachable-gateway-intercept'
-  | 'auth-or-config-missing';
+  | 'auth-or-config-missing'
+  | 'blocked-auth-unconfigured';
 
 export interface AiProviderCapabilityStatus {
   providerId: DiscoverAiProviderId;
   displayName: string;
   configured: boolean;
+  authorizedEndpointEnabled?: boolean;
   reachabilityStatus: ProviderReachabilityStatus;
   lastSuccessfulRequestIso: string | null;
   authMechanism: string;
@@ -36,9 +38,11 @@ export interface AiProvidersStatusResponse {
   providers: Record<DiscoverAiProviderId, AiProviderCapabilityStatus>;
   embeddings: {
     configured: boolean;
+    authorizedEndpointEnabled?: boolean;
     reachabilityStatus: ProviderReachabilityStatus;
     lastSuccessfulRequestIso: string | null;
     modelId: string;
+    allowedModels?: readonly string[];
     setupRequirementNote: string;
   };
 }
@@ -47,6 +51,9 @@ export interface ProviderReviewInvokeRequest {
   packet: DiscoverAiReviewPacketV1;
   modelId?: string;
   userConsented: boolean;
+  /** Optional explicit consent binding to plan digest and expected packet digest */
+  planDigest?: string;
+  expectedPacketDigest?: string;
   /** Used only for PR08 Sign in with ChatGPT OAuth access token when SIWC is active */
   oauthAccessToken?: string;
 }
@@ -61,6 +68,8 @@ export interface ProviderReviewInvokeResponse {
   errorCode?: string;
   errorMessage?: string;
   setupInstructions?: string;
+  /** Identifies which network/app boundary produced an HTML or gateway error when known */
+  errorBoundary?: 'app-route' | 'upstream-gateway-or-proxy' | 'upstream-provider' | 'unknown';
 }
 
 export const ALLOWED_PROVIDER_MODELS: Record<DiscoverAiProviderId, readonly string[]> = {
@@ -69,6 +78,12 @@ export const ALLOWED_PROVIDER_MODELS: Record<DiscoverAiProviderId, readonly stri
   'chatgpt-siwc': ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
   claude: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest'],
 };
+
+export const ALLOWED_EMBEDDING_MODELS: readonly string[] = [
+  'gemini-embedding-2-preview',
+  'gemini-embedding-001',
+  'text-embedding-004',
+];
 
 export function isAllowedProviderModel(
   providerId: DiscoverAiProviderId,
@@ -82,9 +97,17 @@ export function isAllowedProviderModel(
   return allowlist.includes(trimmed);
 }
 
+export function isAllowedEmbeddingModel(modelId: string): boolean {
+  const trimmed = modelId.trim().replace(/^models\//, '');
+  if (!trimmed || trimmed.length > 80 || /[^a-zA-Z0-9._-]/.test(trimmed)) {
+    return false;
+  }
+  return ALLOWED_EMBEDDING_MODELS.includes(trimmed);
+}
+
 /**
  * Safely parses an upstream provider HTTP response as JSON while detecting
- * unexpected HTML responses from gateways/proxies (TF-06). Never logs or leaks
+ * unexpected HTML responses from gateways/proxies (TF-06 / H02). Never logs or leaks
  * raw response bodies or credentials.
  */
 export async function parseUpstreamProviderJsonResponse<T = unknown>(
@@ -97,6 +120,7 @@ export async function parseUpstreamProviderJsonResponse<T = unknown>(
       readonly errorCode: string;
       readonly errorMessage: string;
       readonly reachabilityStatus: ProviderReachabilityStatus;
+      readonly errorBoundary: 'upstream-gateway-or-proxy' | 'upstream-provider';
     }
 > {
   const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
@@ -112,8 +136,9 @@ export async function parseUpstreamProviderJsonResponse<T = unknown>(
     return {
       ok: false,
       errorCode: 'UPSTREAM_HTML_INTERCEPTED',
-      errorMessage: `${providerLabel} endpoint returned an HTML page instead of JSON (HTTP ${res.status}). A runtime proxy or gateway intercepted the outbound request; direct external provider connection is unreachable from this environment. Use Local Rule Review or Manual Packet Exchange.`,
+      errorMessage: `${providerLabel} endpoint returned an HTML page instead of JSON (HTTP ${res.status}). An upstream proxy, firewall, or auth gateway intercepted the outbound request; direct external provider connection is unreachable from this environment. Use Local Rule Review or Manual Packet Exchange.`,
       reachabilityStatus: 'unreachable-gateway-intercept',
+      errorBoundary: 'upstream-gateway-or-proxy',
     };
   }
 
@@ -126,6 +151,7 @@ export async function parseUpstreamProviderJsonResponse<T = unknown>(
       errorCode: 'UPSTREAM_NON_JSON_RESPONSE',
       errorMessage: `${providerLabel} returned a non-JSON response (HTTP ${res.status}, content-type: ${contentType || 'unknown'}). Use Local Rule Review or Manual Packet Exchange.`,
       reachabilityStatus: 'unreachable-gateway-intercept',
+      errorBoundary: 'upstream-gateway-or-proxy',
     };
   }
 
@@ -137,13 +163,15 @@ export async function parseUpstreamProviderJsonResponse<T = unknown>(
         : undefined;
     const safeDetail =
       typeof nestedErr === 'string' && nestedErr.length > 0
-        ? nestedErr.slice(0, 240)
+        ? nestedErr.replace(/[\r\n]+/g, ' ').slice(0, 180)
         : `HTTP ${res.status}`;
     return {
       ok: false,
       errorCode: `PROVIDER_HTTP_${res.status}`,
       errorMessage: `${providerLabel} request failed (${safeDetail}).`,
-      reachabilityStatus: res.status === 401 || res.status === 403 ? 'auth-or-config-missing' : 'unverified',
+      reachabilityStatus:
+        res.status === 401 || res.status === 403 ? 'auth-or-config-missing' : 'unverified',
+      errorBoundary: 'upstream-provider',
     };
   }
 

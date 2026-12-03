@@ -131,7 +131,14 @@ test('PR01: collapses 100 identical occurrences into one compact review group wi
   await expect(page.getByTestId('review-group-card')).toHaveCount(1);
   // Collapsed group does not render occurrence action controls
   await expect(page.getByTestId('candidate-row')).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Create concept' })).toHaveCount(0);
+  await expect(
+    page.getByTestId('review-group-card').getByRole('button', { name: 'Create concept' }),
+  ).toHaveCount(0);
+  // Contextual inspector exposes explicit action for selected group without automatic writes
+  await expect(
+    page.getByTestId('discover-contextual-inspector').getByRole('button', { name: 'Create Concept', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 
   // Expand to inspect bounded detail paging (25 per page -> 4 pages)
   await page.getByTestId('review-group-toggle').click();

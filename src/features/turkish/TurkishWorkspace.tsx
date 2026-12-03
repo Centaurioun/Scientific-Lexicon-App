@@ -11,24 +11,16 @@ import type { LibrarySnapshot } from '@/domain/schema';
 import {
   TURKISH_LIMITS,
   type TurkishAnalysisMode,
-  type TurkishCandidateKind,
-  type TurkishCombinedSpanItem,
   type TurkishDocumentFormat,
 } from '@/domain/turkish-analysis';
 import {
   TurkishSessionController,
   type TurkishControllerState,
 } from './turkish-controller';
+import { TurkishResultsSection, type TurkishResultTab } from './TurkishResultsPanels';
 
 type UiLocale = 'tr' | 'en';
-type ResultTab =
-  | 'combined'
-  | 'exact'
-  | 'morphology'
-  | 'unknown'
-  | 'glossary'
-  | 'coverage'
-  | 'export';
+type ResultTab = TurkishResultTab;
 
 const PAGE_SIZE = 25;
 
@@ -101,16 +93,6 @@ const COPY = {
   },
 } as const;
 
-function kindBadge(kind: TurkishCandidateKind, locale: UiLocale): { cls: string; label: string } {
-  if (kind === 'exact-registered') {
-    return { cls: 'tag tag-indigo', label: locale === 'tr' ? 'Kesin Kayıtlı' : 'Exact Registered' };
-  }
-  if (kind === 'morphology-hypothesis') {
-    return { cls: 'tag tag-amber', label: locale === 'tr' ? 'Ek Hipotezi' : 'Morph Hypothesis' };
-  }
-  return { cls: 'tag tag-accent', label: locale === 'tr' ? 'Yeni Aday' : 'Unknown Candidate' };
-}
-
 function triggerDownload(content: string, filename: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
@@ -121,45 +103,6 @@ function triggerDownload(content: string, filename: string, mimeType: string): v
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function HighlightedSourceBox({
-  text,
-  selected,
-  locale,
-}: {
-  text: string;
-  selected: TurkishCombinedSpanItem | null;
-  locale: UiLocale;
-}) {
-  if (!text) {
-    return (
-      <div className="source-context-box muted small" data-testid="tr-context-viewer">
-        <em>{locale === 'tr' ? 'Henüz metin girilmedi.' : 'No input text entered yet.'}</em>
-      </div>
-    );
-  }
-  if (
-    !selected ||
-    selected.start < 0 ||
-    selected.end > text.length ||
-    selected.end <= selected.start
-  ) {
-    return (
-      <div className="source-context-box" data-testid="tr-context-viewer">
-        {text}
-      </div>
-    );
-  }
-  return (
-    <div className="source-context-box" data-testid="tr-context-viewer">
-      {text.slice(0, selected.start)}
-      <mark className="occ-mark occ-ambiguous occ-active" data-testid="tr-highlighted-span">
-        {text.slice(selected.start, selected.end)}
-      </mark>
-      {text.slice(selected.end)}
-    </div>
-  );
 }
 
 export function TurkishWorkspace() {
@@ -522,492 +465,32 @@ export function TurkishWorkspace() {
             <p>{t.emptyBody}</p>
           </section>
         ) : (
-          <section className="stack-md" data-testid="tr-results-section">
-            {state.result.incomplete && (
-              <div className="banner banner-warning" role="alert" data-testid="tr-incomplete-banner">
-                <strong>
-                  {locale === 'tr' ? 'Eksik Analiz (Üst Sınır):' : 'Incomplete Analysis (Cap Reached):'}
-                </strong>{' '}
-                {state.result.incompleteReason}{' '}
-                {locale === 'tr'
-                  ? 'Eksik sonuçlar dışa aktarılamaz.'
-                  : 'Incomplete results cannot be exported.'}
-              </div>
-            )}
-
-            <div className="metrics-strip">
-              <div className="metric-chip">
-                <strong>{state.result.exactMatches.length}</strong>
-                <span>{locale === 'tr' ? 'Kesin Eşleşme' : 'Exact Matches'}</span>
-              </div>
-              <div className="metric-chip">
-                <strong>{state.result.morphologyHypotheses.length}</strong>
-                <span>{locale === 'tr' ? 'Ek Hipotezi' : 'Morph Hypotheses'}</span>
-              </div>
-              <div className="metric-chip">
-                <strong>{state.result.unknownCandidates.length}</strong>
-                <span>{locale === 'tr' ? 'Bilinmeyen Aday' : 'Unknown Candidates'}</span>
-              </div>
-              <div className="metric-chip">
-                <strong>{state.result.uniqueSpanCount}</strong>
-                <span>{locale === 'tr' ? 'Benzersiz Aralık' : 'Unique Spans'}</span>
-              </div>
-              <div className="metric-chip">
-                <strong>{state.result.unsupportedNotices.length}</strong>
-                <span>{locale === 'tr' ? 'Kapsam Dışı Uyarı' : 'Unsupported Notices'}</span>
-              </div>
-            </div>
-
-            {/* Source Context + Selected Span Inspector */}
-            <div className="workbench-grid">
-              <div className="panel stack-sm">
-                <div className="panel-header" style={{ marginBottom: 0 }}>
-                  <h3>
-                    {locale === 'tr' ? 'Özgün Metin Bağlamı (UTF-16 Tam Aralık)' : 'Exact UTF-16 Source Context'}
-                  </h3>
-                  {selectedItem && (
-                    <span className="tag tag-mono">
-                      [{selectedItem.start}, {selectedItem.end}) · &ldquo;{selectedItem.surface}&rdquo;
-                    </span>
-                  )}
-                </div>
-                <HighlightedSourceBox text={state.text} selected={selectedItem} locale={locale} />
-              </div>
-
-              <div className="panel stack-sm">
-                <h3>{locale === 'tr' ? 'Seçili Öğe Ayrıntısı' : 'Selected Item Detail'}</h3>
-                {selectedItem ? (
-                  <div className="stack-sm">
-                    <div className="row-inline">
-                      {selectedItem.kindsPresent.map((k) => {
-                        const b = kindBadge(k, locale);
-                        return (
-                          <span key={k} className={b.cls}>
-                            {b.label}
-                          </span>
-                        );
-                      })}
-                      {selectedItem.ambiguous && (
-                        <span className="tag tag-amber">
-                          {locale === 'tr' ? 'Belirsiz / Çoklu Kök' : 'Ambiguous'}
-                        </span>
-                      )}
-                      {selectedItem.protectedByAssertion && (
-                        <span className="tag tag-danger">
-                          {locale === 'tr' ? 'Korumalı İfade' : 'Protected'}
-                        </span>
-                      )}
-                    </div>
-                    <p className="small" style={{ margin: 0 }}>
-                      {selectedItem.rationale}
-                    </p>
-                    <p className="muted small" style={{ margin: 0 }}>
-                      {locale === 'tr'
-                        ? 'Kanonik sözlüğe ekleme yalnızca /library üzerinden gözden geçirilmiş yüzey formu için elle yapılır; tahmin edilen ek kökleri kaydedilmez.'
-                        : 'Canonical curation must be performed manually in /library for observed surfaces only; guessed stems are never saved.'}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="muted small">
-                    {locale === 'tr' ? 'Seçili aralık yok.' : 'No span selected.'}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* Tabs */}
-            <div className="tabs" role="tablist" aria-label="Turkish analysis views">
-              {(
-                [
-                  ['combined', locale === 'tr' ? `Birleştirilmiş (${state.result.combinedSpans.length})` : `Combined (${state.result.combinedSpans.length})`],
-                  ['exact', locale === 'tr' ? `Kesin (${state.result.exactMatches.length})` : `Exact (${state.result.exactMatches.length})`],
-                  ['morphology', locale === 'tr' ? `Ek Hipotezleri (${state.result.morphologyHypotheses.length})` : `Morphology (${state.result.morphologyHypotheses.length})`],
-                  ['unknown', locale === 'tr' ? `Yeni Adaylar (${state.result.unknownCandidates.length})` : `Unknown (${state.result.unknownCandidates.length})`],
-                  ['glossary', locale === 'tr' ? `Sözlükçe (${state.result.scopedGlossary.length})` : `Glossary (${state.result.scopedGlossary.length})`],
-                  ['coverage', locale === 'tr' ? 'Kapsam & Sınırlar' : 'Coverage & Limits'],
-                  ['export', locale === 'tr' ? 'Rapor Dışa Aktarım' : 'Export Report'],
-                ] as const
-              ).map(([tabId, label]) => (
-                <button
-                  key={tabId}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === tabId}
-                  className="tab-btn"
-                  data-testid={`tr-tab-${tabId}`}
-                  onClick={() => setActiveTab(tabId)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {activeTab === 'combined' && (
-              <div className="panel stack-md">
-                <div className="toolbar" style={{ marginBottom: 0 }}>
-                  <div className="field field-grow">
-                    <label htmlFor="tr-surface-filter">{t.searchLabel}</label>
-                    <input
-                      id="tr-surface-filter"
-                      className="input"
-                      value={surfaceFilter}
-                      onChange={(e) => {
-                        setSurfaceFilter(e.target.value);
-                        setPage(1);
-                      }}
-                      placeholder="Örn: periodontal, p53, CD4+"
-                    />
-                  </div>
-                  <div className="row-inline">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={safePage <= 1}
-                      onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    >
-                      ←
-                    </button>
-                    <span className="small muted">
-                      {safePage} / {totalPages}
-                    </span>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={safePage >= totalPages}
-                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    >
-                      →
-                    </button>
-                  </div>
-                </div>
-
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>{locale === 'tr' ? 'Yüzey' : 'Surface'}</th>
-                        <th>{locale === 'tr' ? 'Katman' : 'Layer'}</th>
-                        <th>{locale === 'tr' ? 'UTF-16 Aralık' : 'Span'}</th>
-                        <th>{locale === 'tr' ? 'Sıklık' : 'Freq'}</th>
-                        <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {pageItems.map((item) => {
-                        const badge = kindBadge(item.primaryKind, locale);
-                        return (
-                          <tr
-                            key={item.spanKey}
-                            className={selectedItem?.spanKey === item.spanKey ? 'row-selected' : undefined}
-                            onClick={() => controller.setSelectedSpanKey(item.spanKey)}
-                          >
-                            <td>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-subtle mono"
-                                onClick={() => controller.setSelectedSpanKey(item.spanKey)}
-                              >
-                                {item.surface}
-                              </button>
-                            </td>
-                              <td>
-                              <div className="stack-sm" style={{ alignItems: 'flex-start' }}>
-                                <span className={badge.cls}>{badge.label}</span>
-                                {item.ambiguous && (
-                                  <span className="tag tag-amber">
-                                    {locale === 'tr' ? 'Belirsiz' : 'Ambiguous'}
-                                  </span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="mono small">
-                              [{item.start}, {item.end})
-                            </td>
-                            <td className="mono small">{item.occurrenceCountInDoc}×</td>
-                            <td className="small">{item.rationale}</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {activeTab === 'exact' && (
-              <div className="panel">
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>{locale === 'tr' ? 'Yüzey' : 'Surface'}</th>
-                        <th>{locale === 'tr' ? 'Kavram(lar)' : 'Concept(s)'}</th>
-                        <th>{locale === 'tr' ? 'Diller' : 'Languages'}</th>
-                        <th>UTF-16</th>
-                        <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {state.result.exactMatches.map((m) => (
-                        <tr key={m.id} onClick={() => controller.setSelectedSpanKey(`${m.start}:${m.end}`)}>
-                          <td className="mono">{m.surface}</td>
-                          <td className="mono small">{m.conceptIds.join(', ')}</td>
-                          <td className="small">{m.languageLabels.join(', ')}</td>
-                          <td className="mono small">[{m.start}, {m.end})</td>
-                          <td className="small">{m.rationale}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {activeTab === 'morphology' && (
-              <div className="panel">
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>{locale === 'tr' ? 'Gözlenen Yüzey' : 'Observed Surface'}</th>
-                        <th>{locale === 'tr' ? 'Aday Kök & Ek Zinciri' : 'Candidate Base & Suffix Chain'}</th>
-                        <th>{locale === 'tr' ? 'Uyum Kuralı' : 'Harmony Rule'}</th>
-                        <th>{locale === 'tr' ? 'Çakışma' : 'Overlap'}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {state.result.morphologyHypotheses.map((h) => (
-                        <tr key={h.id} onClick={() => controller.setSelectedSpanKey(`${h.start}:${h.end}`)}>
-                          <td className="mono">{h.surface}</td>
-                          <td className="small">
-                            {h.analyses
-                              .map((a) => `${a.baseText} (+${a.suffixChain.join('-')})`)
-                              .join(' · ')}
-                          </td>
-                          <td className="mono small">
-                            {h.analyses.map((a) => `${a.ruleId} [${a.harmonyCheck}]`).join('; ')}
-                          </td>
-                          <td className="small">
-                            {h.exactRegisteredOverlap
-                              ? locale === 'tr'
-                                ? 'Kesin kayıtla çakışıyor'
-                                : 'Overlaps exact registered match'
-                              : locale === 'tr'
-                                ? 'Yalnızca hipotez'
-                                : 'Hypothesis only'}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {activeTab === 'unknown' && (
-              <div className="panel">
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>{locale === 'tr' ? 'Aday Yüzey' : 'Candidate Surface'}</th>
-                        <th>{locale === 'tr' ? 'Belirteç' : 'Tokens'}</th>
-                        <th>{locale === 'tr' ? 'Sıklık' : 'Freq'}</th>
-                        <th>{locale === 'tr' ? 'Sembol İçeriği' : 'Symbol Token'}</th>
-                        <th>{locale === 'tr' ? 'Açıklama' : 'Rationale'}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {state.result.unknownCandidates.slice(0, 100).map((u) => (
-                        <tr key={u.id} onClick={() => controller.setSelectedSpanKey(`${u.start}:${u.end}`)}>
-                          <td className="mono">{u.surface}</td>
-                          <td className="mono small">{u.tokenCount}</td>
-                          <td className="mono small">{u.occurrenceCountInDoc}×</td>
-                          <td className="small">
-                            {u.containsSymbolOrCodeToken
-                              ? locale === 'tr'
-                                ? 'Evet'
-                                : 'Yes'
-                              : locale === 'tr'
-                                ? 'Hayır'
-                                : 'No'}
-                          </td>
-                          <td className="small">{u.rationale}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-
-            {activeTab === 'glossary' && (
-              <div className="panel stack-sm">
-                <p className="muted small">
-                  {locale === 'tr'
-                    ? 'Yalnızca metinde gözlenen kavramların daraltılmış sözlükçe görünümü (salt okunur).'
-                    : 'Document-scoped glossary showing only concepts observed in the analyzed text (read-only).'}
-                </p>
-                {state.result.scopedGlossary.length === 0 ? (
-                  <p className="muted small">
-                    {locale === 'tr'
-                      ? 'Bu metinde kanonik sözlükten gözlenen kavram yok.'
-                      : 'No registered canonical concepts were observed in this text.'}
-                  </p>
-                ) : (
-                  <div className="concept-list">
-                    {state.result.scopedGlossary.map((g) => (
-                      <div key={g.conceptId} className="concept-card">
-                        <div className="concept-card-header">
-                          <strong className="mono">{g.conceptId}</strong>
-                          <span className="small muted">
-                            {locale === 'tr' ? 'Kesin' : 'Exact'}:{' '}
-                            {g.exactSurfacesObserved.join(', ') || '—'} ·{' '}
-                            {locale === 'tr' ? 'Hipotez' : 'Hypothesis'}:{' '}
-                            {g.hypothesisSurfacesObserved.join(', ') || '—'}
-                          </span>
-                        </div>
-                        <ul className="preview-list">
-                          {g.expressions.map((e) => (
-                            <li key={e.expressionId} className="small">
-                              <strong>{e.text}</strong> ({e.languageLabel} · {e.role})
-                              {e.protectedByAssertion
-                                ? locale === 'tr'
-                                  ? ' [Korumalı]'
-                                  : ' [Protected]'
-                                : ''}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'coverage' && (
-              <div className="panel stack-md">
-                <h3>{locale === 'tr' ? 'Aşama Kapsamı' : 'Stage Coverage'}</h3>
-                <div className="table-wrap">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th>{locale === 'tr' ? 'Aşama' : 'Stage'}</th>
-                        <th>{locale === 'tr' ? 'Durum' : 'Status'}</th>
-                        <th>{locale === 'tr' ? 'Öğe' : 'Items'}</th>
-                        <th>{locale === 'tr' ? 'Özet' : 'Summary'}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {state.result.coverage.map((c) => (
-                        <tr key={c.stage}>
-                          <td className="mono small">{c.stage}</td>
-                          <td className="mono small">{c.status}</td>
-                          <td className="mono small">{c.itemCount}</td>
-                          <td className="small">{c.summary}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {state.result.unsupportedNotices.length > 0 && (
-                  <>
-                    <h3>
-                      {locale === 'tr'
-                        ? 'Kapsam Dışı / Desteklenmeyen Durumlar'
-                        : 'Unsupported / Out-of-Scope Cases'}
-                    </h3>
-                    <ul className="preview-list">
-                      {state.result.unsupportedNotices.map((n, idx) => (
-                        <li key={`${n.reason}-${idx}`} className="small">
-                          <span className="mono">[{n.reason}]</span>{' '}
-                          {n.surface ? `"${n.surface}": ` : ''}
-                          {n.message}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                )}
-
-                <h3>{locale === 'tr' ? 'Sınırlamalar' : 'Limitations'}</h3>
-                <ul className="preview-list">
-                  {state.result.limitations.map((lim, idx) => (
-                    <li key={idx} className="small">
-                      {lim}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {activeTab === 'export' && (
-              <div className="panel stack-md">
-                <h3>{locale === 'tr' ? 'Yerel Danışma Raporu Dışa Aktarım' : 'Local Advisory Report Export'}</h3>
-                <p className="muted small">
-                  {locale === 'tr'
-                    ? 'Varsayılan rapor tam ham girdi metnini ve çevresel bağlamı dışlar; ancak yakalanan eşleşen yüzey dizilerini (observedSurface), gerekçeleri ve hipotez satırlarını içerir. Kanonik yedeklerle uyumlu değildir.'
-                    : 'Default reports omit full raw source text and surrounding context, while still including matched surface substrings (observedSurface), rationales, and morphology/discovery rows. Incompatible with canonical backups.'}
-                </p>
-
-                <div className="stack-sm">
-                  <label className="checkbox-row">
-                    <input
-                      type="checkbox"
-                      checked={includeExcerpts}
-                      onChange={(e) => setIncludeExcerpts(e.target.checked)}
-                    />
-                    <span>
-                      {locale === 'tr'
-                        ? 'Sınırlı bağlam kesitleri (±48 karakter) ekle'
-                        : 'Include bounded context excerpts (±48 chars)'}
-                    </span>
-                  </label>
-                  {includeExcerpts && (
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        checked={excerptConsent}
-                        onChange={(e) => setExcerptConsent(e.target.checked)}
-                      />
-                      <span>
-                        {locale === 'tr'
-                          ? 'Metnin sentetik test girdisi olduğunu onaylıyorum (G4 NOT READY)'
-                          : 'I confirm the analyzed text is synthetic test input (G4 NOT READY)'}
-                      </span>
-                    </label>
-                  )}
-                </div>
-
-                {exportError && (
-                  <div className="banner banner-error" role="alert">
-                    {exportError}
-                  </div>
-                )}
-                {exportNotice && (
-                  <div className="banner banner-success" role="status" data-testid="tr-export-notice">
-                    {exportNotice}
-                  </div>
-                )}
-
-                <div className="row-inline">
-                  {(['json', 'csv', 'markdown', 'txt'] as const).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      className={fmt === 'json' ? 'btn btn-primary' : 'btn'}
-                      data-testid={`tr-export-${fmt}-btn`}
-                      disabled={state.result?.incomplete}
-                      onClick={() => handleExport(fmt)}
-                    >
-                      {locale === 'tr' ? `${fmt.toUpperCase()} İndir` : `Download ${fmt.toUpperCase()}`}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
+          <TurkishResultsSection
+            locale={locale}
+            searchLabel={t.searchLabel}
+            text={state.text}
+            result={state.result}
+            selectedItem={selectedItem}
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            surfaceFilter={surfaceFilter}
+            onChangeSurfaceFilter={(val) => {
+              setSurfaceFilter(val);
+              setPage(1);
+            }}
+            safePage={safePage}
+            totalPages={totalPages}
+            onChangePage={setPage}
+            pageItems={pageItems}
+            onSelectSpanKey={(spanKey) => controller.setSelectedSpanKey(spanKey)}
+            includeExcerpts={includeExcerpts}
+            onToggleIncludeExcerpts={setIncludeExcerpts}
+            excerptConsent={excerptConsent}
+            onToggleExcerptConsent={setExcerptConsent}
+            exportError={exportError}
+            exportNotice={exportNotice}
+            onExport={handleExport}
+          />
         )}
       </main>
     </>

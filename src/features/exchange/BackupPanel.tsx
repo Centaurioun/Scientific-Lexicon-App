@@ -21,13 +21,14 @@ import {
   restoreEmptyLibrary,
 } from '@/application/library';
 import {
-  createWorkspaceBundleEnvelope,
+  captureConsistentWorkspaceBundle,
   serializeWorkspaceBundleEnvelope,
 } from '@/application/workspace-bundle';
 import { recoveryConfirmationPhrase, recoveryLossCounts } from '@/domain/backup';
 import type { LibrarySnapshot } from '@/domain/schema';
 import type { LibraryStorageInspection } from '@/domain/repository';
 import { serializeBackupV1File } from '@/domain/schema-v1';
+import { WorkspaceBundleInspectorCard } from './BackupRecoverySubPanels';
 
 const MAX_BACKUP_FILE_MIB = (MAX_BACKUP_FILE_BYTES / (1024 * 1024)).toFixed(0);
 
@@ -154,18 +155,14 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
     setBackupInfo(null);
     try {
       const repo = getBrowserLibraryRepository();
-      const savedPhrasebank = await repo.readPhrasebankWorkspace().catch(() => null);
-      const bundle = await createWorkspaceBundleEnvelope({
-        lexiconSnapshot: snapshot,
-        phrasebankSnapshot: savedPhrasebank?.snapshot ?? null,
-      });
+      const { bundle, phrasebankState } = await captureConsistentWorkspaceBundle(repo);
       const serialized = serializeWorkspaceBundleEnvelope(bundle);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const filename = `termforge-workspace-bundle-rev${snapshot.libraryRevision}-${stamp}.json`;
+      const filename = `termforge-workspace-bundle-rev${bundle.lexiconBackup.snapshot.libraryRevision}-${stamp}.json`;
       triggerUtf8Download(filename, serialized, 'application/json');
       setBackupInfo(
-        `Workspace bundle "${filename}" offered for download (Lexicon Rev ${snapshot.libraryRevision}${
-          bundle.coverage.phrasebankIncluded
+        `Workspace bundle "${filename}" offered for download (Lexicon Rev ${bundle.lexiconBackup.snapshot.libraryRevision}${
+          phrasebankState === 'present'
             ? ' + saved Phrasebank'
             : ' · no saved local Phrasebank'
         }, Bundle SHA-256 ${bundle.bundleDigest.slice(0, 16)}…).`,
@@ -536,6 +533,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             </span>
           )}
         </div>
+        <WorkspaceBundleInspectorCard disabled={disabled || creatingBackup} />
       </div>
 
       <hr className="divider" />

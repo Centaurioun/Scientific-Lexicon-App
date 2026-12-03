@@ -1,0 +1,655 @@
+import type {
+  ProviderReviewInvokeResponse,
+} from '@/application/ai-providers';
+import {
+  isDiscoverAiPacketPlanFresh,
+  mergeEvaluatedDiscoverAiReviews,
+  validateAndGroundDiscoverAiReviewResponse,
+  type DiscoverAiMultiPacketPlan,
+  type DiscoverAiPacketExecutionStatus,
+  type DiscoverAiPacketPlanItem,
+  type EvaluatedDiscoverAiReview,
+} from '@/application/discover-ai-review';
+import type { ReviewGroup } from '@/application/review-groups';
+import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
+import type { ExtractionRun } from '@/domain/extraction';
+import type { LibrarySnapshot } from '@/domain/schema';
+
+/**
+ * R1 (H03) & R4 — Provider-Plan Execution Controller & Pure Ledger Reducer
+ *
+ * Guarantees:
+ * - Single monotonic executionToken + live identity getter (runId, libraryGeneration,
+ *   libraryRevision, providerId, modelId, refinementInstruction, scopeKey, sessionEpoch)
+ * - Per-run AbortController + timeout; aborts active fetch on cancel, identity change, or dispose
+ * - Identity & token re-checked BEFORE request, AFTER fetch, AFTER grounding, and BEFORE publish
+ * - Mutually exclusive packet statuses; rejected/aborted requests never stay 'running'
+ * - Ordinary start/resume never retransmits already completed packets
+ * - Retry failed runs failed packets only; completed valid evidence is preserved on cancel/failure
+ * - Validates response group coverage; omitted groups are explicitly accounted for, never marked reviewed
+ */
+
+export interface AiReviewLiveIdentity {
+  readonly run: ExtractionRun;
+  readonly groups: readonly ReviewGroup[];
+  readonly snapshot: LibrarySnapshot;
+  readonly providerId: DiscoverAiProviderId;
+  readonly modelId: string;
+  readonly refinementInstruction: string;
+  readonly scopeKey?: string;
+  readonly sessionEpoch?: number;
+}
+
+export type AiReviewLedgerAction =
+  | { readonly type: 'MARK_RUNNING'; readonly packetIndex: number }
+  | {
+      readonly type: 'MARK_COMPLETED';
+      readonly packetIndex: number;
+      readonly evaluated: EvaluatedDiscoverAiReview;
+      readonly omittedGroupKeys: readonly string[];
+    }
+  | {
+      readonly type: 'MARK_FAILED';
+      readonly packetIndex: number;
+      readonly errorMessage: string;
+    }
+  | {
+      readonly type: 'MARK_CANCELLED';
+      readonly packetIndex: number;
+      readonly errorMessage?: string;
+    }
+  | {
+      readonly type: 'CANCEL_ALL_PENDING_AND_RUNNING';
+      readonly errorMessage?: string;
+    };
+
+export interface AiReviewLedgerState {
+  readonly plan: DiscoverAiMultiPacketPlan;
+  readonly evaluationsByPacket: ReadonlyMap<number, EvaluatedDiscoverAiReview>;
+  readonly omittedGroupKeysByPacket: ReadonlyMap<number, readonly string[]>;
+  readonly mergedEvaluation: EvaluatedDiscoverAiReview | null;
+}
+
+export interface AiReviewLedgerSummary {
+  readonly totalEligibleGroups: number;
+  readonly pendingGroups: number;
+  readonly runningGroups: number;
+  readonly reviewedGroups: number;
+  readonly failedGroups: number;
+  readonly cancelledGroups: number;
+  readonly excludedOrOmittedGroups: number;
+  readonly isComplete: boolean;
+  readonly isPartial: boolean;
+}
+
+export function createInitialAiReviewLedger(
+  plan: DiscoverAiMultiPacketPlan,
+): AiReviewLedgerState {
+  return {
+    plan,
+    evaluationsByPacket: new Map(),
+    omittedGroupKeysByPacket: new Map(),
+    mergedEvaluation: null,
+  };
+}
+
+function rebuildMergedEvaluation(
+  evaluationsByPacket: ReadonlyMap<number, EvaluatedDiscoverAiReview>,
+): EvaluatedDiscoverAiReview | null {
+  if (evaluationsByPacket.size === 0) return null;
+  const ordered = Array.from(evaluationsByPacket.entries())
+    .sort(([a], [b]) => a - b)
+    .map(([, ev]) => ev);
+  return mergeEvaluatedDiscoverAiReviews(ordered);
+}
+
+/**
+ * Pure, deterministic ledger reducer ensuring mutually exclusive packet transitions
+ * and preserving completed valid evaluations on partial failure or cancellation.
+ */
+export function reduceAiReviewLedger(
+  state: AiReviewLedgerState,
+  action: AiReviewLedgerAction,
+): AiReviewLedgerState {
+  const nextPackets: DiscoverAiPacketPlanItem[] = [...state.plan.packets];
+  const nextEvals = new Map(state.evaluationsByPacket);
+  const nextOmitted = new Map(state.omittedGroupKeysByPacket);
+
+  switch (action.type) {
+    case 'MARK_RUNNING': {
+      const current = nextPackets[action.packetIndex];
+      if (!current || current.status === 'completed') return state;
+      nextPackets[action.packetIndex] = {
+        ...current,
+        status: 'running',
+        errorMessage: undefined,
+      };
+      break;
+    }
+    case 'MARK_COMPLETED': {
+      const current = nextPackets[action.packetIndex];
+      if (!current) return state;
+      nextPackets[action.packetIndex] = {
+        ...current,
+        status: 'completed',
+        errorMessage:
+          action.omittedGroupKeys.length > 0
+            ? `${action.omittedGroupKeys.length} group(s) omitted by provider response (not marked reviewed).`
+            : undefined,
+        evaluated: action.evaluated,
+      };
+      nextEvals.set(action.packetIndex, action.evaluated);
+      if (action.omittedGroupKeys.length > 0) {
+        nextOmitted.set(action.packetIndex, [...action.omittedGroupKeys]);
+      } else {
+        nextOmitted.delete(action.packetIndex);
+      }
+      break;
+    }
+    case 'MARK_FAILED': {
+      const current = nextPackets[action.packetIndex];
+      if (!current || current.status === 'completed') return state;
+      nextPackets[action.packetIndex] = {
+        ...current,
+        status: 'failed',
+        errorMessage: action.errorMessage,
+      };
+      break;
+    }
+    case 'MARK_CANCELLED': {
+      const current = nextPackets[action.packetIndex];
+      if (!current || current.status === 'completed') return state;
+      nextPackets[action.packetIndex] = {
+        ...current,
+        status: 'cancelled',
+        errorMessage: action.errorMessage ?? 'Cancelled by user.',
+      };
+      break;
+    }
+    case 'CANCEL_ALL_PENDING_AND_RUNNING': {
+      for (let i = 0; i < nextPackets.length; i += 1) {
+        const item = nextPackets[i]!;
+        if (item.status === 'pending' || item.status === 'running') {
+          nextPackets[i] = {
+            ...item,
+            status: 'cancelled',
+            errorMessage: action.errorMessage ?? 'Cancelled by user.',
+          };
+        }
+      }
+      break;
+    }
+  }
+
+  return {
+    plan: {
+      ...state.plan,
+      packets: nextPackets,
+    },
+    evaluationsByPacket: nextEvals,
+    omittedGroupKeysByPacket: nextOmitted,
+    mergedEvaluation: rebuildMergedEvaluation(nextEvals),
+  };
+}
+
+/**
+ * Computes strictly mutually exclusive group-level coverage totals:
+ * pendingGroups + runningGroups + reviewedGroups + failedGroups + cancelledGroups + excludedOrOmittedGroups === totalEligibleGroups
+ */
+export function summarizeAiReviewLedger(
+  state: AiReviewLedgerState,
+): AiReviewLedgerSummary {
+  let pendingGroups = 0;
+  let runningGroups = 0;
+  let reviewedGroups = 0;
+  let failedGroups = 0;
+  let cancelledGroups = 0;
+  let excludedOrOmittedGroups = 0;
+  let accountedPacketGroups = 0;
+
+  for (let idx = 0; idx < state.plan.packets.length; idx += 1) {
+    const item = state.plan.packets[idx]!;
+    accountedPacketGroups += item.groupCount;
+    if (item.status === 'pending') {
+      pendingGroups += item.groupCount;
+    } else if (item.status === 'running') {
+      runningGroups += item.groupCount;
+    } else if (item.status === 'completed') {
+      const omitted = state.omittedGroupKeysByPacket.get(idx)?.length ?? 0;
+      const boundedOmitted = Math.min(item.groupCount, omitted);
+      reviewedGroups += item.groupCount - boundedOmitted;
+      excludedOrOmittedGroups += boundedOmitted;
+    } else if (item.status === 'failed') {
+      failedGroups += item.groupCount;
+    } else if (item.status === 'cancelled') {
+      cancelledGroups += item.groupCount;
+    }
+  }
+
+  const unallocated = Math.max(0, state.plan.totalEligibleGroups - accountedPacketGroups);
+  excludedOrOmittedGroups += unallocated;
+
+  const isComplete =
+    state.plan.totalEligibleGroups > 0 &&
+    reviewedGroups === state.plan.totalEligibleGroups &&
+    pendingGroups === 0 &&
+    runningGroups === 0 &&
+    failedGroups === 0 &&
+    cancelledGroups === 0;
+
+  const isPartial =
+    reviewedGroups > 0 && !isComplete;
+
+  return {
+    totalEligibleGroups: state.plan.totalEligibleGroups,
+    pendingGroups,
+    runningGroups,
+    reviewedGroups,
+    failedGroups,
+    cancelledGroups,
+    excludedOrOmittedGroups,
+    isComplete,
+    isPartial,
+  };
+}
+
+export function selectTargetPacketIndexes(
+  plan: DiscoverAiMultiPacketPlan,
+  mode: 'start-or-resume' | 'retry-failed' | 'continue-remaining',
+): number[] {
+  const allowed: ReadonlySet<DiscoverAiPacketExecutionStatus> =
+    mode === 'retry-failed'
+      ? new Set(['failed'])
+      : mode === 'continue-remaining'
+        ? new Set(['pending', 'cancelled'])
+        : new Set(['pending', 'failed', 'cancelled']); // never retransmits 'completed'
+
+  const indexes: number[] = [];
+  for (let i = 0; i < plan.packets.length; i += 1) {
+    if (allowed.has(plan.packets[i]!.status)) {
+      indexes.push(i);
+    }
+  }
+  return indexes;
+}
+
+export interface ExecuteExternalPlanOptions {
+  readonly plan: DiscoverAiMultiPacketPlan;
+  readonly initialLedger?: AiReviewLedgerState;
+  readonly mode: 'start-or-resume' | 'retry-failed' | 'continue-remaining';
+  readonly endpoint: string;
+  readonly getLiveIdentity: () => AiReviewLiveIdentity | null;
+  readonly expectedScopeKey?: string;
+  readonly expectedSessionEpoch?: number;
+  readonly userConsented: boolean;
+  readonly authHeaders?: Record<string, string>;
+  readonly oauthAccessToken?: string;
+  readonly requestTimeoutMs?: number;
+  readonly fetchImpl?: typeof fetch;
+  readonly onLedgerUpdate: (
+    ledger: AiReviewLedgerState,
+    summary: AiReviewLedgerSummary,
+  ) => void;
+  readonly onStatusMessage?: (message: string) => void;
+  readonly onErrorMessage?: (message: string) => void;
+}
+
+export interface ExecutionOutcome {
+  readonly status: 'completed' | 'partial' | 'cancelled' | 'stale-discarded' | 'blocked';
+  readonly ledger: AiReviewLedgerState;
+  readonly summary: AiReviewLedgerSummary;
+}
+
+export class DiscoverAiPlanExecutionController {
+  private executionToken = 0;
+  private activeAbortController: AbortController | null = null;
+  private disposed = false;
+
+  getCurrentToken(): number {
+    return this.executionToken;
+  }
+
+  invalidateAndAbort(): void {
+    this.executionToken += 1;
+    if (this.activeAbortController) {
+      this.activeAbortController.abort();
+      this.activeAbortController = null;
+    }
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.invalidateAndAbort();
+  }
+
+  private isExecutionStillValid(
+    token: number,
+    plan: DiscoverAiMultiPacketPlan,
+    getLiveIdentity: () => AiReviewLiveIdentity | null,
+    expectedScopeKey?: string,
+    expectedSessionEpoch?: number,
+  ): { readonly valid: true; readonly identity: AiReviewLiveIdentity } | { readonly valid: false } {
+    if (this.disposed || token !== this.executionToken) {
+      return { valid: false };
+    }
+    const live = getLiveIdentity();
+    if (!live) return { valid: false };
+    if (expectedScopeKey !== undefined && live.scopeKey !== expectedScopeKey) {
+      return { valid: false };
+    }
+    if (expectedSessionEpoch !== undefined && live.sessionEpoch !== expectedSessionEpoch) {
+      return { valid: false };
+    }
+    const fresh = isDiscoverAiPacketPlanFresh({
+      plan,
+      run: live.run,
+      snapshot: live.snapshot,
+      providerId: live.providerId,
+      modelId: live.modelId,
+      refinementInstruction: live.refinementInstruction,
+      totalEligibleGroups: live.groups.length,
+    });
+    if (!fresh) return { valid: false };
+    return { valid: true, identity: live };
+  }
+
+  async execute(options: ExecuteExternalPlanOptions): Promise<ExecutionOutcome> {
+    let ledger = options.initialLedger ?? createInitialAiReviewLedger(options.plan);
+
+    if (!options.userConsented) {
+      options.onErrorMessage?.(
+        'Explicit per-run consent is required for this exact packet plan before transmission.',
+      );
+      return {
+        status: 'blocked',
+        ledger,
+        summary: summarizeAiReviewLedger(ledger),
+      };
+    }
+
+    // Abort any previous in-flight run and claim next monotonic token
+    this.invalidateAndAbort();
+    const myToken = this.executionToken;
+    const runAbortController = new AbortController();
+    this.activeAbortController = runAbortController;
+    const fetchFn = options.fetchImpl ?? fetch;
+    const timeoutMs = options.requestTimeoutMs ?? 30_000;
+
+    const targetIndexes = selectTargetPacketIndexes(ledger.plan, options.mode);
+    if (targetIndexes.length === 0) {
+      const summary = summarizeAiReviewLedger(ledger);
+      return {
+        status: summary.isComplete ? 'completed' : 'partial',
+        ledger,
+        summary,
+      };
+    }
+
+    const publish = (nextLedger: AiReviewLedgerState): boolean => {
+      const check = this.isExecutionStillValid(
+        myToken,
+        options.plan,
+        options.getLiveIdentity,
+        options.expectedScopeKey,
+        options.expectedSessionEpoch,
+      );
+      if (!check.valid) return false;
+      ledger = nextLedger;
+      options.onLedgerUpdate(ledger, summarizeAiReviewLedger(ledger));
+      return true;
+    };
+
+    try {
+      for (const packetIdx of targetIndexes) {
+        if (runAbortController.signal.aborted) {
+          const cancelled = reduceAiReviewLedger(ledger, {
+            type: 'CANCEL_ALL_PENDING_AND_RUNNING',
+            errorMessage: 'Cancelled by user.',
+          });
+          if (!this.disposed && myToken === this.executionToken) {
+            ledger = cancelled;
+            options.onLedgerUpdate(ledger, summarizeAiReviewLedger(ledger));
+          }
+          return {
+            status: 'cancelled',
+            ledger,
+            summary: summarizeAiReviewLedger(ledger),
+          };
+        }
+
+        const preCheck = this.isExecutionStillValid(
+          myToken,
+          options.plan,
+          options.getLiveIdentity,
+          options.expectedScopeKey,
+          options.expectedSessionEpoch,
+        );
+        if (!preCheck.valid) {
+          return {
+            status: 'stale-discarded',
+            ledger,
+            summary: summarizeAiReviewLedger(ledger),
+          };
+        }
+
+        const item = ledger.plan.packets[packetIdx];
+        if (!item || item.status === 'completed') continue;
+
+        if (!publish(reduceAiReviewLedger(ledger, { type: 'MARK_RUNNING', packetIndex: packetIdx }))) {
+          return {
+            status: 'stale-discarded',
+            ledger,
+            summary: summarizeAiReviewLedger(ledger),
+          };
+        }
+
+        const packetTimeout = AbortSignal.timeout(timeoutMs);
+        const combinedSignal =
+          typeof AbortSignal.any === 'function'
+            ? AbortSignal.any([runAbortController.signal, packetTimeout])
+            : runAbortController.signal;
+
+        let res: Response;
+        try {
+          res = await fetchFn(options.endpoint, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(options.authHeaders ?? {}),
+            },
+            signal: combinedSignal,
+            body: JSON.stringify({
+              packet: item.packet,
+              modelId: options.plan.modelId,
+              planDigest: options.plan.planDigest,
+              expectedPacketDigest: item.packet.packetDigest,
+              userConsented: true,
+              ...(options.oauthAccessToken?.trim()
+                ? { oauthAccessToken: options.oauthAccessToken.trim() }
+                : {}),
+            }),
+          });
+        } catch (err) {
+          // If cancelled or superseded, never leave packet in 'running' state
+          if (runAbortController.signal.aborted) {
+            const cancelled = reduceAiReviewLedger(ledger, {
+              type: 'CANCEL_ALL_PENDING_AND_RUNNING',
+              errorMessage: 'Cancelled by user.',
+            });
+            if (!this.disposed && myToken === this.executionToken) {
+              ledger = cancelled;
+              options.onLedgerUpdate(ledger, summarizeAiReviewLedger(ledger));
+            }
+            return {
+              status: 'cancelled',
+              ledger,
+              summary: summarizeAiReviewLedger(ledger),
+            };
+          }
+
+          const postErrCheck = this.isExecutionStillValid(
+            myToken,
+            options.plan,
+            options.getLiveIdentity,
+            options.expectedScopeKey,
+            options.expectedSessionEpoch,
+          );
+          if (!postErrCheck.valid) {
+            return {
+              status: 'stale-discarded',
+              ledger,
+              summary: summarizeAiReviewLedger(ledger),
+            };
+          }
+
+          const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+          const errMsg = isTimeout
+            ? `Packet ${packetIdx + 1} timed out before receiving a response.`
+            : err instanceof Error
+              ? err.message
+              : 'Network request failed.';
+          publish(
+            reduceAiReviewLedger(ledger, {
+              type: 'MARK_FAILED',
+              packetIndex: packetIdx,
+              errorMessage: errMsg,
+            }),
+          );
+          options.onErrorMessage?.(
+            `Packet ${packetIdx + 1} of ${ledger.plan.packets.length} failed: ${errMsg}`,
+          );
+          break;
+        }
+
+        // Re-check live identity & executionToken immediately after await fetch
+        const postFetchCheck = this.isExecutionStillValid(
+          myToken,
+          options.plan,
+          options.getLiveIdentity,
+          options.expectedScopeKey,
+          options.expectedSessionEpoch,
+        );
+        if (!postFetchCheck.valid || runAbortController.signal.aborted) {
+          return {
+            status: runAbortController.signal.aborted ? 'cancelled' : 'stale-discarded',
+            ledger,
+            summary: summarizeAiReviewLedger(ledger),
+          };
+        }
+
+        let data: ProviderReviewInvokeResponse;
+        try {
+          data = (await res.json()) as ProviderReviewInvokeResponse;
+        } catch {
+          data = {
+            ok: false,
+            configured: false,
+            providerId: options.plan.providerId,
+            modelId: options.plan.modelId,
+            errorCode: 'UPSTREAM_HTML_INTERCEPTED',
+            errorMessage: 'Endpoint did not return a structured JSON response.',
+          };
+        }
+
+        const postBodyCheck = this.isExecutionStillValid(
+          myToken,
+          options.plan,
+          options.getLiveIdentity,
+          options.expectedScopeKey,
+          options.expectedSessionEpoch,
+        );
+        if (!postBodyCheck.valid) {
+          return {
+            status: 'stale-discarded',
+            ledger,
+            summary: summarizeAiReviewLedger(ledger),
+          };
+        }
+
+        if (!res.ok || !data.ok || !data.rawResponseJson) {
+          const errText = `${data.errorMessage || 'Provider request failed.'}${
+            data.setupInstructions ? ` (${data.setupInstructions})` : ''
+          }`;
+          publish(
+            reduceAiReviewLedger(ledger, {
+              type: 'MARK_FAILED',
+              packetIndex: packetIdx,
+              errorMessage: errText,
+            }),
+          );
+          options.onErrorMessage?.(
+            `Packet ${packetIdx + 1} of ${ledger.plan.packets.length} failed: ${errText}`,
+          );
+          break;
+        }
+
+        const live = postBodyCheck.identity;
+        const grounded = validateAndGroundDiscoverAiReviewResponse({
+          rawJsonText: data.rawResponseJson,
+          expectedPacket: item.packet,
+          run: live.run,
+          groups: live.groups,
+          snapshot: live.snapshot,
+        });
+
+        if (!grounded.ok) {
+          publish(
+            reduceAiReviewLedger(ledger, {
+              type: 'MARK_FAILED',
+              packetIndex: packetIdx,
+              errorMessage: grounded.error,
+            }),
+          );
+          options.onErrorMessage?.(
+            `Packet ${packetIdx + 1} response rejected: ${grounded.error}`,
+          );
+          break;
+        }
+
+        // Validate coverage per group: omitted groups are explicitly recorded, never silently reviewed
+        const returnedKeys = new Set(
+          grounded.evaluated.groundedGroups.map((g) => g.group.key),
+        );
+        const omittedGroupKeys = item.packet.candidateGroups
+          .map((g) => g.groupKey)
+          .filter((key) => !returnedKeys.has(key));
+
+        if (
+          !publish(
+            reduceAiReviewLedger(ledger, {
+              type: 'MARK_COMPLETED',
+              packetIndex: packetIdx,
+              evaluated: grounded.evaluated,
+              omittedGroupKeys,
+            }),
+          )
+        ) {
+          return {
+            status: 'stale-discarded',
+            ledger,
+            summary: summarizeAiReviewLedger(ledger),
+          };
+        }
+      }
+
+      const finalSummary = summarizeAiReviewLedger(ledger);
+      if (finalSummary.isComplete) {
+        options.onStatusMessage?.(
+          `Completed external review across all ${ledger.plan.packets.length} packet(s) (${finalSummary.reviewedGroups} of ${finalSummary.totalEligibleGroups} candidate groups reviewed).`,
+        );
+        return { status: 'completed', ledger, summary: finalSummary };
+      }
+
+      if (finalSummary.reviewedGroups > 0) {
+        options.onStatusMessage?.(
+          `Partial review: ${finalSummary.reviewedGroups} of ${finalSummary.totalEligibleGroups} candidate groups reviewed (${finalSummary.failedGroups} failed, ${finalSummary.pendingGroups} pending, ${finalSummary.cancelledGroups} cancelled, ${finalSummary.excludedOrOmittedGroups} omitted).`,
+        );
+      }
+      return { status: 'partial', ledger, summary: finalSummary };
+    } finally {
+      if (this.activeAbortController === runAbortController) {
+        this.activeAbortController = null;
+      }
+    }
+  }
+}

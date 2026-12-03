@@ -1,137 +1,177 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   parseUpstreamProviderJsonResponse,
-  type ProviderReviewInvokeRequest,
   type ProviderReviewInvokeResponse,
 } from '@/application/ai-providers';
 import { buildProviderReviewPrompt } from '@/application/discover-ai-review';
+import { DISCOVER_AI_REVIEW_SCHEMA_VERSION } from '@/domain/discover-ai-review';
 import {
-  DISCOVER_AI_REVIEW_SCHEMA_VERSION,
-  MAX_DISCOVER_AI_REVIEW_PACKET_BYTES,
-} from '@/domain/discover-ai-review';
+  acquireTransportQuota,
+  createUpstreamAbortSignal,
+  MAX_AI_REVIEW_HTTP_BODY_BYTES,
+  readBoundedUtf8RequestBody,
+  recordProviderSuccess,
+  resolveStrictProviderModel,
+  sanitizeTransportException,
+  validateDiscoverAiReviewRequest,
+  verifyAuthorizedExternalCaller,
+} from '@/server/ai-provider-transport';
 
 /**
- * PR08 — Supported ChatGPT Account-Based Integration (Sign in with ChatGPT + Public Responses API)
- *
- * Security & Compliance Invariants:
- * - Never reads `~/.codex/auth.json`, local Codex credentials, browser cookies, or
- *   undocumented ChatGPT web backend endpoints (`chatgpt.com/backend-api/*`).
- * - Requires an official OpenAI Sign in with ChatGPT OAuth 2.0 + PKCE client registration
- *   (`OPENAI_SIWC_CLIENT_ID`) and an explicit user-authorized OAuth bearer token.
- * - When `OPENAI_SIWC_CLIENT_ID` or an active OAuth token is absent, returns an honest
- *   setup/unavailable state and directs the researcher to the built-in Manual ChatGPT
- *   Packet Exchange workflow.
+ * PR08 & R1/H02 — Supported ChatGPT Account-Based Integration
+ * (Sign in with ChatGPT + Public Responses API via shared server transport gate).
  */
 
 export async function POST(req: NextRequest) {
-  const defaultModel = process.env.OPENAI_REVIEW_MODEL?.trim() || 'gpt-4o-mini';
+  const configuredDefaultModel = process.env.OPENAI_REVIEW_MODEL?.trim() || 'gpt-4o-mini';
   const siwcClientId = process.env.OPENAI_SIWC_CLIENT_ID?.trim();
   const responsesEndpoint =
     process.env.OPENAI_RESPONSES_API_URL?.trim() || 'https://api.openai.com/v1/responses';
+
+  const authCheck = verifyAuthorizedExternalCaller(req);
+  if (!authCheck.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        configured: Boolean(siwcClientId),
+        reachabilityStatus: authCheck.reachabilityStatus,
+        providerId: 'chatgpt-siwc',
+        modelId: configuredDefaultModel,
+        errorCode: authCheck.errorCode,
+        errorMessage: authCheck.errorMessage,
+        errorBoundary: authCheck.errorBoundary,
+      } satisfies ProviderReviewInvokeResponse,
+      { status: authCheck.httpStatus },
+    );
+  }
 
   if (!siwcClientId) {
     return NextResponse.json(
       {
         ok: false,
         configured: false,
+        reachabilityStatus: 'auth-or-config-missing',
         providerId: 'chatgpt-siwc',
-        modelId: defaultModel,
+        modelId: configuredDefaultModel,
         errorCode: 'CHATGPT_SIWC_CLIENT_UNCONFIGURED',
         errorMessage:
           'Sign in with ChatGPT OAuth 2.0 + PKCE client registration (OPENAI_SIWC_CLIENT_ID) is not configured in this environment.',
         setupInstructions:
-          'Configure an approved OpenAI Sign in with ChatGPT OAuth 2.0 + PKCE client ID (OPENAI_SIWC_CLIENT_ID) or use the Manual ChatGPT Packet Exchange (Export Packet JSON -> paste into ChatGPT -> Import Response JSON). TermForge never reads local Codex CLI credentials or browser session cookies.',
+          'Configure an approved OpenAI Sign in with ChatGPT OAuth 2.0 + PKCE client ID (OPENAI_SIWC_CLIENT_ID) or use Manual ChatGPT Packet Exchange.',
+        errorBoundary: 'app-route',
       } satisfies ProviderReviewInvokeResponse,
       { status: 503 },
     );
   }
 
+  const defaultModelCheck = resolveStrictProviderModel(
+    'chatgpt-siwc',
+    undefined,
+    configuredDefaultModel,
+  );
+  if (!defaultModelCheck.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        configured: true,
+        reachabilityStatus: defaultModelCheck.reachabilityStatus,
+        providerId: 'chatgpt-siwc',
+        modelId: configuredDefaultModel,
+        errorCode: defaultModelCheck.errorCode,
+        errorMessage: defaultModelCheck.errorMessage,
+        errorBoundary: defaultModelCheck.errorBoundary,
+      } satisfies ProviderReviewInvokeResponse,
+      { status: defaultModelCheck.httpStatus },
+    );
+  }
+
+  const quota = acquireTransportQuota(authCheck.callerKey);
+  if (!quota.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        configured: true,
+        reachabilityStatus: quota.reachabilityStatus,
+        providerId: 'chatgpt-siwc',
+        modelId: defaultModelCheck.modelId,
+        errorCode: quota.errorCode,
+        errorMessage: quota.errorMessage,
+        errorBoundary: quota.errorBoundary,
+      } satisfies ProviderReviewInvokeResponse,
+      { status: quota.httpStatus },
+    );
+  }
+
   try {
-    const rawBodyText = await req.text();
-    if (
-      new TextEncoder().encode(rawBodyText).byteLength >
-      MAX_DISCOVER_AI_REVIEW_PACKET_BYTES * 2
-    ) {
+    const bodyRead = await readBoundedUtf8RequestBody(req, MAX_AI_REVIEW_HTTP_BODY_BYTES);
+    if (!bodyRead.ok) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: bodyRead.reachabilityStatus,
           providerId: 'chatgpt-siwc',
-          modelId: defaultModel,
-          errorCode: 'PAYLOAD_TOO_LARGE',
-          errorMessage: 'Request payload exceeds bounded AI Review packet size limit.',
+          modelId: defaultModelCheck.modelId,
+          errorCode: bodyRead.errorCode,
+          errorMessage: bodyRead.errorMessage,
+          errorBoundary: bodyRead.errorBoundary,
         } satisfies ProviderReviewInvokeResponse,
-        { status: 400 },
+        { status: bodyRead.httpStatus },
       );
     }
 
-    const body = JSON.parse(rawBodyText) as ProviderReviewInvokeRequest;
-    if (!body || body.userConsented !== true) {
+    const validated = await validateDiscoverAiReviewRequest({
+      rawBodyText: bodyRead.text,
+      providerId: 'chatgpt-siwc',
+      configuredDefaultModel,
+    });
+    if (!validated.ok) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: validated.reachabilityStatus,
           providerId: 'chatgpt-siwc',
-          modelId: defaultModel,
-          errorCode: 'CONSENT_REQUIRED',
-          errorMessage:
-            'Explicit per-run researcher consent is required before sending candidate groups to OpenAI.',
+          modelId: defaultModelCheck.modelId,
+          errorCode: validated.errorCode,
+          errorMessage: validated.errorMessage,
+          errorBoundary: validated.errorBoundary,
         } satisfies ProviderReviewInvokeResponse,
-        { status: 400 },
+        { status: validated.httpStatus },
       );
     }
 
+    const { request: body, modelId } = validated;
     const accessToken = body.oauthAccessToken?.trim();
     if (!accessToken) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: 'auth-or-config-missing',
           providerId: 'chatgpt-siwc',
-          modelId: defaultModel,
+          modelId,
           errorCode: 'CHATGPT_OAUTH_SESSION_REQUIRED',
           errorMessage:
-            'No active Sign in with ChatGPT OAuth 2.0 + PKCE access token was provided for this session. Authenticate via Sign in with ChatGPT or use Manual ChatGPT Packet Exchange.',
+            'No active Sign in with ChatGPT OAuth 2.0 + PKCE access token was provided for this session.',
+          errorBoundary: 'app-route',
         } satisfies ProviderReviewInvokeResponse,
         { status: 401 },
       );
     }
 
-    if (
-      !body.packet ||
-      body.packet.schemaVersion !== DISCOVER_AI_REVIEW_SCHEMA_VERSION
-    ) {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          providerId: 'chatgpt-siwc',
-          modelId: defaultModel,
-          errorCode: 'INVALID_PACKET',
-          errorMessage: 'Invalid or unsupported DiscoverAiReviewPacketV1 payload.',
-        } satisfies ProviderReviewInvokeResponse,
-        { status: 400 },
-      );
-    }
-
-    const modelId = (body.modelId || defaultModel).trim();
     const prompt = buildProviderReviewPrompt(body.packet);
-
     const upstreamRes = await fetch(responsesEndpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${accessToken}`,
       },
-      signal: AbortSignal.timeout(30_000),
+      signal: createUpstreamAbortSignal(req.signal),
       body: JSON.stringify({
         model: modelId,
         input: prompt,
-        text: {
-          format: {
-            type: 'json_object',
-          },
-        },
+        text: { format: { type: 'json_object' } },
       }),
     });
 
@@ -149,34 +189,59 @@ export async function POST(req: NextRequest) {
           modelId,
           errorCode: parsedUpstream.errorCode,
           errorMessage: parsedUpstream.errorMessage,
+          errorBoundary: parsedUpstream.errorBoundary,
         } satisfies ProviderReviewInvokeResponse,
         { status: 502 },
       );
     }
 
-    const upstreamJson = parsedUpstream.data;
-    const outputText: string =
-      upstreamJson?.output_text ??
-      upstreamJson?.output?.[0]?.content?.[0]?.text ??
-      '';
+    const outputText = (
+      parsedUpstream.data?.output_text ??
+      parsedUpstream.data?.output?.[0]?.content?.[0]?.text ??
+      ''
+    ).trim();
 
     if (!outputText) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: 'unverified',
           providerId: 'chatgpt-siwc',
           modelId,
           errorCode: 'EMPTY_MODEL_RESPONSE',
           errorMessage: 'OpenAI Responses API returned an empty output payload.',
+          errorBoundary: 'upstream-provider',
         } satisfies ProviderReviewInvokeResponse,
         { status: 502 },
       );
     }
 
-    const parsed = JSON.parse(outputText);
+    let parsedModelJson: Record<string, unknown>;
+    try {
+      const candidate = JSON.parse(outputText);
+      if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+        throw new Error('non-object');
+      }
+      parsedModelJson = candidate as Record<string, unknown>;
+    } catch {
+      return NextResponse.json(
+        {
+          ok: false,
+          configured: true,
+          reachabilityStatus: 'unverified',
+          providerId: 'chatgpt-siwc',
+          modelId,
+          errorCode: 'MALFORMED_MODEL_JSON',
+          errorMessage: 'OpenAI Responses API returned malformed JSON content.',
+          errorBoundary: 'upstream-provider',
+        } satisfies ProviderReviewInvokeResponse,
+        { status: 502 },
+      );
+    }
+
     const normalized = {
-      ...parsed,
+      ...parsedModelJson,
       schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
       packetDigest: body.packet.packetDigest,
       providerId: 'chatgpt-siwc',
@@ -184,25 +249,32 @@ export async function POST(req: NextRequest) {
       generatedAtIso: new Date().toISOString(),
     };
 
+    recordProviderSuccess('chatgpt-siwc');
+
     return NextResponse.json({
       ok: true,
       configured: true,
+      reachabilityStatus: 'reachable',
       providerId: 'chatgpt-siwc',
       modelId,
       rawResponseJson: JSON.stringify(normalized, null, 2),
     } satisfies ProviderReviewInvokeResponse);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'OpenAI Responses API call failed.';
+    const safe = sanitizeTransportException(err, 'OpenAI Responses API');
     return NextResponse.json(
       {
         ok: false,
-        configured: Boolean(siwcClientId),
+        configured: true,
+        reachabilityStatus: safe.reachabilityStatus,
         providerId: 'chatgpt-siwc',
-        modelId: defaultModel,
-        errorCode: 'CHATGPT_PROVIDER_ERROR',
-        errorMessage: message,
+        modelId: defaultModelCheck.modelId,
+        errorCode: safe.errorCode,
+        errorMessage: safe.errorMessage,
+        errorBoundary: 'unknown',
       } satisfies ProviderReviewInvokeResponse,
-      { status: 502 },
+      { status: safe.httpStatus },
     );
+  } finally {
+    quota.release();
   }
 }

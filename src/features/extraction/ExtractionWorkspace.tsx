@@ -20,9 +20,12 @@ import {
   type CurationCartState,
 } from '@/application/curation-cart';
 import {
-  analyzeText,
   selectCandidates,
 } from '@/application/extraction';
+import {
+  analyzeTextInBoundedBlocks,
+  type BlockExtractionCoverage,
+} from '@/application/extraction-chunked';
 import {
   applyChange,
   approveChange,
@@ -127,6 +130,21 @@ import {
   type RetainedRunMeta,
 } from './concurrency-controller';
 import { SourceContext } from './SourceContext';
+import { StagedCurationCartPanel } from './StagedCurationCartPanel';
+import {
+  PersistedRetainedSourcesPanel,
+  SourceRetentionOptInPanel,
+} from './SourceRetentionPanels';
+import {
+  advanceBulkApprovalSequenceAfterCommit,
+  buildLiveBatchProposalPayload,
+  createInitialBulkApprovalSequenceState,
+  inferDiscoverExpressionLanguage,
+  partitionDraftsIntoAtomicBatches,
+  startBulkApprovalSequence,
+  stopBulkApprovalSequenceOnFailureOrStale,
+  type BulkApprovalSequenceState,
+} from './bulk-approval-coordinator';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 
 const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
@@ -154,19 +172,21 @@ export function ExtractionWorkspace() {
 
   // PR05: Collapsible advanced settings drawer (open by default so existing settings controls stay accessible)
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(true);
-  const [discoverLayoutMode, setDiscoverLayoutMode] = useState<DiscoverWorkspaceLayoutMode>(() =>
-    getSessionDiscoverLayoutMode(),
+  const initialSessionLayout = getSessionDiscoverLayoutMode();
+  const [primaryLayout, setPrimaryLayout] = useState<'research' | 'reading'>(() =>
+    initialSessionLayout === 'reading' ? 'reading' : 'research',
   );
-  const centerViewMode = discoverLayoutMode === 'ai-assistance' ? 'ai-review' : 'candidates';
+  const [aiAssistanceOpen, setAiAssistanceOpen] = useState<boolean>(
+    () => initialSessionLayout === 'ai-assistance',
+  );
+  const discoverLayoutMode: DiscoverWorkspaceLayoutMode = aiAssistanceOpen
+    ? 'ai-assistance'
+    : primaryLayout;
+  const centerViewMode = aiAssistanceOpen ? 'ai-review' : 'candidates';
   const setCenterViewMode = (mode: 'candidates' | 'ai-review') => {
-    const nextMode: DiscoverWorkspaceLayoutMode =
-      mode === 'ai-review'
-        ? 'ai-assistance'
-        : discoverLayoutMode === 'reading'
-          ? 'reading'
-          : 'research';
-    setDiscoverLayoutMode(nextMode);
-    setSessionDiscoverLayoutMode(nextMode);
+    const nextAiOpen = mode === 'ai-review';
+    setAiAssistanceOpen(nextAiOpen);
+    setSessionDiscoverLayoutMode(nextAiOpen ? 'ai-assistance' : primaryLayout);
   };
 
   // OP02a/OP02b: Unified Design D Discover setup controls
@@ -174,6 +194,7 @@ export function ExtractionWorkspace() {
   const [researchField, setResearchField] = useState<string>('Periodontology / dentistry');
   const [documentScope, setDocumentScope] = useState<DocumentScopePreset>('main-text-and-methods');
   const [excludedSectionLabels, setExcludedSectionLabels] = useState<readonly string[]>([]);
+  const [blockCoverage, setBlockCoverage] = useState<BlockExtractionCoverage | null>(null);
   const [topN, setTopN] = useState<TopNRecommendationLimit>(() => getSessionTopN());
 
   const [filter, setFilter] = useState<CandidateFilter>('all');
@@ -200,14 +221,17 @@ export function ExtractionWorkspace() {
     () => new Map(),
   );
 
-  // PR04 / OP03: Multi-selection & sequential batch queue with batch accounting
+  // PR04 / OP03 / R4: Multi-selection & sequential batch queue with batch accounting
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(
     () => new Set(getSessionSelectedGroupKeys()),
   );
-  const [queuedBatchDrafts, setQueuedBatchDrafts] = useState<readonly (readonly CurationCartItemDraft[])[]>([]);
-  const [totalBulkBatchesPlanned, setTotalBulkBatchesPlanned] = useState<number>(0);
-  const [committedBulkBatchesCount, setCommittedBulkBatchesCount] = useState<number>(0);
-  const [partialCoverageApprovalWarning, setPartialCoverageApprovalWarning] = useState<string | null>(null);
+  const [bulkSequence, setBulkSequence] = useState<BulkApprovalSequenceState>(() =>
+    createInitialBulkApprovalSequenceState(),
+  );
+  const queuedBatchDrafts = bulkSequence.pendingBatches;
+  const totalBulkBatchesPlanned = bulkSequence.totalBatchesPlanned;
+  const committedBulkBatchesCount = bulkSequence.committedBatchesCount;
+  const partialCoverageApprovalWarning = bulkSequence.partialCoverageWarning;
 
   // PR10: Reversible scientific quality filter & priority sort
   const [qualityFilter, setQualityFilter] = useState<ScientificQualityFilterMode>('all');
@@ -305,7 +329,12 @@ export function ExtractionWorkspace() {
       proposalSeqRef.current += 1;
       setAnalyzing(false);
       setPendingEntry(null);
-      setQueuedBatchDrafts([]);
+      setBulkSequence((prev) =>
+        stopBulkApprovalSequenceOnFailureOrStale({
+          state: prev,
+          reason: 'Library revision changed concurrently.',
+        }),
+      );
       setStatusNotice('Library revision changed; active extraction and pending proposals were invalidated.');
       void loadSnapshot();
     });
@@ -346,13 +375,14 @@ export function ExtractionWorkspace() {
     setSourceText(nextText);
     setAnalysisError(null);
     setPendingEntry(null);
-    setQueuedBatchDrafts([]);
+    setBulkSequence(createInitialBulkApprovalSequenceState());
     setRetainedRunLink(null);
     setRetentionConsent(false);
     setRetentionTitle('');
 
     if (run) {
       setRun(null);
+      setBlockCoverage(null);
       setCurationCart(null);
       setIncludeRetainInCart(false);
       clearSessionExtractionRun();
@@ -371,13 +401,14 @@ export function ExtractionWorkspace() {
     requestSeqRef.current += 1;
     setAnalyzing(false);
     setRun(null);
+    setBlockCoverage(null);
     setCurationCart(null);
     setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
     setSelectedGroupKey(null);
     setSelectedGroupKeys(new Set());
-    setQueuedBatchDrafts([]);
+    setBulkSequence(createInitialBulkApprovalSequenceState());
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setPendingEntry(null);
@@ -483,11 +514,12 @@ export function ExtractionWorkspace() {
     setAnalysisError(null);
     setStatusNotice(null);
     setPendingEntry(null);
-    setQueuedBatchDrafts([]);
+    setBulkSequence(createInitialBulkApprovalSequenceState());
     setRetainedRunLink(null);
     setRetentionConsent(false);
     setRetentionTitle('');
     setRun(null);
+    setBlockCoverage(null);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
     setSelectedGroupKey(null);
@@ -528,13 +560,14 @@ export function ExtractionWorkspace() {
     setAnalysisError(null);
     setStatusNotice(null);
     setRun(null);
+    setBlockCoverage(null);
     setCurationCart(null);
     setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
     setSelectedGroupKey(null);
     setSelectedGroupKeys(new Set());
-    setQueuedBatchDrafts([]);
+    setBulkSequence(createInitialBulkApprovalSequenceState());
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setPendingEntry(null);
@@ -547,7 +580,7 @@ export function ExtractionWorkspace() {
       const scopedResult = applyDocumentScopePreset(baseParsedDoc, documentScope);
       const parsedDoc = scopedResult.parsedDocument;
       setExcludedSectionLabels(scopedResult.excludedSectionLabels);
-      const result = await analyzeText(
+      const { run: result, blockCoverage: coverage } = await analyzeTextInBoundedBlocks(
         parsedDoc.text,
         snapshot,
         {
@@ -575,6 +608,7 @@ export function ExtractionWorkspace() {
       }
 
       setRun(result);
+      setBlockCoverage(coverage);
       setSessionExtractionRun(result);
       setCurationCart(emptyCart);
       setSessionCurationCart(emptyCart);
@@ -585,20 +619,20 @@ export function ExtractionWorkspace() {
       setSessionSelectedGroupKey(null);
       setSelectedGroupKeys(new Set());
       setSessionSelectedGroupKeys([]);
-      setTotalBulkBatchesPlanned(0);
-      setCommittedBulkBatchesCount(0);
+      setBulkSequence(createInitialBulkApprovalSequenceState());
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
       setRetainedRunLink(null);
+      const policyIdentity = `${result.algorithmVersion}|lang:${sourceLanguage}|field:${researchField}|scope:${documentScope}`;
       documentContext.bindDiscoverRun({
         runId: result.id,
         libraryGeneration: snapshot.libraryGeneration,
         libraryRevision: snapshot.libraryRevision,
-        policyIdentity: result.algorithmVersion,
+        policyIdentity,
         sourceTitle: retentionTitle.trim() || 'Temporary manuscript session',
       });
       setStatusNotice(
-        `Analyzed locally (${result.algorithmVersion}, ${parsedDoc.format}) at library revision ${result.libraryRevision}: ${result.occurrences.length} occurrence spans identified (session-only; not persisted).`,
+        `Analyzed locally (${result.algorithmVersion}, ${parsedDoc.format}, ${coverage.totalBlocks} block${coverage.totalBlocks === 1 ? '' : 's'}) at library revision ${result.libraryRevision}: ${result.occurrences.length} occurrence spans identified (session-only; not persisted).`,
       );
     } catch (error) {
       if (seq !== requestSeqRef.current) return;
@@ -626,15 +660,14 @@ export function ExtractionWorkspace() {
     handleCancelAnalysis();
     setSourceText('');
     setRun(null);
+    setBlockCoverage(null);
     setCurationCart(null);
     setIncludeRetainInCart(false);
     clearSessionExtractionRun();
     setSelectedOccurrenceId(null);
     setSelectedGroupKey(null);
     setSelectedGroupKeys(new Set());
-    setQueuedBatchDrafts([]);
-    setTotalBulkBatchesPlanned(0);
-    setCommittedBulkBatchesCount(0);
+    setBulkSequence(createInitialBulkApprovalSequenceState());
     setExcludedSectionLabels([]);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
@@ -661,8 +694,14 @@ export function ExtractionWorkspace() {
   }, [discoverLayoutMode, selectedGroupKey, selectedOccurrenceId, selectedGroupKeys]);
 
   const handleChangeLayoutMode = (nextMode: DiscoverWorkspaceLayoutMode) => {
-    setDiscoverLayoutMode(nextMode);
-    setSessionDiscoverLayoutMode(nextMode);
+    if (nextMode === 'ai-assistance') {
+      const nextAiOpen = !aiAssistanceOpen;
+      setAiAssistanceOpen(nextAiOpen);
+      setSessionDiscoverLayoutMode(nextAiOpen ? 'ai-assistance' : primaryLayout);
+      return;
+    }
+    setPrimaryLayout(nextMode);
+    setSessionDiscoverLayoutMode(aiAssistanceOpen ? 'ai-assistance' : nextMode);
   };
 
   const handleChangeTopN = (nextTopN: TopNRecommendationLimit) => {
@@ -779,12 +818,8 @@ export function ExtractionWorkspace() {
       }
       setSelectedOccurrenceId(occurrenceId);
       setRevealOccurrenceSeq((seq) => seq + 1);
-      if (discoverLayoutMode === 'ai-assistance') {
-        setDiscoverLayoutMode('research');
-        setSessionDiscoverLayoutMode('research');
-      }
     },
-    [filter, visibleOccurrences, discoverLayoutMode],
+    [filter, visibleOccurrences],
   );
 
   const counts = useMemo(() => {
@@ -903,7 +938,7 @@ export function ExtractionWorkspace() {
           start: occ.start,
           end: occ.end,
           surface: occ.surface,
-          language: { kind: 'language', tag: 'en' },
+          language: inferDiscoverExpressionLanguage(occ.surface, sourceLanguage),
           role: 'preferred',
           ...(homonymOverrideReason && homonymOverrideReason.trim().length >= 3
             ? { homonymOverrideReason: homonymOverrideReason.trim() }
@@ -939,7 +974,7 @@ export function ExtractionWorkspace() {
           end: occ.end,
           surface: occ.surface,
           targetConceptId: conceptId,
-          language: { kind: 'language', tag: 'en' },
+          language: inferDiscoverExpressionLanguage(occ.surface, sourceLanguage),
           role: 'alternative',
         },
         includeRetainInCart,
@@ -1006,7 +1041,7 @@ export function ExtractionWorkspace() {
 
   const handleCreateConceptFromOcc = async (occ: Occurrence, homonymOverrideReason?: string) => {
     if (!snapshot) return;
-    const langUse: LanguageUse = { kind: 'language', tag: 'en' };
+    const langUse: LanguageUse = inferDiscoverExpressionLanguage(occ.surface, sourceLanguage);
     const trimmedReason = homonymOverrideReason?.trim() ?? '';
     const preflight = evaluateCandidateDuplicatePreflight({
       snapshot,
@@ -1108,7 +1143,7 @@ export function ExtractionWorkspace() {
             id: expressionId,
             conceptId: targetConcept.id,
             text: occ.surface,
-            language: { kind: 'language', tag: 'en' },
+            language: inferDiscoverExpressionLanguage(occ.surface, sourceLanguage),
             role: 'alternative',
             createdAt: now,
             updatedAt: now,
@@ -1205,22 +1240,11 @@ export function ExtractionWorkspace() {
     latestSnap: LibrarySnapshot,
     currentRun: ExtractionRun,
   ) => {
-    const tempCart = await createEmptyCurationCart(currentRun);
-    let workingCart: CurationCartState = {
-      ...tempCart,
-      baseLibraryRevision: latestSnap.libraryRevision,
-    };
-    for (const draft of drafts) {
-      workingCart = addCartItem(workingCart, draft, false);
-    }
-    const built = buildCurationCartProposalPayload({
-      cart: workingCart,
-      run: currentRun,
-      snapshot: latestSnap,
+    const built = await buildLiveBatchProposalPayload({
+      batchDrafts: drafts,
+      latestSnapshot: latestSnap,
+      currentRun,
       existingRetainedRunLink: retainedRunLink,
-      includeRetainDocument: false,
-      retentionTitle: '',
-      retentionConsent: false,
     });
     await openProposal(built.payload, built.retainMeta);
   };
@@ -1231,13 +1255,15 @@ export function ExtractionWorkspace() {
     partialCoverageWarningText: string | null = null,
   ) => {
     if (!snapshot || !run || batches.length === 0) return;
-    const [firstBatch, ...remainingBatches] = batches;
-    setTotalBulkBatchesPlanned(batches.length);
-    setCommittedBulkBatchesCount(0);
-    setPartialCoverageApprovalWarning(partialCoverageWarningText);
-    setQueuedBatchDrafts(remainingBatches);
+    const { state: nextBulkState, firstBatch } = startBulkApprovalSequence({
+      batches,
+      libraryGeneration: snapshot.libraryGeneration,
+      partialCoverageWarning: partialCoverageWarningText,
+    });
+    if (!firstBatch) return;
+    setBulkSequence(nextBulkState);
     setSelectedGroupKeys(new Set());
-    if (remainingBatches.length > 0) {
+    if (nextBulkState.pendingBatches.length > 0) {
       setStatusNotice(
         `${summaryPrefix}: Prepared ${batches.length} atomic batches (<= 250 ops each). Opening Batch 1 of ${batches.length} for review.`,
       );
@@ -1251,9 +1277,20 @@ export function ExtractionWorkspace() {
     if (!snapshot || !run) return;
     setAnalysisError(null);
     const groups = getSelectedReviewGroups();
+    const overridesByGroupKey = Object.fromEntries(
+      groups.map((g) => [
+        g.key,
+        {
+          kind: 'create-concept' as const,
+          language: inferDiscoverExpressionLanguage(g.displaySurface, sourceLanguage),
+          role: 'preferred' as const,
+        },
+      ]),
+    );
     const plan = planBulkCurationForGroups({
       selectedGroups: groups,
       snapshot,
+      overridesByGroupKey,
       includeRetainInFirstBatch: false,
     });
     if (plan.eligibleItems.length === 0) {
@@ -1278,7 +1315,7 @@ export function ExtractionWorkspace() {
         {
           kind: 'link-existing' as const,
           targetConceptId,
-          language: { kind: 'language' as const, tag: 'en' as const },
+          language: inferDiscoverExpressionLanguage(g.displaySurface, sourceLanguage),
           role: 'alternative' as const,
         },
       ]),
@@ -1335,9 +1372,20 @@ export function ExtractionWorkspace() {
   const handleBulkStageCreateSelected = async () => {
     if (!snapshot || !run) return;
     const groups = getSelectedReviewGroups();
+    const overridesByGroupKey = Object.fromEntries(
+      groups.map((g) => [
+        g.key,
+        {
+          kind: 'create-concept' as const,
+          language: inferDiscoverExpressionLanguage(g.displaySurface, sourceLanguage),
+          role: 'preferred' as const,
+        },
+      ]),
+    );
     const plan = planBulkCurationForGroups({
       selectedGroups: groups,
       snapshot,
+      overridesByGroupKey,
       includeRetainInFirstBatch: includeRetainInCart,
     });
     if (plan.eligibleItems.length === 0) {
@@ -1358,7 +1406,7 @@ export function ExtractionWorkspace() {
         {
           kind: 'link-existing' as const,
           targetConceptId,
-          language: { kind: 'language' as const, tag: 'en' as const },
+          language: inferDiscoverExpressionLanguage(g.displaySurface, sourceLanguage),
           role: 'alternative' as const,
         },
       ]),
@@ -1398,7 +1446,7 @@ export function ExtractionWorkspace() {
 
   const handleRoutePhrasesToPhrasebank = async (
     phrases: readonly (string | { readonly surface: string; readonly rationale?: string })[],
-    section: ImradSection = 'methods',
+    section: ImradSection = 'general',
   ) => {
     const cleaned = Array.from(
       new Set(
@@ -1433,11 +1481,16 @@ export function ExtractionWorkspace() {
         if (existingNormalized.has(text.toLowerCase())) continue;
         const phraseId = crypto.randomUUID();
         const variantId = crypto.randomUUID();
+        const rawLang = inferDiscoverExpressionLanguage(text, sourceLanguage);
+        const phraseLang: { kind: 'language'; tag: 'en' | 'tr' } =
+          rawLang.kind === 'language' && rawLang.tag === 'tr'
+            ? { kind: 'language', tag: 'tr' }
+            : { kind: 'language', tag: 'en' };
         newPhrases.push({
           id: phraseId,
           revision: 1,
           kind: 'phrase',
-          rhetoricalFunction: rhetoricalBySection[section] ?? 'methods-procedure',
+          rhetoricalFunction: rhetoricalBySection[section] ?? 'general-hedging',
           section,
           register: 'formal-academic',
           equivalenceKind: 'unpaired',
@@ -1452,7 +1505,7 @@ export function ExtractionWorkspace() {
           phraseId,
           revision: 1,
           text,
-          language: { kind: 'language', tag: 'en' },
+          language: phraseLang,
           role: 'preferred',
           usageNote: `Routed from Discover review workspace (${section}; separate from Lexicon concepts).`,
           createdAt: now,
@@ -1661,8 +1714,12 @@ export function ExtractionWorkspace() {
         proposalSeqRef.current += 1;
         setPendingEntry(null);
         const remainingCount = queuedBatchDrafts.length;
-        setQueuedBatchDrafts([]);
-        setPartialCoverageApprovalWarning(null);
+        setBulkSequence((prev) =>
+          stopBulkApprovalSequenceOnFailureOrStale({
+            state: prev,
+            reason,
+          }),
+        );
         setStatusNotice(
           remainingCount > 0
             ? `${reason} Multi-batch sequence stopped after ${committedBulkBatchesCount} committed batch(es); re-preview the remaining ${remainingCount} uncommitted batch(es) against the latest Lexicon revision.`
@@ -1713,26 +1770,37 @@ export function ExtractionWorkspace() {
             }
           }
 
-          const nextCommitted = committedBulkBatchesCount + 1;
-          setCommittedBulkBatchesCount(nextCommitted);
-
-          // PR04 / OP03: If additional sequential <=250-op batches remain queued, advance to next batch
-          if (queuedBatchDrafts.length > 0) {
-            const [nextBatch, ...restBatches] = queuedBatchDrafts;
-            setQueuedBatchDrafts(restBatches);
-            await proposeDraftBatchNow(nextBatch, latestSnapshot, reconciledRun);
-          } else {
-            setTotalBulkBatchesPlanned(0);
-            setPartialCoverageApprovalWarning(null);
+          // PR04 / OP03 / R4: Advance multi-batch sequence safely against latestSnapshot
+          const step = advanceBulkApprovalSequenceAfterCommit({
+            state: bulkSequence,
+            latestSnapshot,
+          });
+          setBulkSequence(step.nextState);
+          if (step.action === 'advance-to-next') {
+            await proposeDraftBatchNow(step.nextBatchDrafts, latestSnapshot, reconciledRun);
+          } else if (step.action === 'aborted-generation-switch') {
+            setAnalysisError(step.reason);
           }
         } catch {
           // If post-commit working-view matching exceeds bounds, fail closed by leaving run at old revision
-          setQueuedBatchDrafts([]);
+          setBulkSequence((prev) =>
+            stopBulkApprovalSequenceOnFailureOrStale({
+              state: prev,
+              reason: 'Post-commit working-view reconciliation exceeded bounds.',
+            }),
+          );
         }
       },
       setStatusNotice: (msg) => setStatusNotice(msg),
       setAnalysisError: (msg) => {
-        setQueuedBatchDrafts([]);
+        if (msg) {
+          setBulkSequence((prev) =>
+            stopBulkApprovalSequenceOnFailureOrStale({
+              state: prev,
+              reason: msg,
+            }),
+          );
+        }
         setAnalysisError(msg);
       },
     });
@@ -1881,7 +1949,18 @@ export function ExtractionWorkspace() {
                 id="discover-language-select"
                 className="select"
                 value={sourceLanguage}
-                onChange={(e) => setSourceLanguage(e.target.value as 'en' | 'tr' | 'mixed')}
+                onChange={(e) => {
+                  const nextLang = e.target.value as 'en' | 'tr' | 'mixed';
+                  if (nextLang !== sourceLanguage) {
+                    clearActiveRunForPolicyChange();
+                    setSourceLanguage(nextLang);
+                    setStatusNotice(
+                      `Source language changed to ${
+                        nextLang === 'en' ? 'English' : nextLang === 'tr' ? 'Turkish' : 'Mixed (EN / TR)'
+                      }. Previous run cleared; analyze again under the updated language policy.`,
+                    );
+                  }
+                }}
                 disabled={applying}
               >
                 <option value="en">English</option>
@@ -1896,7 +1975,16 @@ export function ExtractionWorkspace() {
                 id="discover-field-select"
                 className="select"
                 value={researchField}
-                onChange={(e) => setResearchField(e.target.value)}
+                onChange={(e) => {
+                  const nextField = e.target.value;
+                  if (nextField !== researchField) {
+                    clearActiveRunForPolicyChange();
+                    setResearchField(nextField);
+                    setStatusNotice(
+                      `Research field changed to "${nextField}". Previous run cleared; analyze again under the updated domain policy.`,
+                    );
+                  }
+                }}
                 disabled={applying}
               >
                 <option value="Periodontology / dentistry">Periodontology / dentistry</option>
@@ -1912,7 +2000,16 @@ export function ExtractionWorkspace() {
                 data-testid="discover-scope-select"
                 className="select"
                 value={documentScope}
-                onChange={(e) => setDocumentScope(e.target.value as DocumentScopePreset)}
+                onChange={(e) => {
+                  const nextScope = e.target.value as DocumentScopePreset;
+                  if (nextScope !== documentScope) {
+                    clearActiveRunForPolicyChange();
+                    setDocumentScope(nextScope);
+                    setStatusNotice(
+                      `Document scope changed to "${nextScope}". Previous run cleared; analyze again to recompute excluded sections.`,
+                    );
+                  }
+                }}
                 disabled={applying}
               >
                 <option value="main-text-and-methods">
@@ -1952,6 +2049,26 @@ export function ExtractionWorkspace() {
               </span>
             </div>
           </div>
+
+          {sourceLanguage !== 'en' && (
+            <div
+              className="banner banner-warning row-between"
+              data-testid="discover-turkish-language-notice"
+              style={{ flexWrap: 'wrap', gap: '0.6rem' }}
+            >
+              <div className="small">
+                <strong>
+                  {sourceLanguage === 'tr' ? 'Turkish' : 'Mixed (EN / TR)'} language policy active:
+                </strong>{' '}
+                Discovered candidates are tagged using language-aware rules (<code>tr</code> for
+                Turkish surfaces). Because Wink POS tagging is English-calibrated, use the dedicated
+                Turkish suffix-aware morphology workbench for inflectional stem matching.
+              </div>
+              <Link className="btn btn-sm" href="/turkish">
+                Open Turkish morphology workbench
+              </Link>
+            </div>
+          )}
 
           <div className="field">
             <label htmlFor="source-text-area">English scientific source text</label>
@@ -2041,6 +2158,12 @@ export function ExtractionWorkspace() {
                   {topNRecommendationResult.eligibleCount} scientific terms (
                   {topNRecommendationResult.totalEvaluatedGroups} total groups analyzed)
                 </span>
+                {blockCoverage && blockCoverage.totalBlocks > 1 && (
+                  <span className="tag" data-testid="block-coverage-tag">
+                    Chunked blocks: {blockCoverage.analyzedBlocks}/{blockCoverage.totalBlocks} (
+                    {blockCoverage.overlapChars} char overlap)
+                  </span>
+                )}
               </div>
               <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
                 <span className="tag tag-amber">Temporary — source not saved</span>
@@ -2049,7 +2172,7 @@ export function ExtractionWorkspace() {
                     type="button"
                     className="tab-btn"
                     data-testid="discover-layout-research-btn"
-                    aria-pressed={discoverLayoutMode === 'research'}
+                    aria-pressed={primaryLayout === 'research'}
                     onClick={() => handleChangeLayoutMode('research')}
                   >
                     Research
@@ -2058,7 +2181,7 @@ export function ExtractionWorkspace() {
                     type="button"
                     className="tab-btn"
                     data-testid="discover-mode-reading-btn"
-                    aria-pressed={discoverLayoutMode === 'reading'}
+                    aria-pressed={primaryLayout === 'reading'}
                     onClick={() => handleChangeLayoutMode('reading')}
                   >
                     Reading
@@ -2067,7 +2190,7 @@ export function ExtractionWorkspace() {
                     type="button"
                     className="tab-btn"
                     data-testid="discover-layout-ai-btn"
-                    aria-pressed={discoverLayoutMode === 'ai-assistance'}
+                    aria-pressed={aiAssistanceOpen}
                     onClick={() => handleChangeLayoutMode('ai-assistance')}
                   >
                     AI assistance
@@ -2194,23 +2317,21 @@ export function ExtractionWorkspace() {
                 evidenceBySpan={run.evidenceBySpan}
                 packSuggestionsBySpan={run.packSuggestionsBySpan}
                 onSelectOccurrence={handleSelectOccurrenceFromSource}
-                readingMode={discoverLayoutMode === 'reading'}
+                readingMode={primaryLayout === 'reading'}
               />
 
               <section className="panel stack-md" aria-labelledby="candidate-review-heading">
                 <div className="panel-header" style={{ marginBottom: 0 }}>
                   <div>
                     <p className="status-label">
-                      {discoverLayoutMode === 'reading'
+                      {primaryLayout === 'reading'
                         ? 'READING MODE · SYNCHRONIZED SHORTLIST'
                         : 'CANDIDATE & AI REVIEW WORKSPACE'}
                     </p>
                     <h2 id="candidate-review-heading">
-                      {centerViewMode === 'ai-review'
-                        ? 'AI Terminology Review & Bulk Recommendations'
-                        : groupedView
-                          ? 'Compact review groups'
-                          : 'Discovered & matched occurrences'}
+                      {groupedView
+                        ? 'Compact review groups'
+                        : 'Discovered & matched occurrences'}
                     </h2>
                   </div>
                   <div className="row-inline">
@@ -2219,7 +2340,7 @@ export function ExtractionWorkspace() {
                         type="button"
                         className="tab-btn"
                         data-testid="discover-mode-candidates-btn"
-                        aria-pressed={centerViewMode === 'candidates'}
+                        aria-pressed={!aiAssistanceOpen}
                         onClick={() => setCenterViewMode('candidates')}
                       >
                         Manual &amp; Bulk Review
@@ -2228,8 +2349,8 @@ export function ExtractionWorkspace() {
                         type="button"
                         className="tab-btn"
                         data-testid="discover-mode-ai-review-btn"
-                        aria-pressed={centerViewMode === 'ai-review'}
-                        onClick={() => setCenterViewMode('ai-review')}
+                        aria-pressed={aiAssistanceOpen}
+                        onClick={() => setCenterViewMode(aiAssistanceOpen ? 'candidates' : 'ai-review')}
                       >
                         AI Review (PR06–PR09)
                       </button>
@@ -2249,7 +2370,7 @@ export function ExtractionWorkspace() {
                           'source',
                           snapshot,
                           run.algorithmVersion,
-                          'en',
+                          sourceLanguage === 'tr' ? 'tr' : 'en',
                         )
                       }
                     >
@@ -2264,7 +2385,7 @@ export function ExtractionWorkspace() {
                           'target',
                           snapshot,
                           run.algorithmVersion,
-                          'en',
+                          sourceLanguage === 'tr' ? 'tr' : 'en',
                         )
                       }
                     >
@@ -2279,140 +2400,141 @@ export function ExtractionWorkspace() {
                   </div>
                 )}
 
-                {centerViewMode === 'ai-review' ? (
-                  <AiReviewPanel
-                    run={run}
-                    groups={visibleReviewGroups}
-                    snapshot={snapshot}
-                    qualityByGroupKey={qualityByGroupKey}
-                    onSelectGroupAndOccurrence={(groupKey, occurrenceId) => {
-                      setSelectedGroupKey(groupKey);
-                      setSelectedOccurrenceId(occurrenceId);
-                      setRevealOccurrenceSeq((s) => s + 1);
-                      setCenterViewMode('candidates');
-                    }}
-                    onStageOrProposeDrafts={async (drafts, mode, partialCoverageNotice) => {
-                      if (mode === 'stage-cart') {
-                        await handleBulkStageDrafts(drafts);
-                      } else {
-                        const slices: CurationCartItemDraft[][] = [];
-                        for (let i = 0; i < drafts.length; i += MAX_CURATION_CART_OPS) {
-                          slices.push(drafts.slice(i, i + MAX_CURATION_CART_OPS));
+                {aiAssistanceOpen && (
+                  <div
+                    className="collapsible-drawer stack-sm"
+                    data-testid="discover-optional-ai-drawer"
+                  >
+                    <AiReviewPanel
+                      run={run}
+                      groups={visibleReviewGroups}
+                      snapshot={snapshot}
+                      qualityByGroupKey={qualityByGroupKey}
+                      onSelectGroupAndOccurrence={(groupKey, occurrenceId) => {
+                        setSelectedGroupKey(groupKey);
+                        setSelectedOccurrenceId(occurrenceId);
+                        setRevealOccurrenceSeq((s) => s + 1);
+                      }}
+                      onStageOrProposeDrafts={async (drafts, mode, partialCoverageNotice) => {
+                        if (mode === 'stage-cart') {
+                          await handleBulkStageDrafts(drafts);
+                        } else {
+                          const slices = partitionDraftsIntoAtomicBatches(drafts).map(
+                            (b) => b.drafts,
+                          );
+                          await handleExecuteBulkDraftBatches(
+                            slices,
+                            'AI Recommendation Bulk Approval',
+                            partialCoverageNotice ?? null,
+                          );
                         }
-                        await handleExecuteBulkDraftBatches(
-                          slices,
-                          'AI Recommendation Bulk Approval',
-                          partialCoverageNotice ?? null,
-                        );
+                      }}
+                      onRouteToPhrasebank={handleRoutePhrasesToPhrasebank}
+                    />
+                  </div>
+                )}
+
+                <div className="tabs" role="tablist" aria-label="Candidate state filter">
+                  {(
+                    [
+                      ['all', `All (${run.occurrences.length})`],
+                      ['new-candidate', `New candidates (${counts.newCand})`],
+                      ['known-form', `Known forms (${counts.known})`],
+                      ['ambiguous', 'Ambiguous'],
+                      ['possible-new-form', 'Possible new'],
+                    ] as const
+                  ).map(([value, label], index) => (
+                    <button
+                      key={value}
+                      ref={(el) => {
+                        tabButtonRefs.current[index] = el;
+                      }}
+                      type="button"
+                      role="tab"
+                      aria-selected={filter === value}
+                      tabIndex={filter === value ? 0 : -1}
+                      className="tab-btn"
+                      onClick={() => setFilter(value)}
+                      onKeyDown={(event) => handleFilterTabKeyDown(event, index)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                {rankingError ? (
+                  <div className="banner banner-error stack-sm" role="alert">
+                    <div>
+                      <strong>Ranking bound exceeded:</strong> {rankingError}
+                    </div>
+                    <div className="row-inline">
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setRankMode('source-order')}
+                      >
+                        Switch to source-order
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => setRankMode('frequency')}
+                      >
+                        Switch to frequency
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <CandidateTable
+                    occurrences={visibleOccurrences}
+                    snapshot={snapshot}
+                    scopeId={run.id}
+                    filter={filter}
+                    sourceText={run.text}
+                    selectedOccurrenceId={selectedOccurrenceId}
+                    revealOccurrenceSeq={revealOccurrenceSeq}
+                    rejectedIds={rejectedIds}
+                    sessionResolvedMap={sessionResolvedMap}
+                    stagedSurfaces={stagedSurfacesSet}
+                    staleWarning={runIsStale}
+                    evidenceBySpan={run.evidenceBySpan}
+                    packSuggestionsBySpan={run.packSuggestionsBySpan}
+                    rankMode={rankMode}
+                    groupedView={groupedView}
+                    rankedGroups={rankedGroups}
+                    reviewGroups={visibleReviewGroups}
+                    onGroupedViewChange={(grouped) => setGroupedView(grouped)}
+                    onSelectOccurrence={(id) => setSelectedOccurrenceId(id)}
+                    onCreateConcept={(occ) => void handleCreateConceptFromOcc(occ)}
+                    onLinkToConcept={(occ, cid) => void handleLinkToConcept(occ, cid)}
+                    onStageCreateConcept={(occ) => void handleStageCreateConcept(occ)}
+                    onStageLinkToConcept={(occ, cid) => void handleStageLinkToConcept(occ, cid)}
+                    onResolveAmbiguous={handleResolveAmbiguous}
+                    onRejectSession={handleRejectSession}
+                    selectedGroupKeys={selectedGroupKeys}
+                    onToggleSelectGroup={handleToggleSelectGroup}
+                    onSelectVisibleGroups={handleSelectVisibleGroups}
+                    onSelectAllEligibleGroups={handleSelectAllEligibleGroups}
+                    onDeselectAllGroups={handleDeselectAllGroups}
+                    onSelectTopNRecommended={handleSelectTopNRecommended}
+                    topNRecommendedCount={topNRecommendationResult.recommendedGroups.length}
+                    onBulkCreateSelected={() => void handleBulkCreateSelected()}
+                    onBulkLinkSelected={(cid) => void handleBulkLinkSelected(cid)}
+                    onBulkStageCreateSelected={() => void handleBulkStageCreateSelected()}
+                    onBulkStageLinkSelected={(cid) => void handleBulkStageLinkSelected(cid)}
+                    onBulkRejectSelected={handleBulkRejectSelected}
+                    onBulkRoutePhrasebankSelected={() =>
+                      void handleBulkRoutePhrasebankSelected()
+                    }
+                    selectedGroupKey={selectedGroup?.key ?? null}
+                    onSelectGroup={(group) => {
+                      setSelectedGroupKey(group.key);
+                      if (group.occurrences[0]) {
+                        setSelectedOccurrenceId(group.occurrences[0].id);
                       }
                     }}
-                    onRouteToPhrasebank={handleRoutePhrasesToPhrasebank}
+                    qualityByGroupKey={qualityByGroupKey}
                   />
-                ) : (
-                  <>
-                    <div className="tabs" role="tablist" aria-label="Candidate state filter">
-                      {(
-                        [
-                          ['all', `All (${run.occurrences.length})`],
-                          ['new-candidate', `New candidates (${counts.newCand})`],
-                          ['known-form', `Known forms (${counts.known})`],
-                          ['ambiguous', 'Ambiguous'],
-                          ['possible-new-form', 'Possible new'],
-                        ] as const
-                      ).map(([value, label], index) => (
-                        <button
-                          key={value}
-                          ref={(el) => {
-                            tabButtonRefs.current[index] = el;
-                          }}
-                          type="button"
-                          role="tab"
-                          aria-selected={filter === value}
-                          tabIndex={filter === value ? 0 : -1}
-                          className="tab-btn"
-                          onClick={() => setFilter(value)}
-                          onKeyDown={(event) => handleFilterTabKeyDown(event, index)}
-                        >
-                          {label}
-                        </button>
-                      ))}
-                    </div>
-
-                    {rankingError ? (
-                      <div className="banner banner-error stack-sm" role="alert">
-                        <div>
-                          <strong>Ranking bound exceeded:</strong> {rankingError}
-                        </div>
-                        <div className="row-inline">
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => setRankMode('source-order')}
-                          >
-                            Switch to source-order
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => setRankMode('frequency')}
-                          >
-                            Switch to frequency
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <CandidateTable
-                        occurrences={visibleOccurrences}
-                        snapshot={snapshot}
-                        scopeId={run.id}
-                        filter={filter}
-                        sourceText={run.text}
-                        selectedOccurrenceId={selectedOccurrenceId}
-                        revealOccurrenceSeq={revealOccurrenceSeq}
-                        rejectedIds={rejectedIds}
-                        sessionResolvedMap={sessionResolvedMap}
-                        stagedSurfaces={stagedSurfacesSet}
-                        staleWarning={runIsStale}
-                        evidenceBySpan={run.evidenceBySpan}
-                        packSuggestionsBySpan={run.packSuggestionsBySpan}
-                        rankMode={rankMode}
-                        groupedView={groupedView}
-                        rankedGroups={rankedGroups}
-                        reviewGroups={visibleReviewGroups}
-                        onGroupedViewChange={(grouped) => setGroupedView(grouped)}
-                        onSelectOccurrence={(id) => setSelectedOccurrenceId(id)}
-                        onCreateConcept={(occ) => void handleCreateConceptFromOcc(occ)}
-                        onLinkToConcept={(occ, cid) => void handleLinkToConcept(occ, cid)}
-                        onStageCreateConcept={(occ) => void handleStageCreateConcept(occ)}
-                        onStageLinkToConcept={(occ, cid) => void handleStageLinkToConcept(occ, cid)}
-                        onResolveAmbiguous={handleResolveAmbiguous}
-                        onRejectSession={handleRejectSession}
-                        selectedGroupKeys={selectedGroupKeys}
-                        onToggleSelectGroup={handleToggleSelectGroup}
-                        onSelectVisibleGroups={handleSelectVisibleGroups}
-                        onSelectAllEligibleGroups={handleSelectAllEligibleGroups}
-                        onDeselectAllGroups={handleDeselectAllGroups}
-                        onSelectTopNRecommended={handleSelectTopNRecommended}
-                        topNRecommendedCount={topNRecommendationResult.recommendedGroups.length}
-                        onBulkCreateSelected={() => void handleBulkCreateSelected()}
-                        onBulkLinkSelected={(cid) => void handleBulkLinkSelected(cid)}
-                        onBulkStageCreateSelected={() => void handleBulkStageCreateSelected()}
-                        onBulkStageLinkSelected={(cid) => void handleBulkStageLinkSelected(cid)}
-                        onBulkRejectSelected={handleBulkRejectSelected}
-                        onBulkRoutePhrasebankSelected={() =>
-                          void handleBulkRoutePhrasebankSelected()
-                        }
-                        selectedGroupKey={selectedGroup?.key ?? null}
-                        onSelectGroup={(group) => {
-                          setSelectedGroupKey(group.key);
-                          if (group.occurrences[0]) {
-                            setSelectedOccurrenceId(group.occurrences[0].id);
-                          }
-                        }}
-                        qualityByGroupKey={qualityByGroupKey}
-                      />
-                    )}
-                  </>
                 )}
               </section>
 
@@ -2422,6 +2544,7 @@ export function ExtractionWorkspace() {
                   selectedOccurrence={selectedOccurrence}
                   selectedRanked={selectedGroup?.primaryRankedCandidate ?? null}
                   sourceText={run.text}
+                  sourceLanguage={sourceLanguage}
                   snapshot={snapshot}
                   cartItems={curationCart?.items ?? []}
                   rejectedOccurrenceIds={rejectedIds}
@@ -2488,304 +2611,38 @@ export function ExtractionWorkspace() {
               </div>
             )}
 
-            {/* B1-03: Session Staged Curation Cart */}
-            <section
-              className="panel stack-md"
-              aria-labelledby="staged-curation-cart-heading"
-              data-testid="staged-curation-cart-panel"
-            >
-              <div className="panel-header" style={{ marginBottom: 0 }}>
-                <div>
-                  <p className="status-label">STAGED CURATION CART (SESSION BATCH REVIEW)</p>
-                  <h2 id="staged-curation-cart-heading">
-                    Batch candidate curation ({curationCart?.items.length ?? 0} / {MAX_CURATION_CART_OPS} ops)
-                  </h2>
-                  <p className="muted small">
-                    Stage multiple candidate concepts and linked forms across occurrences, optionally
-                    include local source retention in the same atomic transaction, and review all
-                    operations in a single gateway proposal.
-                  </p>
-                </div>
-                <div className="row-inline">
-                  <span className="tag tag-mono" data-testid="cart-rev-badge">
-                    Base Rev {curationCart?.baseLibraryRevision ?? run.libraryRevision}
-                  </span>
-                  {retainedRunLink && retainedRunLink.forRunId === run.id && (
-                    <span className="tag tag-indigo" data-testid="active-retained-link-badge">
-                      Linked to retained source {retainedRunLink.documentId.slice(0, 8)}
-                    </span>
-                  )}
-                </div>
-              </div>
+            <StagedCurationCartPanel
+              curationCart={curationCart}
+              run={run}
+              retainedRunLink={retainedRunLink}
+              includeRetainInCart={includeRetainInCart}
+              retentionConsent={retentionConsent}
+              retentionTitle={retentionTitle}
+              runIsStale={runIsStale}
+              applying={applying}
+              onUpdateCartItem={handleUpdateCartItem}
+              onRemoveCartItem={handleRemoveCartItem}
+              onIncludeRetainInCartChange={setIncludeRetainInCart}
+              onProposeStagedCart={() => void handleProposeStagedCart()}
+              onClearCurationCart={() => void handleClearCurationCart()}
+            />
 
-              {(!curationCart || curationCart.items.length === 0) ? (
-                <p className="muted small" style={{ margin: 0 }}>
-                  No candidates staged yet. Use <strong>Stage concept</strong> or{' '}
-                  <strong>Stage link</strong> in the candidate table above to queue multiple operations
-                  into a single review batch, or use <strong>Create concept</strong> /{' '}
-                  <strong>Link form</strong> for immediate single-item proposals.
-                </p>
-              ) : (
-                <>
-                  <div className="table-wrap">
-                    <table className="data-table" data-testid="curation-cart-table">
-                      <thead>
-                        <tr>
-                          <th>Action</th>
-                          <th>Surface &amp; Span</th>
-                          <th>Language</th>
-                          <th>Role</th>
-                          <th>Target Concept</th>
-                          <th>Remove</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {curationCart.items.map((item) => (
-                          <tr key={item.itemId} data-testid="curation-cart-row">
-                            <td>
-                              <span
-                                className={
-                                  item.kind === 'createConcept' ? 'tag tag-accent' : 'tag tag-indigo'
-                                }
-                              >
-                                {item.kind === 'createConcept' ? 'Create concept' : 'Add expression'}
-                              </span>
-                            </td>
-                            <td>
-                              <strong>{item.surface}</strong>
-                              <div className="mono muted small">
-                                [{item.start}, {item.end})
-                              </div>
-                            </td>
-                            <td>
-                              <select
-                                aria-label={`Language for staged ${item.surface}`}
-                                className="select"
-                                style={{ width: 'auto', padding: '0.25rem 0.45rem', fontSize: '0.78rem' }}
-                                value={formatLanguageUse(item.language)}
-                                onChange={(e) => {
-                                  const val = e.target.value;
-                                  const nextLang: LanguageUse =
-                                    val === 'shared'
-                                      ? { kind: 'shared' }
-                                      : val === 'tr'
-                                        ? { kind: 'language', tag: 'tr' }
-                                        : { kind: 'language', tag: 'en' };
-                                  handleUpdateCartItem(item.itemId, { language: nextLang });
-                                }}
-                              >
-                                <option value="en">en</option>
-                                <option value="tr">tr</option>
-                                <option value="shared">shared</option>
-                              </select>
-                            </td>
-                            <td>
-                              <select
-                                aria-label={`Role for staged ${item.surface}`}
-                                className="select"
-                                style={{ width: 'auto', padding: '0.25rem 0.45rem', fontSize: '0.78rem' }}
-                                value={item.role}
-                                onChange={(e) =>
-                                  handleUpdateCartItem(item.itemId, {
-                                    role: e.target.value as ExpressionRole,
-                                  })
-                                }
-                              >
-                                <option value="preferred">preferred</option>
-                                <option value="alternative">alternative</option>
-                                <option value="abbreviation">abbreviation</option>
-                                <option value="acronym">acronym</option>
-                                <option value="hidden-search-equivalent">
-                                  hidden-search-equivalent
-                                </option>
-                              </select>
-                            </td>
-                            <td className="mono small">
-                              {item.kind === 'createConcept'
-                                ? 'New concept'
-                                : item.targetConceptId.slice(0, 8)}
-                            </td>
-                            <td>
-                              <button
-                                type="button"
-                                className="btn btn-sm"
-                                data-testid="remove-cart-item-btn"
-                                onClick={() => handleRemoveCartItem(item.itemId)}
-                              >
-                                Remove
-                              </button>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-
-                  {(!retainedRunLink || retainedRunLink.forRunId !== run.id) && (
-                    <label className="checkbox-row">
-                      <input
-                        type="checkbox"
-                        data-testid="cart-include-retain-checkbox"
-                        checked={includeRetainInCart}
-                        onChange={(e) => setIncludeRetainInCart(e.target.checked)}
-                        disabled={runIsStale}
-                      />
-                      <span>
-                        Include local source retention (<code>retainDocument</code>) as the first
-                        operation in this batch and attach span provenance to all staged items
-                        (requires B5 title and consent below).
-                      </span>
-                    </label>
-                  )}
-
-                  <div className="row-inline">
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      data-testid="propose-staged-cart-btn"
-                      disabled={
-                        runIsStale ||
-                        applying ||
-                        curationCart.items.length === 0 ||
-                        (includeRetainInCart &&
-                          (!retentionConsent || retentionTitle.trim().length === 0))
-                      }
-                      onClick={() => void handleProposeStagedCart()}
-                    >
-                      Propose staged batch (
-                      {curationCart.items.length + (includeRetainInCart ? 1 : 0)} ops)
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      data-testid="clear-staged-cart-btn"
-                      disabled={applying}
-                      onClick={() => void handleClearCurationCart()}
-                    >
-                      Clear cart
-                    </button>
-                  </div>
-                </>
-              )}
-            </section>
-
-            {/* B5: Explicit Source Retention Opt-in */}
-            <section className="panel stack-md" aria-labelledby="retention-opt-in-heading">
-              <div>
-                <p className="status-label">OPTIONAL LOCAL SOURCE RETENTION (B5)</p>
-                <h2 id="retention-opt-in-heading">Explicit consent to retain current source text</h2>
-                <p className="muted small">
-                  By default, source text stays only in session RAM and disappears on reload. Saving
-                  a concept does <strong>not</strong> save the source document. Retain a source only
-                  if you want durable span provenance and cross-document retained evidence counts.
-                </p>
-              </div>
-
-              <div className="form-grid">
-                <div className="field">
-                  <label htmlFor="retention-title-input">Source title for local retention</label>
-                  <input
-                    id="retention-title-input"
-                    type="text"
-                    className="input"
-                    value={retentionTitle}
-                    onChange={(event) => setRetentionTitle(event.target.value)}
-                    placeholder="e.g., Synthetic Periodontology Excerpt 1"
-                    disabled={runIsStale}
-                  />
-                </div>
-              </div>
-
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={retentionConsent}
-                  onChange={(event) => setRetentionConsent(event.target.checked)}
-                  disabled={runIsStale}
-                />
-                <span>
-                  I explicitly consent to retain this source text locally in browser IndexedDB for
-                  provenance spans. I understand that previously downloaded backup files cannot be
-                  revoked if I delete this source later.
-                </span>
-              </label>
-
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={runIsStale || !retentionConsent || retentionTitle.trim().length === 0}
-                  onClick={() => void handleProposeRetainSource()}
-                >
-                  Retain source locally
-                </button>
-              </div>
-            </section>
+            <SourceRetentionOptInPanel
+              retentionTitle={retentionTitle}
+              retentionConsent={retentionConsent}
+              runIsStale={runIsStale}
+              onRetentionTitleChange={setRetentionTitle}
+              onRetentionConsentChange={setRetentionConsent}
+              onProposeRetainSource={() => void handleProposeRetainSource()}
+            />
           </>
         )}
 
-        {/* B5: Retained sources management */}
         {snapshot && (
-          <section className="panel stack-md" aria-labelledby="retained-sources-heading">
-            <div>
-              <p className="status-label">RETAINED LOCAL SOURCES</p>
-              <h2 id="retained-sources-heading">
-                Persisted source documents ({snapshot.documents.length})
-              </h2>
-              <p className="muted small">
-                Deleting a retained source atomically removes the document, its retained runs, and
-                linked provenance source pointers while preserving your concepts and expressions.
-                Any previously downloaded backup files remain under your local file control and
-                cannot be remotely revoked.
-              </p>
-            </div>
-
-            {snapshot.documents.length === 0 ? (
-              <p className="muted small" style={{ margin: 0 }}>
-                No source documents are persisted in IndexedDB.
-              </p>
-            ) : (
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Title</th>
-                      <th>Length</th>
-                      <th>Retained Runs</th>
-                      <th>Created</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {snapshot.documents.map((doc) => {
-                      const docRuns = snapshot.runs.filter((r) => r.documentId === doc.id);
-                      return (
-                        <tr key={doc.id}>
-                          <td>
-                            <strong>{doc.title}</strong>
-                            <div className="mono muted small">{doc.id.slice(0, 8)}</div>
-                          </td>
-                          <td className="mono">{doc.text.length.toLocaleString('en-US')} chars</td>
-                          <td className="mono">{docRuns.length}</td>
-                          <td className="mono small">{doc.createdAt}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-danger"
-                              aria-label={`Delete retained source ${doc.title}`}
-                              onClick={() => void handleProposeDeleteRetained(doc.id)}
-                            >
-                              Delete source
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
+          <PersistedRetainedSourcesPanel
+            snapshot={snapshot}
+            onProposeDeleteRetained={(docId) => void handleProposeDeleteRetained(docId)}
+          />
         )}
       </main>
 
@@ -2807,9 +2664,12 @@ export function ExtractionWorkspace() {
         onCancel={() => {
           proposalSeqRef.current += 1;
           setPendingEntry(null);
-          setQueuedBatchDrafts([]);
-          setTotalBulkBatchesPlanned(0);
-          setPartialCoverageApprovalWarning(null);
+          setBulkSequence((prev) =>
+            stopBulkApprovalSequenceOnFailureOrStale({
+              state: prev,
+              reason: 'User cancelled batch approval.',
+            }),
+          );
         }}
       />
     </>

@@ -39,6 +39,7 @@ import { ExpressionList } from './ExpressionList';
 import { CurationPanel } from './CurationPanel';
 import { DuplicateReviewPanel } from './DuplicateReviewPanel';
 import { ConceptGraphPanel } from './ConceptGraphPanel';
+import { FocusedConceptInspectionBanner } from './FocusedConceptInspectionBanner';
 import {
   LibraryMutationGuard,
   shouldApplyLibraryProposal,
@@ -453,94 +454,19 @@ export function LibraryWorkspace() {
         )}
 
         {selectedConceptDetails && (
-          <section
-            className="banner banner-info stack-sm"
-            aria-label="Focused concept inspection"
-            data-testid="focused-concept-banner"
-          >
-            <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <div>
-                <strong>Inspecting concept {selectedConceptDetails.concept.id.slice(0, 8)}</strong>{' '}
-                <span className="tag tag-mono">rev {selectedConceptDetails.concept.revision}</span>{' '}
-                <span className="tag tag-mono">
-                  {selectedConceptDetails.concept.lifecycleStatus}
-                </span>{' '}
-                <span className="muted small">
-                  (read-only inspection; no automatic link or edit applied)
-                </span>
-              </div>
-              <div className="row-inline">
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setEditorMode({
-                      kind: 'add-expression',
-                      concept: selectedConceptDetails.concept,
-                    });
-                    setEditorKey((k) => k + 1);
-                  }}
-                >
-                  + Add expression
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => {
-                    setEditorMode({
-                      kind: 'edit-concept-metadata',
-                      concept: selectedConceptDetails.concept,
-                    });
-                    setEditorKey((k) => k + 1);
-                  }}
-                >
-                  Edit metadata
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => setSelectedConceptId(null)}
-                >
-                  Clear focus
-                </button>
-              </div>
-            </div>
-            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
-              {selectedConceptDetails.expressions.map((expr) => (
-                <span key={expr.id} className="tag" style={{ gap: '0.3rem' }}>
-                  <strong>{expr.text}</strong>
-                  <span>
-                    ({formatLanguageUse(expr.language)} · {expr.role})
-                  </span>
-                </span>
-              ))}
-            </div>
-            {selectedConceptDetails.concept.subjectFields.length > 0 && (
-              <div className="row-inline small">
-                <span className="muted">Subject fields:</span>
-                {selectedConceptDetails.concept.subjectFields.map((sf) => (
-                  <span key={sf} className="tag tag-accent">
-                    {sf}
-                  </span>
-                ))}
-              </div>
-            )}
-            {selectedConceptDetails.siblings.length > 0 && (
-              <div className="row-inline small" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-                <span className="tag tag-amber">Homonym siblings (distinct concepts):</span>
-                {selectedConceptDetails.siblings.map((sib) => (
-                  <button
-                    key={`${sib.sharedSurface}:${sib.conceptId}`}
-                    type="button"
-                    className="btn btn-sm btn-subtle mono"
-                    onClick={() => setSelectedConceptId(sib.conceptId)}
-                  >
-                    {sib.sharedSurface} → {sib.conceptId.slice(0, 8)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
+          <FocusedConceptInspectionBanner
+            details={selectedConceptDetails}
+            onAddExpression={(concept) => {
+              setEditorMode({ kind: 'add-expression', concept });
+              setEditorKey((k) => k + 1);
+            }}
+            onEditMetadata={(concept) => {
+              setEditorMode({ kind: 'edit-concept-metadata', concept });
+              setEditorKey((k) => k + 1);
+            }}
+            onClearFocus={() => setSelectedConceptId(null)}
+            onSelectSiblingConcept={(conceptId) => setSelectedConceptId(conceptId)}
+          />
         )}
 
         <div className="lexicon-split-grid">

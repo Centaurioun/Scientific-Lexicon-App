@@ -74,44 +74,152 @@ export const ParsedDocumentSchema = z
 
 export type ParsedDocument = z.infer<typeof ParsedDocumentSchema>;
 
-const EXCLUDED_HEADING_PATTERNS_MAIN_METHODS =
-  /\b(?:references|bibliography|acknowledg(?:e)?ments|conflict(?:s)?\s+of\s+interest|competing\s+interests|funding|author\s+contributions|ethics\s+declaration(?:s)?|data\s+availability|kaynakça|kaynaklar|teşekkür|çıkar\s+çatışması)\b/i;
+const REFERENCES_HEADING_PATTERN =
+  /\b(?:references|bibliography|works\s+cited|kaynakça|kaynaklar)\b/i;
+
+const DECLARATIONS_HEADING_PATTERN =
+  /\b(?:acknowledg(?:e)?ments|declarations?|conflict(?:s)?\s+of\s+interest|competing\s+interests|funding|author\s+contributions|ethics\s+(?:approval|declaration(?:s)?|statement)|informed\s+consent|data\s+availability|supplementary\s+(?:material|information|data)|teşekkür|beyan(?:lar)?|çıkar\s+çatışması|etik\s+kurul|finansman|yazar\s+katkıları)\b/i;
+
+const LEGEND_PARAGRAPH_PATTERN =
+  /^\s*(?:figure|fig\.?|table|tablo|şekil|legend)\s+\d+(?:[a-z])?\s*[:.\-–]/i;
+
+export interface DocumentScopeOptions {
+  readonly excludeReferences?: boolean;
+  readonly excludeDeclarations?: boolean;
+  readonly excludeTables?: boolean;
+  readonly excludeLegends?: boolean;
+}
+
+export interface DocumentScopeResult {
+  readonly parsedDocument: ParsedDocument;
+  readonly excludedSectionLabels: readonly string[];
+  readonly excludedCharCount: number;
+  readonly includedCharCount: number;
+  /** Scope exclusion controls analysis boundaries only; it never bypasses file-intake size limits. */
+  readonly rawInputLimitNote: string;
+}
+
+function detectMarkdownHeadingLevel(headingText: string): number {
+  const match = /^\s*(#{1,6})\s+/.exec(headingText);
+  if (match) return match[1]!.length;
+  // Numbered top-level headings (e.g. "1. Introduction", "7. References") default to level 2
+  if (/^\s*\d+\.\d+/.test(headingText)) return 3;
+  return 2;
+}
+
+function resolveScopeOptions(
+  scopePreset: DocumentScopePreset,
+  overrides?: DocumentScopeOptions,
+): Required<DocumentScopeOptions> {
+  const defaults: Required<DocumentScopeOptions> =
+    scopePreset === 'all-eligible-sections'
+      ? {
+          excludeReferences: false,
+          excludeDeclarations: false,
+          excludeTables: false,
+          excludeLegends: false,
+        }
+      : scopePreset === 'main-text-tables-and-legends'
+        ? {
+            excludeReferences: true,
+            excludeDeclarations: true,
+            excludeTables: false,
+            excludeLegends: false,
+          }
+        : {
+            // main-text-and-methods
+            excludeReferences: true,
+            excludeDeclarations: true,
+            excludeTables: true,
+            excludeLegends: true,
+          };
+
+  return {
+    excludeReferences: overrides?.excludeReferences ?? defaults.excludeReferences,
+    excludeDeclarations: overrides?.excludeDeclarations ?? defaults.excludeDeclarations,
+    excludeTables: overrides?.excludeTables ?? defaults.excludeTables,
+    excludeLegends: overrides?.excludeLegends ?? defaults.excludeLegends,
+  };
+}
 
 /**
- * Applies user-selected DocumentScopePreset exclusions (e.g., excluding References, Declarations,
- * Acknowledgements, or Tables when "Main text and methods" is selected) while keeping exact
- * global UTF-16 offsets and recording visible excluded ranges.
+ * H05: Applies user-selected DocumentScopePreset and optional section/table/legend toggles
+ * with full heading-level hierarchy awareness (e.g. `### Funding` under `## Declarations`
+ * stays excluded until a sibling or higher-level included heading appears).
+ * Keeps exact global UTF-16 offsets and never claims reduced raw input allocation.
  */
 export function applyDocumentScopePreset(
   doc: ParsedDocument,
   scopePreset: DocumentScopePreset,
-): { readonly parsedDocument: ParsedDocument; readonly excludedSectionLabels: readonly string[] } {
-  if (scopePreset === 'all-eligible-sections' || doc.sections.length === 0) {
-    return { parsedDocument: doc, excludedSectionLabels: [] };
+  options?: DocumentScopeOptions,
+): DocumentScopeResult {
+  const resolved = resolveScopeOptions(scopePreset, options);
+  const rawInputLimitNote =
+    'Scope filters exclude sections from candidate analysis using exact global UTF-16 offsets; raw file intake limits apply to the full document.';
+
+  const nothingToExclude =
+    !resolved.excludeReferences &&
+    !resolved.excludeDeclarations &&
+    !resolved.excludeTables &&
+    !resolved.excludeLegends;
+
+  if (nothingToExclude || doc.sections.length === 0) {
+    const baseExcludedChars = doc.excludedRanges.reduce((sum, r) => sum + (r.end - r.start), 0);
+    return {
+      parsedDocument: doc,
+      excludedSectionLabels: [],
+      excludedCharCount: baseExcludedChars,
+      includedCharCount: Math.max(0, doc.text.length - baseExcludedChars),
+      rawInputLimitNote,
+    };
   }
 
   const additionalExcluded: ExcludedRange[] = [];
   const excludedLabels: string[] = [];
-  let inExcludedTailHeading = false;
+  // Tracks the heading level that initiated exclusion (null when not inside an excluded heading subtree)
+  let excludedHeadingLevel: number | null = null;
 
   for (const sec of doc.sections) {
     if (sec.kind === 'heading') {
       const headingText = doc.text.slice(sec.start, sec.end);
-      if (EXCLUDED_HEADING_PATTERNS_MAIN_METHODS.test(headingText)) {
-        inExcludedTailHeading = true;
-        excludedLabels.push(sec.label ?? headingText.replace(/^#+\s*/, '').trim());
+      const strippedHeading = headingText.replace(/^\s*#{1,6}\s*/, '');
+      const level = detectMarkdownHeadingLevel(headingText);
+      const isExcludedRef =
+        resolved.excludeReferences && REFERENCES_HEADING_PATTERN.test(headingText);
+      const isExcludedDecl =
+        resolved.excludeDeclarations && DECLARATIONS_HEADING_PATTERN.test(headingText);
+      const isExcludedTableOrLegendHeading =
+        (resolved.excludeTables || resolved.excludeLegends) &&
+        LEGEND_PARAGRAPH_PATTERN.test(strippedHeading);
+
+      if (excludedHeadingLevel !== null && level > excludedHeadingLevel) {
+        // Nested subheading inside an already excluded parent section (e.g., ### Funding under ## Declarations)
+        excludedLabels.push(sec.label ?? strippedHeading.trim());
         additionalExcluded.push({
           start: sec.start,
           end: sec.end,
           reason: 'user-excluded-section',
         });
         continue;
-      } else {
-        inExcludedTailHeading = false;
       }
+
+      if (isExcludedRef || isExcludedDecl || isExcludedTableOrLegendHeading) {
+        excludedHeadingLevel = level;
+        excludedLabels.push(sec.label ?? strippedHeading.trim());
+        additionalExcluded.push({
+          start: sec.start,
+          end: sec.end,
+          reason: 'user-excluded-section',
+        });
+        continue;
+      }
+
+      // Sibling or higher-level included heading exits excluded subtree
+      excludedHeadingLevel = null;
+      continue;
     }
 
-    if (inExcludedTailHeading) {
+    if (excludedHeadingLevel !== null) {
       additionalExcluded.push({
         start: sec.start,
         end: sec.end,
@@ -120,18 +228,38 @@ export function applyDocumentScopePreset(
       continue;
     }
 
-    if (scopePreset === 'main-text-and-methods' && sec.kind === 'table') {
+    if (resolved.excludeTables && sec.kind === 'table') {
       excludedLabels.push(sec.label ?? `Table [${sec.start}, ${sec.end})`);
       additionalExcluded.push({
         start: sec.start,
         end: sec.end,
         reason: 'user-excluded-section',
       });
+      continue;
+    }
+
+    if (resolved.excludeLegends && sec.kind === 'paragraph') {
+      const slice = doc.text.slice(sec.start, Math.min(sec.end, sec.start + 64));
+      if (LEGEND_PARAGRAPH_PATTERN.test(slice)) {
+        excludedLabels.push(sec.label ?? slice.trim().slice(0, 32));
+        additionalExcluded.push({
+          start: sec.start,
+          end: sec.end,
+          reason: 'user-excluded-section',
+        });
+      }
     }
   }
 
   if (additionalExcluded.length === 0) {
-    return { parsedDocument: doc, excludedSectionLabels: [] };
+    const baseExcludedChars = doc.excludedRanges.reduce((sum, r) => sum + (r.end - r.start), 0);
+    return {
+      parsedDocument: doc,
+      excludedSectionLabels: [],
+      excludedCharCount: baseExcludedChars,
+      includedCharCount: Math.max(0, doc.text.length - baseExcludedChars),
+      rawInputLimitNote,
+    };
   }
 
   const allRanges = [...doc.excludedRanges, ...additionalExcluded].sort(
@@ -150,12 +278,18 @@ export function applyDocumentScopePreset(
     }
   }
 
+  const parsedDocument = validateParsedDocument({
+    ...doc,
+    excludedRanges: merged,
+  });
+  const excludedCharCount = merged.reduce((sum, r) => sum + (r.end - r.start), 0);
+
   return {
-    parsedDocument: validateParsedDocument({
-      ...doc,
-      excludedRanges: merged,
-    }),
+    parsedDocument,
     excludedSectionLabels: Array.from(new Set(excludedLabels)),
+    excludedCharCount,
+    includedCharCount: Math.max(0, parsedDocument.text.length - excludedCharCount),
+    rawInputLimitNote,
   };
 }
 

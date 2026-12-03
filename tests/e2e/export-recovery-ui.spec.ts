@@ -30,17 +30,24 @@ test.describe('C4: Export and recovery workspace', () => {
     await page.getByRole('button', { name: 'Preview change' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('button', { name: 'Approve and save' }).click();
-    await expect(page.getByText('2,4-dinitrophenol')).toBeVisible();
+    await expect(
+      page.getByTestId('expression-row').getByText('2,4-dinitrophenol', { exact: true }),
+    ).toBeVisible();
 
     await page.getByRole('button', { name: 'New concept' }).click();
     await page.getByLabel('Initial expression text').fill('=1+1');
     await page.getByRole('button', { name: 'Preview change' }).click();
     await page.getByRole('button', { name: 'Approve and save' }).click();
-    await expect(page.getByText('=1+1')).toBeVisible();
+    await expect(page.getByTestId('concept-card')).toHaveCount(2);
+    await expect(
+      page.getByTestId('expression-row').getByText('=1+1', { exact: true }),
+    ).toBeVisible();
 
-    // Navigate to Export & Recovery
-    await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Export & Recovery Workspace' })).toBeVisible();
+    // Navigate to Data Management
+    await page.getByRole('link', { name: 'Data Management', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Import, export and protect your workspace' }),
+    ).toBeVisible();
     await expect(page.getByText(/Browser storage is not a permanent backup/i)).toBeVisible();
     await expect(page.getByText(/recoverable backups are limited to 16 MiB/i)).toBeVisible();
     await expect(page.getByText(/selected backup file must be 16 MiB or smaller/i)).toBeVisible();
@@ -172,8 +179,13 @@ test.describe('C4: Export and recovery workspace', () => {
     await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
 
     await emptyPage.getByRole('link', { name: 'Lexicon', exact: true }).click();
-    await expect(emptyPage.getByText('2,4-dinitrophenol')).toBeVisible();
-    await expect(emptyPage.getByText('=1+1')).toBeVisible();
+    await expect(emptyPage.getByTestId('concept-card')).toHaveCount(2);
+    await expect(
+      emptyPage.getByTestId('expression-row').getByText('2,4-dinitrophenol', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      emptyPage.getByTestId('expression-row').getByText('=1+1', { exact: true }),
+    ).toBeVisible();
     await emptyContext.close();
 
     // No raw private content in URL or logs or external requests

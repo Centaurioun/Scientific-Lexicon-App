@@ -87,7 +87,10 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
   await replacementPage.getByLabel('Initial expression text').fill('old-only-term');
   await replacementPage.getByRole('button', { name: 'Preview change' }).click();
   await replacementPage.getByRole('button', { name: 'Approve and save' }).click();
-  await expect(replacementPage.getByText('old-only-term')).toBeVisible();
+  await expect(replacementPage.getByTestId('concept-card')).toHaveCount(1);
+  await expect(
+    replacementPage.getByTestId('expression-row').getByText('old-only-term', { exact: true }),
+  ).toBeVisible();
   const currentBefore = await downloadCanonicalBackupOnExchange(replacementPage);
 
   await replacementPage.getByLabel(/Select portable backup file/i).setInputFiles({
@@ -133,14 +136,20 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
   const reopenedReplacement = await downloadCanonicalBackup(replacementPage);
   expect(reopenedReplacement.snapshot).toEqual(replacement);
   await replacementPage.getByRole('link', { name: 'Lexicon', exact: true }).click();
-  await expect(replacementPage.getByText('bağışıklık sistemi', { exact: true })).toBeVisible();
+  await expect(
+    replacementPage.getByTestId('expression-row').getByText('bağışıklık sistemi', { exact: true }),
+  ).toBeVisible();
   await expect(replacementPage.getByText('old-only-term', { exact: true })).toHaveCount(0);
   await replacementContext.close();
 });
 
 async function downloadCanonicalBackupOnExchange(page: import('@playwright/test').Page) {
-  if (!(await page.getByRole('heading', { name: 'Export & Recovery Workspace' }).count())) {
-    await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
+  if (
+    !(await page
+      .getByRole('heading', { name: 'Import, export and protect your workspace' })
+      .count())
+  ) {
+    await page.getByRole('link', { name: 'Data Management', exact: true }).click();
   }
   return downloadCanonicalBackup(page);
 }

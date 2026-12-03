@@ -45,25 +45,37 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
 
     // 5. Open Library, verify TNF-α persisted, add Turkish expression
     await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
-    await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('concept-card')).toHaveCount(1);
+    await expect(
+      page.getByTestId('concept-card').getByRole('heading', { name: 'TNF-α', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId('expression-row').getByText('TNF-α', { exact: true }),
+    ).toBeVisible();
 
     await page.getByRole('button', { name: 'Add expression' }).first().click();
     await page.getByLabel('Expression text').fill('tümör nekroz faktörü alfa');
     await page.getByLabel('Expression language').selectOption('tr');
     await page.getByRole('button', { name: 'Preview change' }).click();
     await page.getByRole('button', { name: 'Approve and save' }).click();
-    await expect(page.getByText('tümör nekroz faktörü alfa')).toBeVisible();
+    await expect(
+      page.getByTestId('expression-row').getByText('tümör nekroz faktörü alfa', { exact: true }),
+    ).toBeVisible();
 
-    // Reload and verify case-sensitive search works after reload
+    // Reload and verify exact scientific case-sensitive search works after reload
     await page.reload();
-    await page.getByLabel('Search expressions (case-sensitive)').fill('TNF-α');
-    await expect(page.getByTestId('expression-row').filter({ hasText: 'TNF-α' }).first()).toBeVisible();
-    await page.getByLabel('Search expressions (case-sensitive)').fill('tnf-α');
+    await page.locator('#library-lookup-mode').selectOption('substring');
+    const searchInput = page.locator('#library-search');
+    await searchInput.fill('TNF-α');
+    await expect(
+      page.getByTestId('expression-row').getByText('TNF-α', { exact: true }),
+    ).toBeVisible();
+    await searchInput.fill('tnf-α');
     await expect(page.getByText(/No matching expressions/i)).toBeVisible();
-    await page.getByLabel('Search expressions (case-sensitive)').fill('');
+    await searchInput.fill('');
 
     // 6. Export CSV + download complete backup
-    await page.getByRole('link', { name: 'Data & Recovery', exact: true }).click();
+    await page.getByRole('link', { name: 'Data Management', exact: true }).click();
     const csvDownloadPromise = page.waitForEvent('download');
     await page.getByRole('button', { name: /Download CSV export/i }).click();
     const csvDownload = await csvDownloadPromise;

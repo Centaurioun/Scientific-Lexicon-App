@@ -17,7 +17,13 @@ test('session-only extraction leaks no raw marker, explicit consent retains sour
   await page.getByLabel('Initial expression text').fill('TNF-α');
   await page.getByRole('button', { name: 'Preview change' }).click();
   await page.getByRole('button', { name: 'Approve and save' }).click();
-  await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('concept-card')).toHaveCount(1);
+  await expect(
+    page.getByTestId('concept-card').getByRole('heading', { name: 'TNF-α', exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByTestId('expression-row').getByText('TNF-α', { exact: true }),
+  ).toBeVisible();
 
   await page.goto('/extraction');
   await page

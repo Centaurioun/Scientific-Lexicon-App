@@ -47,13 +47,23 @@ test.describe('C5 / G4: Real-data readiness probes (separate from G3)', () => {
       expect(tabA.getByTestId('library-revision')).toContainText('Rev 1'),
       expect(tabB.getByTestId('library-revision')).toContainText('Rev 1'),
     ]);
-    const visibleCounts = await Promise.all([
-      tabA.getByText('CD4+', { exact: true }).count(),
-      tabA.getByText('IL-6', { exact: true }).count(),
+    await Promise.all([
+      expect(tabA.getByTestId('concept-card')).toHaveCount(1),
+      expect(tabB.getByTestId('concept-card')).toHaveCount(1),
+      expect(tabA.getByTestId('expression-row')).toHaveCount(1),
+      expect(tabB.getByTestId('expression-row')).toHaveCount(1),
     ]);
-    expect(visibleCounts.reduce((sum, count) => sum + count, 0)).toBe(1);
-    expect(await tabB.getByText('CD4+', { exact: true }).count()).toBe(visibleCounts[0]);
-    expect(await tabB.getByText('IL-6', { exact: true }).count()).toBe(visibleCounts[1]);
+    const tabARowCounts = await Promise.all([
+      tabA.getByTestId('expression-row').getByText('CD4+', { exact: true }).count(),
+      tabA.getByTestId('expression-row').getByText('IL-6', { exact: true }).count(),
+    ]);
+    expect(tabARowCounts.reduce((sum, count) => sum + count, 0)).toBe(1);
+    expect(
+      await tabB.getByTestId('expression-row').getByText('CD4+', { exact: true }).count(),
+    ).toBe(tabARowCounts[0]);
+    expect(
+      await tabB.getByTestId('expression-row').getByText('IL-6', { exact: true }).count(),
+    ).toBe(tabARowCounts[1]);
   });
 
   test('displays explicit browser storage persistence status and origin-isolation warning', async ({

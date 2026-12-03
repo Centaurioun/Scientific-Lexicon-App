@@ -35,7 +35,13 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     await page.getByRole('button', { name: 'Approve and save' }).click();
 
     await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
-    await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('concept-card')).toHaveCount(1);
+    await expect(
+      page.getByTestId('concept-card').getByRole('heading', { name: 'TNF-α', exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId('expression-row').getByText('TNF-α', { exact: true }),
+    ).toBeVisible();
 
     // Add Turkish expression to TNF-α concept
     await page.getByRole('button', { name: /Add expression/i }).click();
@@ -50,8 +56,14 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     // Reload and verify persistence + search
     await page.reload();
     await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
-    await expect(page.getByTestId('concept-card').getByText('TNF-α', { exact: true })).toBeVisible();
-    await expect(page.getByTestId('concept-card').getByText('tümör nekroz faktörü alfa', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('concept-card')).toHaveCount(1);
+    await expect(page.getByTestId('expression-row')).toHaveCount(2);
+    await expect(
+      page.getByTestId('expression-row').getByText('TNF-α', { exact: true }),
+    ).toBeVisible();
+    await expect(
+      page.getByTestId('expression-row').getByText('tümör nekroz faktörü alfa', { exact: true }),
+    ).toBeVisible();
 
     // Create two distinct concepts both having "PD"
     for (let i = 0; i < 2; i += 1) {
@@ -63,7 +75,9 @@ test.describe('bilingual terminology library workspace (A5)', () => {
       await page.getByRole('button', { name: 'Approve and save' }).click();
     }
 
-    await page.getByLabel('Search expressions (case-sensitive)').fill('PD');
+    await page.locator('#library-lookup-mode').selectOption('substring');
+    await page.locator('#library-search').fill('PD');
+    await expect(page.getByTestId('concept-card')).toHaveCount(2);
     await expect(page.getByTestId('expression-row')).toHaveCount(2);
   });
 

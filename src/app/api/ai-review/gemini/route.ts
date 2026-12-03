@@ -1,15 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
-  isAllowedProviderModel,
   parseUpstreamProviderJsonResponse,
-  type ProviderReviewInvokeRequest,
   type ProviderReviewInvokeResponse,
 } from '@/application/ai-providers';
 import { buildProviderReviewPrompt } from '@/application/discover-ai-review';
+import { DISCOVER_AI_REVIEW_SCHEMA_VERSION } from '@/domain/discover-ai-review';
 import {
-  DISCOVER_AI_REVIEW_SCHEMA_VERSION,
-  MAX_DISCOVER_AI_REVIEW_PACKET_BYTES,
-} from '@/domain/discover-ai-review';
+  acquireTransportQuota,
+  createUpstreamAbortSignal,
+  MAX_AI_REVIEW_HTTP_BODY_BYTES,
+  readBoundedUtf8RequestBody,
+  recordProviderSuccess,
+  resolveStrictProviderModel,
+  sanitizeTransportException,
+  validateDiscoverAiReviewRequest,
+  verifyAuthorizedExternalCaller,
+} from '@/server/ai-provider-transport';
 
 interface GeminiGenerateContentResponse {
   candidates?: Array<{
@@ -25,8 +31,25 @@ interface GeminiGenerateContentResponse {
 }
 
 export async function POST(req: NextRequest) {
-  const defaultModel = process.env.GEMINI_REVIEW_MODEL?.trim() || 'gemini-2.5-flash';
+  const configuredDefaultModel = process.env.GEMINI_REVIEW_MODEL?.trim() || 'gemini-2.5-flash';
   const apiKey = process.env.GEMINI_API_KEY?.trim();
+
+  const authCheck = verifyAuthorizedExternalCaller(req);
+  if (!authCheck.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        configured: Boolean(apiKey),
+        reachabilityStatus: authCheck.reachabilityStatus,
+        providerId: 'gemini',
+        modelId: configuredDefaultModel,
+        errorCode: authCheck.errorCode,
+        errorMessage: authCheck.errorMessage,
+        errorBoundary: authCheck.errorBoundary,
+      } satisfies ProviderReviewInvokeResponse,
+      { status: authCheck.httpStatus },
+    );
+  }
 
   if (!apiKey) {
     return NextResponse.json(
@@ -35,70 +58,92 @@ export async function POST(req: NextRequest) {
         configured: false,
         reachabilityStatus: 'auth-or-config-missing',
         providerId: 'gemini',
-        modelId: defaultModel,
+        modelId: configuredDefaultModel,
         errorCode: 'GEMINI_API_KEY_MISSING',
         errorMessage:
           'Server environment variable GEMINI_API_KEY is not configured. Export the AI Review Packet JSON or configure GEMINI_API_KEY on the server.',
         setupInstructions:
           'Set GEMINI_API_KEY in the server environment (.env.local) to enable direct Gemini review.',
+        errorBoundary: 'app-route',
       } satisfies ProviderReviewInvokeResponse,
       { status: 503 },
     );
   }
 
+  const defaultModelCheck = resolveStrictProviderModel('gemini', undefined, configuredDefaultModel);
+  if (!defaultModelCheck.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        configured: true,
+        reachabilityStatus: defaultModelCheck.reachabilityStatus,
+        providerId: 'gemini',
+        modelId: configuredDefaultModel,
+        errorCode: defaultModelCheck.errorCode,
+        errorMessage: defaultModelCheck.errorMessage,
+        errorBoundary: defaultModelCheck.errorBoundary,
+      } satisfies ProviderReviewInvokeResponse,
+      { status: defaultModelCheck.httpStatus },
+    );
+  }
+
+  const quota = acquireTransportQuota(authCheck.callerKey);
+  if (!quota.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        configured: true,
+        reachabilityStatus: quota.reachabilityStatus,
+        providerId: 'gemini',
+        modelId: defaultModelCheck.modelId,
+        errorCode: quota.errorCode,
+        errorMessage: quota.errorMessage,
+        errorBoundary: quota.errorBoundary,
+      } satisfies ProviderReviewInvokeResponse,
+      { status: quota.httpStatus },
+    );
+  }
+
   try {
-    const rawBodyText = await req.text();
-    if (new TextEncoder().encode(rawBodyText).byteLength > MAX_DISCOVER_AI_REVIEW_PACKET_BYTES * 2) {
+    const bodyRead = await readBoundedUtf8RequestBody(req, MAX_AI_REVIEW_HTTP_BODY_BYTES);
+    if (!bodyRead.ok) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: bodyRead.reachabilityStatus,
           providerId: 'gemini',
-          modelId: defaultModel,
-          errorCode: 'PAYLOAD_TOO_LARGE',
-          errorMessage: 'Request payload exceeds bounded AI Review packet size limit.',
+          modelId: defaultModelCheck.modelId,
+          errorCode: bodyRead.errorCode,
+          errorMessage: bodyRead.errorMessage,
+          errorBoundary: bodyRead.errorBoundary,
         } satisfies ProviderReviewInvokeResponse,
-        { status: 400 },
+        { status: bodyRead.httpStatus },
       );
     }
 
-    const body = JSON.parse(rawBodyText) as ProviderReviewInvokeRequest;
-    if (!body || body.userConsented !== true) {
+    const validated = await validateDiscoverAiReviewRequest({
+      rawBodyText: bodyRead.text,
+      providerId: 'gemini',
+      configuredDefaultModel,
+    });
+    if (!validated.ok) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
+          reachabilityStatus: validated.reachabilityStatus,
           providerId: 'gemini',
-          modelId: defaultModel,
-          errorCode: 'CONSENT_REQUIRED',
-          errorMessage:
-            'Explicit per-run researcher consent is required before sending candidate groups and snippets to Gemini.',
+          modelId: defaultModelCheck.modelId,
+          errorCode: validated.errorCode,
+          errorMessage: validated.errorMessage,
+          errorBoundary: validated.errorBoundary,
         } satisfies ProviderReviewInvokeResponse,
-        { status: 400 },
+        { status: validated.httpStatus },
       );
     }
 
-    if (
-      !body.packet ||
-      body.packet.schemaVersion !== DISCOVER_AI_REVIEW_SCHEMA_VERSION
-    ) {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          providerId: 'gemini',
-          modelId: defaultModel,
-          errorCode: 'INVALID_PACKET',
-          errorMessage: 'Invalid or unsupported DiscoverAiReviewPacketV1 payload.',
-        } satisfies ProviderReviewInvokeResponse,
-        { status: 400 },
-      );
-    }
-
-    const requestedModel = (body.modelId || defaultModel).trim();
-    const modelId = isAllowedProviderModel('gemini', requestedModel)
-      ? requestedModel
-      : defaultModel;
+    const { request: body, modelId } = validated;
     const prompt = buildProviderReviewPrompt(body.packet);
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
       modelId,
@@ -110,14 +155,9 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
       },
-      signal: AbortSignal.timeout(30_000),
+      signal: createUpstreamAbortSignal(req.signal),
       body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: prompt }],
-          },
-        ],
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {
           responseMimeType: 'application/json',
           temperature: 0.1,
@@ -139,14 +179,14 @@ export async function POST(req: NextRequest) {
           modelId,
           errorCode: parsedRes.errorCode,
           errorMessage: parsedRes.errorMessage,
+          errorBoundary: parsedRes.errorBoundary,
         } satisfies ProviderReviewInvokeResponse,
         { status: 502 },
       );
     }
 
-    const data = parsedRes.data;
     const text = (
-      data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? ''
+      parsedRes.data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('') ?? ''
     ).trim();
 
     if (!text) {
@@ -159,20 +199,45 @@ export async function POST(req: NextRequest) {
           modelId,
           errorCode: 'EMPTY_MODEL_RESPONSE',
           errorMessage: 'Gemini returned an empty response.',
+          errorBoundary: 'upstream-provider',
         } satisfies ProviderReviewInvokeResponse,
         { status: 502 },
       );
     }
 
-    const parsed = JSON.parse(text);
+    let parsedModelJson: Record<string, unknown>;
+    try {
+      const candidate = JSON.parse(text);
+      if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+        throw new Error('non-object');
+      }
+      parsedModelJson = candidate as Record<string, unknown>;
+    } catch {
+      return NextResponse.json(
+        {
+          ok: false,
+          configured: true,
+          reachabilityStatus: 'unverified',
+          providerId: 'gemini',
+          modelId,
+          errorCode: 'MALFORMED_MODEL_JSON',
+          errorMessage: 'Gemini returned malformed JSON content.',
+          errorBoundary: 'upstream-provider',
+        } satisfies ProviderReviewInvokeResponse,
+        { status: 502 },
+      );
+    }
+
     const normalized = {
-      ...parsed,
+      ...parsedModelJson,
       schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
       packetDigest: body.packet.packetDigest,
       providerId: 'gemini',
       modelId,
       generatedAtIso: new Date().toISOString(),
     };
+
+    recordProviderSuccess('gemini');
 
     return NextResponse.json({
       ok: true,
@@ -183,18 +248,21 @@ export async function POST(req: NextRequest) {
       rawResponseJson: JSON.stringify(normalized, null, 2),
     } satisfies ProviderReviewInvokeResponse);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Gemini request failed.';
+    const safe = sanitizeTransportException(err, 'Gemini API');
     return NextResponse.json(
       {
         ok: false,
         configured: true,
-        reachabilityStatus: 'unverified',
+        reachabilityStatus: safe.reachabilityStatus,
         providerId: 'gemini',
-        modelId: defaultModel,
-        errorCode: 'GEMINI_PROVIDER_ERROR',
-        errorMessage: message,
+        modelId: defaultModelCheck.modelId,
+        errorCode: safe.errorCode,
+        errorMessage: safe.errorMessage,
+        errorBoundary: 'unknown',
       } satisfies ProviderReviewInvokeResponse,
-      { status: 502 },
+      { status: safe.httpStatus },
     );
+  } finally {
+    quota.release();
   }
 }

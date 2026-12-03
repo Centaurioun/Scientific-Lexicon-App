@@ -2,15 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { parseUpstreamProviderJsonResponse } from '@/application/ai-providers';
 import {
   DEFAULT_GEMINI_EMBEDDING_MODEL,
-  EmbeddingIndexScopeKey,
-  EmbeddingTaskType,
-  GeminiEmbeddingBatchRequest,
-  GeminiEmbeddingBatchResponse,
-  ValidatedEmbeddingRecord,
+  type EmbeddingIndexScopeKey,
+  type GeminiEmbeddingBatchResponse,
+  type ValidatedEmbeddingRecord,
   validateAndNormalizeEmbeddingVector,
 } from '@/domain/semantic-embeddings';
-
-const MAX_EMBEDDING_ITEMS_PER_REQUEST = 120;
+import {
+  acquireTransportQuota,
+  createUpstreamAbortSignal,
+  MAX_EMBEDDING_HTTP_BODY_BYTES,
+  readBoundedUtf8RequestBody,
+  recordProviderSuccess,
+  resolveStrictEmbeddingModel,
+  sanitizeTransportException,
+  validateGeminiEmbeddingBatchPayload,
+  verifyAuthorizedExternalCaller,
+} from '@/server/ai-provider-transport';
 
 interface GeminiBatchEmbedResponse {
   embeddings?: Array<{
@@ -21,90 +28,109 @@ interface GeminiBatchEmbedResponse {
   };
 }
 
+function errorResponse(
+  params: {
+    configured: boolean;
+    modelId: string;
+    errorCode: string;
+    errorMessage: string;
+    httpStatus: number;
+  },
+): NextResponse<GeminiEmbeddingBatchResponse> {
+  return NextResponse.json(
+    {
+      ok: false,
+      configured: params.configured,
+      modelId: params.modelId,
+      modelVersion: params.configured ? 'v1' : 'unconfigured',
+      taskType: 'SEMANTIC_SIMILARITY',
+      dimension: 0,
+      normalization: 'l2-unit-v1',
+      records: [],
+      errorCode: params.errorCode,
+      errorMessage: params.errorMessage,
+    } satisfies GeminiEmbeddingBatchResponse,
+    { status: params.httpStatus },
+  );
+}
+
 export async function POST(req: NextRequest) {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const configuredModel =
+    process.env.GEMINI_EMBEDDING_MODEL?.trim() || DEFAULT_GEMINI_EMBEDDING_MODEL;
+
+  const authCheck = verifyAuthorizedExternalCaller(req);
+  if (!authCheck.ok) {
+    return errorResponse({
+      configured: Boolean(apiKey),
+      modelId: configuredModel,
+      errorCode: authCheck.errorCode,
+      errorMessage: authCheck.errorMessage,
+      httpStatus: authCheck.httpStatus,
+    });
+  }
+
+  if (!apiKey) {
+    return errorResponse({
+      configured: false,
+      modelId: configuredModel,
+      errorCode: 'GEMINI_API_KEY_MISSING',
+      errorMessage:
+        'Server environment variable GEMINI_API_KEY is not configured. Configure GEMINI_API_KEY on the server or use local deterministic lexical similarity.',
+      httpStatus: 503,
+    });
+  }
+
+  const defaultModelCheck = resolveStrictEmbeddingModel(undefined, configuredModel);
+  if (!defaultModelCheck.ok) {
+    return errorResponse({
+      configured: true,
+      modelId: configuredModel,
+      errorCode: defaultModelCheck.errorCode,
+      errorMessage: defaultModelCheck.errorMessage,
+      httpStatus: defaultModelCheck.httpStatus,
+    });
+  }
+
+  const quota = acquireTransportQuota(authCheck.callerKey);
+  if (!quota.ok) {
+    return errorResponse({
+      configured: true,
+      modelId: defaultModelCheck.modelId,
+      errorCode: quota.errorCode,
+      errorMessage: quota.errorMessage,
+      httpStatus: quota.httpStatus,
+    });
+  }
+
   try {
-    const apiKey = process.env.GEMINI_API_KEY?.trim();
-    const configuredModel =
-      process.env.GEMINI_EMBEDDING_MODEL?.trim() || DEFAULT_GEMINI_EMBEDDING_MODEL;
-
-    if (!apiKey || apiKey.length === 0) {
-      const unconfiguredResp: GeminiEmbeddingBatchResponse = {
-        ok: false,
-        configured: false,
-        modelId: configuredModel,
-        modelVersion: 'unconfigured',
-        taskType: 'SEMANTIC_SIMILARITY',
-        dimension: 0,
-        normalization: 'l2-unit-v1',
-        records: [],
-        errorCode: 'GEMINI_API_KEY_MISSING',
-        errorMessage:
-          'Server environment variable GEMINI_API_KEY is not configured. Configure GEMINI_API_KEY on the server or use local deterministic lexical similarity.',
-      };
-      return NextResponse.json(unconfiguredResp, { status: 503 });
+    const bodyRead = await readBoundedUtf8RequestBody(req, MAX_EMBEDDING_HTTP_BODY_BYTES);
+    if (!bodyRead.ok) {
+      return errorResponse({
+        configured: true,
+        modelId: defaultModelCheck.modelId,
+        errorCode: bodyRead.errorCode,
+        errorMessage: bodyRead.errorMessage,
+        httpStatus: bodyRead.httpStatus,
+      });
     }
 
-    const body = (await req.json()) as GeminiEmbeddingBatchRequest;
-    if (!body || body.userConsented !== true) {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          modelId: configuredModel,
-          modelVersion: 'v1',
-          taskType: 'SEMANTIC_SIMILARITY',
-          dimension: 0,
-          normalization: 'l2-unit-v1',
-          records: [],
-          errorCode: 'CONSENT_REQUIRED',
-          errorMessage:
-            'Explicit per-run user consent is required before sending candidate or lexicon strings to Gemini Embedding 2.',
-        } satisfies GeminiEmbeddingBatchResponse,
-        { status: 400 },
-      );
+    const validated = validateGeminiEmbeddingBatchPayload({
+      rawBodyText: bodyRead.text,
+      configuredDefaultModel: configuredModel,
+    });
+    if (!validated.ok) {
+      return errorResponse({
+        configured: true,
+        modelId: defaultModelCheck.modelId,
+        errorCode: validated.errorCode,
+        errorMessage: validated.errorMessage,
+        httpStatus: validated.httpStatus,
+      });
     }
 
-    if (!Array.isArray(body.items) || body.items.length === 0) {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          modelId: configuredModel,
-          modelVersion: 'v1',
-          taskType: 'SEMANTIC_SIMILARITY',
-          dimension: 0,
-          normalization: 'l2-unit-v1',
-          records: [],
-          errorCode: 'EMPTY_ITEMS',
-          errorMessage: 'At least one item is required for embedding computation.',
-        } satisfies GeminiEmbeddingBatchResponse,
-        { status: 400 },
-      );
-    }
-
-    if (body.items.length > MAX_EMBEDDING_ITEMS_PER_REQUEST) {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          modelId: configuredModel,
-          modelVersion: 'v1',
-          taskType: 'SEMANTIC_SIMILARITY',
-          dimension: 0,
-          normalization: 'l2-unit-v1',
-          records: [],
-          errorCode: 'BATCH_TOO_LARGE',
-          errorMessage: `Embedding batch size (${body.items.length}) exceeds maximum limit of ${MAX_EMBEDDING_ITEMS_PER_REQUEST}.`,
-        } satisfies GeminiEmbeddingBatchResponse,
-        { status: 400 },
-      );
-    }
-
-    const rawModelId = (body.modelId || configuredModel).trim();
-    const modelResource = rawModelId.startsWith('models/')
-      ? rawModelId
-      : `models/${rawModelId}`;
-    const taskType: EmbeddingTaskType = body.taskType || 'SEMANTIC_SIMILARITY';
+    const { request: body, modelId, taskType } = validated;
+    const modelResource = `models/${modelId}`;
 
     const requests = body.items.map((item) => ({
       model: modelResource,
@@ -130,7 +156,7 @@ export async function POST(req: NextRequest) {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
       },
-      signal: AbortSignal.timeout(30_000),
+      signal: createUpstreamAbortSignal(req.signal),
       body: JSON.stringify({ requests }),
     });
 
@@ -139,76 +165,50 @@ export async function POST(req: NextRequest) {
       'Gemini Embedding API',
     );
     if (!parsedRes.ok) {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          modelId: rawModelId,
-          modelVersion: 'v1',
-          taskType,
-          dimension: 0,
-          normalization: 'l2-unit-v1',
-          records: [],
-          errorCode: parsedRes.errorCode,
-          errorMessage: parsedRes.errorMessage,
-        } satisfies GeminiEmbeddingBatchResponse,
-        { status: 502 },
-      );
+      return errorResponse({
+        configured: true,
+        modelId,
+        errorCode: parsedRes.errorCode,
+        errorMessage: parsedRes.errorMessage,
+        httpStatus: 502,
+      });
     }
 
-    const data = parsedRes.data;
-
-    const rawEmbeddings = data.embeddings ?? [];
+    const rawEmbeddings = parsedRes.data.embeddings ?? [];
     if (rawEmbeddings.length !== body.items.length) {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          modelId: rawModelId,
-          modelVersion: 'v1',
-          taskType,
-          dimension: 0,
-          normalization: 'l2-unit-v1',
-          records: [],
-          errorCode: 'EMBEDDING_COUNT_MISMATCH',
-          errorMessage: `Expected ${body.items.length} embeddings from provider, received ${rawEmbeddings.length}.`,
-        } satisfies GeminiEmbeddingBatchResponse,
-        { status: 502 },
-      );
+      return errorResponse({
+        configured: true,
+        modelId,
+        errorCode: 'EMBEDDING_COUNT_MISMATCH',
+        errorMessage: `Expected ${body.items.length} embeddings from provider, received ${rawEmbeddings.length}.`,
+        httpStatus: 502,
+      });
     }
 
     let expectedDimension: number | undefined;
     const nowIso = new Date().toISOString();
     const records: ValidatedEmbeddingRecord[] = [];
 
-    for (let i = 0; i < body.items.length; i++) {
+    for (let i = 0; i < body.items.length; i += 1) {
       const item = body.items[i]!;
       const rawValues = rawEmbeddings[i]?.values;
-      const validated = validateAndNormalizeEmbeddingVector(rawValues, expectedDimension);
-      if (!validated.ok) {
-        return NextResponse.json(
-          {
-            ok: false,
-            configured: true,
-            modelId: rawModelId,
-            modelVersion: 'v1',
-            taskType,
-            dimension: 0,
-            normalization: 'l2-unit-v1',
-            records: [],
-            errorCode: 'INVALID_EMBEDDING_VECTOR',
-            errorMessage: `Item "${item.surface}": ${validated.error}`,
-          } satisfies GeminiEmbeddingBatchResponse,
-          { status: 502 },
-        );
+      const vectorCheck = validateAndNormalizeEmbeddingVector(rawValues, expectedDimension);
+      if (!vectorCheck.ok) {
+        return errorResponse({
+          configured: true,
+          modelId,
+          errorCode: 'INVALID_EMBEDDING_VECTOR',
+          errorMessage: `Item ${i + 1}: ${vectorCheck.error}`,
+          httpStatus: 502,
+        });
       }
 
-      expectedDimension = validated.dimension;
+      expectedDimension = vectorCheck.dimension;
       const scope: EmbeddingIndexScopeKey = {
-        modelId: rawModelId,
+        modelId,
         modelVersion: 'v1',
         taskType,
-        dimension: validated.dimension,
+        dimension: vectorCheck.dimension,
         normalization: 'l2-unit-v1',
       };
 
@@ -218,16 +218,18 @@ export async function POST(req: NextRequest) {
         language: item.language,
         kind: item.kind,
         conceptId: item.conceptId,
-        vector: validated.vector,
+        vector: vectorCheck.vector,
         scope,
         computedAtIso: nowIso,
       });
     }
 
+    recordProviderSuccess('gemini-embeddings');
+
     return NextResponse.json({
       ok: true,
       configured: true,
-      modelId: rawModelId,
+      modelId,
       modelVersion: 'v1',
       taskType,
       dimension: expectedDimension ?? 0,
@@ -235,22 +237,15 @@ export async function POST(req: NextRequest) {
       records,
     } satisfies GeminiEmbeddingBatchResponse);
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected embedding error';
-    return NextResponse.json(
-      {
-        ok: false,
-        configured: Boolean(process.env.GEMINI_API_KEY),
-        modelId: process.env.GEMINI_EMBEDDING_MODEL || DEFAULT_GEMINI_EMBEDDING_MODEL,
-        modelVersion: 'v1',
-        taskType: 'SEMANTIC_SIMILARITY',
-        dimension: 0,
-        normalization: 'l2-unit-v1',
-        records: [],
-        errorCode: 'PROVIDER_REQUEST_FAILED',
-        errorMessage: message,
-      } satisfies GeminiEmbeddingBatchResponse,
-      { status: 502 },
-    );
+    const safe = sanitizeTransportException(err, 'Gemini Embedding API');
+    return errorResponse({
+      configured: true,
+      modelId: defaultModelCheck.modelId,
+      errorCode: safe.errorCode,
+      errorMessage: safe.errorMessage,
+      httpStatus: safe.httpStatus,
+    });
+  } finally {
+    quota.release();
   }
 }
-

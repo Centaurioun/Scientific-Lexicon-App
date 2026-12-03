@@ -12,6 +12,10 @@ import {
 import type { ImradSection } from '@/domain/phrasebank';
 import type { RankedCandidate } from '@/domain/ranking';
 import type { LanguageUse, LibrarySnapshot, Occurrence } from '@/domain/schema';
+import {
+  inferDiscoverExpressionLanguage,
+  type DiscoverSourceLanguageMode,
+} from './bulk-approval-coordinator';
 
 export interface DiscoverInspectorProps {
   selectedGroup: ReviewGroup | null;
@@ -19,6 +23,7 @@ export interface DiscoverInspectorProps {
   selectedRanked: RankedCandidate | null;
   qualityAssessment?: ScientificCandidateAssessment;
   sourceText: string;
+  sourceLanguage?: DiscoverSourceLanguageMode;
   snapshot: LibrarySnapshot | null;
   cartItems: readonly CurationCartItem[];
   rejectedOccurrenceIds: ReadonlySet<string>;
@@ -38,6 +43,7 @@ export function DiscoverInspector({
   selectedRanked,
   qualityAssessment,
   sourceText,
+  sourceLanguage = 'en',
   snapshot,
   cartItems,
   rejectedOccurrenceIds,
@@ -51,15 +57,16 @@ export function DiscoverInspector({
   onRouteToPhrasebank,
 }: DiscoverInspectorProps) {
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
-  const [phraseSection, setPhraseSection] = useState<ImradSection>('methods');
+  const [phraseSection, setPhraseSection] = useState<ImradSection | ''>('');
 
   const activeOccurrence =
     selectedOccurrence ?? selectedGroup?.occurrences[0] ?? null;
   const activeSurface =
     selectedGroup?.displaySurface ?? activeOccurrence?.surface ?? '';
-  const activeLanguage: LanguageUse = /[ğüşıöçĞÜŞİÖÇ]/.test(activeSurface)
-    ? { kind: 'language', tag: 'tr' }
-    : { kind: 'language', tag: 'en' };
+  const activeLanguage: LanguageUse = inferDiscoverExpressionLanguage(
+    activeSurface,
+    sourceLanguage,
+  );
 
   const duplicatePreflight = useMemo(() => {
     if (!snapshot || !activeSurface) return null;
@@ -361,8 +368,9 @@ export function DiscoverInspector({
                 className="select"
                 style={{ width: 'auto', minHeight: '1.9rem', padding: '0.15rem 0.45rem', fontSize: '0.76rem' }}
                 value={phraseSection}
-                onChange={(e) => setPhraseSection(e.target.value as ImradSection)}
+                onChange={(e) => setPhraseSection(e.target.value as ImradSection | '')}
               >
+                <option value="">Select IMRaD section…</option>
                 <option value="introduction">Introduction</option>
                 <option value="methods">Methods</option>
                 <option value="results">Results</option>
@@ -374,7 +382,12 @@ export function DiscoverInspector({
                 type="button"
                 className="btn btn-sm"
                 data-testid="inspector-route-phrasebank-btn"
-                onClick={() => onRouteToPhrasebank(activeSurface, phraseSection)}
+                disabled={!phraseSection}
+                onClick={() => {
+                  if (phraseSection) {
+                    onRouteToPhrasebank(activeSurface, phraseSection);
+                  }
+                }}
               >
                 Save to Phrasebank
               </button>

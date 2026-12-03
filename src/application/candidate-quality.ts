@@ -212,20 +212,104 @@ const ACADEMIC_PHRASE_PATTERNS: readonly RegExp[] = [
 ];
 
 const CLINICAL_PROCEDURE_PATTERNS: readonly RegExp[] = [
-  /\b(probing|bleeding on probing|attachment loss|clinical attachment|scaling|planing|debridement|biopsy|resection|implantation|intubation|catheterization|endoscopy|tomography|radiography|spectroscopy|chromatography|electrophoresis|assay|staining|sequencing|pcr|qpcr|elisa)\b/i,
+  /\b(probing|bleeding on probing|attachment loss|clinical attachment|scaling|planing|debridement|plaque removal|mechanical plaque|biopsy|resection|implantation|intubation|catheterization|endoscopy|tomography|radiography|spectroscopy|chromatography|electrophoresis|assay|staining|sequencing|pcr|qpcr|elisa|oral health-related quality of life)\b/i,
   /\b(sondalama|ataşman kaybı|klinik ataşman|küretaj|biyopsi|rezeksiyon|implantasyon|tomografi|radyografi|spektroskopi|kromatografi)\b/i,
 ];
 
 const METHODS_STATISTICS_PATTERNS: readonly RegExp[] = [
-  /\b(wilcoxon|mann-whitney|kruskal-wallis|kaplan-meier|kolmogorov-smirnov|student'?s?\s+t-test|t-test|chi-square|anova|ancova|regression|logistic regression|cox proportional|odds ratio|hazard ratio|confidence interval|standard deviation|interquartile range|randomi[sz]ed|double-blind|placebo-controlled|bonferroni|shapiro-wilk|spearman|pearson)\b/i,
-  /\b(varyans analizi|lojistik regresyon|güven aralığı|standart sapma|ki-kare|korelasyon)\b/i,
+  /\b(wilcoxon|friedman|mann-whitney|kruskal-wallis|kaplan-meier|kolmogorov-smirnov|student'?s?\s+t-test|t-test|chi-square|anova|ancova|manova|regression|logistic regression|cox proportional|odds ratio|hazard ratio|confidence interval|standard deviation|interquartile range|randomi[sz]ed|double-blind|placebo-controlled|bonferroni|holm|benjamini|multiplicity adjustment|shapiro-wilk|spearman|pearson)\b/i,
+  /\b(varyans analizi|lojistik regresyon|güven aralığı|standart sapma|ki-kare|korelasyon|çoklu karşılaştırma)\b/i,
 ];
 
 const STUDY_LOCAL_LABEL_PATTERN =
   /^(?:group\s+[A-Z0-9IVX]+|cohort\s+[A-Z0-9IVX]+|patient(?:s)?\s+[A-Z0-9#\-]+|subject(?:s)?\s+[A-Z0-9#\-]+|sample\s+[A-Z0-9#\-]+|arm\s+[A-Z0-9IVX]+|site\s+[A-Z0-9#\-]+|case\s+\d+|visit\s+\d+|day\s+\d+|week\s+\d+|month\s+\d+|grup\s+[A-Z0-9IVX]+|hasta\s+\d+|örnek\s+\d+|synthetic\s+cohort|illustrative)$/i;
 
+const GENERIC_NON_TERMINOLOGY_WORDS = new Set([
+  'study',
+  'studies',
+  'result',
+  'results',
+  'method',
+  'methods',
+  'data',
+  'value',
+  'values',
+  'group',
+  'groups',
+  'patient',
+  'patients',
+  'subject',
+  'subjects',
+  'cohort',
+  'cohorts',
+  'effect',
+  'effects',
+  'level',
+  'levels',
+  'rate',
+  'rates',
+  'score',
+  'scores',
+  'time',
+  'year',
+  'years',
+  'case',
+  'cases',
+  'table',
+  'tables',
+  'figure',
+  'figures',
+  'section',
+  'author',
+  'authors',
+  'paper',
+  'article',
+  'review',
+  'trial',
+  'trials',
+  'sample',
+  'samples',
+  'model',
+  'models',
+  'test',
+  'tests',
+  'change',
+  'changes',
+  'increase',
+  'decrease',
+  'difference',
+  'differences',
+  'number',
+  'total',
+  'mean',
+  'median',
+  'range',
+  'finding',
+  'findings',
+  'outcome',
+  'outcomes',
+  'analysis',
+  'analyses',
+  'comparison',
+  'baseline',
+  'follow-up',
+  'sonuç',
+  'sonuçlar',
+  'yöntem',
+  'veri',
+  'veriler',
+  'grup',
+  'gruplar',
+  'hasta',
+  'hastalar',
+  'çalışma',
+]);
+
+const CLAUSE_FRAGMENT_VERB_PATTERN =
+  /\b(?:was|were|is|are|been|being|used\s+to|compared\s+using|showed\s+that|indicated\s+that|demonstrated\s+that|performed\s+using|analyzed\s+with|calculated\s+using)\b/i;
+
 const SCIENTIFIC_AFFIX_PATTERN =
-  /(?:itis|osis|oma|pathy|algia|ectomy|otomy|ostomy|plasty|scopy|graphy|metry|logy|lysis|genesis|poiesis|trophic|philic|phobic|ergic|ase|ine|ide|ate|ium|cyte|blast|clast|kine|ceptor|statin|mab|nib|vir|cillin|mycin|cycline|ation|ition|ment|ance|ence|ity|ism)$/i;
+  /(?:itis|osis|oma|pathy|algia|ectomy|otomy|ostomy|plasty|scopy|graphy|metry|logy|lysis|genesis|poiesis|trophic|philic|phobic|ergic|ase|ine|ide|ate|ium|cyte|blast|clast|kine|ceptor|statin|mab|nib|vir|cillin|mycin|cycline|periodont\w*|gingiv\w*|alveol\w*|subgingiv\w*|biomarker\w*)$/i;
 
 const GREEK_OR_SCIENTIFIC_SYMBOL_PATTERN =
   /[\u0370-\u03FF\u2070-\u209F\u2100-\u214F\u2200-\u22FF+αβγδεζηθικλμνξοπρστυφχψωΔΩμ]/;
@@ -490,10 +574,49 @@ export function assessScientificCandidateQuality(params: {
     });
   }
 
-  let category: ScientificCandidateCategory = 'domain-terminology';
+  const isGenericStandaloneWord =
+    !isProtectedScientificForm &&
+    wordCount === 1 &&
+    GENERIC_NON_TERMINOLOGY_WORDS.has(firstWordLower);
+
+  const hasNonGenericContentWord = words.some(
+    (w) =>
+      !GENERIC_NON_TERMINOLOGY_WORDS.has(w.toLowerCase()) &&
+      !functionWords.has(w.toLowerCase()),
+  );
+
+  const isVerboseClauseFragment =
+    wordCount >= 5 && CLAUSE_FRAGMENT_VERB_PATTERN.test(surface);
+
+  const isCleanMultiWordCompound =
+    !isStudyLocalLabel &&
+    !hasBoundaryFunctionWord &&
+    !isVerboseClauseFragment &&
+    hasNonGenericContentWord &&
+    params.frequency >= 2 &&
+    wordCount >= 2 &&
+    wordCount <= 6;
+
+  const hasPositiveScientificEvidence =
+    isProtectedScientificForm ||
+    isClinicalProcedure ||
+    isMethodsStats ||
+    hasTechnicalAffix ||
+    isCleanMultiWordCompound ||
+    params.state === 'known-form' ||
+    params.state === 'ambiguous';
+
+  // H07: Default to 'uncertain' when no positive scientific evidence exists (never blanket 'domain-terminology')
+  let category: ScientificCandidateCategory = 'uncertain';
   if (isStudyLocalLabel) {
     category = 'study-local-label';
-  } else if (isCitationNoise || hasBoundaryFunctionWord || isShortUnconfirmed) {
+  } else if (
+    isCitationNoise ||
+    hasBoundaryFunctionWord ||
+    isShortUnconfirmed ||
+    isVerboseClauseFragment ||
+    isGenericStandaloneWord
+  ) {
     category = 'low-priority-fragment-or-noise';
   } else if (isAcademicPhrase) {
     category = 'academic-phraseology';
@@ -510,11 +633,23 @@ export function assessScientificCandidateQuality(params: {
     params.containingLongerTermSurface &&
     params.frequency <= 1 &&
     params.state === 'new-candidate' &&
-    !hasTechnicalAffix
+    !hasTechnicalAffix &&
+    !isProtectedScientificForm
   ) {
     category = 'nested-subterm';
+  } else if (
+    hasTechnicalAffix ||
+    isCleanMultiWordCompound ||
+    isProtectedScientificForm ||
+    params.state === 'known-form' ||
+    params.state === 'ambiguous'
+  ) {
+    category = 'domain-terminology';
+  } else {
+    category = 'uncertain';
   }
 
+  // H07: Repetition alone does NOT promote generic/uncertain single words into high-priority domain terms
   let priorityTier: ScientificPriorityTier = 'standard-priority';
   if (
     category === 'low-priority-fragment-or-noise' ||
@@ -525,11 +660,11 @@ export function assessScientificCandidateQuality(params: {
     isProtectedScientificForm ||
     isClinicalProcedure ||
     isMethodsStats ||
-    hasTechnicalAffix ||
-    params.frequency >= 2 ||
-    (wordCount >= 2 && wordCount <= 6 && !hasBoundaryFunctionWord) ||
+    (hasTechnicalAffix && !isGenericStandaloneWord) ||
+    isCleanMultiWordCompound ||
     params.state === 'known-form' ||
-    params.state === 'ambiguous'
+    params.state === 'ambiguous' ||
+    (params.frequency >= 2 && hasPositiveScientificEvidence && !isGenericStandaloneWord)
   ) {
     priorityTier = 'high-priority';
   }
@@ -540,7 +675,10 @@ export function assessScientificCandidateQuality(params: {
     priorityTier !== 'low-priority-review';
 
   const summaryExplanation =
-    signals.map((s) => s.label).join(' · ') || 'Standard deterministic extraction candidate';
+    signals.map((s) => s.label).join(' · ') ||
+    (category === 'uncertain'
+      ? 'Unconfirmed candidate — no positive scientific or lexical signal yet'
+      : 'Standard deterministic extraction candidate');
 
   return {
     category,
@@ -557,6 +695,7 @@ export function assessScientificCandidateQuality(params: {
 /**
  * Evaluates a list of unique ReviewGroups and computes nested-subterm links
  * without hiding or dropping any group.
+ * H14 optimization: uses a token-inverted index over multi-word groups instead of O(N^2) scanning.
  */
 export function assessReviewGroupsScientificQuality(
   groups: readonly ReviewGroup[],
@@ -564,9 +703,25 @@ export function assessReviewGroupsScientificQuality(
 ): Map<string, ScientificCandidateAssessment> {
   const result = new Map<string, ScientificCandidateAssessment>();
 
-  const multiWordGroups = groups.filter(
-    (g) => g.displaySurface.trim().split(/\s+/).length >= 2,
-  );
+  // Build inverted index from each lowercase token -> multi-word container groups
+  const containersByToken = new Map<string, Array<{ key: string; norm: string; display: string }>>();
+  for (const g of groups) {
+    const norm = g.normalizedSurface.toLowerCase();
+    const parts = norm.split(/\s+/);
+    if (parts.length < 2) continue;
+    const entry = { key: g.key, norm, display: g.displaySurface };
+    const seenTokens = new Set<string>();
+    for (const part of parts) {
+      if (!part || seenTokens.has(part)) continue;
+      seenTokens.add(part);
+      let list = containersByToken.get(part);
+      if (!list) {
+        list = [];
+        containersByToken.set(part, list);
+      }
+      list.push(entry);
+    }
+  }
 
   for (const group of groups) {
     const norm = group.normalizedSurface.toLowerCase();
@@ -577,17 +732,20 @@ export function assessReviewGroupsScientificQuality(
     if (primaryContainer) {
       containingLongerTermSurface = primaryContainer;
     } else {
-      for (const longer of multiWordGroups) {
-        if (longer.key === group.key) continue;
-        const longerNorm = longer.normalizedSurface.toLowerCase();
-        if (
-          longerNorm.length > norm.length &&
-          (longerNorm.startsWith(`${norm} `) ||
-            longerNorm.endsWith(` ${norm}`) ||
-            longerNorm.includes(` ${norm} `))
-        ) {
-          containingLongerTermSurface = longer.displaySurface;
-          break;
+      const firstToken = norm.split(/\s+/)[0];
+      const candidates = firstToken ? containersByToken.get(firstToken) : undefined;
+      if (candidates) {
+        for (const longer of candidates) {
+          if (longer.key === group.key) continue;
+          if (
+            longer.norm.length > norm.length &&
+            (longer.norm.startsWith(`${norm} `) ||
+              longer.norm.endsWith(` ${norm}`) ||
+              longer.norm.includes(` ${norm} `))
+          ) {
+            containingLongerTermSurface = longer.display;
+            break;
+          }
         }
       }
     }
