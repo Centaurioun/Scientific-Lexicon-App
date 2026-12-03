@@ -11,6 +11,7 @@ import {
   DEFAULT_PROCESSING_LIMITS,
   MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS,
   parseProcessingLimits,
+  resolveChunkedDocumentCapacityBounds,
   type ProcessingLimits,
 } from '@/domain/processing-limits';
 
@@ -78,9 +79,22 @@ function resolveEffectiveUtf16Ceiling(
   if (!options?.allowChunkedDocumentCapacity) {
     return limits.maxTextUtf16CodeUnits;
   }
-  const chunkedMax =
-    options.maxChunkedDocumentUtf16CodeUnits ?? MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS;
-  return Math.max(limits.maxTextUtf16CodeUnits, chunkedMax);
+  const chunkedMax = options.maxChunkedDocumentUtf16CodeUnits;
+  if (chunkedMax !== undefined) {
+    if (
+      !Number.isSafeInteger(chunkedMax) ||
+      chunkedMax < 1 ||
+      chunkedMax > MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS
+    ) {
+      throw new RangeError(
+        `maxChunkedDocumentUtf16CodeUnits must be a safe integer between 1 and ${MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS.toLocaleString('en-US')}.`,
+      );
+    }
+  }
+  const bounds = resolveChunkedDocumentCapacityBounds(limits);
+  return chunkedMax !== undefined
+    ? Math.min(bounds.maxWholeDocumentUtf16CodeUnits, chunkedMax)
+    : bounds.maxWholeDocumentUtf16CodeUnits;
 }
 
 export function parseDocumentText(
@@ -100,6 +114,12 @@ export function parseDocumentText(
     if (text.length > maxUtf16) {
       throw new InputLimitError(
         `Input text exceeds the ${maxUtf16.toLocaleString('en-US')} UTF-16 character limit (${text.length.toLocaleString('en-US')} provided). Input is rejected rather than truncated.`,
+      );
+    }
+    const byteLength = new TextEncoder().encode(text).byteLength;
+    if (byteLength > limits.maxTxtInputBytes) {
+      throw new InputLimitError(
+        `Input text exceeds the ${limits.maxTxtInputBytes.toLocaleString('en-US')} byte size limit (${byteLength.toLocaleString('en-US')} UTF-8 bytes). Input is rejected rather than truncated.`,
       );
     }
   }

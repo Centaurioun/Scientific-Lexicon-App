@@ -20,11 +20,11 @@ import {
 import {
   DEFAULT_CANDIDATE_OCCURRENCES,
   DEFAULT_PROCESSING_LIMITS,
-  DEFAULT_WHOLE_RUN_CANDIDATE_OCCURRENCES,
   MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS,
   MAX_TEXT_UTF16_CODE_UNITS,
   MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES,
   parseProcessingLimits,
+  resolveChunkedDocumentCapacityBounds,
   WholeRunOccurrenceLimitTracker,
   type ProcessingLimits,
 } from '@/domain/processing-limits';
@@ -195,7 +195,11 @@ export function snapToSafeBoundary(
         isSafeWhitespaceChar(text[i]!) &&
         !isInsideExcludedRange(i + 1, excludedRanges)
       ) {
-        return Math.min(maxOffset, i + 1);
+        const nextPos =
+          text[i] === '\r' && text[i + 1] === '\n' && !isInsideExcludedRange(i + 2, excludedRanges)
+            ? i + 2
+            : i + 1;
+        return Math.min(maxOffset, nextPos);
       }
     }
   }
@@ -244,9 +248,28 @@ export function planBoundedDocumentBlocks(params: {
   const { text, excludedRanges } = params;
   const requestedBlockChars =
     params.maxBlockChars ?? params.targetBlockChars ?? DEFAULT_BLOCK_TARGET_CHARS;
-  const maxBlockChars = Math.max(MIN_BLOCK_TARGET_CHARS, Math.floor(requestedBlockChars));
-  const maxBlocks = Math.max(1, params.maxBlocks ?? MAX_TOTAL_CHUNKED_BLOCKS);
-  const overlapChars = Math.max(0, Math.floor(params.overlapChars));
+  if (!Number.isSafeInteger(requestedBlockChars) || requestedBlockChars < 1) {
+    throw new RangeError('maxBlockChars must be a positive safe integer.');
+  }
+  const maxBlockChars = Math.max(
+    MIN_BLOCK_TARGET_CHARS,
+    Math.min(MAX_TEXT_UTF16_CODE_UNITS, requestedBlockChars),
+  );
+  const requestedMaxBlocks = params.maxBlocks ?? MAX_TOTAL_CHUNKED_BLOCKS;
+  if (
+    !Number.isSafeInteger(requestedMaxBlocks) ||
+    requestedMaxBlocks < 1 ||
+    requestedMaxBlocks > MAX_TOTAL_CHUNKED_BLOCKS
+  ) {
+    throw new RangeError(
+      `maxBlocks must be a safe integer between 1 and ${MAX_TOTAL_CHUNKED_BLOCKS}.`,
+    );
+  }
+  const maxBlocks = requestedMaxBlocks;
+  if (!Number.isSafeInteger(params.overlapChars) || params.overlapChars < 0) {
+    throw new RangeError('overlapChars must be a non-negative safe integer.');
+  }
+  const overlapChars = params.overlapChars;
 
   if (text.length <= maxBlockChars) {
     return [
@@ -416,14 +439,47 @@ export async function analyzeTextInBoundedBlocks(
     throw new InputLimitError('Input text must not be empty or whitespace-only.');
   }
 
-  const maxBlockChars =
+  const requestedBlockChars =
     options.maxBlockChars ?? options.targetBlockChars ?? DEFAULT_BLOCK_TARGET_CHARS;
+  if (!Number.isSafeInteger(requestedBlockChars) || requestedBlockChars < 1) {
+    throw new RangeError('maxBlockChars must be a positive safe integer.');
+  }
+  if (
+    options.minOverlapChars !== undefined &&
+    (!Number.isSafeInteger(options.minOverlapChars) ||
+      options.minOverlapChars < 0 ||
+      options.minOverlapChars > MAX_TEXT_UTF16_CODE_UNITS)
+  ) {
+    throw new RangeError(
+      `minOverlapChars must be a safe integer between 0 and ${MAX_TEXT_UTF16_CODE_UNITS}.`,
+    );
+  }
+  if (
+    options.maxWholeDocumentUtf16CodeUnits !== undefined &&
+    (!Number.isSafeInteger(options.maxWholeDocumentUtf16CodeUnits) ||
+      options.maxWholeDocumentUtf16CodeUnits < 1 ||
+      options.maxWholeDocumentUtf16CodeUnits > MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS)
+  ) {
+    throw new RangeError(
+      `maxWholeDocumentUtf16CodeUnits must be a safe integer between 1 and ${MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS}.`,
+    );
+  }
+  if (
+    options.maxWholeRunCandidateOccurrences !== undefined &&
+    (!Number.isSafeInteger(options.maxWholeRunCandidateOccurrences) ||
+      options.maxWholeRunCandidateOccurrences < 1 ||
+      options.maxWholeRunCandidateOccurrences > MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES)
+  ) {
+    throw new RangeError(
+      `maxWholeRunCandidateOccurrences must be a safe integer between 1 and ${MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES}.`,
+    );
+  }
 
+  const bounds = resolveChunkedDocumentCapacityBounds(limits);
   const effectiveWholeDocumentUtf16Limit =
-    options.maxWholeDocumentUtf16CodeUnits ??
-    (limits.maxTextUtf16CodeUnits < MAX_TEXT_UTF16_CODE_UNITS
-      ? limits.maxTextUtf16CodeUnits
-      : MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS);
+    options.maxWholeDocumentUtf16CodeUnits !== undefined
+      ? Math.min(bounds.maxWholeDocumentUtf16CodeUnits, options.maxWholeDocumentUtf16CodeUnits)
+      : bounds.maxWholeDocumentUtf16CodeUnits;
 
   if (text.length > effectiveWholeDocumentUtf16Limit) {
     throw new InputLimitError(
@@ -431,18 +487,29 @@ export async function analyzeTextInBoundedBlocks(
     );
   }
 
-  const effectiveWholeRunOccurrenceLimit = Math.min(
-    MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES,
-    Math.max(
-      1,
-      options.maxWholeRunCandidateOccurrences ??
-        (limits.maxCandidateOccurrences < DEFAULT_CANDIDATE_OCCURRENCES
-          ? limits.maxCandidateOccurrences
-          : Math.max(limits.maxCandidateOccurrences, DEFAULT_WHOLE_RUN_CANDIDATE_OCCURRENCES)),
-    ),
-  );
+  if (text.length > limits.maxTextUtf16CodeUnits) {
+    const byteLength = new TextEncoder().encode(text).byteLength;
+    if (byteLength > limits.maxTxtInputBytes) {
+      throw new InputLimitError(
+        `Input text exceeds the ${limits.maxTxtInputBytes.toLocaleString('en-US')} byte size limit (${byteLength.toLocaleString('en-US')} UTF-8 bytes). Input is rejected rather than truncated.`,
+      );
+    }
+  }
+
+  const effectiveWholeRunOccurrenceLimit =
+    limits.maxCandidateOccurrences < DEFAULT_CANDIDATE_OCCURRENCES
+      ? Math.min(
+          limits.maxCandidateOccurrences,
+          options.maxWholeRunCandidateOccurrences ?? limits.maxCandidateOccurrences,
+        )
+      : (options.maxWholeRunCandidateOccurrences ?? bounds.maxWholeRunCandidateOccurrences);
 
   const overlapChars = deriveSafeBlockOverlapChars(snapshot, options.minOverlapChars ?? 192);
+  const safeMaxPerBlockChars =
+    limits.maxTextUtf16CodeUnits > overlapChars * 2 + 512
+      ? Math.min(requestedBlockChars, limits.maxTextUtf16CodeUnits - overlapChars * 2 - 512)
+      : requestedBlockChars;
+  const maxBlockChars = Math.max(MIN_BLOCK_TARGET_CHARS, safeMaxPerBlockChars);
   const blocks = planBoundedDocumentBlocks({
     text,
     maxBlockChars,

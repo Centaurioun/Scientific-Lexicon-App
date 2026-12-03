@@ -1,5 +1,5 @@
 import { compareCodeUnits, type Expression, type Occurrence } from './schema';
-import type { OccurrenceLimitTracker } from './processing-limits';
+import type { OccurrenceSpanTracker } from './processing-limits';
 import type { ParsedDocument } from './document-input';
 import type { AcronymExpansionHypothesis, CandidateEvidence } from './candidate-evidence';
 import type { DictionaryPackSuggestion } from './dictionary-pack';
@@ -43,13 +43,13 @@ export interface RegisteredMatcher {
 }
 
 export interface MatcherOptions {
-  occurrenceTracker?: OccurrenceLimitTracker;
+  occurrenceTracker?: OccurrenceSpanTracker;
   signal?: AbortSignal;
   parsedDocument?: ParsedDocument;
 }
 
 export interface CandidateGenerationOptions {
-  occurrenceTracker?: OccurrenceLimitTracker;
+  occurrenceTracker?: OccurrenceSpanTracker;
   signal?: AbortSignal;
   parsedDocument?: ParsedDocument;
 }

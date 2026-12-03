@@ -869,9 +869,13 @@ export function AiReviewPanel({
           <strong style={{ fontSize: '0.95rem' }} data-testid="ai-review-scope-total">
             {coverageSummary.totalEligibleGroups} candidate groups
             {coverageSummary.scopeMode === 'selected-subset'
-              ? ` in selected subset (of ${coverageSummary.fullRunGroupCount} total in run)`
-              : coverageSummary.excludedBySessionRejectionCount > 0
-                ? ` eligible (${coverageSummary.excludedBySessionRejectionCount} session-rejected of ${coverageSummary.fullRunGroupCount} total in run)`
+              ? ` in selected subset (of ${coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups} total in run${
+                  (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0
+                    ? `; ${coverageSummary.excludedBySessionRejectionCount ?? 0} session-rejected`
+                    : ''
+                })`
+              : (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0
+                ? ` eligible (${coverageSummary.excludedBySessionRejectionCount ?? 0} session-rejected of ${coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups} total in run)`
                 : ''}
           </strong>
           <span

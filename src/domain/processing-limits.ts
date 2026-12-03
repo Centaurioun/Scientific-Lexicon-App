@@ -56,8 +56,44 @@ export class OccurrenceLimitExceededError extends Error {
   }
 }
 
+export interface OccurrenceSpanTracker {
+  readonly limit: number;
+  readonly count: number;
+  add(start: number, end: number): boolean;
+}
+
+/**
+ * Resolves consistent whole-document and whole-run capacity bounds from user-configured
+ * per-block ProcessingLimits, strictly preserving lowered user caps.
+ */
+export function resolveChunkedDocumentCapacityBounds(limits: ProcessingLimits): {
+  readonly maxTxtInputBytes: number;
+  readonly maxWholeDocumentUtf16CodeUnits: number;
+  readonly maxPerBlockUtf16CodeUnits: number;
+  readonly maxPerBlockCandidateOccurrences: number;
+  readonly maxWholeRunCandidateOccurrences: number;
+} {
+  const validated = parseProcessingLimits(limits);
+  return {
+    maxTxtInputBytes: validated.maxTxtInputBytes,
+    maxWholeDocumentUtf16CodeUnits:
+      validated.maxTextUtf16CodeUnits < MAX_TEXT_UTF16_CODE_UNITS
+        ? validated.maxTextUtf16CodeUnits
+        : MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS,
+    maxPerBlockUtf16CodeUnits: validated.maxTextUtf16CodeUnits,
+    maxPerBlockCandidateOccurrences: validated.maxCandidateOccurrences,
+    maxWholeRunCandidateOccurrences:
+      validated.maxCandidateOccurrences < DEFAULT_CANDIDATE_OCCURRENCES
+        ? validated.maxCandidateOccurrences
+        : Math.max(
+            validated.maxCandidateOccurrences,
+            DEFAULT_WHOLE_RUN_CANDIDATE_OCCURRENCES,
+          ),
+  };
+}
+
 /** Counts unique half-open UTF-16 spans across matcher and candidate generation within a single pass or block. */
-export class OccurrenceLimitTracker {
+export class OccurrenceLimitTracker implements OccurrenceSpanTracker {
   private readonly spans = new Set<string>();
 
   constructor(readonly limit: number) {
@@ -88,7 +124,7 @@ export class OccurrenceLimitTracker {
  * FC02: Counts unique half-open global UTF-16 spans across a multi-block chunked extraction run
  * up to `MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES` (while each block enforces its per-block `OccurrenceLimitTracker`).
  */
-export class WholeRunOccurrenceLimitTracker {
+export class WholeRunOccurrenceLimitTracker implements OccurrenceSpanTracker {
   private readonly spans = new Set<string>();
 
   constructor(readonly limit: number = DEFAULT_WHOLE_RUN_CANDIDATE_OCCURRENCES) {

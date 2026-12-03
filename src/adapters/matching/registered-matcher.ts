@@ -11,6 +11,7 @@ import { compareCodeUnits, type Expression, type Occurrence } from '@/domain/sch
 import {
   DEFAULT_PROCESSING_LIMITS,
   OccurrenceLimitTracker,
+  type OccurrenceSpanTracker,
 } from '@/domain/processing-limits';
 import { isSpanEligibleInDocument } from '@/domain/document-input';
 
@@ -99,7 +100,7 @@ interface GroupedOccurrence {
 class OccurrenceCollector {
   private readonly bySpan = new Map<string, GroupedOccurrence>();
 
-  constructor(private readonly tracker: OccurrenceLimitTracker) {}
+  constructor(private readonly tracker: OccurrenceSpanTracker) {}
 
   add(hit: RawHit): void {
     const key = `${hit.start}:${hit.end}`;
@@ -161,7 +162,7 @@ class OccurrenceCollector {
   }
 }
 
-function newTracker(options?: MatcherOptions): OccurrenceLimitTracker {
+function newTracker(options?: MatcherOptions): OccurrenceSpanTracker {
   return (
     options?.occurrenceTracker ??
     new OccurrenceLimitTracker(DEFAULT_PROCESSING_LIMITS.maxCandidateOccurrences)

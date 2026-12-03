@@ -19,8 +19,12 @@ import {
 } from '@/domain/extraction';
 import {
   DEFAULT_PROCESSING_LIMITS,
+  MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES,
   OccurrenceLimitTracker,
   parseProcessingLimits,
+  resolveChunkedDocumentCapacityBounds,
+  WholeRunOccurrenceLimitTracker,
+  type OccurrenceSpanTracker,
   type ProcessingLimits,
 } from '@/domain/processing-limits';
 import {
@@ -935,6 +939,7 @@ export interface ReconcileExtractionRunInput {
   readonly nextSnapshot: LibrarySnapshot;
   readonly matcher: RegisteredMatcher;
   readonly limits?: ProcessingLimits;
+  readonly wholeRunOccurrenceLimit?: number;
   readonly signal?: AbortSignal;
   readonly sessionResolvedMap?: ReadonlyMap<string, string>;
 }
@@ -954,7 +959,32 @@ export async function reconcileExtractionRunAfterOwnCommit(
   input: ReconcileExtractionRunInput,
 ): Promise<ExtractionRun> {
   const limits = parseProcessingLimits(input.limits ?? DEFAULT_PROCESSING_LIMITS);
-  const occurrenceTracker = new OccurrenceLimitTracker(limits.maxCandidateOccurrences);
+  const isChunkedRun =
+    input.run.text.length > limits.maxTextUtf16CodeUnits ||
+    input.run.occurrences.length > limits.maxCandidateOccurrences;
+
+  let occurrenceTracker: OccurrenceSpanTracker;
+  if (isChunkedRun) {
+    if (
+      input.wholeRunOccurrenceLimit !== undefined &&
+      (!Number.isSafeInteger(input.wholeRunOccurrenceLimit) ||
+        input.wholeRunOccurrenceLimit < 1 ||
+        input.wholeRunOccurrenceLimit > MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES)
+    ) {
+      throw new RangeError(
+        `wholeRunOccurrenceLimit must be a safe integer between 1 and ${MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES}.`,
+      );
+    }
+    const bounds = resolveChunkedDocumentCapacityBounds(limits);
+    const effectiveLimit = Math.min(
+      MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES,
+      input.wholeRunOccurrenceLimit ??
+        Math.max(bounds.maxWholeRunCandidateOccurrences, input.run.occurrences.length),
+    );
+    occurrenceTracker = new WholeRunOccurrenceLimitTracker(effectiveLimit);
+  } else {
+    occurrenceTracker = new OccurrenceLimitTracker(limits.maxCandidateOccurrences);
+  }
   const activeExpressions = activeCanonicalExpressions(input.nextSnapshot);
 
   const knownOccurrences =

@@ -443,6 +443,22 @@ export class DiscoverAiPlanExecutionController {
           };
         }
 
+        const discardRunningPacket = (message: string): AiReviewLedgerState => {
+          if (ledger.plan.packets[packetIdx]?.status !== 'running') {
+            return ledger;
+          }
+          const cleaned = reduceAiReviewLedger(ledger, {
+            type: 'MARK_CANCELLED',
+            packetIndex: packetIdx,
+            errorMessage: message,
+          });
+          if (!this.disposed && myToken === this.executionToken) {
+            ledger = cleaned;
+            options.onLedgerUpdate(ledger, summarizeAiReviewLedger(ledger));
+          }
+          return cleaned;
+        };
+
         const packetTimeout = AbortSignal.timeout(timeoutMs);
         const combinedSignal =
           typeof AbortSignal.any === 'function'
@@ -482,8 +498,8 @@ export class DiscoverAiPlanExecutionController {
             }
             return {
               status: 'cancelled',
-              ledger,
-              summary: summarizeAiReviewLedger(ledger),
+              ledger: cancelled,
+              summary: summarizeAiReviewLedger(cancelled),
             };
           }
 
@@ -495,10 +511,13 @@ export class DiscoverAiPlanExecutionController {
             options.expectedSessionEpoch,
           );
           if (!postErrCheck.valid) {
+            const cleaned = discardRunningPacket(
+              'Discarded in-flight request after live context changed.',
+            );
             return {
               status: 'stale-discarded',
-              ledger,
-              summary: summarizeAiReviewLedger(ledger),
+              ledger: cleaned,
+              summary: summarizeAiReviewLedger(cleaned),
             };
           }
 
@@ -530,10 +549,15 @@ export class DiscoverAiPlanExecutionController {
           options.expectedSessionEpoch,
         );
         if (!postFetchCheck.valid || runAbortController.signal.aborted) {
+          const cleaned = discardRunningPacket(
+            runAbortController.signal.aborted
+              ? 'Cancelled by user.'
+              : 'Discarded stale response after live context changed.',
+          );
           return {
             status: runAbortController.signal.aborted ? 'cancelled' : 'stale-discarded',
-            ledger,
-            summary: summarizeAiReviewLedger(ledger),
+            ledger: cleaned,
+            summary: summarizeAiReviewLedger(cleaned),
           };
         }
 
@@ -559,10 +583,13 @@ export class DiscoverAiPlanExecutionController {
           options.expectedSessionEpoch,
         );
         if (!postBodyCheck.valid) {
+          const cleaned = discardRunningPacket(
+            'Discarded stale response after live context changed.',
+          );
           return {
             status: 'stale-discarded',
-            ledger,
-            summary: summarizeAiReviewLedger(ledger),
+            ledger: cleaned,
+            summary: summarizeAiReviewLedger(cleaned),
           };
         }
 
@@ -624,10 +651,13 @@ export class DiscoverAiPlanExecutionController {
             }),
           )
         ) {
+          const cleaned = discardRunningPacket(
+            'Discarded stale response after live context changed.',
+          );
           return {
             status: 'stale-discarded',
-            ledger,
-            summary: summarizeAiReviewLedger(ledger),
+            ledger: cleaned,
+            summary: summarizeAiReviewLedger(cleaned),
           };
         }
       }

@@ -74,6 +74,7 @@ import {
 import type { CandidateFilter, ExtractionRun } from '@/domain/extraction';
 import {
   DEFAULT_PROCESSING_LIMITS,
+  resolveChunkedDocumentCapacityBounds,
   type ProcessingLimits,
 } from '@/domain/processing-limits';
 import type { RankMode } from '@/domain/ranking';
@@ -1751,6 +1752,7 @@ export function ExtractionWorkspace() {
             nextSnapshot: latestSnapshot,
             matcher: matcherRef.current,
             limits: processingLimits,
+            wholeRunOccurrenceLimit: blockCoverage?.wholeRunOccurrenceLimit,
             sessionResolvedMap,
           });
           if (
@@ -1933,11 +1935,16 @@ export function ExtractionWorkspace() {
                 memory and is not saved unless you explicitly retain it.
               </p>
             </div>
-            <div className="small muted">
-              Effective limits: {processingLimits.maxTxtInputBytes.toLocaleString('en-US')} TXT/MD bytes ·{' '}
-              {processingLimits.maxTextUtf16CodeUnits.toLocaleString('en-US')} UTF-16 chars ·{' '}
-              {processingLimits.maxCandidateOccurrences.toLocaleString('en-US')} distinct occurrence spans (strict reject, no truncation)
-            </div>
+            {(() => {
+              const bounds = resolveChunkedDocumentCapacityBounds(processingLimits);
+              return (
+                <div className="small muted">
+                  Bounded limits: {bounds.maxTxtInputBytes.toLocaleString('en-US')} TXT/MD bytes ·{' '}
+                  {bounds.maxWholeDocumentUtf16CodeUnits.toLocaleString('en-US')} whole-doc UTF-16 chars ({bounds.maxPerBlockUtf16CodeUnits.toLocaleString('en-US')}/block) ·{' '}
+                  {bounds.maxWholeRunCandidateOccurrences.toLocaleString('en-US')} whole-run / {bounds.maxPerBlockCandidateOccurrences.toLocaleString('en-US')} per-block occurrence spans (strict reject, no partial results)
+                </div>
+              );
+            })()}
           </div>
 
           <div

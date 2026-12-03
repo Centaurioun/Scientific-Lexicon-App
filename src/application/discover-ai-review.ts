@@ -535,8 +535,32 @@ export function computeAiReviewCoverageSummary(params: {
   readonly totalEligibleGroups: number;
   readonly packets?: readonly DiscoverAiPacketPlanItem[];
   readonly evaluatedGroupCount?: number;
+  readonly scope?: Pick<
+    DiscoverAiReviewScopeSelection,
+    | 'fullRunGroupCount'
+    | 'scopeMode'
+    | 'outsideSelectedSubsetCount'
+    | 'excludedBySessionRejectionCount'
+  >;
 }): DiscoverAiCoverageSummary {
   const total = Math.max(0, params.totalEligibleGroups);
+  const scopeMetadata = params.scope
+    ? {
+        fullRunGroupCount: Math.max(0, params.scope.fullRunGroupCount),
+        scopeMode: params.scope.scopeMode,
+        outsideSelectedSubsetCount: Math.max(0, params.scope.outsideSelectedSubsetCount),
+        excludedBySessionRejectionCount: Math.max(
+          0,
+          params.scope.excludedBySessionRejectionCount,
+        ),
+      }
+    : {
+        fullRunGroupCount: total,
+        scopeMode: 'all-eligible' as const,
+        outsideSelectedSubsetCount: 0,
+        excludedBySessionRejectionCount: 0,
+      };
+
   if (params.packets && params.packets.length > 0) {
     let pendingCount = 0;
     let runningCount = 0;
@@ -572,6 +596,7 @@ export function computeAiReviewCoverageSummary(params: {
 
     return {
       totalEligibleGroups: total,
+      ...scopeMetadata,
       pendingCount,
       runningCount,
       reviewedCount,
@@ -586,6 +611,7 @@ export function computeAiReviewCoverageSummary(params: {
   const pendingCount = Math.max(0, total - reviewedCount);
   return {
     totalEligibleGroups: total,
+    ...scopeMetadata,
     pendingCount,
     runningCount: 0,
     reviewedCount,
