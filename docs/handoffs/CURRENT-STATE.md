@@ -1,3 +1,9 @@
+# Current checkpoint — FC-B04 (2026-12-03)
+
+FC-B03 delivered at 379588db8e3274da9eb2b2b83f049b255cacd264; ledger 355/355 units, typecheck/build PASS, verified 9-file pinned manifest (206,729,315 bytes), mocked browser installation/cache tests. Native [47173420874](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47173420874) gate/typecheck/units/build PASS at inspection, final result pending. FC-B02 native run cancelled, not failure. Active on explicit Owner prompt: [FC-B04 (FC04 part B)](../overhaul/work-packages/FC-B04-LOCAL-MODEL-DIRECTORY.md). Existing local ONNX directory reuse, trusted local-only asset source and explicit install fallback; actual Mac and real browser model use unverified. No runtime admission yet. G4/G5/G6 unchanged. Earlier checkpoints historical.
+
+---
+
 # Current checkpoint — FC-B03 (2026-12-03)
 
 FC-B02 delivered at 2677ca9bbde5ea55c2d4a867f8829c6117b3c107; ledger reports 346/346 units, typecheck/build PASS; native run [47169834880](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47169834880) gate/typecheck/units/build PASS at inspection, final result pending. Prior FC-B01 native run cancelled, not failure. Active on explicit Owner dispatch: [FC-B03 (FC04 part A)](../overhaul/work-packages/FC-B03-BROWSER-MODEL-INSTALLATION.md). Browser installation/cache only; local disk adapter and inference pending. No runtime or model bytes in repository. G4/G5/G6 unchanged. Earlier checkpoints historical.

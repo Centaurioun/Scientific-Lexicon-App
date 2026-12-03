@@ -1,12 +1,12 @@
 # Final Functional Completion — staged continuation (TF-FC-ADR-003, 2026-12-03)
-Owner replaces the previous single FC01–FC10 execution with short separately dispatched blocks after interrupted FC02. Do not repeat delivered work. Current frozen checkpoint 55a8fda493e59c1599e637aaf0597b2750ed53a4; native run 47140367096 failed 9 TS diagnostics, 3 units failed (332/335), build failed; 47/47 E2E passed. Original full spec and local model contract remain authoritative for behavior and safety. FC-B01 and FC-B02 delivered; only FC-B03 currently authorized on explicit owner prompt. Future rows are planning labels, not executable assignments; create a narrow task from actual latest source/ledger before dispatching each. Adjust split as evidence requires; do not auto-start next block.
+Owner replaces the previous single FC01–FC10 execution with short separately dispatched blocks after interrupted FC02. Do not repeat delivered work. Current frozen checkpoint 55a8fda493e59c1599e637aaf0597b2750ed53a4; native run 47140367096 failed 9 TS diagnostics, 3 units failed (332/335), build failed; 47/47 E2E passed. Original full spec and local model contract remain authoritative for behavior and safety. FC-B01 through FC-B03 delivered; only FC-B04 currently authorized on explicit owner prompt. Future rows are planning labels, not executable assignments; create a narrow task from actual latest source/ledger before dispatching each. Adjust split as evidence requires; do not auto-start next block.
 
 | Block | Scope | Status |
 |---|---|---|
 | FC-B01 | FC01 residual compile/test closure + unfinished FC02 discovery | Delivered at 875597ba13aae67707d5a82dc521c66a7a767229; native run 47160021801 cancelled; prior completed steps retained as historical evidence |
-| FC-B02 | FC03 guarded shared generative AI | Delivered at 2677ca9bbde5ea55c2d4a867f8829c6117b3c107; native 47169834880 final conclusion pending |
-| FC-B03 | FC04 browser model install/cache and exact pinned inventory | Ready: work-packages/FC-B03-BROWSER-MODEL-INSTALLATION.md |
-| FC-B04 | FC04 trusted local model asset path/reuse and desktop adapter boundary | Pending |
+| FC-B02 | FC03 guarded shared generative AI | Delivered at 2677ca9bbde5ea55c2d4a867f8829c6117b3c107; native 47169834880 cancelled; completed steps remain historical evidence |
+| FC-B03 | FC04 browser model install/cache and exact pinned inventory | Delivered at 379588db8e3274da9eb2b2b83f049b255cacd264; native 47173420874 final conclusion pending |
+| FC-B04 | FC04 trusted local model asset path/reuse and desktop adapter boundary | Ready: work-packages/FC-B04-LOCAL-MODEL-DIRECTORY.md |
 | FC-B05 | FC05 exact JS runtime admission and real inference adapter | Pending |
 | FC-B06 | FC06 model-scoped semantic contracts, retire paid embeddings, full incremental index | Pending; split if needed |
 | FC-B07 | FC07 global search/quick navigation | Pending |
