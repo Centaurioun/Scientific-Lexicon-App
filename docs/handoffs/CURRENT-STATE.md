@@ -1,3 +1,9 @@
+# Current checkpoint — FC-B05 (2026-12-03)
+
+FC-B04 delivered at a3f218bf0f8d698eff1807108073b4db26c23d28; ledger 361/361 units, typecheck/build PASS, local source bridge and managed disk fallback implemented with synthetic verification. Native [47177619907](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47177619907) gate/typecheck/units/build PASS at inspection, final pending. FC-B03 native run cancelled. Active on explicit Owner dispatch: [FC-B05 (FC05)](../overhaul/work-packages/FC-B05-LOCAL-EMBEDDING-INFERENCE.md). Exact Transformers.js 4.3.2 and actual inference adapter only, genuine lock admission required; browser/Mac real model inference unverified. FC06–10 pending. G4/G5/G6 unchanged. Earlier checkpoints historical.
+
+---
+
 # Current checkpoint — FC-B04 (2026-12-03)
 
 FC-B03 delivered at 379588db8e3274da9eb2b2b83f049b255cacd264; ledger 355/355 units, typecheck/build PASS, verified 9-file pinned manifest (206,729,315 bytes), mocked browser installation/cache tests. Native [47173420874](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47173420874) gate/typecheck/units/build PASS at inspection, final result pending. FC-B02 native run cancelled, not failure. Active on explicit Owner prompt: [FC-B04 (FC04 part B)](../overhaul/work-packages/FC-B04-LOCAL-MODEL-DIRECTORY.md). Existing local ONNX directory reuse, trusted local-only asset source and explicit install fallback; actual Mac and real browser model use unverified. No runtime admission yet. G4/G5/G6 unchanged. Earlier checkpoints historical.
