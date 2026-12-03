@@ -83,9 +83,9 @@ export function describeInstallStatusLabel(
         sourceKind === 'portable-home-local-dir' ||
         sourceKind === 'managed-local-dir'
       ) {
-        return 'Files installed · inference not yet available';
+        return 'Files installed';
       }
-      return 'Files installed · inference not yet available';
+      return 'Files installed';
     case 'repair-required':
       return 'Repair required';
     case 'cancelled':
@@ -161,7 +161,7 @@ function buildBaseState(
     activeDownloadTarget: null,
     managedDiskHasPartialOrInstalled: false,
     browserCacheHasPartialOrInstalled: false,
-    inferenceImplemented: false,
+    inferenceImplemented: true,
   };
 }
 
@@ -457,7 +457,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
         activeDownloadTarget: null,
         managedDiskHasPartialOrInstalled,
         browserCacheHasPartialOrInstalled,
-        inferenceImplemented: false,
+        inferenceImplemented: true,
       };
     }
 
@@ -493,7 +493,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
         activeDownloadTarget: 'managed-local-dir',
         managedDiskHasPartialOrInstalled: true,
         browserCacheHasPartialOrInstalled,
-        inferenceImplemented: false,
+        inferenceImplemented: true,
       };
     }
 
@@ -522,7 +522,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
         activeDownloadTarget: null,
         managedDiskHasPartialOrInstalled,
         browserCacheHasPartialOrInstalled: true,
-        inferenceImplemented: false,
+        inferenceImplemented: true,
       };
     }
 
@@ -1353,7 +1353,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
         this.lastHostStatus?.managedSource?.verifiedFiles.length,
       ),
       browserCacheHasPartialOrInstalled: Boolean(inspection?.verifiedFiles.length),
-      inferenceImplemented: false,
+      inferenceImplemented: true,
     };
     this.setState(cancelledState);
     return cancelledState;

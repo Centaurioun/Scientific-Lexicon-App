@@ -672,9 +672,7 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
 
     const localFirstState = await unsupportedCacheCtrl.initializeCheck();
     expect(localFirstState.status).toBe('files-installed');
-    expect(localFirstState.statusLabel).toBe(
-      'Files installed · inference not yet available',
-    );
+    expect(localFirstState.statusLabel).toBe('Files installed');
     expect(localFirstState.installSourceKind).toBe('portable-home-local-dir');
     expect(localFirstState.sourceReadOnly).toBe(true);
     expect(localFirstState.storageSupported).toBe(true);
@@ -700,7 +698,8 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
     expect(html).toContain('Existing local model (~/embeddinggemma-2-onnx)');
     expect(html).toContain('Read-only user directory');
     expect(html).toContain('127.0.0.1 loopback mode');
-    expect(html).toContain('Files installed · inference not yet available');
+    expect(html).toContain('Files installed');
+    expect(html).toContain('Not loaded');
     expect(html).not.toContain('local-model-clear-managed-btn');
     expect(html).not.toContain('AI ready');
 

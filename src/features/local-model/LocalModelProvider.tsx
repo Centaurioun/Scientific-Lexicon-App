@@ -16,17 +16,26 @@ import {
 import {
   DEFAULT_LOCAL_MODEL_MEMORY_BOUND_NOTE,
   DEFAULT_LOCAL_MODEL_STORAGE_SCOPE_NOTE,
+  type LocalEmbeddingBatchResult,
+  type LocalEmbeddingInput,
+  type LocalEmbeddingTaskProfile,
   type LocalModelAssetResolver,
   type LocalModelInstallState,
+  type LocalModelRuntimeState,
 } from './local-model-types';
 import {
   describeInstallStatusLabel,
   LocalModelInstallationController,
 } from './local-model-installer';
+import {
+  describeRuntimeStatusLabel,
+  LocalModelInferenceController,
+} from './transformers-embeddinggemma2';
 
 export interface LocalModelContextValue {
   readonly manifest: LocalModelManifest;
   readonly state: LocalModelInstallState;
+  readonly runtimeState: LocalModelRuntimeState;
   readonly resolver: LocalModelAssetResolver;
   readonly installModel: () => Promise<LocalModelInstallState>;
   readonly repairModel: () => Promise<LocalModelInstallState>;
@@ -36,6 +45,14 @@ export interface LocalModelContextValue {
   readonly clearModel: () => Promise<LocalModelInstallState>;
   readonly clearManagedDisk: (confirmClear: boolean) => Promise<LocalModelInstallState>;
   readonly refreshStatus: (refreshLocal?: boolean) => Promise<LocalModelInstallState>;
+  readonly loadAndTestModel: (signal?: AbortSignal) => Promise<LocalModelRuntimeState>;
+  readonly unloadModel: () => Promise<LocalModelRuntimeState>;
+  readonly cancelModelLoad: () => Promise<LocalModelRuntimeState>;
+  readonly embedTextBatch: (
+    inputs: readonly LocalEmbeddingInput[],
+    taskProfile: LocalEmbeddingTaskProfile,
+    signal?: AbortSignal,
+  ) => Promise<LocalEmbeddingBatchResult>;
 }
 
 function createHydrationSafeInitialState(
@@ -77,15 +94,34 @@ function createHydrationSafeInitialState(
     activeDownloadTarget: null,
     managedDiskHasPartialOrInstalled: false,
     browserCacheHasPartialOrInstalled: false,
-    inferenceImplemented: false,
+    inferenceImplemented: true,
+  };
+}
+
+function createInitialRuntimeState(): LocalModelRuntimeState {
+  return {
+    status: 'unloaded',
+    statusLabel: describeRuntimeStatusLabel('unloaded', 'none'),
+    backend: 'none',
+    backendReason: null,
+    executionIsolation: 'main-thread-bounded-async',
+    loadedSourceKind: 'none',
+    loadedSourceGeneration: null,
+    diagnostic: null,
+    errorCode: null,
+    errorMessage: null,
   };
 }
 
 const fallbackController = new LocalModelInstallationController();
+const fallbackInferenceController = new LocalModelInferenceController(
+  fallbackController,
+);
 
 const LocalModelContext = createContext<LocalModelContextValue>({
   manifest: PINNED_EMBEDDING_GEMMA2_MANIFEST,
   state: createHydrationSafeInitialState(PINNED_EMBEDDING_GEMMA2_MANIFEST),
+  runtimeState: createInitialRuntimeState(),
   resolver: fallbackController,
   installModel: async () => fallbackController.getInstallState(),
   repairModel: async () => fallbackController.getInstallState(),
@@ -95,17 +131,25 @@ const LocalModelContext = createContext<LocalModelContextValue>({
   clearModel: async () => fallbackController.getInstallState(),
   clearManagedDisk: async () => fallbackController.getInstallState(),
   refreshStatus: async () => fallbackController.getInstallState(),
+  loadAndTestModel: async () => fallbackInferenceController.getRuntimeState(),
+  unloadModel: async () => fallbackInferenceController.getRuntimeState(),
+  cancelModelLoad: async () => fallbackInferenceController.getRuntimeState(),
+  embedTextBatch: (inputs, taskProfile, signal) =>
+    fallbackInferenceController.embedTextBatch(inputs, taskProfile, signal),
 });
 
 export interface LocalModelProviderProps {
   readonly children: React.ReactNode;
   /** Optional shared controller override for unit/integration tests. */
   readonly controller?: LocalModelInstallationController;
+  /** Optional shared inference controller override for unit/integration tests. */
+  readonly inferenceController?: LocalModelInferenceController;
 }
 
 export function LocalModelProvider({
   children,
   controller: controllerOverride,
+  inferenceController: inferenceOverride,
 }: LocalModelProviderProps) {
   const controllerRef = useRef<LocalModelInstallationController | null>(
     controllerOverride ?? null,
@@ -114,10 +158,23 @@ export function LocalModelProvider({
     controllerRef.current = controllerOverride;
   }
 
+  const inferenceRef = useRef<LocalModelInferenceController | null>(
+    inferenceOverride ?? null,
+  );
+  if (inferenceOverride && inferenceRef.current !== inferenceOverride) {
+    inferenceRef.current = inferenceOverride;
+  }
+
   const [state, setState] = useState<LocalModelInstallState>(() =>
     controllerOverride
       ? controllerOverride.getInstallState()
       : createHydrationSafeInitialState(PINNED_EMBEDDING_GEMMA2_MANIFEST),
+  );
+
+  const [runtimeState, setRuntimeState] = useState<LocalModelRuntimeState>(() =>
+    inferenceOverride
+      ? inferenceOverride.getRuntimeState()
+      : createInitialRuntimeState(),
   );
 
   const ensureController = useCallback((): LocalModelInstallationController => {
@@ -127,19 +184,53 @@ export function LocalModelProvider({
     return controllerRef.current;
   }, []);
 
+  const ensureInferenceController =
+    useCallback((): LocalModelInferenceController => {
+      if (inferenceOverride) {
+        inferenceRef.current = inferenceOverride;
+        return inferenceOverride;
+      }
+      if (!inferenceRef.current) {
+        inferenceRef.current = new LocalModelInferenceController(
+          ensureController(),
+        );
+      }
+      return inferenceRef.current;
+    }, [ensureController, inferenceOverride]);
+
   useEffect(() => {
     const ctrl = ensureController();
+    const infCtrl = ensureInferenceController();
+
     setState(ctrl.getInstallState());
-    const unsubscribe = ctrl.subscribe((next) => {
+    setRuntimeState(infCtrl.getRuntimeState());
+
+    const unsubscribeInstall = ctrl.subscribe((next) => {
       setState(next);
+      void infCtrl.handleSourceChanged();
     });
+    const unsubscribeRuntime = infCtrl.subscribe((nextRuntime) => {
+      setRuntimeState(nextRuntime);
+    });
+
     if (!controllerOverride) {
       void ctrl.initializeCheck();
     }
+
     return () => {
-      unsubscribe();
+      unsubscribeInstall();
+      unsubscribeRuntime();
+      if (!inferenceOverride && inferenceRef.current === infCtrl) {
+        void infCtrl.dispose();
+        inferenceRef.current = null;
+      }
     };
-  }, [controllerOverride, ensureController]);
+  }, [
+    controllerOverride,
+    ensureController,
+    ensureInferenceController,
+    inferenceOverride,
+  ]);
 
   const installModel = useCallback(
     () => ensureController().installOrRepair({ mode: 'install' }),
@@ -176,6 +267,29 @@ export function LocalModelProvider({
     [ensureController],
   );
 
+  const loadAndTestModel = useCallback(
+    (signal?: AbortSignal) =>
+      ensureInferenceController().runSyntheticDiagnostic(signal),
+    [ensureInferenceController],
+  );
+  const unloadModel = useCallback(
+    () => ensureInferenceController().unloadModel(),
+    [ensureInferenceController],
+  );
+  const cancelModelLoad = useCallback(
+    () => ensureInferenceController().cancelLoad(),
+    [ensureInferenceController],
+  );
+  const embedTextBatch = useCallback(
+    (
+      inputs: readonly LocalEmbeddingInput[],
+      taskProfile: LocalEmbeddingTaskProfile,
+      signal?: AbortSignal,
+    ) =>
+      ensureInferenceController().embedTextBatch(inputs, taskProfile, signal),
+    [ensureInferenceController],
+  );
+
   const manifest = controllerOverride
     ? controllerOverride.getManifest()
     : PINNED_EMBEDDING_GEMMA2_MANIFEST;
@@ -186,6 +300,7 @@ export function LocalModelProvider({
     () => ({
       manifest,
       state,
+      runtimeState,
       resolver,
       installModel,
       repairModel,
@@ -195,10 +310,15 @@ export function LocalModelProvider({
       clearModel,
       clearManagedDisk,
       refreshStatus,
+      loadAndTestModel,
+      unloadModel,
+      cancelModelLoad,
+      embedTextBatch,
     }),
     [
       manifest,
       state,
+      runtimeState,
       resolver,
       installModel,
       repairModel,
@@ -208,6 +328,10 @@ export function LocalModelProvider({
       clearModel,
       clearManagedDisk,
       refreshStatus,
+      loadAndTestModel,
+      unloadModel,
+      cancelModelLoad,
+      embedTextBatch,
     ],
   );
 

@@ -372,8 +372,8 @@ describe('FC-B03 (FC04 Part A) — Browser local model manifest, cache, installe
     // Explicit install downloads & verifies all synthetic assets
     const installed = await ctrl.installOrRepair({ mode: 'install' });
     expect(installed.status).toBe('files-installed');
-    expect(installed.statusLabel).toBe('Files installed · inference not yet available');
-    expect(installed.inferenceImplemented).toBe(false);
+    expect(installed.statusLabel).toBe('Files installed');
+    expect(installed.inferenceImplemented).toBe(true);
     expect(installed.verifiedFiles).toHaveLength(manifest.assets.length);
     expect(installed.verifiedBytes).toBe(manifest.totalRequiredBytes);
     expect(fetchedUrls).toHaveLength(manifest.assets.length);
@@ -689,7 +689,9 @@ describe('FC-B03 (FC04 Part A) — Browser local model manifest, cache, installe
         }),
       }),
     );
-    expect(afterHtml).toContain('Files installed · inference not yet available');
+    expect(afterHtml).toContain('Files installed');
+    expect(afterHtml).toContain('Not loaded');
+    expect(afterHtml).toContain('local-model-load-test-btn');
     expect(afterHtml).toContain('local-model-clear-btn');
     expect(afterHtml).not.toContain('AI ready');
     expect(afterHtml).not.toContain('Semantic search active');

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const selected = {
+  '@huggingface/transformers': '4.3.2',
   'wink-nlp': '2.4.0',
   'wink-eng-lite-web-model': '1.8.1',
   ahocorasick: '1.0.2',

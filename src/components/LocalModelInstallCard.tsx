@@ -3,7 +3,10 @@
 import React, { useState } from 'react';
 import { formatBytesCompact } from '@/domain/local-model-manifest';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
-import type { LocalModelInstallStatus } from '@/features/local-model/local-model-types';
+import type {
+  LocalModelInstallStatus,
+  LocalModelRuntimeStatus,
+} from '@/features/local-model/local-model-types';
 
 function resolveStatusTagClass(status: LocalModelInstallStatus): string {
   switch (status) {
@@ -25,10 +28,28 @@ function resolveStatusTagClass(status: LocalModelInstallStatus): string {
   }
 }
 
+function resolveRuntimeStatusTagClass(status: LocalModelRuntimeStatus): string {
+  switch (status) {
+    case 'ready':
+      return 'tag tag-green';
+    case 'loading':
+    case 'validating':
+      return 'tag tag-amber';
+    case 'error':
+      return 'tag tag-danger';
+    case 'cancelled':
+    case 'disposed':
+    case 'unloaded':
+    default:
+      return 'tag';
+  }
+}
+
 export function LocalModelInstallCard() {
   const {
     manifest,
     state,
+    runtimeState,
     installModel,
     repairModel,
     installManagedDisk,
@@ -37,6 +58,9 @@ export function LocalModelInstallCard() {
     clearModel,
     clearManagedDisk,
     refreshStatus,
+    loadAndTestModel,
+    unloadModel,
+    cancelModelLoad,
   } = useLocalModel();
 
   const [confirmClearBrowserOpen, setConfirmClearBrowserOpen] = useState(false);
@@ -80,10 +104,14 @@ export function LocalModelInstallCard() {
   const canCancel =
     state.status === 'downloading' || state.status === 'validating';
 
+  const isRuntimeBusy =
+    runtimeState.status === 'loading' || runtimeState.status === 'validating';
+
   const showClearBrowserCache =
     (state.installSourceKind === 'browser-cache' ||
       state.browserCacheHasPartialOrInstalled) &&
     !canCancel &&
+    !isRuntimeBusy &&
     !confirmClearBrowserOpen;
 
   const showClearManagedDisk =
@@ -91,6 +119,7 @@ export function LocalModelInstallCard() {
     (state.installSourceKind === 'managed-local-dir' ||
       state.managedDiskHasPartialOrInstalled) &&
     !canCancel &&
+    !isRuntimeBusy &&
     !confirmClearManagedOpen;
 
   const handleConfirmClearBrowser = async () => {
@@ -124,14 +153,26 @@ export function LocalModelInstallCard() {
         }}
       >
         <strong>Local EmbeddingGemma 2 (ONNX Q4 · Text-only)</strong>
-        <span
-          className={resolveStatusTagClass(state.status)}
-          data-testid="local-model-status-badge"
-          role="status"
-          aria-live="polite"
-        >
-          {state.statusLabel}
-        </span>
+        <div className="row-inline" style={{ gap: '0.3rem', flexWrap: 'wrap' }}>
+          <span
+            className={resolveStatusTagClass(state.status)}
+            data-testid="local-model-status-badge"
+            role="status"
+            aria-live="polite"
+          >
+            {state.statusLabel}
+          </span>
+          {state.status === 'files-installed' && (
+            <span
+              className={resolveRuntimeStatusTagClass(runtimeState.status)}
+              data-testid="local-model-runtime-status-badge"
+              role="status"
+              aria-live="polite"
+            >
+              {runtimeState.statusLabel}
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -143,6 +184,11 @@ export function LocalModelInstallCard() {
         )}
         {state.loopbackHostEnabled && (
           <span className="tag tag-accent">127.0.0.1 loopback mode</span>
+        )}
+        {runtimeState.backend !== 'none' && (
+          <span className="tag" data-testid="local-model-backend-badge">
+            Backend: {runtimeState.backend.toUpperCase()}
+          </span>
         )}
       </div>
 
@@ -231,12 +277,144 @@ export function LocalModelInstallCard() {
 
       {state.status === 'files-installed' && (
         <div
-          className="small"
-          style={{ color: 'var(--accent)', fontWeight: 600 }}
-          data-testid="local-model-files-installed-note"
+          className="stack-xs"
+          style={{
+            padding: '0.5rem 0.6rem',
+            backgroundColor: '#f8faf7',
+            border: '1px solid var(--d-border)',
+            borderRadius: '5px',
+          }}
+          data-testid="local-model-runtime-panel"
         >
-          Files installed · inference not yet available (ONNX runtime adapter lands in
-          FC-B05). Deterministic lexical similarity remains available offline.
+          <div
+            className="row-inline"
+            style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
+          >
+            <span className="small" style={{ fontWeight: 600 }}>
+              Local ONNX inference runtime (on-demand ·{' '}
+              <span className="mono">{runtimeState.executionIsolation}</span>)
+            </span>
+            {runtimeState.status === 'unloaded' && (
+              <span
+                className="small muted"
+                data-testid="local-model-files-installed-note"
+              >
+                Files verified; model not loaded into memory until requested.
+              </span>
+            )}
+          </div>
+
+          {runtimeState.backendReason && (
+            <div
+              className="small muted"
+              data-testid="local-model-runtime-reason"
+            >
+              {runtimeState.backendReason}
+            </div>
+          )}
+
+          {runtimeState.diagnostic && (
+            <div
+              className="small"
+              data-testid="local-model-diagnostic-result"
+              style={{
+                padding: '0.4rem 0.5rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid var(--d-border)',
+                borderRadius: '4px',
+              }}
+            >
+              <div>
+                <strong>Synthetic EN/TR diagnostic passed:</strong> shape{' '}
+                <span className="mono">
+                  [{runtimeState.diagnostic.shape[0]}, {runtimeState.diagnostic.shape[1]}]
+                </span>{' '}
+                · backend{' '}
+                <span className="mono">
+                  {runtimeState.diagnostic.backend.toUpperCase()}
+                </span>{' '}
+                · {runtimeState.diagnostic.durationMs} ms · norms{' '}
+                <span className="mono">
+                  {runtimeState.diagnostic.vectorNorms[0].toFixed(3)},{' '}
+                  {runtimeState.diagnostic.vectorNorms[1].toFixed(3)}
+                </span>{' '}
+                · pair cosine{' '}
+                <span className="mono">
+                  {runtimeState.diagnostic.cosineSimilarity.toFixed(4)}
+                </span>
+              </div>
+              <div className="muted" style={{ fontSize: '0.73rem', marginTop: '0.15rem' }}>
+                Source: {runtimeState.diagnostic.sourceLabel} ·{' '}
+                {runtimeState.diagnostic.reusedLoadedInstance
+                  ? 'Reused single loaded model instance'
+                  : 'Initialized fresh single model instance'}{' '}
+                · Semantic indexing/global search remains pending FC06.
+              </div>
+            </div>
+          )}
+
+          {(runtimeState.status === 'error' ||
+            runtimeState.status === 'cancelled') &&
+            runtimeState.errorMessage && (
+              <div
+                className="small"
+                style={{
+                  color:
+                    runtimeState.status === 'cancelled'
+                      ? 'var(--muted)'
+                      : 'var(--danger)',
+                }}
+                data-testid="local-model-runtime-error"
+              >
+                {runtimeState.errorMessage} Deterministic lexical similarity remains
+                available offline.
+              </div>
+            )}
+
+          <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+            {!isRuntimeBusy && (
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                data-testid="local-model-load-test-btn"
+                onClick={() => void loadAndTestModel()}
+              >
+                {runtimeState.status === 'ready'
+                  ? 'Re-run synthetic diagnostic'
+                  : runtimeState.status === 'error' ||
+                      runtimeState.status === 'cancelled'
+                    ? 'Retry load & test'
+                    : 'Load & test local model'}
+              </button>
+            )}
+
+            {isRuntimeBusy && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="local-model-cancel-load-btn"
+                onClick={() => void cancelModelLoad()}
+              >
+                Cancel load
+              </button>
+            )}
+
+            {runtimeState.status === 'ready' && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="local-model-unload-btn"
+                onClick={() => void unloadModel()}
+              >
+                Unload from memory
+              </button>
+            )}
+          </div>
+
+          <div className="muted" style={{ fontSize: '0.72rem' }}>
+            Unloading frees in-memory ONNX sessions only; verified browser cache and
+            local disk folders stay intact.
+          </div>
         </div>
       )}
 
@@ -328,7 +506,8 @@ export function LocalModelInstallCard() {
         )}
 
         {(state.status === 'files-installed' || state.loopbackHostEnabled) &&
-          !canCancel && (
+          !canCancel &&
+          !isRuntimeBusy && (
             <button
               type="button"
               className="btn btn-sm"
