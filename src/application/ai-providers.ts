@@ -23,6 +23,10 @@ export interface AiProviderCapabilityStatus {
   providerId: DiscoverAiProviderId;
   displayName: string;
   configured: boolean;
+  callerAuthOpen?: boolean;
+  hasServerCredential?: boolean;
+  siwcClientConfigured?: boolean;
+  requiresSessionOAuthToken?: boolean;
   authorizedEndpointEnabled?: boolean;
   reachabilityStatus: ProviderReachabilityStatus;
   lastSuccessfulRequestIso: string | null;
@@ -38,6 +42,7 @@ export interface AiProvidersStatusResponse {
   providers: Record<DiscoverAiProviderId, AiProviderCapabilityStatus>;
   embeddings: {
     configured: boolean;
+    disabledByPolicy?: boolean;
     authorizedEndpointEnabled?: boolean;
     reachabilityStatus: ProviderReachabilityStatus;
     lastSuccessfulRequestIso: string | null;

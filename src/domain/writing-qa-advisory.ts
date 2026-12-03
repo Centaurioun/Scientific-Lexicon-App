@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { digest } from './changes';
 import type { QaFinding, QaGlossaryEntry, QaSpan } from './writing-qa';
 
 export const StudioAiProviderIdSchema = z.enum(['gemini', 'chatgpt-siwc', 'claude']);
@@ -6,6 +7,7 @@ export type StudioAiProviderId = z.infer<typeof StudioAiProviderIdSchema>;
 
 export const MAX_STUDIO_ADVISORY_PASSAGE_CHARS = 1_200 as const;
 export const MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT = 8 as const;
+export const STUDIO_ADVISORY_DIGEST_VERSION = 'studio-advisory-v1' as const;
 
 export const StudioScopedConceptContextSchema = z
   .object({
@@ -29,6 +31,108 @@ export const StudioFocusedSpanSchema = z
 
 export type StudioFocusedSpan = z.infer<typeof StudioFocusedSpanSchema>;
 
+function validateCanonicalAdvisoryModeAndSpans(
+  req: {
+    readonly mode: 'single-document' | 'bilingual-pair';
+    readonly targetLanguage?: 'en' | 'tr' | 'undetermined';
+    readonly passageText: string;
+    readonly targetPassageText?: string;
+    readonly focusedSpan: StudioFocusedSpan | null;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (req.mode === 'single-document') {
+    if (req.targetLanguage !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'targetLanguage is not valid in single-document mode.',
+      });
+    }
+    if (req.targetPassageText !== undefined && req.targetPassageText.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'targetPassageText is not valid in single-document mode.',
+      });
+    }
+  } else {
+    if (req.targetLanguage === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'targetLanguage is required in bilingual-pair mode.',
+      });
+    }
+    if (!req.targetPassageText || req.targetPassageText.trim().length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'targetPassageText is required in bilingual-pair mode.',
+      });
+    }
+  }
+
+  if (req.focusedSpan) {
+    if (req.focusedSpan.end > req.passageText.length) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'focusedSpan exceeds passageText UTF-16 bounds.',
+      });
+    } else {
+      const sliced = req.passageText.slice(req.focusedSpan.start, req.focusedSpan.end);
+      if (sliced !== req.focusedSpan.surface) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `focusedSpan surface "${req.focusedSpan.surface}" does not match exact passage slice "${sliced}".`,
+        });
+      }
+    }
+  }
+}
+
+/**
+ * Canonical exact outbound advisory payload (separated from consent/token envelope).
+ * Only these bounded fields are hashed into payloadDigest and transmitted to the provider.
+ */
+export const StudioAdvisoryCanonicalPayloadSchema = z
+  .object({
+    provider: StudioAiProviderIdSchema,
+    modelId: z.string().trim().min(1).max(128),
+    mode: z.enum(['single-document', 'bilingual-pair']),
+    sourceLanguage: z.enum(['en', 'tr', 'undetermined']),
+    targetLanguage: z.enum(['en', 'tr', 'undetermined']).optional(),
+    declaredSection: z.string().trim().min(1).max(64),
+    passageText: z.string().min(1).max(MAX_STUDIO_ADVISORY_PASSAGE_CHARS),
+    targetPassageText: z.string().max(MAX_STUDIO_ADVISORY_PASSAGE_CHARS).optional(),
+    focusedSpan: StudioFocusedSpanSchema.nullable(),
+    scopedConcepts: z
+      .array(StudioScopedConceptContextSchema)
+      .max(MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT),
+  })
+  .strict()
+  .superRefine(validateCanonicalAdvisoryModeAndSpans);
+
+export type StudioAdvisoryCanonicalPayload = z.infer<typeof StudioAdvisoryCanonicalPayloadSchema>;
+
+export const StudioAdvisoryConsentEnvelopeSchema = z
+  .object({
+    userConsented: z.literal(true),
+    digestVersion: z.literal(STUDIO_ADVISORY_DIGEST_VERSION),
+    payloadDigest: z.string().regex(/^[a-f0-9]{64}$/),
+    oauthAccessToken: z.string().min(1).max(4096).optional(),
+  })
+  .strict();
+
+export type StudioAdvisoryConsentEnvelope = z.infer<typeof StudioAdvisoryConsentEnvelopeSchema>;
+
+export const StudioContextualAdvisoryEnvelopeSchema = z
+  .object({
+    payload: StudioAdvisoryCanonicalPayloadSchema,
+    consent: StudioAdvisoryConsentEnvelopeSchema,
+  })
+  .strict();
+
+export type StudioContextualAdvisoryEnvelope = z.infer<
+  typeof StudioContextualAdvisoryEnvelopeSchema
+>;
+
 export const StudioContextualAdvisoryRequestSchema = z
   .object({
     userConsented: z.literal(true),
@@ -44,30 +148,60 @@ export const StudioContextualAdvisoryRequestSchema = z
     scopedConcepts: z
       .array(StudioScopedConceptContextSchema)
       .max(MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT),
+    digestVersion: z.literal(STUDIO_ADVISORY_DIGEST_VERSION).optional(),
+    payloadDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    oauthAccessToken: z.string().min(1).max(4096).optional(),
   })
   .strict()
-  .superRefine((req, ctx) => {
-    if (req.focusedSpan) {
-      if (req.focusedSpan.end > req.passageText.length) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'focusedSpan exceeds passageText UTF-16 bounds.',
-        });
-      } else {
-        const sliced = req.passageText.slice(req.focusedSpan.start, req.focusedSpan.end);
-        if (sliced !== req.focusedSpan.surface) {
-          ctx.addIssue({
-            code: 'custom',
-            message: `focusedSpan surface "${req.focusedSpan.surface}" does not match exact passage slice "${sliced}".`,
-          });
-        }
-      }
-    }
-  });
+  .superRefine(validateCanonicalAdvisoryModeAndSpans);
 
 export type StudioContextualAdvisoryRequest = z.infer<
   typeof StudioContextualAdvisoryRequestSchema
 >;
+
+export function toCanonicalAdvisoryPayload(
+  req: StudioAdvisoryCanonicalPayload | StudioContextualAdvisoryRequest,
+): StudioAdvisoryCanonicalPayload {
+  return {
+    provider: req.provider,
+    modelId: req.modelId,
+    mode: req.mode,
+    sourceLanguage: req.sourceLanguage,
+    ...(req.targetLanguage !== undefined ? { targetLanguage: req.targetLanguage } : {}),
+    declaredSection: req.declaredSection,
+    passageText: req.passageText,
+    ...(req.targetPassageText !== undefined ? { targetPassageText: req.targetPassageText } : {}),
+    focusedSpan: req.focusedSpan,
+    scopedConcepts: req.scopedConcepts,
+  };
+}
+
+/**
+ * Versioned SHA-256 digest computed strictly over canonical exact outbound fields.
+ * Excludes manuscript full text, internal UI IDs, and caller/session credentials.
+ */
+export async function computeStudioAdvisoryPayloadDigest(
+  payload: StudioAdvisoryCanonicalPayload,
+): Promise<string> {
+  return digest({
+    digestVersion: STUDIO_ADVISORY_DIGEST_VERSION,
+    provider: payload.provider,
+    modelId: payload.modelId,
+    mode: payload.mode,
+    sourceLanguage: payload.sourceLanguage,
+    targetLanguage: payload.targetLanguage ?? null,
+    declaredSection: payload.declaredSection,
+    passageText: payload.passageText,
+    targetPassageText: payload.targetPassageText ?? null,
+    focusedSpan: payload.focusedSpan,
+    scopedConcepts: payload.scopedConcepts.map((c) => ({
+      conceptId: c.conceptId,
+      preferredLabel: c.preferredLabel,
+      expressions: [...c.expressions],
+      protectedByAssertion: c.protectedByAssertion,
+    })),
+  });
+}
 
 export const StudioAdvisoryItemSchema = z
   .object({
@@ -110,6 +244,51 @@ export interface BoundedPassageWindow {
   readonly focusedSpan: StudioFocusedSpan | null;
 }
 
+function isHighSurrogate(codeUnit: number): boolean {
+  return codeUnit >= 0xd800 && codeUnit <= 0xdbff;
+}
+
+function isLowSurrogate(codeUnit: number): boolean {
+  return codeUnit >= 0xdc00 && codeUnit <= 0xdfff;
+}
+
+function clampToSafeSurrogateBoundaries(
+  fullText: string,
+  start: number,
+  end: number,
+  protectedSpanStart?: number,
+  protectedSpanEnd?: number,
+): { start: number; end: number } {
+  let safeStart = Math.max(0, start);
+  let safeEnd = Math.min(fullText.length, end);
+
+  if (
+    safeStart > 0 &&
+    safeStart < fullText.length &&
+    isLowSurrogate(fullText.charCodeAt(safeStart)) &&
+    isHighSurrogate(fullText.charCodeAt(safeStart - 1))
+  ) {
+    const candidate = safeStart + 1;
+    if (protectedSpanStart === undefined || candidate <= protectedSpanStart) {
+      safeStart = candidate;
+    }
+  }
+
+  if (
+    safeEnd > safeStart &&
+    safeEnd < fullText.length &&
+    isHighSurrogate(fullText.charCodeAt(safeEnd - 1)) &&
+    isLowSurrogate(fullText.charCodeAt(safeEnd))
+  ) {
+    const candidate = safeEnd - 1;
+    if (protectedSpanEnd === undefined || candidate >= protectedSpanEnd) {
+      safeEnd = candidate;
+    }
+  }
+
+  return { start: safeStart, end: safeEnd };
+}
+
 export function extractBoundedPassageWindow(
   fullText: string,
   span: QaSpan | null,
@@ -130,25 +309,27 @@ export function extractBoundedPassageWindow(
     span.end <= span.start ||
     span.end - span.start > safeMax
   ) {
+    const bounded = clampToSafeSurrogateBoundaries(fullText, 0, Math.min(fullText.length, safeMax));
     return {
-      passageText: fullText.slice(0, safeMax),
-      windowOffset: 0,
+      passageText: fullText.slice(bounded.start, bounded.end),
+      windowOffset: bounded.start,
       focusedSpan: null,
     };
   }
 
   const spanLen = span.end - span.start;
   const padding = Math.floor((safeMax - spanLen) / 2);
-  const windowStart = Math.max(0, span.start - padding);
-  const windowEnd = Math.min(fullText.length, windowStart + safeMax);
-  const passageText = fullText.slice(windowStart, windowEnd);
-  const localStart = span.start - windowStart;
-  const localEnd = span.end - windowStart;
+  const rawStart = Math.max(0, span.start - padding);
+  const rawEnd = Math.min(fullText.length, rawStart + safeMax);
+  const bounded = clampToSafeSurrogateBoundaries(fullText, rawStart, rawEnd, span.start, span.end);
+  const passageText = fullText.slice(bounded.start, bounded.end);
+  const localStart = span.start - bounded.start;
+  const localEnd = span.end - bounded.start;
   const surface = passageText.slice(localStart, localEnd);
 
   return {
     passageText,
-    windowOffset: windowStart,
+    windowOffset: bounded.start,
     focusedSpan:
       surface.length > 0 && surface.length <= 256
         ? {
@@ -187,12 +368,50 @@ export function buildScopedConceptContexts(
   });
 }
 
-export function validateAndGroundStudioAdvisoryItems(
+const VALID_ADVISORY_STATUSES = new Set<StudioAdvisoryItem['status']>([
+  'consistent',
+  'terminology-drift',
+  'register-advisory',
+  'bilingual-alignment-note',
+  'protected-term-notice',
+]);
+
+export interface StudioAdvisoryGroundingEvaluation {
+  readonly ok: true;
+  readonly advisory: StudioContextualAdvisoryResponse;
+  readonly rejectedItemCount: number;
+  readonly rejectionReasons: readonly string[];
+}
+
+export interface StudioAdvisoryGroundingFailure {
+  readonly ok: false;
+  readonly errorCode: 'MALFORMED_ADVISORY_ENVELOPE' | 'UNGROUNDED_ADVISORY_RESPONSE';
+  readonly errorMessage: string;
+}
+
+export function evaluateAndGroundStudioAdvisoryItems(
   rawPayload: unknown,
-  request: StudioContextualAdvisoryRequest,
+  request: StudioAdvisoryCanonicalPayload | StudioContextualAdvisoryRequest,
   provider: StudioAiProviderId,
   modelId: string,
-): StudioContextualAdvisoryResponse {
+): StudioAdvisoryGroundingEvaluation | StudioAdvisoryGroundingFailure {
+  if (typeof rawPayload !== 'object' || rawPayload === null || Array.isArray(rawPayload)) {
+    return {
+      ok: false,
+      errorCode: 'MALFORMED_ADVISORY_ENVELOPE',
+      errorMessage: 'Provider advisory response must be a JSON object with an "items" array.',
+    };
+  }
+
+  const parsedObj = rawPayload as Record<string, unknown>;
+  if (!Array.isArray(parsedObj.items)) {
+    return {
+      ok: false,
+      errorCode: 'MALFORMED_ADVISORY_ENVELOPE',
+      errorMessage: 'Provider advisory response omitted the required "items" array.',
+    };
+  }
+
   const allowedConceptMap = new Map(
     request.scopedConcepts.map((c) => [c.conceptId, c]),
   );
@@ -205,39 +424,71 @@ export function validateAndGroundStudioAdvisoryItems(
     }
   }
 
-  const parsedObj =
-    typeof rawPayload === 'object' && rawPayload !== null
-      ? (rawPayload as Record<string, unknown>)
-      : {};
-  const rawItems = Array.isArray(parsedObj.items) ? parsedObj.items : [];
-
+  const rawItems = parsedObj.items;
   const groundedItems: StudioAdvisoryItem[] = [];
+  const rejectionReasons: string[] = [];
+
   for (let i = 0; i < Math.min(rawItems.length, 6); i += 1) {
     const item = rawItems[i];
-    if (typeof item !== 'object' || item === null) continue;
-    const rec = item as Record<string, unknown>;
-    const focusSurface =
-      typeof rec.focusSurface === 'string' && rec.focusSurface.trim().length > 0
-        ? rec.focusSurface.trim().slice(0, 256)
-        : request.focusedSpan?.surface ?? request.passageText.slice(0, 48).trim();
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      rejectionReasons.push(`Item ${i + 1}: non-object entry rejected.`);
+      continue;
+    }
 
-    // Must occur in either source passageText or targetPassageText to remain grounded
+    const rec = item as Record<string, unknown>;
+    if (rec.autoRewriteApplied === true) {
+      rejectionReasons.push(`Item ${i + 1}: autoRewriteApplied=true forbidden.`);
+      continue;
+    }
+
+    if (typeof rec.focusSurface !== 'string' || rec.focusSurface.trim().length === 0) {
+      rejectionReasons.push(`Item ${i + 1}: missing focusSurface.`);
+      continue;
+    }
+    const focusSurface = rec.focusSurface.trim().slice(0, 256);
+
     const inSource = request.passageText.includes(focusSurface);
     const inTarget = request.targetPassageText
       ? request.targetPassageText.includes(focusSurface)
       : false;
     if (!inSource && !inTarget) {
+      rejectionReasons.push(`Item ${i + 1}: ungrounded focusSurface absent from excerpt.`);
       continue;
     }
 
-    const rawConceptId =
-      typeof rec.groundedConceptId === 'string' && rec.groundedConceptId.trim().length > 0
-        ? rec.groundedConceptId.trim()
-        : null;
-    const groundedConcept =
-      rawConceptId && allowedConceptMap.has(rawConceptId)
-        ? allowedConceptMap.get(rawConceptId)!
-        : null;
+    if (typeof rec.explanation !== 'string' || rec.explanation.trim().length === 0) {
+      rejectionReasons.push(`Item ${i + 1}: missing explanation.`);
+      continue;
+    }
+    const explanation = rec.explanation.trim().slice(0, 600);
+
+    if (
+      typeof rec.status !== 'string' ||
+      !VALID_ADVISORY_STATUSES.has(rec.status as StudioAdvisoryItem['status'])
+    ) {
+      rejectionReasons.push(`Item ${i + 1}: invalid advisory status.`);
+      continue;
+    }
+    const rawStatus = rec.status as StudioAdvisoryItem['status'];
+
+    let groundedConcept: StudioScopedConceptContext | null = null;
+    if (rec.groundedConceptId !== undefined && rec.groundedConceptId !== null) {
+      if (typeof rec.groundedConceptId !== 'string') {
+        rejectionReasons.push(`Item ${i + 1}: invalid groundedConceptId type.`);
+        continue;
+      }
+      const trimmedId = rec.groundedConceptId.trim();
+      if (trimmedId.length > 0) {
+        const matched = allowedConceptMap.get(trimmedId);
+        if (!matched) {
+          rejectionReasons.push(
+            `Item ${i + 1}: unknown groundedConceptId "${trimmedId.slice(0, 48)}" outside scoped Lexicon concepts.`,
+          );
+          continue;
+        }
+        groundedConcept = matched;
+      }
+    }
 
     const isProtected =
       Boolean(groundedConcept?.protectedByAssertion) ||
@@ -249,26 +500,17 @@ export function validateAndGroundStudioAdvisoryItems(
         ? rec.optionalSuggestedPhrasing.trim().slice(0, 400)
         : null;
 
+    const advisoryId =
+      typeof rec.advisoryId === 'string' && rec.advisoryId.trim().length > 0
+        ? rec.advisoryId.trim().slice(0, 64)
+        : `adv-${i + 1}`;
+
     const candidateItem = StudioAdvisoryItemSchema.parse({
-      advisoryId:
-        typeof rec.advisoryId === 'string' && rec.advisoryId.trim().length > 0
-          ? rec.advisoryId.trim().slice(0, 64)
-          : `adv-${i + 1}`,
+      advisoryId,
       focusSurface,
       groundedConceptId: groundedConcept ? groundedConcept.conceptId : null,
-      status: isProtected
-        ? 'protected-term-notice'
-        : rec.status === 'consistent' ||
-            rec.status === 'terminology-drift' ||
-            rec.status === 'register-advisory' ||
-            rec.status === 'bilingual-alignment-note' ||
-            rec.status === 'protected-term-notice'
-          ? rec.status
-          : 'register-advisory',
-      explanation:
-        typeof rec.explanation === 'string' && rec.explanation.trim().length > 0
-          ? rec.explanation.trim().slice(0, 600)
-          : 'Contextual advisory grounded on selected passage and Lexicon concept.',
+      status: isProtected ? 'protected-term-notice' : rawStatus,
+      explanation,
       // Never emit replacement phrasing for protected canonical expressions
       optionalSuggestedPhrasing: isProtected ? null : rawSuggestion,
       autoRewriteApplied: false,
@@ -277,12 +519,43 @@ export function validateAndGroundStudioAdvisoryItems(
     groundedItems.push(candidateItem);
   }
 
-  return StudioContextualAdvisoryResponseSchema.parse({
-    schemaVersion: 1,
+  if (rawItems.length > 0 && groundedItems.length === 0) {
+    return {
+      ok: false,
+      errorCode: 'UNGROUNDED_ADVISORY_RESPONSE',
+      errorMessage: `All ${Math.min(rawItems.length, 6)} provider advisory item(s) failed grounding or schema validation (${rejectionReasons[0] ?? 'ungrounded output'}).`,
+    };
+  }
+
+  return {
+    ok: true,
+    advisory: StudioContextualAdvisoryResponseSchema.parse({
+      schemaVersion: 1,
+      provider,
+      modelId,
+      advisoryOnly: true,
+      autoRewriteForbidden: true,
+      items: groundedItems,
+    }),
+    rejectedItemCount: rejectionReasons.length,
+    rejectionReasons,
+  };
+}
+
+export function validateAndGroundStudioAdvisoryItems(
+  rawPayload: unknown,
+  request: StudioAdvisoryCanonicalPayload | StudioContextualAdvisoryRequest,
+  provider: StudioAiProviderId,
+  modelId: string,
+): StudioContextualAdvisoryResponse {
+  const evaluated = evaluateAndGroundStudioAdvisoryItems(
+    rawPayload,
+    request,
     provider,
     modelId,
-    advisoryOnly: true,
-    autoRewriteForbidden: true,
-    items: groundedItems,
-  });
+  );
+  if (!evaluated.ok) {
+    throw new Error(evaluated.errorMessage);
+  }
+  return evaluated.advisory;
 }

@@ -1,9 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type {
-  AiProvidersStatusResponse,
-} from '@/application/ai-providers';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItemDraft } from '@/application/curation-cart';
 import {
@@ -22,6 +19,12 @@ import {
   type GroundedAiMissingTermProposal,
   type GroundedAiRelationProposal,
 } from '@/application/discover-ai-review';
+import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
+import { useAiSession } from '@/features/ai-session/AiSessionProvider';
+import {
+  buildCallerAuthHeaders,
+  describeProviderConnectionBadge,
+} from '@/features/ai-session/ai-session-store';
 import {
   createInitialAiReviewLedger,
   DiscoverAiPlanExecutionController,
@@ -92,13 +95,20 @@ export function AiReviewPanel({
   onRouteToPhrasebank,
   onProposedRelationsChange,
 }: AiReviewPanelProps) {
-  const [providerStatus, setProviderStatus] = useState<AiProvidersStatusResponse | null>(null);
+  const {
+    callerAccessToken,
+    chatgptOauthToken,
+    sessionEpoch,
+    providerStatus,
+    setChatgptOauthToken,
+    refreshProviderStatus,
+    markProviderSuccess,
+  } = useAiSession();
+
   const [selectedProvider, setSelectedProvider] = useState<DiscoverAiProviderId>('manual-packet');
   const [scopeMode, setScopeMode] = useState<'all-eligible' | 'selected-subset'>('all-eligible');
   const [refinementInstruction, setRefinementInstruction] = useState('');
   const [consentedPlanDigest, setConsentedPlanDigest] = useState<string | null>(null);
-  const [chatgptOauthToken, setChatgptOauthToken] = useState('');
-  const [callerAccessToken, setCallerAccessToken] = useState('');
   const [inspectedPacketIdx, setInspectedPacketIdx] = useState(0);
 
   const [ledger, setLedger] = useState<AiReviewLedgerState | null>(null);
@@ -137,6 +147,16 @@ export function AiReviewPanel({
     return providerStatus?.providers[selectedProvider];
   }, [providerStatus, selectedProvider]);
 
+  const activeProviderBadge = useMemo(
+    () =>
+      describeProviderConnectionBadge({
+        meta: activeProviderMeta,
+        callerAccessToken,
+        chatgptOauthToken,
+      }),
+    [activeProviderMeta, callerAccessToken, chatgptOauthToken],
+  );
+
   const effectiveModelId = useMemo(() => {
     if (selectedProvider === 'manual-packet') return 'local-rule-v1';
     return activeProviderMeta?.defaultModelId ?? 'gemini-2.5-flash';
@@ -149,6 +169,7 @@ export function AiReviewPanel({
     providerId: selectedProvider,
     modelId: effectiveModelId,
     refinementInstruction,
+    sessionEpoch,
   });
 
   liveIdentityRef.current = {
@@ -158,6 +179,7 @@ export function AiReviewPanel({
     providerId: selectedProvider,
     modelId: effectiveModelId,
     refinementInstruction,
+    sessionEpoch,
   };
 
   useEffect(() => {
@@ -168,21 +190,14 @@ export function AiReviewPanel({
   }, []);
 
   useEffect(() => {
-    let active = true;
-    fetch('/api/ai-review/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: AiProvidersStatusResponse | null) => {
-        if (active && data) {
-          setProviderStatus(data);
-        }
-      })
-      .catch(() => {
-        // Offline / local fallback remains available
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+    void refreshProviderStatus();
+  }, [refreshProviderStatus]);
+
+  useEffect(() => {
+    controllerRef.current?.invalidateAndAbort();
+    setIsRunningProvider(false);
+    setConsentedPlanDigest(null);
+  }, [sessionEpoch]);
 
   const packetPlan: DiscoverAiMultiPacketPlan | null = ledger?.plan ?? null;
 
@@ -226,11 +241,11 @@ export function AiReviewPanel({
     };
   }, [refreshPacketPlan]);
 
-  // Consent is strictly bound to the current plan digest + selected provider + model + snapshot
+  // Consent is strictly bound to the current plan digest + provider + model + snapshot + sessionEpoch
   const activeConsentKey = useMemo(() => {
     if (!packetPlan) return null;
-    return `${selectedProvider}:${effectiveModelId}:${packetPlan.planDigest}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}`;
-  }, [packetPlan, selectedProvider, effectiveModelId, snapshot.libraryGeneration, snapshot.libraryRevision]);
+    return `${selectedProvider}:${effectiveModelId}:${packetPlan.planDigest}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sessionEpoch}`;
+  }, [packetPlan, selectedProvider, effectiveModelId, snapshot.libraryGeneration, snapshot.libraryRevision, sessionEpoch]);
 
   const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
 
@@ -447,6 +462,27 @@ export function AiReviewPanel({
       return;
     }
 
+    if (!callerAccessToken.trim()) {
+      setErrorMessage(
+        'Session server caller access token is required before sending requests to an external provider. Open "Manage AI connections" to enter it, or use Local Rule Review / Manual Packet Exchange.',
+      );
+      return;
+    }
+
+    if (
+      selectedProvider === 'chatgpt-siwc' &&
+      activeProviderMeta &&
+      !activeProviderMeta.hasServerCredential &&
+      !(activeProviderMeta.siwcClientConfigured && chatgptOauthToken.trim().length > 0)
+    ) {
+      setErrorMessage(
+        activeProviderMeta.siwcClientConfigured
+          ? 'OPENAI_SIWC_CLIENT_ID alone is not an OpenAI credential. Provide a session OpenAI OAuth access token, configure server OPENAI_API_KEY, or use Manual Packet Exchange.'
+          : 'OpenAI credentials are not configured on the server. Use Local Rule Review or Manual Packet Exchange.',
+      );
+      return;
+    }
+
     const controller = controllerRef.current;
     if (!controller) return;
 
@@ -460,10 +496,10 @@ export function AiReviewPanel({
         mode,
         endpoint,
         getLiveIdentity: () => liveIdentityRef.current,
+        expectedSessionEpoch: sessionEpoch,
+        requireCallerToken: true,
         userConsented: true,
-        authHeaders: callerAccessToken.trim()
-          ? { 'x-termforge-ai-token': callerAccessToken.trim() }
-          : undefined,
+        authHeaders: buildCallerAuthHeaders(callerAccessToken),
         oauthAccessToken:
           selectedProvider === 'chatgpt-siwc' ? chatgptOauthToken.trim() || undefined : undefined,
         onLedgerUpdate: (nextLedger) => {
@@ -477,11 +513,12 @@ export function AiReviewPanel({
         },
         onStatusMessage: (msg) => setStatusMessage(msg),
         onErrorMessage: (msg) => setErrorMessage(msg),
+        onProviderSuccess: (pid) => markProviderSuccess(pid),
       });
 
       if (outcome.status === 'stale-discarded') {
         setErrorMessage(
-          'Document, provider, or Lexicon state changed while the request was in flight. Stale output was safely discarded.',
+          'Document, provider, credentials, or Lexicon state changed while the request was in flight. Stale output was safely discarded.',
         );
       }
     } finally {
@@ -985,84 +1022,8 @@ export function AiReviewPanel({
         </div>
       </div>
 
-      {/* Optional Frame 17 AI Connection Settings drawer */}
-      {showConnectionSettings && providerStatus && (
-        <div
-          data-testid="ai-connection-settings-panel"
-          style={{
-            padding: '1rem',
-            backgroundColor: '#f8faf7',
-            border: '1px solid var(--d-border)',
-            borderRadius: 'var(--radius-sm)',
-          }}
-        >
-          <p className="status-label">SETTINGS / AI ASSISTANCE</p>
-          <h4 style={{ margin: '0.2rem 0 0.35rem' }}>Manage optional AI connections</h4>
-          <p className="small muted" style={{ margin: '0 0 0.75rem' }}>
-            Local review works without a provider. Configuration is not evidence of a successful
-            connection.
-          </p>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-              gap: '0.6rem',
-            }}
-          >
-            {Object.values(providerStatus.providers).map((p) => (
-              <div
-                key={p.providerId}
-                style={{
-                  padding: '0.65rem 0.75rem',
-                  backgroundColor: '#ffffff',
-                  border: '1px solid var(--d-border)',
-                  borderRadius: '6px',
-                  fontSize: '0.8rem',
-                }}
-              >
-                <div
-                  className="row-inline"
-                  style={{ justifyContent: 'space-between', marginBottom: '0.2rem' }}
-                >
-                  <strong>{p.displayName}</strong>
-                  <span
-                    className={
-                      p.providerId === 'manual-packet' || p.reachabilityStatus === 'reachable'
-                        ? 'tag tag-green'
-                        : p.configured
-                          ? 'tag tag-amber'
-                          : 'tag'
-                    }
-                  >
-                    {p.providerId === 'manual-packet'
-                      ? 'Local · Available'
-                      : p.reachabilityStatus === 'blocked-auth-unconfigured'
-                        ? 'Configured · Caller auth closed'
-                        : p.reachabilityStatus === 'reachable'
-                          ? 'Configured · Reachable'
-                          : p.configured
-                            ? 'Configured · Unverified'
-                            : 'Not configured'}
-                  </span>
-                </div>
-                <div className="muted">{p.setupRequirementNote}</div>
-              </div>
-            ))}
-          </div>
-          <label className="small" style={{ display: 'block', marginTop: '0.75rem' }}>
-            <strong>Optional server caller access token (session-only, never stored):</strong>
-            <input
-              type="password"
-              className="input"
-              data-testid="ai-caller-access-token-input"
-              placeholder="Provided by deployment operator when TERMFORGE_EXTERNAL_AI_ENABLED=true"
-              value={callerAccessToken}
-              onChange={(e) => setCallerAccessToken(e.target.value)}
-              style={{ width: '100%', marginTop: '0.25rem' }}
-            />
-          </label>
-        </div>
-      )}
+      {/* Consolidated Frame 17 AI Connection Settings drawer */}
+      {showConnectionSettings && <AiConnectionSettingsPanel />}
 
       {/* Frame 05 Left / Right cards: Local rule review & External model / transmission preview */}
       <div
@@ -1157,7 +1118,7 @@ export function AiReviewPanel({
                   Google Gemini ({providerStatus?.providers.gemini.configured ? 'Configured · Status unverified' : 'Not connected — requires setup'})
                 </option>
                 <option value="chatgpt-siwc">
-                  OpenAI ChatGPT — Sign in with ChatGPT ({providerStatus?.providers['chatgpt-siwc'].configured ? 'OAuth Client Configured' : 'Not configured — manual exchange available'})
+                  OpenAI ChatGPT — Responses API ({providerStatus?.providers['chatgpt-siwc'].hasServerCredential ? 'Configured · Status unverified' : providerStatus?.providers['chatgpt-siwc'].siwcClientConfigured ? 'OAuth client only — session token needed' : 'Not configured — manual exchange available'})
                 </option>
                 <option value="claude">
                   Anthropic Claude API ({providerStatus?.providers.claude.configured ? 'Configured · Status unverified' : 'Not connected — requires setup'})
@@ -1172,20 +1133,21 @@ export function AiReviewPanel({
                 style={{
                   padding: '0.5rem 0.65rem',
                   borderRadius: '4px',
-                  backgroundColor: activeProviderMeta.configured ? '#edf5f0' : 'var(--d-warning-surface)',
-                  border: `1px solid ${activeProviderMeta.configured ? '#bfd6c8' : '#e6ccb2'}`,
-                  color: activeProviderMeta.configured ? 'var(--d-primary)' : 'var(--d-warning)',
+                  backgroundColor: activeProviderBadge.readyForDirectInvocation ? '#edf5f0' : 'var(--d-warning-surface)',
+                  border: `1px solid ${activeProviderBadge.readyForDirectInvocation ? '#bfd6c8' : '#e6ccb2'}`,
+                  color: activeProviderBadge.readyForDirectInvocation ? 'var(--d-primary)' : 'var(--d-warning)',
                 }}
               >
                 <div>
                   <strong>{activeProviderMeta.displayName}</strong> &middot;{' '}
-                  {activeProviderMeta.providerId === 'manual-packet'
-                    ? 'Local / Manual Exchange Ready'
-                    : activeProviderMeta.configured
-                      ? 'Configured · Reachability not verified until invoked'
-                      : 'Not connected — requires setup'}
+                  {activeProviderBadge.label}
                 </div>
                 <div style={{ marginTop: '0.2rem' }}>{activeProviderMeta.setupRequirementNote}</div>
+                {activeProviderMeta.lastSuccessfulRequestIso && (
+                  <div className="mono" style={{ marginTop: '0.2rem', fontSize: '0.72rem' }}>
+                    Last verified response: {activeProviderMeta.lastSuccessfulRequestIso}
+                  </div>
+                )}
                 <div style={{ marginTop: '0.2rem', fontStyle: 'italic' }}>
                   {activeProviderMeta.costOrBillingDisclosure}
                 </div>
@@ -1194,9 +1156,10 @@ export function AiReviewPanel({
 
             {selectedProvider === 'chatgpt-siwc' && (
               <label className="small">
-                Sign in with ChatGPT OAuth 2.0 + PKCE Bearer Token (when SIWC client is registered):
+                OpenAI OAuth 2.0 + PKCE session bearer token (shared RAM session, when OPENAI_API_KEY is absent):
                 <input
                   type="password"
+                  autoComplete="off"
                   className="input"
                   placeholder="Paste session OAuth access token or use Packet Export below..."
                   value={chatgptOauthToken}

@@ -1090,6 +1090,17 @@ export function WritingQaWorkspace() {
               }
               selectedFinding={selectedFinding}
               scopedGlossary={state.result.scopedGlossary}
+              runDigest={state.result.inputDigest}
+              libraryGeneration={state.canonicalSnapshot?.libraryGeneration ?? null}
+              libraryRevision={state.canonicalSnapshot?.libraryRevision ?? null}
+              usingSyntheticDemoSnapshot={state.usingSyntheticDemoSnapshot}
+              policyIdentity={
+                state.loadedPolicy
+                  ? `${state.loadedPolicy.profileId}:${state.loadedPolicy.workspaceRevision}:${state.loadedPolicy.policyDigest}`
+                  : null
+              }
+              documentEpoch={documentContext.source?.epoch ?? 0}
+              segmentId={activePairedSegment?.id ?? null}
             />
 
             {/* Result Sub-tabs */}

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import {
   isAllowedEmbeddingModel,
   isAllowedProviderModel,
+  parseUpstreamProviderJsonResponse,
   type ProviderReachabilityStatus,
   type ProviderReviewInvokeRequest,
 } from '@/application/ai-providers';
@@ -17,6 +18,14 @@ import type {
   EmbeddingTaskType,
   GeminiEmbeddingBatchRequest,
 } from '@/domain/semantic-embeddings';
+import {
+  computeStudioAdvisoryPayloadDigest,
+  StudioContextualAdvisoryEnvelopeSchema,
+  StudioContextualAdvisoryRequestSchema,
+  toCanonicalAdvisoryPayload,
+  type StudioAdvisoryCanonicalPayload,
+  type StudioAiProviderId,
+} from '@/domain/writing-qa-advisory';
 
 /**
  * R1 (H02 / H13) — Shared Server-Only External Provider Transport Boundary
@@ -723,5 +732,464 @@ export function sanitizeTransportException(
     errorMessage: `${providerLabel} upstream transport error occurred (sanitized; inspect server health or use Local Rule Review).`,
     httpStatus: 502,
     reachabilityStatus: 'unverified',
+  };
+}
+
+export const APPROVED_PROVIDER_ORIGINS: Record<
+  Exclude<DiscoverAiProviderId, 'manual-packet'>,
+  string
+> = {
+  gemini: 'https://generativelanguage.googleapis.com',
+  'chatgpt-siwc': 'https://api.openai.com',
+  claude: 'https://api.anthropic.com',
+};
+
+/**
+ * Constrains outbound provider requests exclusively to approved HTTPS provider origins.
+ * Rejects arbitrary endpoints, HTTP downgrades, and userinfo URL tricks before any fetch.
+ */
+export function resolveApprovedProviderEndpoint(
+  providerId: Exclude<DiscoverAiProviderId, 'manual-packet'>,
+  configuredOverrideUrl: string | undefined,
+  defaultEndpoint: string,
+): { readonly ok: true; readonly url: string } | TransportFailure {
+  const candidate = configuredOverrideUrl?.trim() || defaultEndpoint;
+  let parsed: URL;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return {
+      ok: false,
+      httpStatus: 500,
+      errorCode: 'INVALID_PROVIDER_ENDPOINT',
+      errorMessage: `Configured endpoint for ${providerId} is not a valid URL.`,
+      reachabilityStatus: 'auth-or-config-missing',
+      errorBoundary: 'app-route',
+    };
+  }
+
+  const expectedOrigin = APPROVED_PROVIDER_ORIGINS[providerId];
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.origin !== expectedOrigin ||
+    parsed.username.length > 0 ||
+    parsed.password.length > 0
+  ) {
+    return {
+      ok: false,
+      httpStatus: 500,
+      errorCode: 'DISALLOWED_PROVIDER_ORIGIN',
+      errorMessage: `Configured endpoint for ${providerId} is outside the approved provider origin (${expectedOrigin}).`,
+      reachabilityStatus: 'auth-or-config-missing',
+      errorBoundary: 'app-route',
+    };
+  }
+
+  return { ok: true, url: parsed.toString() };
+}
+
+export function resolveConfiguredProviderDefaultModel(provider: StudioAiProviderId): string {
+  if (provider === 'gemini') {
+    return process.env.GEMINI_REVIEW_MODEL?.trim() || 'gemini-2.5-flash';
+  }
+  if (provider === 'chatgpt-siwc') {
+    return process.env.OPENAI_REVIEW_MODEL?.trim() || 'gpt-4o-mini';
+  }
+  return process.env.ANTHROPIC_REVIEW_MODEL?.trim() || 'claude-3-5-sonnet-latest';
+}
+
+export interface ResolvedProviderCredential {
+  readonly bearerOrKey: string;
+  readonly authKind: 'server-api-key' | 'session-oauth-token';
+}
+
+/**
+ * Resolves valid credentials for Gemini, OpenAI (API key or SIWC OAuth access token),
+ * and Anthropic Claude. NEVER uses OPENAI_SIWC_CLIENT_ID as an API key or bearer token.
+ */
+export function resolveProviderCredentialForExecution(
+  provider: StudioAiProviderId,
+  sessionOauthToken?: string,
+):
+  | { readonly ok: true; readonly credential: ResolvedProviderCredential }
+  | (TransportFailure & { readonly setupInstructions?: string }) {
+  if (provider === 'gemini') {
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey) {
+      return {
+        ok: false,
+        httpStatus: 503,
+        errorCode: 'GEMINI_API_KEY_MISSING',
+        errorMessage:
+          'Server environment variable GEMINI_API_KEY is not configured. Export the packet or configure GEMINI_API_KEY on the server.',
+        setupInstructions:
+          'Set GEMINI_API_KEY in the server environment (.env.local) to enable direct Gemini calls.',
+        reachabilityStatus: 'auth-or-config-missing',
+        errorBoundary: 'app-route',
+      };
+    }
+    return { ok: true, credential: { bearerOrKey: apiKey, authKind: 'server-api-key' } };
+  }
+
+  if (provider === 'claude') {
+    const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
+    if (!apiKey) {
+      return {
+        ok: false,
+        httpStatus: 503,
+        errorCode: 'ANTHROPIC_API_KEY_MISSING',
+        errorMessage: 'Server environment variable ANTHROPIC_API_KEY is not configured.',
+        setupInstructions:
+          'Configure a commercial Anthropic Console API key (ANTHROPIC_API_KEY) on the server, or use manual packet exchange.',
+        reachabilityStatus: 'auth-or-config-missing',
+        errorBoundary: 'app-route',
+      };
+    }
+    return { ok: true, credential: { bearerOrKey: apiKey, authKind: 'server-api-key' } };
+  }
+
+  const openAiApiKey = process.env.OPENAI_API_KEY?.trim();
+  const siwcClientId = process.env.OPENAI_SIWC_CLIENT_ID?.trim();
+  const trimmedOauth = sessionOauthToken?.trim() ?? '';
+
+  if (openAiApiKey && (!siwcClientId || openAiApiKey !== siwcClientId)) {
+    return { ok: true, credential: { bearerOrKey: openAiApiKey, authKind: 'server-api-key' } };
+  }
+
+  if (!siwcClientId) {
+    return {
+      ok: false,
+      httpStatus: 503,
+      errorCode: 'CHATGPT_SIWC_CLIENT_UNCONFIGURED',
+      errorMessage:
+        'OpenAI provider credentials are not configured (requires server OPENAI_API_KEY or registered OPENAI_SIWC_CLIENT_ID with session OAuth token).',
+      setupInstructions:
+        'Configure OPENAI_API_KEY or an approved Sign in with ChatGPT OAuth client ID (OPENAI_SIWC_CLIENT_ID) + session OAuth token, or use Manual ChatGPT Packet Exchange.',
+      reachabilityStatus: 'auth-or-config-missing',
+      errorBoundary: 'app-route',
+    };
+  }
+
+  if (!trimmedOauth || trimmedOauth === siwcClientId) {
+    return {
+      ok: false,
+      httpStatus: 401,
+      errorCode: 'CHATGPT_OAUTH_SESSION_REQUIRED',
+      errorMessage:
+        trimmedOauth === siwcClientId
+          ? 'OPENAI_SIWC_CLIENT_ID cannot be used as an OpenAI bearer token or API key. Supply a valid session OAuth access token or configure OPENAI_API_KEY.'
+          : 'No active Sign in with ChatGPT OAuth 2.0 + PKCE access token was provided for this session (and no server OPENAI_API_KEY is configured).',
+      reachabilityStatus: 'auth-or-config-missing',
+      errorBoundary: 'app-route',
+    };
+  }
+
+  return { ok: true, credential: { bearerOrKey: trimmedOauth, authKind: 'session-oauth-token' } };
+}
+
+export async function invokeApprovedProviderJsonPrompt(params: {
+  readonly provider: StudioAiProviderId;
+  readonly modelId: string;
+  readonly prompt: string;
+  readonly credential: ResolvedProviderCredential;
+  readonly requestSignal?: AbortSignal;
+  readonly maxOutputTokens?: number;
+  readonly labelPrefix?: string;
+}): Promise<
+  | { readonly ok: true; readonly parsedJson: Record<string, unknown> }
+  | TransportFailure
+> {
+  const signal = createUpstreamAbortSignal(params.requestSignal);
+
+  if (params.provider === 'gemini') {
+    const endpointCheck = resolveApprovedProviderEndpoint(
+      'gemini',
+      undefined,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(params.modelId)}:generateContent`,
+    );
+    if (!endpointCheck.ok) return endpointCheck;
+
+    const upstream = await fetch(endpointCheck.url, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': params.credential.bearerOrKey,
+      },
+      signal,
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
+        generationConfig: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+        },
+      }),
+    });
+
+    const parsedUpstreamRes = await parseUpstreamProviderJsonResponse<{
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    }>(upstream, `${params.labelPrefix ?? 'Gemini API'}`);
+    if (!parsedUpstreamRes.ok) {
+      return {
+        ok: false,
+        httpStatus: 502,
+        errorCode: parsedUpstreamRes.errorCode,
+        errorMessage: parsedUpstreamRes.errorMessage,
+        reachabilityStatus: parsedUpstreamRes.reachabilityStatus,
+        errorBoundary: parsedUpstreamRes.errorBoundary,
+      };
+    }
+
+    const rawText = (
+      parsedUpstreamRes.data.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text ?? '')
+        .join('') ?? ''
+    ).trim();
+    if (!rawText) {
+      return {
+        ok: false,
+        httpStatus: 502,
+        errorCode: 'EMPTY_MODEL_RESPONSE',
+        errorMessage: 'Gemini returned an empty response.',
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'upstream-provider',
+      };
+    }
+    try {
+      const candidate = JSON.parse(rawText);
+      if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+        throw new Error('non-object');
+      }
+      return { ok: true, parsedJson: candidate as Record<string, unknown> };
+    } catch {
+      return {
+        ok: false,
+        httpStatus: 502,
+        errorCode: 'MALFORMED_MODEL_JSON',
+        errorMessage: 'Gemini returned malformed JSON content.',
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'upstream-provider',
+      };
+    }
+  }
+
+  if (params.provider === 'chatgpt-siwc') {
+    const endpointCheck = resolveApprovedProviderEndpoint(
+      'chatgpt-siwc',
+      process.env.OPENAI_RESPONSES_API_URL,
+      'https://api.openai.com/v1/responses',
+    );
+    if (!endpointCheck.ok) return endpointCheck;
+
+    const upstream = await fetch(endpointCheck.url, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.credential.bearerOrKey}`,
+      },
+      signal,
+      body: JSON.stringify({
+        model: params.modelId,
+        input: params.prompt,
+        text: { format: { type: 'json_object' } },
+      }),
+    });
+
+    const parsedUpstream = await parseUpstreamProviderJsonResponse<{
+      output_text?: string;
+      output?: Array<{ content?: Array<{ text?: string }> }>;
+    }>(upstream, 'OpenAI Responses API');
+    if (!parsedUpstream.ok) {
+      return {
+        ok: false,
+        httpStatus: 502,
+        errorCode: parsedUpstream.errorCode,
+        errorMessage: parsedUpstream.errorMessage,
+        reachabilityStatus: parsedUpstream.reachabilityStatus,
+        errorBoundary: parsedUpstream.errorBoundary,
+      };
+    }
+
+    const outputText = (
+      parsedUpstream.data?.output_text ??
+      parsedUpstream.data?.output?.[0]?.content?.[0]?.text ??
+      ''
+    ).trim();
+    if (!outputText) {
+      return {
+        ok: false,
+        httpStatus: 502,
+        errorCode: 'EMPTY_MODEL_RESPONSE',
+        errorMessage: 'OpenAI Responses API returned an empty output payload.',
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'upstream-provider',
+      };
+    }
+
+    try {
+      const candidate = JSON.parse(outputText);
+      if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+        throw new Error('non-object');
+      }
+      return { ok: true, parsedJson: candidate as Record<string, unknown> };
+    } catch {
+      return {
+        ok: false,
+        httpStatus: 502,
+        errorCode: 'MALFORMED_MODEL_JSON',
+        errorMessage: 'OpenAI Responses API returned malformed JSON content.',
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'upstream-provider',
+      };
+    }
+  }
+
+  const endpointCheck = resolveApprovedProviderEndpoint(
+    'claude',
+    process.env.ANTHROPIC_MESSAGES_API_URL,
+    'https://api.anthropic.com/v1/messages',
+  );
+  if (!endpointCheck.ok) return endpointCheck;
+
+  const upstream = await fetch(endpointCheck.url, {
+    method: 'POST',
+    redirect: 'error',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': params.credential.bearerOrKey,
+      'anthropic-version': '2023-06-01',
+    },
+    signal,
+    body: JSON.stringify({
+      model: params.modelId,
+      max_tokens: params.maxOutputTokens ?? 4096,
+      temperature: 0.1,
+      messages: [{ role: 'user', content: params.prompt }],
+    }),
+  });
+
+  const parsedUpstream = await parseUpstreamProviderJsonResponse<{
+    content?: Array<{ type?: string; text?: string }>;
+  }>(upstream, 'Anthropic Messages API');
+  if (!parsedUpstream.ok) {
+    return {
+      ok: false,
+      httpStatus: 502,
+      errorCode: parsedUpstream.errorCode,
+      errorMessage: parsedUpstream.errorMessage,
+      reachabilityStatus: parsedUpstream.reachabilityStatus,
+      errorBoundary: parsedUpstream.errorBoundary,
+    };
+  }
+
+  const contentBlock = Array.isArray(parsedUpstream.data?.content)
+    ? parsedUpstream.data.content.find((b) => b.type === 'text')
+    : undefined;
+  const rawText = (contentBlock?.text ?? '').trim();
+  if (!rawText) {
+    return {
+      ok: false,
+      httpStatus: 502,
+      errorCode: 'EMPTY_MODEL_RESPONSE',
+      errorMessage: 'Anthropic Messages API returned an empty text block.',
+      reachabilityStatus: 'unverified',
+      errorBoundary: 'upstream-provider',
+    };
+  }
+
+  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  const jsonString = jsonMatch ? jsonMatch[0] : rawText;
+  try {
+    const candidate = JSON.parse(jsonString);
+    if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+      throw new Error('non-object');
+    }
+    return { ok: true, parsedJson: candidate as Record<string, unknown> };
+  } catch {
+    return {
+      ok: false,
+      httpStatus: 502,
+      errorCode: 'MALFORMED_MODEL_JSON',
+      errorMessage: 'Anthropic Messages API returned malformed JSON content.',
+      reachabilityStatus: 'unverified',
+      errorBoundary: 'upstream-provider',
+    };
+  }
+}
+
+export async function validateStudioAdvisoryEnvelopeRequest(params: {
+  readonly rawBodyText: string;
+}): Promise<
+  | {
+      readonly ok: true;
+      readonly payload: StudioAdvisoryCanonicalPayload;
+      readonly modelId: string;
+      readonly suppliedDigest: string | undefined;
+      readonly computedDigest: string;
+      readonly oauthAccessToken: string | undefined;
+    }
+  | TransportFailure
+> {
+  let rawParsed: unknown;
+  try {
+    rawParsed = JSON.parse(params.rawBodyText);
+  } catch {
+    return {
+      ok: false,
+      httpStatus: 400,
+      errorCode: 'INVALID_REQUEST',
+      errorMessage: 'Request body must be valid JSON.',
+      reachabilityStatus: 'unverified',
+      errorBoundary: 'app-route',
+    };
+  }
+
+  let payload: StudioAdvisoryCanonicalPayload;
+  let suppliedDigest: string | undefined;
+  let oauthAccessToken: string | undefined;
+
+  const envelopeAttempt = StudioContextualAdvisoryEnvelopeSchema.safeParse(rawParsed);
+  if (envelopeAttempt.success) {
+    payload = envelopeAttempt.data.payload;
+    suppliedDigest = envelopeAttempt.data.consent.payloadDigest;
+    oauthAccessToken = envelopeAttempt.data.consent.oauthAccessToken;
+  } else {
+    const flatAttempt = StudioContextualAdvisoryRequestSchema.safeParse(rawParsed);
+    if (!flatAttempt.success) {
+      const issueMsg =
+        envelopeAttempt.error.issues[0]?.message ??
+        flatAttempt.error.issues[0]?.message ??
+        'schema mismatch';
+      return {
+        ok: false,
+        httpStatus: 400,
+        errorCode: 'INVALID_REQUEST',
+        errorMessage: `Invalid Studio contextual advisory request: ${issueMsg}`,
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'app-route',
+      };
+    }
+    payload = toCanonicalAdvisoryPayload(flatAttempt.data);
+    suppliedDigest = flatAttempt.data.payloadDigest;
+    oauthAccessToken = flatAttempt.data.oauthAccessToken;
+  }
+
+  const configuredDefault = resolveConfiguredProviderDefaultModel(payload.provider);
+  const modelCheck = resolveStrictProviderModel(
+    payload.provider,
+    payload.modelId,
+    configuredDefault,
+  );
+  if (!modelCheck.ok) return modelCheck;
+
+  const computedDigest = await computeStudioAdvisoryPayloadDigest(payload);
+  return {
+    ok: true,
+    payload,
+    modelId: modelCheck.modelId,
+    suppliedDigest,
+    computedDigest,
+    oauthAccessToken,
   };
 }

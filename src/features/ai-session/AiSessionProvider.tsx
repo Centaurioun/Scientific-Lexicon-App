@@ -1,0 +1,148 @@
+'use client';
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { AiProvidersStatusResponse } from '@/application/ai-providers';
+import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
+import {
+  applyProviderStatusSuccess,
+  clearAiSessionCredentials,
+  createInitialAiSessionState,
+  setAiSessionCallerToken,
+  setAiSessionChatgptOauthToken,
+  type AiSessionState,
+} from './ai-session-store';
+
+export interface AiSessionContextValue extends AiSessionState {
+  readonly setCallerAccessToken: (token: string) => void;
+  readonly setChatgptOauthToken: (token: string) => void;
+  readonly clearSessionCredentials: () => void;
+  readonly refreshProviderStatus: () => Promise<void>;
+  readonly markProviderSuccess: (
+    providerId: DiscoverAiProviderId,
+    timestampIso?: string,
+  ) => void;
+}
+
+const defaultFallbackValue: AiSessionContextValue = {
+  ...createInitialAiSessionState(),
+  setCallerAccessToken: () => {},
+  setChatgptOauthToken: () => {},
+  clearSessionCredentials: () => {},
+  refreshProviderStatus: async () => {},
+  markProviderSuccess: () => {},
+};
+
+const AiSessionContext = createContext<AiSessionContextValue>(defaultFallbackValue);
+
+export function AiSessionProvider({ children }: { children: React.ReactNode }) {
+  const [state, setState] = useState<AiSessionState>(() =>
+    createInitialAiSessionState(),
+  );
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshProviderStatus = useCallback(async () => {
+    setState((prev) => ({ ...prev, statusLoading: true }));
+    try {
+      const res = await fetch('/api/ai-review/status', {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        if (mountedRef.current) {
+          setState((prev) => ({
+            ...prev,
+            statusChecked: true,
+            statusLoading: false,
+          }));
+        }
+        return;
+      }
+      const data = (await res.json()) as AiProvidersStatusResponse;
+      if (mountedRef.current && data && typeof data === 'object' && 'providers' in data) {
+        setState((prev) => ({
+          ...prev,
+          providerStatus: data,
+          statusChecked: true,
+          statusLoading: false,
+        }));
+      }
+    } catch {
+      if (mountedRef.current) {
+        setState((prev) => ({
+          ...prev,
+          statusChecked: true,
+          statusLoading: false,
+        }));
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshProviderStatus();
+  }, [refreshProviderStatus]);
+
+  const setCallerAccessToken = useCallback((token: string) => {
+    setState((prev) => setAiSessionCallerToken(prev, token));
+  }, []);
+
+  const setChatgptOauthToken = useCallback((token: string) => {
+    setState((prev) => setAiSessionChatgptOauthToken(prev, token));
+  }, []);
+
+  const clearCredentials = useCallback(() => {
+    setState((prev) => clearAiSessionCredentials(prev));
+  }, []);
+
+  const markProviderSuccess = useCallback(
+    (providerId: DiscoverAiProviderId, timestampIso?: string) => {
+      setState((prev) =>
+        applyProviderStatusSuccess(prev, providerId, timestampIso),
+      );
+    },
+    [],
+  );
+
+  const value = useMemo<AiSessionContextValue>(
+    () => ({
+      ...state,
+      setCallerAccessToken,
+      setChatgptOauthToken,
+      clearSessionCredentials: clearCredentials,
+      refreshProviderStatus,
+      markProviderSuccess,
+    }),
+    [
+      state,
+      setCallerAccessToken,
+      setChatgptOauthToken,
+      clearCredentials,
+      refreshProviderStatus,
+      markProviderSuccess,
+    ],
+  );
+
+  return (
+    <AiSessionContext.Provider value={value}>
+      {children}
+    </AiSessionContext.Provider>
+  );
+}
+
+export function useAiSession(): AiSessionContextValue {
+  return useContext(AiSessionContext);
+}

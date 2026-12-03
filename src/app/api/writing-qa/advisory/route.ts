@@ -1,44 +1,22 @@
 import { NextResponse } from 'next/server';
-import { parseUpstreamProviderJsonResponse } from '@/application/ai-providers';
 import {
-  StudioContextualAdvisoryRequestSchema,
-  validateAndGroundStudioAdvisoryItems,
-  type StudioAiProviderId,
-  type StudioContextualAdvisoryRequest,
+  evaluateAndGroundStudioAdvisoryItems,
+  type StudioAdvisoryCanonicalPayload,
 } from '@/domain/writing-qa-advisory';
 import {
   acquireTransportQuota,
-  createUpstreamAbortSignal,
+  invokeApprovedProviderJsonPrompt,
   readBoundedUtf8RequestBody,
   recordProviderSuccess,
-  resolveStrictProviderModel,
+  resolveProviderCredentialForExecution,
   sanitizeTransportException,
+  validateStudioAdvisoryEnvelopeRequest,
   verifyAuthorizedExternalCaller,
 } from '@/server/ai-provider-transport';
 
 const MAX_STUDIO_ADVISORY_HTTP_BODY_BYTES = 32 * 1024; // 32 KiB bounded
 
-function resolveProviderConfiguredDefaultModel(provider: StudioAiProviderId): string {
-  if (provider === 'gemini') {
-    return process.env.GEMINI_REVIEW_MODEL?.trim() || 'gemini-2.5-flash';
-  }
-  if (provider === 'chatgpt-siwc') {
-    return process.env.OPENAI_REVIEW_MODEL?.trim() || 'gpt-4o-mini';
-  }
-  return process.env.ANTHROPIC_REVIEW_MODEL?.trim() || 'claude-3-5-sonnet-latest';
-}
-
-function resolveProviderApiKey(provider: StudioAiProviderId): string | null {
-  if (provider === 'gemini') {
-    return process.env.GEMINI_API_KEY?.trim() || null;
-  }
-  if (provider === 'chatgpt-siwc') {
-    return process.env.OPENAI_API_KEY?.trim() || process.env.OPENAI_SIWC_CLIENT_ID?.trim() || null;
-  }
-  return process.env.ANTHROPIC_API_KEY?.trim() || null;
-}
-
-function buildStudioContextualPrompt(req: StudioContextualAdvisoryRequest): string {
+function buildStudioContextualPrompt(req: StudioAdvisoryCanonicalPayload): string {
   const conceptsBlock =
     req.scopedConcepts.length === 0
       ? 'None in current scope.'
@@ -76,6 +54,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         ok: false,
         errorCode: callerAuth.errorCode,
         errorMessage: callerAuth.errorMessage,
+        errorBoundary: callerAuth.errorBoundary,
       },
       { status: callerAuth.httpStatus },
     );
@@ -88,60 +67,65 @@ export async function POST(request: Request): Promise<NextResponse> {
         ok: false,
         errorCode: bodyRead.errorCode,
         errorMessage: bodyRead.errorMessage,
+        errorBoundary: bodyRead.errorBoundary,
       },
       { status: bodyRead.httpStatus },
     );
   }
 
-  let rawBody: unknown;
-  try {
-    rawBody = JSON.parse(bodyRead.text);
-  } catch {
+  const validated = await validateStudioAdvisoryEnvelopeRequest({
+    rawBodyText: bodyRead.text,
+  });
+  if (!validated.ok) {
     return NextResponse.json(
       {
         ok: false,
-        errorCode: 'INVALID_REQUEST',
-        errorMessage: 'Request body must be valid JSON.',
+        errorCode: validated.errorCode,
+        errorMessage: validated.errorMessage,
+        errorBoundary: validated.errorBoundary,
+      },
+      { status: validated.httpStatus },
+    );
+  }
+
+  const { payload, modelId, suppliedDigest, computedDigest, oauthAccessToken } = validated;
+
+  const credCheck = resolveProviderCredentialForExecution(payload.provider, oauthAccessToken);
+  if (!credCheck.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        errorCode: credCheck.errorCode,
+        errorMessage: credCheck.errorMessage,
+        errorBoundary: credCheck.errorBoundary,
+      },
+      { status: credCheck.httpStatus },
+    );
+  }
+
+  if (!suppliedDigest) {
+    return NextResponse.json(
+      {
+        ok: false,
+        errorCode: 'PAYLOAD_DIGEST_REQUIRED',
+        errorMessage:
+          'Studio advisory request must include a consent-bound canonical SHA-256 payloadDigest.',
+        errorBoundary: 'app-route',
       },
       { status: 400 },
     );
   }
 
-  const parsedReq = StudioContextualAdvisoryRequestSchema.safeParse(rawBody);
-  if (!parsedReq.success) {
+  if (suppliedDigest !== computedDigest) {
     return NextResponse.json(
       {
         ok: false,
-        errorCode: 'INVALID_REQUEST',
-        errorMessage: `Invalid Studio contextual advisory request: ${parsedReq.error.issues[0]?.message ?? 'schema mismatch'}`,
+        errorCode: 'CONSENT_DIGEST_MISMATCH',
+        errorMessage:
+          'Consent payloadDigest does not match canonical outbound payload. Re-preview and re-consent before sending.',
+        errorBoundary: 'app-route',
       },
       { status: 400 },
-    );
-  }
-
-  const req = parsedReq.data;
-  const configuredDefault = resolveProviderConfiguredDefaultModel(req.provider);
-  const modelCheck = resolveStrictProviderModel(req.provider, req.modelId, configuredDefault);
-  if (!modelCheck.ok) {
-    return NextResponse.json(
-      {
-        ok: false,
-        errorCode: modelCheck.errorCode,
-        errorMessage: modelCheck.errorMessage,
-      },
-      { status: modelCheck.httpStatus },
-    );
-  }
-
-  const apiKey = resolveProviderApiKey(req.provider);
-  if (!apiKey) {
-    return NextResponse.json(
-      {
-        ok: false,
-        errorCode: 'PROVIDER_NOT_CONFIGURED',
-        errorMessage: `Server API key for provider "${req.provider}" is not configured.`,
-      },
-      { status: 503 },
     );
   }
 
@@ -152,118 +136,61 @@ export async function POST(request: Request): Promise<NextResponse> {
         ok: false,
         errorCode: quota.errorCode,
         errorMessage: quota.errorMessage,
+        errorBoundary: quota.errorBoundary,
       },
       { status: quota.httpStatus },
     );
   }
 
-  const prompt = buildStudioContextualPrompt(req);
+  const prompt = buildStudioContextualPrompt(payload);
 
   try {
-    let rawJsonText = '';
-    if (req.provider === 'gemini') {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelCheck.modelId)}:generateContent`;
-      const upstream = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
+    const invoked = await invokeApprovedProviderJsonPrompt({
+      provider: payload.provider,
+      modelId,
+      prompt,
+      credential: credCheck.credential,
+      requestSignal: request.signal,
+      maxOutputTokens: 1024,
+    });
+
+    if (!invoked.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          errorCode: invoked.errorCode,
+          errorMessage: invoked.errorMessage,
+          errorBoundary: invoked.errorBoundary,
         },
-        signal: createUpstreamAbortSignal(request.signal),
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: prompt }] }],
-          generationConfig: {
-            temperature: 0.1,
-            responseMimeType: 'application/json',
-          },
-        }),
-      });
-      const parsedUpstreamRes = await parseUpstreamProviderJsonResponse<{
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-      }>(upstream, 'Gemini API');
-      if (!parsedUpstreamRes.ok) {
-        return NextResponse.json(
-          {
-            ok: false,
-            errorCode: parsedUpstreamRes.errorCode,
-            errorMessage: parsedUpstreamRes.errorMessage,
-          },
-          { status: 502 },
-        );
-      }
-      rawJsonText = parsedUpstreamRes.data.candidates?.[0]?.content?.parts?.[0]?.text ?? '';
-    } else if (req.provider === 'chatgpt-siwc') {
-      const upstream = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        signal: createUpstreamAbortSignal(request.signal),
-        body: JSON.stringify({
-          model: modelCheck.modelId,
-          temperature: 0.1,
-          response_format: { type: 'json_object' },
-          messages: [{ role: 'user', content: prompt }],
-        }),
-      });
-      const parsedUpstreamRes = await parseUpstreamProviderJsonResponse<{
-        choices?: Array<{ message?: { content?: string } }>;
-      }>(upstream, 'OpenAI API');
-      if (!parsedUpstreamRes.ok) {
-        return NextResponse.json(
-          {
-            ok: false,
-            errorCode: parsedUpstreamRes.errorCode,
-            errorMessage: parsedUpstreamRes.errorMessage,
-          },
-          { status: 502 },
-        );
-      }
-      rawJsonText = parsedUpstreamRes.data.choices?.[0]?.message?.content ?? '';
-    } else {
-      const upstream = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
-        },
-        signal: createUpstreamAbortSignal(request.signal),
-        body: JSON.stringify({
-          model: modelCheck.modelId,
-          max_tokens: 1024,
-          temperature: 0.1,
-          messages: [{ role: 'user', content: prompt }],
-        }),
-      });
-      const parsedUpstreamRes = await parseUpstreamProviderJsonResponse<{
-        content?: Array<{ type?: string; text?: string }>;
-      }>(upstream, 'Anthropic API');
-      if (!parsedUpstreamRes.ok) {
-        return NextResponse.json(
-          {
-            ok: false,
-            errorCode: parsedUpstreamRes.errorCode,
-            errorMessage: parsedUpstreamRes.errorMessage,
-          },
-          { status: 502 },
-        );
-      }
-      rawJsonText = parsedUpstreamRes.data.content?.find((c) => c.type === 'text')?.text ?? '';
+        { status: invoked.httpStatus },
+      );
     }
 
-    const parsedUpstream = JSON.parse(rawJsonText) as unknown;
-    const grounded = validateAndGroundStudioAdvisoryItems(
-      parsedUpstream,
-      req,
-      req.provider,
-      modelCheck.modelId,
+    const grounded = evaluateAndGroundStudioAdvisoryItems(
+      invoked.parsedJson,
+      payload,
+      payload.provider,
+      modelId,
     );
-    recordProviderSuccess(req.provider);
+    if (!grounded.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          errorCode: grounded.errorCode,
+          errorMessage: grounded.errorMessage,
+          errorBoundary: 'upstream-provider',
+        },
+        { status: 502 },
+      );
+    }
+
+    recordProviderSuccess(payload.provider);
     return NextResponse.json({
       ok: true,
-      advisory: grounded,
+      payloadDigest: computedDigest,
+      advisory: grounded.advisory,
+      rejectedItemCount: grounded.rejectedItemCount,
+      rejectionReasons: grounded.rejectionReasons,
     });
   } catch (err) {
     const safe = sanitizeTransportException(err, 'Studio Contextual Advisory API');
@@ -272,6 +199,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         ok: false,
         errorCode: safe.errorCode,
         errorMessage: safe.errorMessage,
+        errorBoundary: 'unknown',
       },
       { status: safe.httpStatus },
     );

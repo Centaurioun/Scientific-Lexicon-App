@@ -14,15 +14,7 @@ import {
   type LibraryLanguageFilter,
   type LookupMode,
 } from '@/application/library';
-import {
-  ScopedSemanticEmbeddingIndex,
-  buildEmbeddingBatchItems,
-} from '@/application/semantic-similarity';
-import {
-  DEFAULT_GEMINI_EMBEDDING_DIMENSION,
-  DEFAULT_GEMINI_EMBEDDING_MODEL,
-  type EmbeddingVectorEntry,
-} from '@/domain/semantic-embeddings';
+import { ScopedSemanticEmbeddingIndex } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
 import type { ChangePayload, ProposedChange } from '@/domain/changes';
@@ -69,10 +61,10 @@ export function LibraryWorkspace() {
   const [pendingProposal, setPendingProposal] = useState<ProposedChange | null>(null);
   const [applying, setApplying] = useState(false);
 
-  // PR11/PR12: Session-scoped Gemini Embedding 2 index for Lexicon semantic similarity & graph proposals
-  const [semanticIndex, setSemanticIndex] = useState<ScopedSemanticEmbeddingIndex | null>(null);
-  const [embeddingConsent, setEmbeddingConsent] = useState(false);
-  const [computingEmbeddings, setComputingEmbeddings] = useState(false);
+  // Local semantic similarity index placeholder (paid remote Gemini embeddings disabled by policy; local EmbeddingGemma 2 arrives in FC04–FC06)
+  const [semanticIndex] = useState<ScopedSemanticEmbeddingIndex | null>(null);
+  const [embeddingConsent] = useState(false);
+  const [computingEmbeddings] = useState(false);
 
   const mountedRef = useRef(true);
   const snapshotLoadSeqRef = useRef(0);
@@ -195,46 +187,11 @@ export function LibraryWorkspace() {
     return { concept, expressions, siblings, relations };
   }, [snapshot, selectedConceptId]);
 
-  const handleComputeLexiconEmbeddings = async () => {
-    if (!snapshot || !embeddingConsent) return;
-    setComputingEmbeddings(true);
-    setActionError(null);
+  const handleComputeLexiconEmbeddings = () => {
     setStatusNotice(null);
-    try {
-      const items = buildEmbeddingBatchItems(snapshot, []).slice(0, 64);
-      if (items.length === 0) {
-        setStatusNotice('No active expressions available for embedding computation.');
-        return;
-      }
-      const res = await fetch('/api/embeddings/gemini', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userConsented: true,
-          modelId: DEFAULT_GEMINI_EMBEDDING_MODEL,
-          outputDimensionality: DEFAULT_GEMINI_EMBEDDING_DIMENSION,
-          items,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) {
-        throw new Error(
-          data.errorMessage || data.error || `Gemini Embedding 2 request failed (${res.status})`,
-        );
-      }
-      const idx = new ScopedSemanticEmbeddingIndex();
-      idx.ingestValidatedRecords((data.records ?? data.entries ?? []) as EmbeddingVectorEntry[]);
-      setSemanticIndex(idx);
-      setStatusNotice(
-        `Computed ${idx.size()} Gemini Embedding 2 vectors (${data.modelId} · ${data.dimension}d) in browser session RAM.`,
-      );
-    } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : 'Unable to compute Gemini Embedding 2 vectors.',
-      );
-    } finally {
-      setComputingEmbeddings(false);
-    }
+    setActionError(
+      'Paid remote Gemini Embedding API is disabled by project policy (TF-FC-ADR-001). Local-only EmbeddingGemma 2 arrives in FC04–FC06; deterministic lexical similarity remains active.',
+    );
   };
 
   const handlePropose = async (payload: ChangePayload) => {
@@ -624,36 +581,33 @@ export function LibraryWorkspace() {
                     <div className="collapsible-drawer-header">
                       <div>
                         <strong className="small">
-                          Optional Gemini Embedding 2 Semantic Neighbor Proposals (PR11/PR12)
+                          Local Semantic Neighbor Proposals (EmbeddingGemma 2 · FC04–FC06 Pending)
                         </strong>
                         <p className="muted small" style={{ margin: 0 }}>
-                          Opt-in to send up to 64 active Lexicon surface strings to Gemini Embedding
-                          2 (<code>{DEFAULT_GEMINI_EMBEDDING_MODEL}</code>) to project advisory
-                          semantic similarity edges in the Concept Graph.
+                          Paid remote Gemini Embedding API is disabled by policy (TF-FC-ADR-001).
+                          Local-only EmbeddingGemma 2 arrives in FC04–FC06; deterministic lexical
+                          similarity remains active in the Concept Graph.
                         </p>
                       </div>
                       <div className="row-inline">
-                        <label className="checkbox-row small">
+                        <label className="checkbox-row small muted">
                           <input
                             type="checkbox"
                             data-testid="lexicon-embedding-consent-checkbox"
                             checked={embeddingConsent}
-                            onChange={(e) => setEmbeddingConsent(e.target.checked)}
+                            disabled
+                            readOnly
                           />
-                          <span>Consent to send active Lexicon terms</span>
+                          <span>Remote embeddings disabled by policy</span>
                         </label>
                         <button
                           type="button"
                           className="btn btn-sm"
                           data-testid="lexicon-compute-embeddings-btn"
-                          disabled={!embeddingConsent || computingEmbeddings}
-                          onClick={() => void handleComputeLexiconEmbeddings()}
+                          disabled
+                          onClick={handleComputeLexiconEmbeddings}
                         >
-                          {computingEmbeddings
-                            ? 'Computing vectors…'
-                            : semanticIndex
-                              ? `Refresh Vectors (${semanticIndex.size()})`
-                              : 'Compute Gemini Embedding 2'}
+                          {computingEmbeddings ? 'Disabled' : 'Remote Embeddings Disabled'}
                         </button>
                       </div>
                     </div>

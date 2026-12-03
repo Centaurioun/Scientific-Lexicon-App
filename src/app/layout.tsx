@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { AiSessionProvider } from '@/features/ai-session/AiSessionProvider';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 
 export const metadata: Metadata = {
@@ -10,7 +11,11 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body><DocumentContextProvider>{children}</DocumentContextProvider></body>
+      <body>
+        <AiSessionProvider>
+          <DocumentContextProvider>{children}</DocumentContextProvider>
+        </AiSessionProvider>
+      </body>
     </html>
   );
 }

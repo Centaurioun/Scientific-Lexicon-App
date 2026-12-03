@@ -281,6 +281,7 @@ export interface ExecuteExternalPlanOptions {
   readonly getLiveIdentity: () => AiReviewLiveIdentity | null;
   readonly expectedScopeKey?: string;
   readonly expectedSessionEpoch?: number;
+  readonly requireCallerToken?: boolean;
   readonly userConsented: boolean;
   readonly authHeaders?: Record<string, string>;
   readonly oauthAccessToken?: string;
@@ -292,6 +293,7 @@ export interface ExecuteExternalPlanOptions {
   ) => void;
   readonly onStatusMessage?: (message: string) => void;
   readonly onErrorMessage?: (message: string) => void;
+  readonly onProviderSuccess?: (providerId: DiscoverAiProviderId) => void;
 }
 
 export interface ExecutionOutcome {
@@ -359,6 +361,20 @@ export class DiscoverAiPlanExecutionController {
     if (!options.userConsented) {
       options.onErrorMessage?.(
         'Explicit per-run consent is required for this exact packet plan before transmission.',
+      );
+      return {
+        status: 'blocked',
+        ledger,
+        summary: summarizeAiReviewLedger(ledger),
+      };
+    }
+
+    if (
+      options.requireCallerToken &&
+      !options.authHeaders?.['x-termforge-ai-token']?.trim()
+    ) {
+      options.onErrorMessage?.(
+        'Session server caller access token is required before sending requests to an external provider. Enter it under "Manage AI connections", or use Local Rule Review.',
       );
       return {
         status: 'blocked',
@@ -660,6 +676,7 @@ export class DiscoverAiPlanExecutionController {
             summary: summarizeAiReviewLedger(cleaned),
           };
         }
+        options.onProviderSuccess?.(options.plan.providerId);
       }
 
       const finalSummary = summarizeAiReviewLedger(ledger);

@@ -1,16 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import {
-  parseUpstreamProviderJsonResponse,
-  type ProviderReviewInvokeResponse,
-} from '@/application/ai-providers';
+import { type ProviderReviewInvokeResponse } from '@/application/ai-providers';
 import { buildProviderReviewPrompt } from '@/application/discover-ai-review';
 import { DISCOVER_AI_REVIEW_SCHEMA_VERSION } from '@/domain/discover-ai-review';
 import {
   acquireTransportQuota,
-  createUpstreamAbortSignal,
+  invokeApprovedProviderJsonPrompt,
   MAX_AI_REVIEW_HTTP_BODY_BYTES,
   readBoundedUtf8RequestBody,
   recordProviderSuccess,
+  resolveConfiguredProviderDefaultModel,
+  resolveProviderCredentialForExecution,
   resolveStrictProviderModel,
   sanitizeTransportException,
   validateDiscoverAiReviewRequest,
@@ -18,23 +17,20 @@ import {
 } from '@/server/ai-provider-transport';
 
 /**
- * PR09 & R1/H02 — Permitted Anthropic Claude API Integration
+ * PR09 & FC03 — Permitted Anthropic Claude API Integration
  * via shared server-only transport gate.
  */
 
 export async function POST(req: NextRequest) {
-  const configuredDefaultModel =
-    process.env.ANTHROPIC_REVIEW_MODEL?.trim() || 'claude-3-5-sonnet-latest';
-  const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
-  const messagesEndpoint =
-    process.env.ANTHROPIC_MESSAGES_API_URL?.trim() || 'https://api.anthropic.com/v1/messages';
+  const configuredDefaultModel = resolveConfiguredProviderDefaultModel('claude');
+  const hasApiKey = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
 
   const authCheck = verifyAuthorizedExternalCaller(req);
   if (!authCheck.ok) {
     return NextResponse.json(
       {
         ok: false,
-        configured: Boolean(apiKey),
+        configured: hasApiKey,
         reachabilityStatus: authCheck.reachabilityStatus,
         providerId: 'claude',
         modelId: configuredDefaultModel,
@@ -46,21 +42,21 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  if (!apiKey) {
+  const credCheck = resolveProviderCredentialForExecution('claude');
+  if (!credCheck.ok) {
     return NextResponse.json(
       {
         ok: false,
         configured: false,
-        reachabilityStatus: 'auth-or-config-missing',
+        reachabilityStatus: credCheck.reachabilityStatus,
         providerId: 'claude',
         modelId: configuredDefaultModel,
-        errorCode: 'ANTHROPIC_API_KEY_MISSING',
-        errorMessage: 'Server environment variable ANTHROPIC_API_KEY is not configured.',
-        setupInstructions:
-          'Configure a commercial Anthropic Console API key (ANTHROPIC_API_KEY) on the server, or use Manual Claude Packet Exchange.',
-        errorBoundary: 'app-route',
+        errorCode: credCheck.errorCode,
+        errorMessage: credCheck.errorMessage,
+        setupInstructions: credCheck.setupInstructions,
+        errorBoundary: credCheck.errorBoundary,
       } satisfies ProviderReviewInvokeResponse,
-      { status: 503 },
+      { status: credCheck.httpStatus },
     );
   }
 
@@ -140,90 +136,33 @@ export async function POST(req: NextRequest) {
     const { request: body, modelId } = validated;
     const prompt = buildProviderReviewPrompt(body.packet);
 
-    const upstreamRes = await fetch(messagesEndpoint, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
-      },
-      signal: createUpstreamAbortSignal(req.signal),
-      body: JSON.stringify({
-        model: modelId,
-        max_tokens: 4096,
-        temperature: 0.1,
-        messages: [{ role: 'user', content: prompt }],
-      }),
+    const invoked = await invokeApprovedProviderJsonPrompt({
+      provider: 'claude',
+      modelId,
+      prompt,
+      credential: credCheck.credential,
+      requestSignal: req.signal,
+      maxOutputTokens: 4096,
     });
 
-    const parsedUpstream = await parseUpstreamProviderJsonResponse<{
-      content?: Array<{ type?: string; text?: string }>;
-    }>(upstreamRes, 'Anthropic Messages API');
-    if (!parsedUpstream.ok) {
+    if (!invoked.ok) {
       return NextResponse.json(
         {
           ok: false,
           configured: true,
-          reachabilityStatus: parsedUpstream.reachabilityStatus,
+          reachabilityStatus: invoked.reachabilityStatus,
           providerId: 'claude',
           modelId,
-          errorCode: parsedUpstream.errorCode,
-          errorMessage: parsedUpstream.errorMessage,
-          errorBoundary: parsedUpstream.errorBoundary,
+          errorCode: invoked.errorCode,
+          errorMessage: invoked.errorMessage,
+          errorBoundary: invoked.errorBoundary,
         } satisfies ProviderReviewInvokeResponse,
-        { status: 502 },
-      );
-    }
-
-    const contentBlock = Array.isArray(parsedUpstream.data?.content)
-      ? parsedUpstream.data.content.find((b) => b.type === 'text')
-      : undefined;
-    const rawText = (contentBlock?.text ?? '').trim();
-
-    if (!rawText) {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          reachabilityStatus: 'unverified',
-          providerId: 'claude',
-          modelId,
-          errorCode: 'EMPTY_MODEL_RESPONSE',
-          errorMessage: 'Anthropic Messages API returned an empty text block.',
-          errorBoundary: 'upstream-provider',
-        } satisfies ProviderReviewInvokeResponse,
-        { status: 502 },
-      );
-    }
-
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    const jsonString = jsonMatch ? jsonMatch[0] : rawText;
-
-    let parsedModelJson: Record<string, unknown>;
-    try {
-      const candidate = JSON.parse(jsonString);
-      if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
-        throw new Error('non-object');
-      }
-      parsedModelJson = candidate as Record<string, unknown>;
-    } catch {
-      return NextResponse.json(
-        {
-          ok: false,
-          configured: true,
-          reachabilityStatus: 'unverified',
-          providerId: 'claude',
-          modelId,
-          errorCode: 'MALFORMED_MODEL_JSON',
-          errorMessage: 'Anthropic Messages API returned malformed JSON content.',
-          errorBoundary: 'upstream-provider',
-        } satisfies ProviderReviewInvokeResponse,
-        { status: 502 },
+        { status: invoked.httpStatus },
       );
     }
 
     const normalized = {
-      ...parsedModelJson,
+      ...invoked.parsedJson,
       schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
       packetDigest: body.packet.packetDigest,
       providerId: 'claude',
