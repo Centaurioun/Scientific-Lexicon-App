@@ -31,12 +31,16 @@ export function LocalModelInstallCard() {
     state,
     installModel,
     repairModel,
+    installManagedDisk,
+    repairManagedDisk,
     cancelInstall,
     clearModel,
+    clearManagedDisk,
     refreshStatus,
   } = useLocalModel();
 
-  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [confirmClearBrowserOpen, setConfirmClearBrowserOpen] = useState(false);
+  const [confirmClearManagedOpen, setConfirmClearManagedOpen] = useState(false);
 
   const totalRequired = Math.max(1, state.totalBytesRequired);
   const progressBytes = Math.min(state.downloadedBytes, totalRequired);
@@ -46,9 +50,21 @@ export function LocalModelInstallCard() {
     state.status === 'validating' ||
     state.status === 'checking';
 
-  const canInstall =
+  const isLocalDirActive =
+    state.installSourceKind === 'configured-local-dir' ||
+    state.installSourceKind === 'portable-home-local-dir' ||
+    state.installSourceKind === 'managed-local-dir';
+
+  const canInstallBrowser =
     state.manifestAdmitted &&
-    state.storageSupported &&
+    state.browserCacheSupported &&
+    (state.status === 'not-installed' ||
+      state.status === 'cancelled' ||
+      state.status === 'error');
+
+  const canInstallManagedDisk =
+    state.manifestAdmitted &&
+    state.loopbackHostEnabled &&
     (state.status === 'not-installed' ||
       state.status === 'cancelled' ||
       state.status === 'error');
@@ -58,17 +74,33 @@ export function LocalModelInstallCard() {
     state.storageSupported &&
     state.status === 'repair-required';
 
+  const isManagedRepair =
+    canRepair && state.installSourceKind === 'managed-local-dir';
+
   const canCancel =
     state.status === 'downloading' || state.status === 'validating';
 
-  const hasAnyCachedFiles =
-    state.status === 'files-installed' ||
-    state.status === 'repair-required' ||
-    state.verifiedFiles.length > 0;
+  const showClearBrowserCache =
+    (state.installSourceKind === 'browser-cache' ||
+      state.browserCacheHasPartialOrInstalled) &&
+    !canCancel &&
+    !confirmClearBrowserOpen;
 
-  const handleConfirmClear = async () => {
-    setConfirmClearOpen(false);
+  const showClearManagedDisk =
+    state.loopbackHostEnabled &&
+    (state.installSourceKind === 'managed-local-dir' ||
+      state.managedDiskHasPartialOrInstalled) &&
+    !canCancel &&
+    !confirmClearManagedOpen;
+
+  const handleConfirmClearBrowser = async () => {
+    setConfirmClearBrowserOpen(false);
     await clearModel();
+  };
+
+  const handleConfirmClearManaged = async () => {
+    setConfirmClearManagedOpen(false);
+    await clearManagedDisk(true);
   };
 
   return (
@@ -102,6 +134,18 @@ export function LocalModelInstallCard() {
         </span>
       </div>
 
+      <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
+        <span className="tag" data-testid="local-model-source-badge">
+          Source: {state.sourceLabel}
+        </span>
+        {state.sourceReadOnly && isLocalDirActive && (
+          <span className="tag">Read-only user directory</span>
+        )}
+        {state.loopbackHostEnabled && (
+          <span className="tag tag-accent">127.0.0.1 loopback mode</span>
+        )}
+      </div>
+
       <div className="muted">
         Pinned repo <span className="mono">{manifest.repoId}</span> @{' '}
         <span className="mono">{manifest.revision.slice(0, 8)}</span> ·{' '}
@@ -113,16 +157,17 @@ export function LocalModelInstallCard() {
 
       <div className="muted" style={{ fontSize: '0.75rem' }}>
         {state.storageScopeNote}
-        {state.quotaEstimate.availableBytes !== null && (
-          <>
-            {' '}
-            Available browser quota:{' '}
-            <span className="mono">
-              {formatBytesCompact(state.quotaEstimate.availableBytes)}
-            </span>
-            .
-          </>
-        )}
+        {state.quotaEstimate.availableBytes !== null &&
+          !isLocalDirActive && (
+            <>
+              {' '}
+              Available browser quota:{' '}
+              <span className="mono">
+                {formatBytesCompact(state.quotaEstimate.availableBytes)}
+              </span>
+              .
+            </>
+          )}
       </div>
 
       {(isBusy ||
@@ -228,7 +273,7 @@ export function LocalModelInstallCard() {
         className="row-inline"
         style={{ gap: '0.4rem', flexWrap: 'wrap', marginTop: '0.2rem' }}
       >
-        {(canInstall || !state.manifestAdmitted || !state.storageSupported) &&
+        {(canInstallBrowser || !state.manifestAdmitted || !state.storageSupported) &&
           !canRepair &&
           state.status !== 'files-installed' &&
           !canCancel && (
@@ -236,21 +281,36 @@ export function LocalModelInstallCard() {
               type="button"
               className="btn btn-sm btn-primary"
               data-testid="local-model-install-btn"
-              disabled={!canInstall}
+              disabled={!canInstallBrowser}
               onClick={() => void installModel()}
             >
               {state.status === 'error' || state.status === 'cancelled'
-                ? 'Retry local install'
-                : 'Install local model'}
+                ? 'Retry browser install'
+                : state.loopbackHostEnabled
+                  ? 'Install to browser cache'
+                  : 'Install local model'}
             </button>
           )}
+
+        {canInstallManagedDisk && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid="local-model-install-disk-btn"
+            onClick={() => void installManagedDisk()}
+          >
+            Install to app disk cache
+          </button>
+        )}
 
         {canRepair && (
           <button
             type="button"
             className="btn btn-sm btn-primary"
             data-testid="local-model-repair-btn"
-            onClick={() => void repairModel()}
+            onClick={() =>
+              void (isManagedRepair ? repairManagedDisk() : repairModel())
+            }
           >
             Repair / Resume ({state.missingOrInvalidFiles.length})
           </button>
@@ -267,42 +327,54 @@ export function LocalModelInstallCard() {
           </button>
         )}
 
-        {state.status === 'files-installed' && (
-          <button
-            type="button"
-            className="btn btn-sm"
-            data-testid="local-model-refresh-btn"
-            onClick={() => void refreshStatus()}
-          >
-            Re-verify cache
-          </button>
-        )}
+        {(state.status === 'files-installed' || state.loopbackHostEnabled) &&
+          !canCancel && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="local-model-refresh-btn"
+              onClick={() => void refreshStatus(true)}
+            >
+              Re-verify / Refresh
+            </button>
+          )}
 
-        {hasAnyCachedFiles && !canCancel && !confirmClearOpen && (
+        {showClearBrowserCache && (
           <button
             type="button"
             className="btn btn-sm"
             data-testid="local-model-clear-btn"
-            onClick={() => setConfirmClearOpen(true)}
+            onClick={() => setConfirmClearBrowserOpen(true)}
           >
-            Remove cached files
+            Remove browser cache
           </button>
         )}
 
-        {confirmClearOpen && (
+        {showClearManagedDisk && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            data-testid="local-model-clear-managed-btn"
+            onClick={() => setConfirmClearManagedOpen(true)}
+          >
+            Remove managed disk cache
+          </button>
+        )}
+
+        {confirmClearBrowserOpen && (
           <div
             className="row-inline"
             style={{ gap: '0.35rem', flexWrap: 'wrap' }}
             data-testid="local-model-clear-confirmation"
           >
             <span className="small" style={{ color: 'var(--danger)' }}>
-              Remove cached model namespace?
+              Remove browser cache namespace (local disk untouched)?
             </span>
             <button
               type="button"
               className="btn btn-sm btn-danger"
               data-testid="local-model-confirm-clear-btn"
-              onClick={() => void handleConfirmClear()}
+              onClick={() => void handleConfirmClearBrowser()}
             >
               Confirm removal
             </button>
@@ -310,14 +382,48 @@ export function LocalModelInstallCard() {
               type="button"
               className="btn btn-sm"
               data-testid="local-model-cancel-clear-btn"
-              onClick={() => setConfirmClearOpen(false)}
+              onClick={() => setConfirmClearBrowserOpen(false)}
             >
               Keep files
             </button>
           </div>
         )}
+
+        {confirmClearManagedOpen && (
+          <div
+            className="row-inline"
+            style={{ gap: '0.35rem', flexWrap: 'wrap' }}
+            data-testid="local-model-clear-managed-confirmation"
+          >
+            <span className="small" style={{ color: 'var(--danger)' }}>
+              Remove TermForge app disk cache (user folders untouched)?
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm btn-danger"
+              data-testid="local-model-confirm-clear-managed-btn"
+              onClick={() => void handleConfirmClearManaged()}
+            >
+              Confirm disk removal
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="local-model-cancel-clear-managed-btn"
+              onClick={() => setConfirmClearManagedOpen(false)}
+            >
+              Keep disk cache
+            </button>
+          </div>
+        )}
       </div>
 
+      <div className="muted" style={{ fontSize: '0.72rem' }}>
+        To reuse an existing local directory (<span className="mono">~/embeddinggemma-2-onnx</span>{' '}
+        or <span className="mono">TERMFORGE_LOCAL_MODEL_DIR</span>), launch locally with{' '}
+        <span className="mono">node scripts/local-model-dev.mjs</span> on{' '}
+        <span className="mono">127.0.0.1</span>.
+      </div>
       <div className="muted" style={{ fontSize: '0.72rem' }}>
         {state.memoryBoundNote} {state.crossTabCoordinationNote}
       </div>

@@ -30,9 +30,12 @@ export interface LocalModelContextValue {
   readonly resolver: LocalModelAssetResolver;
   readonly installModel: () => Promise<LocalModelInstallState>;
   readonly repairModel: () => Promise<LocalModelInstallState>;
+  readonly installManagedDisk: () => Promise<LocalModelInstallState>;
+  readonly repairManagedDisk: () => Promise<LocalModelInstallState>;
   readonly cancelInstall: () => Promise<LocalModelInstallState>;
   readonly clearModel: () => Promise<LocalModelInstallState>;
-  readonly refreshStatus: () => Promise<LocalModelInstallState>;
+  readonly clearManagedDisk: (confirmClear: boolean) => Promise<LocalModelInstallState>;
+  readonly refreshStatus: (refreshLocal?: boolean) => Promise<LocalModelInstallState>;
 }
 
 function createHydrationSafeInitialState(
@@ -45,10 +48,12 @@ function createHydrationSafeInitialState(
     blockedReason: manifest.blockedReason ?? null,
     storageSupported: true,
     storageSupportReason: null,
+    browserCacheSupported: true,
+    browserCacheSupportReason: null,
     storageScopeNote: DEFAULT_LOCAL_MODEL_STORAGE_SCOPE_NOTE,
     memoryBoundNote: DEFAULT_LOCAL_MODEL_MEMORY_BOUND_NOTE,
     crossTabCoordinationNote:
-      'Inspecting browser cache and coordination capabilities…',
+      'Inspecting local sources, browser cache, and coordination capabilities…',
     quotaEstimate: {
       usageBytes: null,
       quotaBytes: null,
@@ -65,6 +70,13 @@ function createHydrationSafeInitialState(
     errorCode: null,
     errorMessage: null,
     installSourceKind: 'none',
+    sourceLabel: 'Checking…',
+    sourceReadOnly: false,
+    sourceGeneration: 0,
+    loopbackHostEnabled: false,
+    activeDownloadTarget: null,
+    managedDiskHasPartialOrInstalled: false,
+    browserCacheHasPartialOrInstalled: false,
     inferenceImplemented: false,
   };
 }
@@ -77,8 +89,11 @@ const LocalModelContext = createContext<LocalModelContextValue>({
   resolver: fallbackController,
   installModel: async () => fallbackController.getInstallState(),
   repairModel: async () => fallbackController.getInstallState(),
+  installManagedDisk: async () => fallbackController.getInstallState(),
+  repairManagedDisk: async () => fallbackController.getInstallState(),
   cancelInstall: async () => fallbackController.getInstallState(),
   clearModel: async () => fallbackController.getInstallState(),
+  clearManagedDisk: async () => fallbackController.getInstallState(),
   refreshStatus: async () => fallbackController.getInstallState(),
 });
 
@@ -134,6 +149,14 @@ export function LocalModelProvider({
     () => ensureController().installOrRepair({ mode: 'repair' }),
     [ensureController],
   );
+  const installManagedDisk = useCallback(
+    () => ensureController().installOrRepairManagedDisk('install'),
+    [ensureController],
+  );
+  const repairManagedDisk = useCallback(
+    () => ensureController().installOrRepairManagedDisk('repair'),
+    [ensureController],
+  );
   const cancelInstall = useCallback(
     () => ensureController().cancelActiveOperation(),
     [ensureController],
@@ -142,8 +165,14 @@ export function LocalModelProvider({
     () => ensureController().clearInstalledModel(),
     [ensureController],
   );
+  const clearManagedDisk = useCallback(
+    (confirmClear: boolean) =>
+      ensureController().clearManagedDiskModel(confirmClear),
+    [ensureController],
+  );
   const refreshStatus = useCallback(
-    () => ensureController().initializeCheck(),
+    (refreshLocal?: boolean) =>
+      ensureController().initializeCheck({ refreshLocal }),
     [ensureController],
   );
 
@@ -160,8 +189,11 @@ export function LocalModelProvider({
       resolver,
       installModel,
       repairModel,
+      installManagedDisk,
+      repairManagedDisk,
       cancelInstall,
       clearModel,
+      clearManagedDisk,
       refreshStatus,
     }),
     [
@@ -170,8 +202,11 @@ export function LocalModelProvider({
       resolver,
       installModel,
       repairModel,
+      installManagedDisk,
+      repairManagedDisk,
       cancelInstall,
       clearModel,
+      clearManagedDisk,
       refreshStatus,
     ],
   );
