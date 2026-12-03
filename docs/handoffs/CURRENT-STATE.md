@@ -1,3 +1,9 @@
+# Current checkpoint — Final Functional Completion (2026-12-03)
+
+Current source e8fdcfc80b8abd7312229f00c3d8c5ce9b73be09, stabilization delivered; native run 47079792763 failure (46/47 E2E, 328/328 units). No final acceptance. Current assignment on explicit Owner dispatch: [FC01–FC10](../overhaul/FINAL-FUNCTIONAL-COMPLETION.md) and [local model contract](../overhaul/LOCAL-EMBEDDING-MODEL.md). Prior R0–R7 is history; do not repeat. Local-only EmbeddingGemma 2 ONNX Q4 revision daa72c51243991dfcaf9f9137d2c573d8f7790c0 installed by Codex (reported CPU smoke, browser unverified). No weights in repository; explicit install/cache reuse. Global search and remaining functional completion before feature freeze and final engineering improvement. G4/G5/G6 unchanged. Revalidate main and exact evidence before proceeding. Earlier checkpoint below retained as history.
+
+---
+
 # Current project checkpoint — 2026-12-03 · Consolidated stabilization R0–R7
 
 This supersedes all older "current", prepublication and next-step statements below. Earlier entries are retained as history.
