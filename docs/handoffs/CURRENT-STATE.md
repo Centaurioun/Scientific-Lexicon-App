@@ -1,3 +1,9 @@
+# Current checkpoint — FC-B07 (2026-12-04)
+
+FC-B06B delivered at 6713857fd6d4789ef1ce7cedd7b9323d5ff2994d; ledger 377/377 units, typecheck/build PASS, separate derived cache and incremental shared coordinator implemented with synthetic tests. Native [47212084176](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47212084176) gate/typecheck/units/build PASS at inspection, final pending. Prior FC06A CI cancelled; actual local WebGPU evidence retained, real browser derived-store/multi-tab, WASM/hosted cache/scientific quality unverified. Active on Owner prompt: [FC-B07](../overhaul/work-packages/FC-B07-GLOBAL-SEARCH.md). Global Search only; FC08–10 pending. G4/G5/G6 unchanged. Earlier checkpoints historical.
+
+---
+
 # Current checkpoint — FC-B06B (2026-12-03)
 
 FC-B06A delivered at 8599a0e189d1fa5a929d4eaaaab8fe3107159dbb; ledger 371/371 units, typecheck/build PASS, strict local model space and hybrid RRF retrieval implemented with synthetic tests. Native [47200936571](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47200936571) gate/typecheck/units/build PASS at inspection, final pending. Prior FC05R CI cancelled; actual local WebGPU evidence retained, WASM/hosted cache/scientific quality unverified. Active on Owner prompt: [FC-B06B](../overhaul/work-packages/FC-B06B-INCREMENTAL-SEMANTIC-INDEX.md). FC06 partial pending incremental/persistent index; FC07–10 pending. G4/G5/G6 unchanged. Earlier checkpoints historical.
