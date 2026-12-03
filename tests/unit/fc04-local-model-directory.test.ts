@@ -303,7 +303,7 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
       }).ok,
     ).toBe(true);
 
-    // Reject proxy headers, wrong host, missing custom header, foreign Sec-Fetch-Site, missing Origin on POST
+    // Next.js direct loopback requests add normalized forwarding headers; mismatches remain rejected.
     expect(
       verifyTrustedLoopbackRequest({
         method: 'GET',
@@ -316,6 +316,41 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
         env: loopbackEnv,
       }),
     ).toMatchObject({ ok: false, errorCode: 'PROXY_HEADER_REJECTED' });
+
+    expect(
+      verifyTrustedLoopbackRequest({
+        method: 'GET',
+        headers: new Headers({
+          host: '127.0.0.1:3000',
+          'sec-fetch-site': 'same-origin',
+          [LOCAL_MODEL_CUSTOM_HEADER]: '1',
+          'x-forwarded-host': '127.0.0.1:3000',
+          'x-forwarded-proto': 'http',
+          'x-forwarded-for': '::ffff:127.0.0.1',
+        }),
+        env: loopbackEnv,
+      }).ok,
+    ).toBe(true);
+
+    const unexpectedProxyHeaders: Record<string, string>[] = [
+      { forwarded: 'host=127.0.0.1:3000' },
+      { 'x-forwarded-proto': 'https' },
+      { 'x-forwarded-for': '203.0.113.5' },
+    ];
+    for (const proxyHeader of unexpectedProxyHeaders) {
+      expect(
+        verifyTrustedLoopbackRequest({
+          method: 'GET',
+          headers: new Headers({
+            host: '127.0.0.1:3000',
+            'sec-fetch-site': 'same-origin',
+            [LOCAL_MODEL_CUSTOM_HEADER]: '1',
+            ...proxyHeader,
+          }),
+          env: loopbackEnv,
+        }),
+      ).toMatchObject({ ok: false, errorCode: 'PROXY_HEADER_REJECTED' });
+    }
 
     expect(
       verifyTrustedLoopbackRequest({

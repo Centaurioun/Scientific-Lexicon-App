@@ -44,7 +44,7 @@ jobs:
             npm --version
             sha256sum package-lock.json
           } | tee qualification-results/environment.txt
-          echo "0fa57c7ce340084716277312ce7e6f7d1b36a134857fde6400c97c4629267033  package-lock.json" | sha256sum --check
+          echo "9b0a6e48f5447d363465f85dcd547da8c6bbfec05e9a75d3866d654ecb4d881a  package-lock.json" | sha256sum --check
       - name: Install exact npm lock
         id: install
         run: npm ci 2>&1 | tee qualification-results/npm-ci.log
@@ -81,7 +81,7 @@ jobs:
       - name: Final lock and tracked-source integrity
         if: ${{ !cancelled() && steps.baseline.outcome == 'success' }}
         run: |
-          echo "0fa57c7ce340084716277312ce7e6f7d1b36a134857fde6400c97c4629267033  package-lock.json" | sha256sum --check
+          echo "9b0a6e48f5447d363465f85dcd547da8c6bbfec05e9a75d3866d654ecb4d881a  package-lock.json" | sha256sum --check
           git diff --check
           # Next may regenerate next-env.d.ts; all other tracked paths must remain unchanged.
           git diff --exit-code HEAD -- . ':(exclude)next-env.d.ts'

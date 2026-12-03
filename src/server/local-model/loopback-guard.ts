@@ -7,13 +7,6 @@ export const LOCAL_MODEL_NO_STORE_HEADERS: Record<string, string> = {
   'cross-origin-resource-policy': 'same-origin',
 };
 
-const REJECTED_PROXY_HEADERS = [
-  'x-forwarded-host',
-  'x-forwarded-for',
-  'x-forwarded-proto',
-  'forwarded',
-] as const;
-
 export interface HeaderLookup {
   get(name: string): string | null;
 }
@@ -82,17 +75,6 @@ export function verifyTrustedLoopbackRequest(
     };
   }
 
-  for (const proxyHeader of REJECTED_PROXY_HEADERS) {
-    if (input.headers.get(proxyHeader) !== null) {
-      return {
-        ok: false,
-        status: 403,
-        errorCode: 'PROXY_HEADER_REJECTED',
-        errorMessage: 'Forwarded proxy headers are not permitted on loopback local-model endpoints.',
-      };
-    }
-  }
-
   const bindPort = resolveConfiguredLoopbackPort(env);
   const expectedHost = bindPort === '80' ? '127.0.0.1' : `127.0.0.1:${bindPort}`;
   const expectedOrigin =
@@ -106,6 +88,25 @@ export function verifyTrustedLoopbackRequest(
       errorCode: 'HOST_MISMATCH',
       errorMessage:
         'Request Host header does not match the configured 127.0.0.1 loopback binding.',
+    };
+  }
+
+  // Next.js adds these headers for direct requests too; admit only exact loopback metadata.
+  const forwardedHost = input.headers.get('x-forwarded-host')?.trim() ?? null;
+  const forwardedProto = input.headers.get('x-forwarded-proto')?.trim() ?? null;
+  const forwardedFor = input.headers.get('x-forwarded-for')?.trim() ?? null;
+  if (
+    input.headers.get('forwarded') !== null ||
+    (forwardedHost !== null && forwardedHost !== expectedHost) ||
+    (forwardedProto !== null && forwardedProto !== 'http') ||
+    (forwardedFor !== null &&
+      !['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(forwardedFor))
+  ) {
+    return {
+      ok: false,
+      status: 403,
+      errorCode: 'PROXY_HEADER_REJECTED',
+      errorMessage: 'Forwarded proxy headers must match the direct 127.0.0.1 loopback request.',
     };
   }
 
