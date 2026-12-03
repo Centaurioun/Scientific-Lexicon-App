@@ -85,7 +85,11 @@ export function PersistedRetainedSourcesPanel({
   onProposeDeleteRetained,
 }: PersistedRetainedSourcesPanelProps) {
   return (
-    <section className="panel stack-md" aria-labelledby="retained-sources-heading">
+    <section
+      className="panel stack-md"
+      aria-labelledby="retained-sources-heading"
+      data-testid="persisted-retained-sources-panel"
+    >
       <div>
         <p className="status-label">RETAINED LOCAL SOURCES</p>
         <h2 id="retained-sources-heading">
@@ -119,13 +123,19 @@ export function PersistedRetainedSourcesPanel({
               {snapshot.documents.map((doc) => {
                 const docRuns = snapshot.runs.filter((r) => r.documentId === doc.id);
                 return (
-                  <tr key={doc.id}>
+                  <tr
+                    key={doc.id}
+                    data-testid="retained-source-row"
+                    data-document-id={doc.id}
+                  >
                     <td>
-                      <strong>{doc.title}</strong>
+                      <strong data-testid="retained-source-title">{doc.title}</strong>
                       <div className="mono muted small">{doc.id.slice(0, 8)}</div>
                     </td>
                     <td className="mono">{doc.text.length.toLocaleString('en-US')} chars</td>
-                    <td className="mono">{docRuns.length}</td>
+                    <td className="mono" data-testid="retained-source-run-count">
+                      {docRuns.length}
+                    </td>
                     <td className="mono small">{doc.createdAt}</td>
                     <td>
                       <button

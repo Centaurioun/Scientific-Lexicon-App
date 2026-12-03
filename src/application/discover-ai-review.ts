@@ -104,6 +104,10 @@ export interface DiscoverAiMultiPacketPlan {
 
 export interface DiscoverAiCoverageSummary {
   readonly totalEligibleGroups: number;
+  readonly fullRunGroupCount?: number;
+  readonly scopeMode?: 'all-eligible' | 'selected-subset';
+  readonly outsideSelectedSubsetCount?: number;
+  readonly excludedBySessionRejectionCount?: number;
   readonly pendingCount: number;
   readonly runningCount: number;
   readonly reviewedCount: number;
@@ -111,6 +115,73 @@ export interface DiscoverAiCoverageSummary {
   readonly excludedOrCancelledCount: number;
   readonly isComplete: boolean;
   readonly isPartial: boolean;
+}
+
+export interface DiscoverAiReviewScopeSelection {
+  readonly scopeMode: 'all-eligible' | 'selected-subset';
+  readonly fullRunGroupCount: number;
+  readonly eligibleGroupsForReview: readonly ReviewGroup[];
+  readonly excludedBySessionRejectionCount: number;
+  readonly outsideSelectedSubsetCount: number;
+  readonly visibleFilteredGroupCount: number;
+}
+
+/**
+ * FC01 / R2: Resolve the authoritative candidate group scope for Discover AI review.
+ * By default ('all-eligible'), local review and external packet planning cover all
+ * non-rejected candidate groups in the extraction run, independent of table view filters,
+ * Top-N slices, or paging. When 'selected-subset' is explicitly chosen, only the selected
+ * groups are included while the full run total and outside-subset counts remain disclosed.
+ */
+export function resolveDiscoverAiReviewScope(params: {
+  readonly allRunGroups: readonly ReviewGroup[];
+  readonly visibleFilteredGroupCount?: number;
+  readonly scopeMode?: 'all-eligible' | 'selected-subset';
+  readonly selectedGroupKeys?: ReadonlySet<string>;
+  readonly rejectedOccurrenceIds?: ReadonlySet<string>;
+}): DiscoverAiReviewScopeSelection {
+  const scopeMode = params.scopeMode ?? 'all-eligible';
+  const rejectedIds = params.rejectedOccurrenceIds;
+  const selectedKeys = params.selectedGroupKeys;
+
+  let excludedBySessionRejectionCount = 0;
+  const nonRejectedGroups: ReviewGroup[] = [];
+
+  for (const group of params.allRunGroups) {
+    const allOccurrencesRejected =
+      rejectedIds &&
+      rejectedIds.size > 0 &&
+      group.occurrences.length > 0 &&
+      group.occurrences.every((occ) => rejectedIds.has(occ.id));
+
+    if (allOccurrencesRejected) {
+      excludedBySessionRejectionCount += 1;
+    } else {
+      nonRejectedGroups.push(group);
+    }
+  }
+
+  let eligibleGroupsForReview: readonly ReviewGroup[] = nonRejectedGroups;
+  let outsideSelectedSubsetCount = 0;
+
+  if (scopeMode === 'selected-subset') {
+    if (selectedKeys && selectedKeys.size > 0) {
+      eligibleGroupsForReview = nonRejectedGroups.filter((g) => selectedKeys.has(g.key));
+      outsideSelectedSubsetCount = nonRejectedGroups.length - eligibleGroupsForReview.length;
+    } else {
+      eligibleGroupsForReview = [];
+      outsideSelectedSubsetCount = nonRejectedGroups.length;
+    }
+  }
+
+  return {
+    scopeMode,
+    fullRunGroupCount: params.allRunGroups.length,
+    eligibleGroupsForReview,
+    excludedBySessionRejectionCount,
+    outsideSelectedSubsetCount,
+    visibleFilteredGroupCount: params.visibleFilteredGroupCount ?? params.allRunGroups.length,
+  };
 }
 
 const VALID_ACTIONS = new Set<DiscoverAiRecommendedAction>([
@@ -121,7 +192,11 @@ const VALID_ACTIONS = new Set<DiscoverAiRecommendedAction>([
   'dismiss-noise',
 ]);
 
-function inferLanguageTag(surface: string): LanguageTag {
+function inferLanguageTag(
+  surface: string,
+  sourceLanguage?: 'en' | 'tr' | 'mixed',
+): LanguageTag {
+  if (sourceLanguage === 'tr') return 'tr';
   return /[ğüşıöçĞÜŞİÖÇ]/.test(surface) ? 'tr' : 'en';
 }
 
@@ -137,6 +212,7 @@ export function retrieveRelevantLexiconContextForGroups(params: {
   readonly groups: readonly ReviewGroup[];
   readonly snapshot: LibrarySnapshot;
   readonly maxConcepts?: number;
+  readonly researchField?: string;
 }): DiscoverAiPacketLexiconConceptSummary[] {
   const maxConcepts = params.maxConcepts ?? 120;
   const activeConcepts = params.snapshot.concepts.filter(
@@ -155,6 +231,12 @@ export function retrieveRelevantLexiconContextForGroups(params: {
   const directMatchedConceptIds = new Set<string>();
   const candidateTokens = new Set<string>();
   const candidateSurfacesLower = new Set<string>();
+  const researchFieldTokens = new Set<string>(
+    (params.researchField ?? '')
+      .toLowerCase()
+      .split(/[^a-z0-9ğüşıöç]+/i)
+      .filter((t) => t.length >= 3),
+  );
 
   for (const group of params.groups) {
     const lower = group.displaySurface.trim().toLowerCase();
@@ -180,6 +262,15 @@ export function retrieveRelevantLexiconContextForGroups(params: {
     let relevanceScore = 0;
     if (directMatchedConceptIds.has(concept.id)) {
       relevanceScore += 1000;
+    }
+    if (researchFieldTokens.size > 0 && concept.subjectFields.length > 0) {
+      for (const sf of concept.subjectFields) {
+        const sfTokens = sf.toLowerCase().split(/[^a-z0-9ğüşıöç]+/i);
+        if (sfTokens.some((t) => researchFieldTokens.has(t))) {
+          relevanceScore += 60;
+          break;
+        }
+      }
     }
     for (const text of exprTexts) {
       const lower = text.trim().toLowerCase();
@@ -226,6 +317,8 @@ export async function buildDiscoverAiReviewPacket(params: {
   readonly groups: readonly ReviewGroup[];
   readonly qualityByGroupKey: ReadonlyMap<string, ScientificCandidateAssessment>;
   readonly snapshot: LibrarySnapshot;
+  readonly sourceLanguage?: 'en' | 'tr' | 'mixed';
+  readonly researchField?: string;
   readonly refinementInstruction?: string;
   readonly maxCandidateGroups?: number;
   readonly maxLexiconConcepts?: number;
@@ -250,7 +343,7 @@ export async function buildDiscoverAiReviewPacket(params: {
       groupKey: group.key,
       displaySurface: group.displaySurface,
       normalizedSurface: group.normalizedSurface,
-      languageTag: inferLanguageTag(group.displaySurface),
+      languageTag: inferLanguageTag(group.displaySurface, params.sourceLanguage),
       occurrenceCount: group.occurrenceCount,
       representativeOccurrenceId: repOcc?.id ?? `occ:${group.firstStart}:${group.firstEnd}`,
       representativeSpan: { start: group.firstStart, end: group.firstEnd },
@@ -270,6 +363,7 @@ export async function buildDiscoverAiReviewPacket(params: {
     groups: selectedGroups,
     snapshot: params.snapshot,
     maxConcepts,
+    researchField: params.researchField,
   });
 
   const packetDigest = await digest({
@@ -320,6 +414,8 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
   readonly groups: readonly ReviewGroup[];
   readonly qualityByGroupKey: ReadonlyMap<string, ScientificCandidateAssessment>;
   readonly snapshot: LibrarySnapshot;
+  readonly sourceLanguage?: 'en' | 'tr' | 'mixed';
+  readonly researchField?: string;
   readonly providerId?: DiscoverAiProviderId;
   readonly modelId?: string;
   readonly refinementInstruction?: string;
@@ -348,6 +444,8 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
           groups: sliceGroups,
           qualityByGroupKey: params.qualityByGroupKey,
           snapshot: params.snapshot,
+          sourceLanguage: params.sourceLanguage,
+          researchField: params.researchField,
           refinementInstruction,
           maxCandidateGroups: sliceSize,
           maxLexiconConcepts: maxConcepts,
@@ -603,12 +701,16 @@ export async function runCompleteLocalRuleReview(params: {
   readonly groups: readonly ReviewGroup[];
   readonly qualityByGroupKey: ReadonlyMap<string, ScientificCandidateAssessment>;
   readonly snapshot: LibrarySnapshot;
+  readonly sourceLanguage?: 'en' | 'tr' | 'mixed';
+  readonly researchField?: string;
 }): Promise<EvaluatedDiscoverAiReview> {
   const plan = await buildDiscoverAiReviewPacketPlan({
     run: params.run,
     groups: params.groups,
     qualityByGroupKey: params.qualityByGroupKey,
     snapshot: params.snapshot,
+    sourceLanguage: params.sourceLanguage,
+    researchField: params.researchField,
     providerId: 'manual-packet',
     modelId: 'local-scientific-prioritizer-v1',
     refinementInstruction: '',
@@ -624,6 +726,7 @@ export async function runCompleteLocalRuleReview(params: {
       run: params.run,
       groups: params.groups,
       snapshot: params.snapshot,
+      sourceLanguage: params.sourceLanguage,
     });
     if (!grounded.ok) {
       throw new Error(grounded.error);
@@ -693,6 +796,7 @@ export function validateAndGroundDiscoverAiReviewResponse(params: {
   readonly run: ExtractionRun;
   readonly groups: readonly ReviewGroup[];
   readonly snapshot: LibrarySnapshot;
+  readonly sourceLanguage?: 'en' | 'tr' | 'mixed';
 }):
   | { readonly ok: true; readonly evaluated: EvaluatedDiscoverAiReview }
   | { readonly ok: false; readonly error: string } {
@@ -751,6 +855,9 @@ export function validateAndGroundDiscoverAiReviewResponse(params: {
   }
 
   const groupsByKey = new Map(params.groups.map((g) => [g.key, g]));
+  const packetGroupLangByKey = new Map(
+    params.expectedPacket.candidateGroups.map((g) => [g.groupKey, g.languageTag]),
+  );
   const conceptsById = new Map(params.snapshot.concepts.map((c) => [c.id, c]));
   const exprsByConcept = new Map<string, Expression[]>();
   for (const expr of params.snapshot.expressions) {
@@ -776,7 +883,9 @@ export function validateAndGroundDiscoverAiReviewResponse(params: {
     const action = rawRec.recommendedAction;
     if (!VALID_ACTIONS.has(action)) continue;
 
-    const langTag = inferLanguageTag(group.displaySurface);
+    const langTag =
+      packetGroupLangByKey.get(groupKey) ??
+      inferLanguageTag(group.displaySurface, params.sourceLanguage);
     const langUse = toLanguageUse(langTag);
 
     const preflight = evaluateCandidateDuplicatePreflight({

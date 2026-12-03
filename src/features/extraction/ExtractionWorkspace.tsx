@@ -532,6 +532,7 @@ export function ExtractionWorkspace() {
     try {
       const parsedDoc = await readDocument(file, processingLimits, undefined, {
         enableAcademicMarkupExclusion,
+        allowChunkedDocumentCapacity: true,
       });
       if (!mountedRef.current || loadSeq !== requestSeqRef.current) return;
       const nextFormat: Exclude<DocumentFormat, 'docx'> =
@@ -576,6 +577,7 @@ export function ExtractionWorkspace() {
     try {
       const baseParsedDoc = parseDocumentText(sourceText, inputFormat, processingLimits, {
         enableAcademicMarkupExclusion,
+        allowChunkedDocumentCapacity: true,
       });
       const scopedResult = applyDocumentScopePreset(baseParsedDoc, documentScope);
       const parsedDoc = scopedResult.parsedDocument;
@@ -760,8 +762,8 @@ export function ExtractionWorkspace() {
   // PR10 / OP02b: Compute reversible scientific quality assessments and Top-N recommendation slice
   const qualityByGroupKey = useMemo(() => {
     if (!run || allRunReviewGroups.length === 0) return new Map();
-    return assessReviewGroupsScientificQuality(allRunReviewGroups, run.text);
-  }, [run, allRunReviewGroups]);
+    return assessReviewGroupsScientificQuality(allRunReviewGroups, run.text, sourceLanguage);
+  }, [run, allRunReviewGroups, sourceLanguage]);
 
   const topNRecommendationResult = useMemo(() => {
     if (!run || allRunReviewGroups.length === 0) {
@@ -903,13 +905,18 @@ export function ExtractionWorkspace() {
     }
   };
 
+  const activeRetainedDocument = useMemo(() => {
+    if (!run || !snapshot || !retainedRunLink || retainedRunLink.forRunId !== run.id) return null;
+    const doc = snapshot.documents.find((d) => d.id === retainedRunLink.documentId);
+    const runExists = snapshot.runs.some((r) => r.id === retainedRunLink.runId);
+    if (!doc || !runExists) return null;
+    return doc;
+  }, [run, snapshot, retainedRunLink]);
+
   const activeRetainedSourceFor = (occ: Occurrence) => {
-    if (!run || !retainedRunLink || retainedRunLink.forRunId !== run.id) return null;
-    const docExists = snapshot?.documents.some((d) => d.id === retainedRunLink.documentId);
-    const runExists = snapshot?.runs.some((r) => r.id === retainedRunLink.runId);
-    if (!docExists || !runExists) return null;
+    if (!activeRetainedDocument || !retainedRunLink) return null;
     return {
-      documentId: retainedRunLink.documentId,
+      documentId: activeRetainedDocument.id,
       runId: retainedRunLink.runId,
       start: occ.start,
       end: occ.end,
@@ -2128,7 +2135,7 @@ export function ExtractionWorkspace() {
             <div className="d-session-strip" data-testid="discover-session-strip">
               <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
                 <strong>
-                  Document: {retentionTitle.trim() || 'Temporary manuscript session'}
+                  Document: Temporary manuscript session
                 </strong>
                 <span className="tag">
                   {sourceLanguage === 'en'
@@ -2166,7 +2173,9 @@ export function ExtractionWorkspace() {
                 )}
               </div>
               <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
-                <span className="tag tag-amber">Temporary — source not saved</span>
+                <span className={activeRetainedDocument ? 'tag tag-green' : 'tag tag-amber'}>
+                  {activeRetainedDocument ? 'Retained locally' : 'Temporary — source not saved'}
+                </span>
                 <div className="tabs" role="group" aria-label="Unified Discover view switcher">
                   <button
                     type="button"
@@ -2400,39 +2409,44 @@ export function ExtractionWorkspace() {
                   </div>
                 )}
 
-                {aiAssistanceOpen && (
-                  <div
-                    className="collapsible-drawer stack-sm"
-                    data-testid="discover-optional-ai-drawer"
-                  >
-                    <AiReviewPanel
-                      run={run}
-                      groups={visibleReviewGroups}
-                      snapshot={snapshot}
-                      qualityByGroupKey={qualityByGroupKey}
-                      onSelectGroupAndOccurrence={(groupKey, occurrenceId) => {
-                        setSelectedGroupKey(groupKey);
-                        setSelectedOccurrenceId(occurrenceId);
-                        setRevealOccurrenceSeq((s) => s + 1);
-                      }}
-                      onStageOrProposeDrafts={async (drafts, mode, partialCoverageNotice) => {
-                        if (mode === 'stage-cart') {
-                          await handleBulkStageDrafts(drafts);
-                        } else {
-                          const slices = partitionDraftsIntoAtomicBatches(drafts).map(
-                            (b) => b.drafts,
-                          );
-                          await handleExecuteBulkDraftBatches(
-                            slices,
-                            'AI Recommendation Bulk Approval',
-                            partialCoverageNotice ?? null,
-                          );
-                        }
-                      }}
-                      onRouteToPhrasebank={handleRoutePhrasesToPhrasebank}
-                    />
-                  </div>
-                )}
+                <div
+                  className="collapsible-drawer stack-sm"
+                  data-testid="discover-optional-ai-drawer"
+                  hidden={!aiAssistanceOpen}
+                  style={{ display: aiAssistanceOpen ? undefined : 'none' }}
+                >
+                  <AiReviewPanel
+                    run={run}
+                    groups={allRunReviewGroups}
+                    visibleGroupsCount={visibleReviewGroups.length}
+                    explicitSelectedGroupKeys={selectedGroupKeys}
+                    rejectedOccurrenceIds={rejectedIds}
+                    sourceLanguage={sourceLanguage}
+                    researchField={researchField}
+                    snapshot={snapshot}
+                    qualityByGroupKey={qualityByGroupKey}
+                    onSelectGroupAndOccurrence={(groupKey, occurrenceId) => {
+                      setSelectedGroupKey(groupKey);
+                      setSelectedOccurrenceId(occurrenceId);
+                      setRevealOccurrenceSeq((s) => s + 1);
+                    }}
+                    onStageOrProposeDrafts={async (drafts, mode, partialCoverageNotice) => {
+                      if (mode === 'stage-cart') {
+                        await handleBulkStageDrafts(drafts);
+                      } else {
+                        const slices = partitionDraftsIntoAtomicBatches(drafts).map(
+                          (b) => b.drafts,
+                        );
+                        await handleExecuteBulkDraftBatches(
+                          slices,
+                          'AI Recommendation Bulk Approval',
+                          partialCoverageNotice ?? null,
+                        );
+                      }
+                    }}
+                    onRouteToPhrasebank={handleRoutePhrasesToPhrasebank}
+                  />
+                </div>
 
                 <div className="tabs" role="tablist" aria-label="Candidate state filter">
                   {(

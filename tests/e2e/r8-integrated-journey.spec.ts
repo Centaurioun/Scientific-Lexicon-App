@@ -78,7 +78,10 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
 
     // 2. Canonical /library lookup + add Turkish expression -> Rev 2
     await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
-    await expect(page.getByTestId('expression-row').filter({ hasText: 'TNF-α' }).first()).toBeVisible();
+    await expect(page.getByTestId('concept-card')).toHaveCount(1);
+    await expect(
+      page.getByTestId('expression-row').getByText('TNF-α', { exact: true }),
+    ).toBeVisible();
     await page.getByRole('button', { name: 'Add expression' }).first().click();
     await page.getByLabel('Expression text').fill('tümör nekroz faktörü alfa');
     await page.getByLabel('Expression language').selectOption('tr');

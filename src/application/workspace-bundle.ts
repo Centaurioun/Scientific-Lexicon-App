@@ -148,11 +148,19 @@ export async function createWorkspaceBundleEnvelope(params: {
 }
 
 function phrasebankIdentityKey(
-  record: { readonly snapshot: PhraseEditorialWorkspaceSnapshot } | null,
+  record:
+    | {
+        readonly workspaceGeneration?: string;
+        readonly snapshotDigest?: string;
+        readonly snapshot: PhraseEditorialWorkspaceSnapshot;
+      }
+    | null,
 ): string {
   if (!record) return 'absent';
   const s = record.snapshot;
-  return `${s.workspaceRevision}:${s.phrases.length}:${s.variants.length}:${s.rules.length}:${s.profiles.length}:${s.phrases.map((p) => `${p.id}@${p.revision}`).join(',')}`;
+  const gen = record.workspaceGeneration ?? 'gen-default';
+  const dig = record.snapshotDigest ?? 'no-digest';
+  return `${gen}:${s.workspaceRevision}:${dig}:${s.phrases.length}:${s.variants.length}:${s.rules.length}:${s.profiles.length}:${s.phrases.map((p) => `${p.id}@${p.revision}`).join(',')}`;
 }
 
 /**

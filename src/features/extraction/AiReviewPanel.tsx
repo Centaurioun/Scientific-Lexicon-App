@@ -11,6 +11,7 @@ import {
   buildProviderReviewPrompt,
   isDiscoverAiPacketPlanFresh,
   mergeEvaluatedDiscoverAiReviews,
+  resolveDiscoverAiReviewScope,
   runCompleteLocalRuleReview,
   validateAndGroundDiscoverAiReviewResponse,
   type DiscoverAiCoverageSummary,
@@ -38,9 +39,25 @@ import type { ExtractionRun } from '@/domain/extraction';
 import type { ImradSection } from '@/domain/phrasebank';
 import type { LanguageUse, LibrarySnapshot } from '@/domain/schema';
 
+import {
+  inferDiscoverExpressionLanguage,
+  type DiscoverSourceLanguageMode,
+} from '@/features/extraction/bulk-approval-coordinator';
+
 export interface AiReviewPanelProps {
   run: ExtractionRun;
+  /** Full run review groups (or active scope groups) */
   groups: readonly ReviewGroup[];
+  /** Currently visible filtered groups in the Discover table (for UI informational note only) */
+  visibleGroupsCount?: number;
+  /** Explicitly selected subset of group keys in the Discover table */
+  explicitSelectedGroupKeys?: ReadonlySet<string>;
+  /** Session-rejected occurrence IDs */
+  rejectedOccurrenceIds?: ReadonlySet<string>;
+  /** Active source language mode ('en' | 'tr' | 'mixed') so Turkish terms are never saved as 'en' */
+  sourceLanguage?: DiscoverSourceLanguageMode;
+  /** Active research field for domain context retrieval */
+  researchField?: string;
   qualityByGroupKey: ReadonlyMap<string, ScientificCandidateAssessment>;
   snapshot: LibrarySnapshot;
   onSelectGroupAndOccurrence: (groupKey: string, occurrenceId: string) => void;
@@ -63,6 +80,11 @@ function toLanguageUse(tag: 'en' | 'en-US' | 'en-GB' | 'tr'): LanguageUse {
 export function AiReviewPanel({
   run,
   groups,
+  visibleGroupsCount,
+  explicitSelectedGroupKeys,
+  rejectedOccurrenceIds,
+  sourceLanguage = 'en',
+  researchField,
   qualityByGroupKey,
   snapshot,
   onSelectGroupAndOccurrence,
@@ -72,6 +94,7 @@ export function AiReviewPanel({
 }: AiReviewPanelProps) {
   const [providerStatus, setProviderStatus] = useState<AiProvidersStatusResponse | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<DiscoverAiProviderId>('manual-packet');
+  const [scopeMode, setScopeMode] = useState<'all-eligible' | 'selected-subset'>('all-eligible');
   const [refinementInstruction, setRefinementInstruction] = useState('');
   const [consentedPlanDigest, setConsentedPlanDigest] = useState<string | null>(null);
   const [chatgptOauthToken, setChatgptOauthToken] = useState('');
@@ -93,6 +116,18 @@ export function AiReviewPanel({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  const resolvedScope = useMemo(() => {
+    return resolveDiscoverAiReviewScope({
+      allRunGroups: groups,
+      visibleFilteredGroupCount: visibleGroupsCount ?? groups.length,
+      scopeMode,
+      selectedGroupKeys: explicitSelectedGroupKeys,
+      rejectedOccurrenceIds,
+    });
+  }, [groups, visibleGroupsCount, scopeMode, explicitSelectedGroupKeys, rejectedOccurrenceIds]);
+
+  const eligibleGroups = resolvedScope.eligibleGroupsForReview;
+
   const controllerRef = useRef<DiscoverAiPlanExecutionController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new DiscoverAiPlanExecutionController();
@@ -109,7 +144,7 @@ export function AiReviewPanel({
 
   const liveIdentityRef = useRef<AiReviewLiveIdentity>({
     run,
-    groups,
+    groups: eligibleGroups,
     snapshot,
     providerId: selectedProvider,
     modelId: effectiveModelId,
@@ -118,7 +153,7 @@ export function AiReviewPanel({
 
   liveIdentityRef.current = {
     run,
-    groups,
+    groups: eligibleGroups,
     snapshot,
     providerId: selectedProvider,
     modelId: effectiveModelId,
@@ -157,9 +192,11 @@ export function AiReviewPanel({
     try {
       const plan = await buildDiscoverAiReviewPacketPlan({
         run,
-        groups,
+        groups: eligibleGroups,
         qualityByGroupKey,
         snapshot,
+        sourceLanguage,
+        researchField,
         providerId: selectedProvider,
         modelId: effectiveModelId,
         refinementInstruction,
@@ -171,7 +208,7 @@ export function AiReviewPanel({
       setErrorMessage(err instanceof Error ? err.message : 'Failed to build AI review packet plan.');
       return null;
     }
-  }, [run, groups, qualityByGroupKey, snapshot, selectedProvider, effectiveModelId, refinementInstruction]);
+  }, [run, eligibleGroups, qualityByGroupKey, snapshot, sourceLanguage, researchField, selectedProvider, effectiveModelId, refinementInstruction]);
 
   useEffect(() => {
     let cancelled = false;
@@ -221,25 +258,33 @@ export function AiReviewPanel({
   const coverageSummary: DiscoverAiCoverageSummary = useMemo(() => {
     if (reviewOriginMode === 'local' && evaluatedReview) {
       return {
-        totalEligibleGroups: groups.length,
+        totalEligibleGroups: eligibleGroups.length,
+        fullRunGroupCount: resolvedScope.fullRunGroupCount,
+        scopeMode: resolvedScope.scopeMode,
+        outsideSelectedSubsetCount: resolvedScope.outsideSelectedSubsetCount,
+        excludedBySessionRejectionCount: resolvedScope.excludedBySessionRejectionCount,
         pendingCount: 0,
         runningCount: 0,
         reviewedCount: evaluatedReview.groundedGroups.length,
         failedCount: 0,
         excludedOrCancelledCount: Math.max(
           0,
-          groups.length - evaluatedReview.groundedGroups.length,
+          eligibleGroups.length - evaluatedReview.groundedGroups.length,
         ),
-        isComplete: evaluatedReview.groundedGroups.length === groups.length,
+        isComplete: evaluatedReview.groundedGroups.length === eligibleGroups.length,
         isPartial:
           evaluatedReview.groundedGroups.length > 0 &&
-          evaluatedReview.groundedGroups.length < groups.length,
+          evaluatedReview.groundedGroups.length < eligibleGroups.length,
       };
     }
     if (ledger) {
       const s = summarizeAiReviewLedger(ledger);
       return {
         totalEligibleGroups: s.totalEligibleGroups,
+        fullRunGroupCount: resolvedScope.fullRunGroupCount,
+        scopeMode: resolvedScope.scopeMode,
+        outsideSelectedSubsetCount: resolvedScope.outsideSelectedSubsetCount,
+        excludedBySessionRejectionCount: resolvedScope.excludedBySessionRejectionCount,
         pendingCount: s.pendingGroups,
         runningCount: s.runningGroups,
         reviewedCount: s.reviewedGroups,
@@ -250,16 +295,20 @@ export function AiReviewPanel({
       };
     }
     return {
-      totalEligibleGroups: groups.length,
-      pendingCount: groups.length,
+      totalEligibleGroups: eligibleGroups.length,
+      fullRunGroupCount: resolvedScope.fullRunGroupCount,
+      scopeMode: resolvedScope.scopeMode,
+      outsideSelectedSubsetCount: resolvedScope.outsideSelectedSubsetCount,
+      excludedBySessionRejectionCount: resolvedScope.excludedBySessionRejectionCount,
+      pendingCount: eligibleGroups.length,
       runningCount: 0,
       reviewedCount: 0,
       failedCount: 0,
       excludedOrCancelledCount: 0,
-      isComplete: groups.length === 0,
+      isComplete: eligibleGroups.length === 0,
       isPartial: false,
     };
-  }, [reviewOriginMode, evaluatedReview, ledger, groups.length]);
+  }, [reviewOriginMode, evaluatedReview, ledger, eligibleGroups.length, resolvedScope]);
 
   const applyEvaluatedReview = useCallback(
     (
@@ -310,9 +359,11 @@ export function AiReviewPanel({
     try {
       const evaluated = await runCompleteLocalRuleReview({
         run,
-        groups,
+        groups: eligibleGroups,
         qualityByGroupKey,
         snapshot,
+        sourceLanguage,
+        researchField,
       });
 
       // Also mark all packets in plan as completed locally for consistent UI state
@@ -341,7 +392,7 @@ export function AiReviewPanel({
       ).length;
 
       setStatusMessage(
-        `Local rule review complete across all ${evaluated.groundedGroups.length} candidate groups (${recommendedCount} recommended low-risk items). Use "Select recommended" or review individual items below.`,
+        `Local rule review complete across all ${evaluated.groundedGroups.length} eligible candidate groups (${recommendedCount} recommended low-risk items; ${resolvedScope.fullRunGroupCount} total in run). Use "Select recommended" or review individual items below.`,
       );
     } catch (err) {
       setErrorMessage(
@@ -373,7 +424,7 @@ export function AiReviewPanel({
         providerId: selectedProvider,
         modelId: effectiveModelId,
         refinementInstruction,
-        totalEligibleGroups: groups.length,
+        totalEligibleGroups: eligibleGroups.length,
       })
     ) {
       await refreshPacketPlan();
@@ -523,7 +574,7 @@ export function AiReviewPanel({
       rawJsonText: importJsonText.trim(),
       expectedPacket: targetPacketItem.packet,
       run,
-      groups,
+      groups: eligibleGroups,
       snapshot,
     });
 
@@ -629,9 +680,10 @@ export function AiReviewPanel({
 
       const repOcc = item.group.occurrences[0];
       if (!repOcc) continue;
-      const lang: LanguageUse = /[ğüşıöçĞÜŞİÖÇ]/.test(item.group.displaySurface)
-        ? { kind: 'language', tag: 'tr' }
-        : { kind: 'language', tag: 'en' };
+      const lang: LanguageUse = inferDiscoverExpressionLanguage(
+        item.group.displaySurface,
+        sourceLanguage,
+      );
 
       if (rec.recommendedAction === 'approve-create-concept') {
         drafts.push({
@@ -814,8 +866,13 @@ export function AiReviewPanel({
             marginBottom: '0.45rem',
           }}
         >
-          <strong style={{ fontSize: '0.95rem' }}>
+          <strong style={{ fontSize: '0.95rem' }} data-testid="ai-review-scope-total">
             {coverageSummary.totalEligibleGroups} candidate groups
+            {coverageSummary.scopeMode === 'selected-subset'
+              ? ` in selected subset (of ${coverageSummary.fullRunGroupCount} total in run)`
+              : coverageSummary.excludedBySessionRejectionCount > 0
+                ? ` eligible (${coverageSummary.excludedBySessionRejectionCount} session-rejected of ${coverageSummary.fullRunGroupCount} total in run)`
+                : ''}
           </strong>
           <span
             style={{
@@ -905,6 +962,14 @@ export function AiReviewPanel({
             {coverageSummary.failedCount} + {coverageSummary.excludedOrCancelledCount} ={' '}
             {coverageSummary.totalEligibleGroups}. Counts refer to candidate groups, not
             occurrences.
+            {resolvedScope.visibleFilteredGroupCount !== resolvedScope.fullRunGroupCount && (
+              <>
+                {' '}
+                (Table filter shows {resolvedScope.visibleFilteredGroupCount} of{' '}
+                {resolvedScope.fullRunGroupCount} groups; table filters do not reduce AI review
+                coverage.)
+              </>
+            )}
           </span>
           <span>
             {coverageSummary.isComplete
@@ -1013,7 +1078,26 @@ export function AiReviewPanel({
             border: '1px solid var(--d-border)',
           }}
         >
-          <h4 style={{ margin: 0 }}>Review mode</h4>
+          <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <h4 style={{ margin: 0 }}>Review mode</h4>
+            <label className="small row-inline" style={{ gap: '0.35rem' }}>
+              <span>Scope:</span>
+              <select
+                className="select"
+                data-testid="ai-review-scope-mode-select"
+                style={{ width: 'auto', padding: '0.2rem 0.45rem', fontSize: '0.78rem' }}
+                value={scopeMode}
+                onChange={(e) => setScopeMode(e.target.value as 'all-eligible' | 'selected-subset')}
+              >
+                <option value="all-eligible">
+                  All eligible in run ({resolvedScope.fullRunGroupCount - resolvedScope.excludedBySessionRejectionCount} of {resolvedScope.fullRunGroupCount})
+                </option>
+                <option value="selected-subset">
+                  Selected subset only ({explicitSelectedGroupKeys?.size ?? 0} of {resolvedScope.fullRunGroupCount})
+                </option>
+              </select>
+            </label>
+          </div>
 
           <div
             style={{
@@ -1029,8 +1113,8 @@ export function AiReviewPanel({
             </div>
             <p className="small muted" style={{ margin: '0.25rem 0 0.6rem' }}>
               No external transfer. Rules do not interpret free-text instructions. Evaluates all{' '}
-              {groups.length} candidate groups against scientific quality, homonym, and duplicate
-              policies.
+              {eligibleGroups.length} eligible candidate groups against scientific quality, homonym,
+              and duplicate policies.
             </p>
             <button
               type="button"
@@ -1038,7 +1122,7 @@ export function AiReviewPanel({
               data-testid="run-local-ai-review-btn"
               onClick={() => void handleRunLocalPrioritizer()}
             >
-              Generate Recommendations Locally ({groups.length} groups)
+              Generate Recommendations Locally ({eligibleGroups.length} groups)
             </button>
           </div>
 

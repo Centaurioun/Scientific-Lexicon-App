@@ -309,7 +309,7 @@ const CLAUSE_FRAGMENT_VERB_PATTERN =
   /\b(?:was|were|is|are|been|being|used\s+to|compared\s+using|showed\s+that|indicated\s+that|demonstrated\s+that|performed\s+using|analyzed\s+with|calculated\s+using)\b/i;
 
 const SCIENTIFIC_AFFIX_PATTERN =
-  /(?:itis|osis|oma|pathy|algia|ectomy|otomy|ostomy|plasty|scopy|graphy|metry|logy|lysis|genesis|poiesis|trophic|philic|phobic|ergic|ase|ine|ide|ate|ium|cyte|blast|clast|kine|ceptor|statin|mab|nib|vir|cillin|mycin|cycline|periodont\w*|gingiv\w*|alveol\w*|subgingiv\w*|biomarker\w*)$/i;
+  /(?:itis|osis|oma|pathy|algia|ectomy|otomy|ostomy|plasty|scopy|graphy|metry|logy|lysis|genesis|poiesis|trophic|philic|phobic|ergic|ase|ine|ide|ate|ium|cyte|blast|clast|kine|ceptor|statin|mab|nib|vir|cillin|mycin|cycline|periodont\w*|gingiv\w*|alveol\w*|subgingiv\w*|biomarker\w*|ligament\w*|crevicular|metalloprotein\w*|cytokin\w*|interleukin\w*|chemokin\w*|osteoclast\w*|osteoblast\w*|fibroblast\w*|macrophag\w*|neutrophil\w*|lymphocyt\w*|epithel\w*|endothel\w*|collagen\w*|proteoglycan\w*|biofilm\w*|microbi\w*|pathogen\w*|inflamm\w*|immun\w*|regeneration|resorpt\w*|sitokin\w*|biyofilm\w*)$/i;
 
 const GREEK_OR_SCIENTIFIC_SYMBOL_PATTERN =
   /[\u0370-\u03FF\u2070-\u209F\u2100-\u214F\u2200-\u22FF+αβγδεζηθικλμνξοπρστυφχψωΔΩμ]/;
@@ -385,7 +385,13 @@ export function assessScientificCandidateQuality(params: {
 
   const isTurkish =
     params.language === 'tr' || /[ğüşıöçĞÜŞİÖÇ]/.test(surface);
-  const functionWords = isTurkish ? TURKISH_FUNCTION_WORDS : ENGLISH_FUNCTION_WORDS;
+  const isMixed = params.language === 'mixed';
+  const isFunctionWord = (wordLower: string): boolean => {
+    if (isMixed) {
+      return TURKISH_FUNCTION_WORDS.has(wordLower) || ENGLISH_FUNCTION_WORDS.has(wordLower);
+    }
+    return isTurkish ? TURKISH_FUNCTION_WORDS.has(wordLower) : ENGLISH_FUNCTION_WORDS.has(wordLower);
+  };
 
   const isStudyLocalLabel = STUDY_LOCAL_LABEL_PATTERN.test(surface);
   // Note: simple hyphenated words alone are NOT treated as formulas (F03: "hyphen alone not formula")
@@ -537,7 +543,7 @@ export function assessScientificCandidateQuality(params: {
   const lastWordLower = (words[words.length - 1] ?? '').toLowerCase();
   const hasBoundaryFunctionWord =
     !isProtectedScientificForm &&
-    (functionWords.has(firstWordLower) || functionWords.has(lastWordLower));
+    (isFunctionWord(firstWordLower) || isFunctionWord(lastWordLower));
 
   if (hasBoundaryFunctionWord) {
     signals.push({
@@ -579,11 +585,12 @@ export function assessScientificCandidateQuality(params: {
     wordCount === 1 &&
     GENERIC_NON_TERMINOLOGY_WORDS.has(firstWordLower);
 
-  const hasNonGenericContentWord = words.some(
+  const nonGenericContentWords = words.filter(
     (w) =>
       !GENERIC_NON_TERMINOLOGY_WORDS.has(w.toLowerCase()) &&
-      !functionWords.has(w.toLowerCase()),
+      !isFunctionWord(w.toLowerCase()),
   );
+  const hasNonGenericContentWord = nonGenericContentWords.length > 0;
 
   const isVerboseClauseFragment =
     wordCount >= 5 && CLAUSE_FRAGMENT_VERB_PATTERN.test(surface);
@@ -595,7 +602,20 @@ export function assessScientificCandidateQuality(params: {
     hasNonGenericContentWord &&
     params.frequency >= 2 &&
     wordCount >= 2 &&
-    wordCount <= 6;
+    wordCount <= 8;
+
+  // FC02: Protect rare (frequency === 1) long multi-word scientific terms (3..8 tokens)
+  // when composed of substantive non-generic content words with actual scientific morphology evidence
+  const isRareLongScientificTerm =
+    !isStudyLocalLabel &&
+    !hasBoundaryFunctionWord &&
+    !isVerboseClauseFragment &&
+    !isCitationNoise &&
+    !isAcademicPhrase &&
+    wordCount >= 3 &&
+    wordCount <= 8 &&
+    nonGenericContentWords.length >= Math.min(3, wordCount) &&
+    nonGenericContentWords.some((w) => SCIENTIFIC_AFFIX_PATTERN.test(w));
 
   const hasPositiveScientificEvidence =
     isProtectedScientificForm ||
@@ -603,10 +623,11 @@ export function assessScientificCandidateQuality(params: {
     isMethodsStats ||
     hasTechnicalAffix ||
     isCleanMultiWordCompound ||
+    isRareLongScientificTerm ||
     params.state === 'known-form' ||
     params.state === 'ambiguous';
 
-  // H07: Default to 'uncertain' when no positive scientific evidence exists (never blanket 'domain-terminology')
+  // H07 & FC02: Default to 'uncertain' when no positive scientific evidence exists (never blanket 'domain-terminology')
   let category: ScientificCandidateCategory = 'uncertain';
   if (isStudyLocalLabel) {
     category = 'study-local-label';
@@ -634,12 +655,14 @@ export function assessScientificCandidateQuality(params: {
     params.frequency <= 1 &&
     params.state === 'new-candidate' &&
     !hasTechnicalAffix &&
-    !isProtectedScientificForm
+    !isProtectedScientificForm &&
+    !isRareLongScientificTerm
   ) {
     category = 'nested-subterm';
   } else if (
     hasTechnicalAffix ||
     isCleanMultiWordCompound ||
+    isRareLongScientificTerm ||
     isProtectedScientificForm ||
     params.state === 'known-form' ||
     params.state === 'ambiguous'
@@ -649,7 +672,7 @@ export function assessScientificCandidateQuality(params: {
     category = 'uncertain';
   }
 
-  // H07: Repetition alone does NOT promote generic/uncertain single words into high-priority domain terms
+  // H07 & FC02: Repetition alone does NOT promote generic/uncertain single words into high-priority domain terms
   let priorityTier: ScientificPriorityTier = 'standard-priority';
   if (
     category === 'low-priority-fragment-or-noise' ||
@@ -662,6 +685,7 @@ export function assessScientificCandidateQuality(params: {
     isMethodsStats ||
     (hasTechnicalAffix && !isGenericStandaloneWord) ||
     isCleanMultiWordCompound ||
+    isRareLongScientificTerm ||
     params.state === 'known-form' ||
     params.state === 'ambiguous' ||
     (params.frequency >= 2 && hasPositiveScientificEvidence && !isGenericStandaloneWord)
@@ -700,6 +724,7 @@ export function assessScientificCandidateQuality(params: {
 export function assessReviewGroupsScientificQuality(
   groups: readonly ReviewGroup[],
   sourceText = '',
+  sourceLanguage?: 'en' | 'tr' | 'mixed',
 ): Map<string, ScientificCandidateAssessment> {
   const result = new Map<string, ScientificCandidateAssessment>();
 
@@ -758,6 +783,7 @@ export function assessReviewGroupsScientificQuality(
     const assessment = assessScientificCandidateQuality({
       surface: group.displaySurface,
       normalizedSurface: group.normalizedSurface,
+      language: sourceLanguage,
       frequency: group.occurrenceCount,
       state: primaryState,
       contextSnippet,
@@ -777,6 +803,7 @@ export function assessOccurrencesScientificQuality(
   occurrences: readonly Occurrence[],
   rankedByOccId: ReadonlyMap<string, RankedCandidate>,
   sourceText = '',
+  sourceLanguage?: 'en' | 'tr' | 'mixed',
 ): Map<string, ScientificCandidateAssessment> {
   const result = new Map<string, ScientificCandidateAssessment>();
 
@@ -791,6 +818,7 @@ export function assessOccurrencesScientificQuality(
       assessScientificCandidateQuality({
         surface: occ.surface,
         normalizedSurface: occ.surface.toLowerCase(),
+        language: sourceLanguage,
         frequency: ranked?.features.frequency ?? 1,
         state: occ.state,
         contextSnippet: snippet,
@@ -899,5 +927,104 @@ export function selectTopNRecommendedReviewGroups(
     recommendedGroupKeys: new Set(sliced.map((g) => g.key)),
     eligibleCount: eligible.length,
     totalEvaluatedGroups: allGroups.length,
+  };
+}
+
+export interface SyntheticCandidateBenchmarkItem {
+  readonly surface: string;
+  readonly frequency: number;
+  readonly language?: 'en' | 'tr' | 'mixed';
+  readonly contextSnippet?: string;
+  /** True if the item is a genuine scientific term/procedure/method/symbol that should be prioritized in Top-K. */
+  readonly isRelevantScientificTerm: boolean;
+}
+
+export interface SyntheticCandidateBenchmarkReport {
+  readonly totalCorpusItems: number;
+  readonly totalRelevantItems: number;
+  readonly kValues: readonly number[];
+  readonly metricsByK: Readonly<
+    Record<
+      number,
+      {
+        readonly k: number;
+        readonly truePositivesInTopK: number;
+        readonly precisionAtK: number;
+        readonly recallAtK: number;
+      }
+    >
+  >;
+  readonly g5ScientificQualificationEstablished: false;
+  readonly nonG5Disclosure: string;
+}
+
+/**
+ * FC02: Evaluates descriptive `precision@K` and `recall@K` on a synthetic labelled
+ * biomedical/periodontology/bilingual corpus. Explicitly discloses that synthetic
+ * benchmark metrics are descriptive engineering diagnostics and do NOT establish G5
+ * scientific accuracy qualification.
+ */
+export function evaluateSyntheticCandidateQualityBenchmark(
+  corpus: readonly SyntheticCandidateBenchmarkItem[],
+  kValues: readonly number[] = [5, 10, 15],
+): SyntheticCandidateBenchmarkReport {
+  const evaluated = corpus.map((item, idx) => {
+    const assessment = assessScientificCandidateQuality({
+      surface: item.surface,
+      normalizedSurface: item.surface.toLowerCase(),
+      language: item.language,
+      frequency: item.frequency,
+      state: 'new-candidate',
+      contextSnippet: item.contextSnippet,
+    });
+    return {
+      idx,
+      item,
+      assessment,
+    };
+  });
+
+  evaluated.sort((a, b) => {
+    const tierDiff = comparePriorityTierOrder(a.assessment, b.assessment);
+    if (tierDiff !== 0) return tierDiff;
+    if (b.item.frequency !== a.item.frequency) return b.item.frequency - a.item.frequency;
+    return a.idx - b.idx;
+  });
+
+  const totalRelevantItems = corpus.filter((c) => c.isRelevantScientificTerm).length;
+  const metricsByK: Record<
+    number,
+    {
+      readonly k: number;
+      readonly truePositivesInTopK: number;
+      readonly precisionAtK: number;
+      readonly recallAtK: number;
+    }
+  > = {};
+
+  for (const k of kValues) {
+    const effectiveK = Math.max(1, Math.min(k, evaluated.length));
+    const slice = evaluated.slice(0, effectiveK);
+    const tp = slice.filter(
+      (entry) =>
+        entry.item.isRelevantScientificTerm &&
+        entry.assessment.isEligibleForTopNRecommendation,
+    ).length;
+    metricsByK[k] = {
+      k,
+      truePositivesInTopK: tp,
+      precisionAtK: Number((tp / effectiveK).toFixed(4)),
+      recallAtK: totalRelevantItems > 0 ? Number((tp / totalRelevantItems).toFixed(4)) : 0,
+    };
+  }
+
+  return {
+    totalCorpusItems: corpus.length,
+    totalRelevantItems,
+    kValues,
+    metricsByK,
+    g5ScientificQualificationEstablished: false,
+    nonG5Disclosure:
+      'Descriptive synthetic corpus benchmark only (non-G5). G5 scientific accuracy qualification remains NOT ESTABLISHED.',
   };
 }

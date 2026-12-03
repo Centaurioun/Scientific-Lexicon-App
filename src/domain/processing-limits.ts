@@ -7,6 +7,17 @@ export const DEFAULT_CANDIDATE_OCCURRENCES = 5_000;
 export const MAX_CANDIDATE_OCCURRENCES = 10_000;
 export const MAX_BACKUP_FILE_BYTES = 16_777_216;
 
+/**
+ * FC02 / H04: Explicit whole-document capacity bounds for bounded multi-block (chunked)
+ * ingestion and extraction. Each individual block still enforces `ProcessingLimits`
+ * (`maxTextUtf16CodeUnits <= 200,000` and `maxCandidateOccurrences <= 10,000`), while
+ * the chunked orchestrator safely processes documents > 200,000 UTF-16 code units and
+ * > 5,000 whole-run occurrences within the 2 MiB file ceiling and 64-block bound.
+ */
+export const MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS = 1_000_000;
+export const DEFAULT_WHOLE_RUN_CANDIDATE_OCCURRENCES = 25_000;
+export const MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES = 50_000;
+
 const ProcessingLimitsSchema = z
   .object({
     maxTxtInputBytes: z.number().int().min(1).max(MAX_TXT_INPUT_BYTES),
@@ -45,13 +56,46 @@ export class OccurrenceLimitExceededError extends Error {
   }
 }
 
-/** Counts unique half-open UTF-16 spans across matcher and candidate generation. */
+/** Counts unique half-open UTF-16 spans across matcher and candidate generation within a single pass or block. */
 export class OccurrenceLimitTracker {
   private readonly spans = new Set<string>();
 
   constructor(readonly limit: number) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_CANDIDATE_OCCURRENCES) {
       throw new RangeError(`Occurrence tracker limit must be between 1 and ${MAX_CANDIDATE_OCCURRENCES}.`);
+    }
+  }
+
+  get count(): number {
+    return this.spans.size;
+  }
+
+  add(start: number, end: number): boolean {
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start) {
+      throw new RangeError('Occurrence span must be a non-empty nonnegative half-open range.');
+    }
+    const key = `${start}:${end}`;
+    if (this.spans.has(key)) return false;
+    if (this.spans.size >= this.limit) {
+      throw new OccurrenceLimitExceededError(this.limit);
+    }
+    this.spans.add(key);
+    return true;
+  }
+}
+
+/**
+ * FC02: Counts unique half-open global UTF-16 spans across a multi-block chunked extraction run
+ * up to `MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES` (while each block enforces its per-block `OccurrenceLimitTracker`).
+ */
+export class WholeRunOccurrenceLimitTracker {
+  private readonly spans = new Set<string>();
+
+  constructor(readonly limit: number = DEFAULT_WHOLE_RUN_CANDIDATE_OCCURRENCES) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES) {
+      throw new RangeError(
+        `Whole-run occurrence tracker limit must be between 1 and ${MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES}.`,
+      );
     }
   }
 

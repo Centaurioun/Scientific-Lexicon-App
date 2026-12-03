@@ -9,6 +9,7 @@ import {
 } from '@/domain/document-input';
 import {
   DEFAULT_PROCESSING_LIMITS,
+  MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS,
   parseProcessingLimits,
   type ProcessingLimits,
 } from '@/domain/processing-limits';
@@ -17,6 +18,17 @@ export interface ReadableDocumentFile {
   name?: string;
   size: number;
   arrayBuffer(): Promise<ArrayBuffer>;
+}
+
+export interface ParseDocumentOptions {
+  readonly enableAcademicMarkupExclusion?: boolean;
+  /**
+   * FC02: When true, validates whole-document text length against the bounded chunked
+   * document ceiling (`maxChunkedDocumentUtf16CodeUnits`, default 1,000,000 UTF-16 code units)
+   * rather than the single-block 200,000 UTF-16 code unit limit.
+   */
+  readonly allowChunkedDocumentCapacity?: boolean;
+  readonly maxChunkedDocumentUtf16CodeUnits?: number;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -59,14 +71,38 @@ export function parsePlainTextDocument(text: string): ParsedDocument {
   });
 }
 
+function resolveEffectiveUtf16Ceiling(
+  limits: ProcessingLimits,
+  options?: ParseDocumentOptions,
+): number {
+  if (!options?.allowChunkedDocumentCapacity) {
+    return limits.maxTextUtf16CodeUnits;
+  }
+  const chunkedMax =
+    options.maxChunkedDocumentUtf16CodeUnits ?? MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS;
+  return Math.max(limits.maxTextUtf16CodeUnits, chunkedMax);
+}
+
 export function parseDocumentText(
   text: string,
   format: 'txt' | 'markdown',
   inputLimits: ProcessingLimits = DEFAULT_PROCESSING_LIMITS,
-  options: { readonly enableAcademicMarkupExclusion?: boolean } = {},
+  options: ParseDocumentOptions = {},
 ): ParsedDocument {
   const limits = parseProcessingLimits(inputLimits);
-  validateInputText(text, limits);
+  if (!options.allowChunkedDocumentCapacity) {
+    validateInputText(text, limits);
+  } else {
+    if (typeof text !== 'string' || text.trim().length === 0) {
+      throw new InputLimitError('Input text must not be empty or whitespace-only.');
+    }
+    const maxUtf16 = resolveEffectiveUtf16Ceiling(limits, options);
+    if (text.length > maxUtf16) {
+      throw new InputLimitError(
+        `Input text exceeds the ${maxUtf16.toLocaleString('en-US')} UTF-16 character limit (${text.length.toLocaleString('en-US')} provided). Input is rejected rather than truncated.`,
+      );
+    }
+  }
   if (format === 'markdown') {
     return parseMarkdownDocument(text, options);
   }
@@ -82,7 +118,7 @@ export async function readDocument(
   file: ReadableDocumentFile,
   inputLimits: ProcessingLimits = DEFAULT_PROCESSING_LIMITS,
   signal?: AbortSignal,
-  options: { readonly enableAcademicMarkupExclusion?: boolean } = {},
+  options: ParseDocumentOptions = {},
 ): Promise<ParsedDocument> {
   throwIfAborted(signal);
   const limits = parseProcessingLimits(inputLimits);
@@ -126,9 +162,10 @@ export async function readDocument(
     decoded = decoded.slice(1);
   }
 
-  if (decoded.length > limits.maxTextUtf16CodeUnits) {
+  const maxUtf16 = resolveEffectiveUtf16Ceiling(limits, options);
+  if (decoded.length > maxUtf16) {
     throw new InputLimitError(
-      `Decoded text exceeds the ${limits.maxTextUtf16CodeUnits.toLocaleString('en-US')} UTF-16 character limit.`,
+      `Decoded text exceeds the ${maxUtf16.toLocaleString('en-US')} UTF-16 character limit.`,
     );
   }
 

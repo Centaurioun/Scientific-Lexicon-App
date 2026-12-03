@@ -18,23 +18,30 @@ import {
   type Token,
 } from '@/domain/extraction';
 import {
+  DEFAULT_CANDIDATE_OCCURRENCES,
   DEFAULT_PROCESSING_LIMITS,
-  OccurrenceLimitTracker,
+  DEFAULT_WHOLE_RUN_CANDIDATE_OCCURRENCES,
+  MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS,
+  MAX_TEXT_UTF16_CODE_UNITS,
+  MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES,
   parseProcessingLimits,
+  WholeRunOccurrenceLimitTracker,
   type ProcessingLimits,
 } from '@/domain/processing-limits';
 import { activeCanonicalExpressions, type LibrarySnapshot, type Occurrence } from '@/domain/schema';
 import { analyzeText, InputLimitError, type AnalyzeTextOptions } from './extraction';
 
 /**
- * R2 (H04) — Safe Bounded Block-Aware Extraction Orchestration
+ * R2 (H04) & FC02 — Safe Bounded Block-Aware Extraction Orchestration
  *
  * Processes long synthetic/research documents in bounded UTF-16 blocks while preserving:
  * - Exact global UTF-16 code unit offsets (never splits surrogate pairs, words, symbols, or exclusion ranges)
  * - Overlap derived from the maximum phrase/registered-expression window so cross-boundary
  *   terms and multi-word expressions are never lost
  * - Global deduplication by exact [start, end) span identity, preserving known/ambiguous precedence
- * - Full global OccurrenceLimitTracker enforcement and AbortSignal cancellation
+ * - Clear distinction between whole-document input capacity (up to 1,000,000 UTF-16 chars across <= 64 blocks),
+ *   per-block processing limits (`maxTextUtf16CodeUnits <= 200,000`, `maxCandidateOccurrences <= 10,000`),
+ *   and whole-run candidate occurrence bounds (`maxWholeRunCandidateOccurrences`, default 25,000, max 50,000)
  * - Explicit block coverage accounting (never truncates silently)
  */
 
@@ -67,6 +74,9 @@ export interface BlockExtractionCoverage {
   readonly coveredUtf16Chars: number;
   readonly overlapUtf16Chars: number;
   readonly overlapChars: number;
+  readonly maxBlockChars: number;
+  readonly perBlockOccurrenceLimit: number;
+  readonly wholeRunOccurrenceLimit: number;
   readonly isComplete: boolean;
 }
 
@@ -79,6 +89,10 @@ export interface AnalyzeTextInBlocksOptions extends AnalyzeTextOptions {
   readonly maxBlocks?: number;
   /** Optional explicit overlap in UTF-16 chars (otherwise derived from grammar + lexicon). */
   readonly minOverlapChars?: number;
+  /** Whole-document UTF-16 ceiling across bounded blocks (defaults to MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS = 1,000,000). */
+  readonly maxWholeDocumentUtf16CodeUnits?: number;
+  /** Whole-run distinct occurrence ceiling across bounded blocks (defaults to 25,000, max 50,000). */
+  readonly maxWholeRunCandidateOccurrences?: number;
   readonly onBlockProgress?: (progress: {
     readonly completedBlocks: number;
     readonly totalBlocks: number;
@@ -401,14 +415,33 @@ export async function analyzeTextInBoundedBlocks(
   if (typeof text !== 'string' || text.trim().length === 0) {
     throw new InputLimitError('Input text must not be empty or whitespace-only.');
   }
-  if (text.length > limits.maxTextUtf16CodeUnits) {
-    throw new InputLimitError(
-      `Input text exceeds the ${limits.maxTextUtf16CodeUnits.toLocaleString('en-US')} UTF-16 character limit (${text.length.toLocaleString('en-US')} provided). Input is rejected rather than truncated.`,
-    );
-  }
 
   const maxBlockChars =
     options.maxBlockChars ?? options.targetBlockChars ?? DEFAULT_BLOCK_TARGET_CHARS;
+
+  const effectiveWholeDocumentUtf16Limit =
+    options.maxWholeDocumentUtf16CodeUnits ??
+    (limits.maxTextUtf16CodeUnits < MAX_TEXT_UTF16_CODE_UNITS
+      ? limits.maxTextUtf16CodeUnits
+      : MAX_CHUNKED_DOCUMENT_UTF16_CODE_UNITS);
+
+  if (text.length > effectiveWholeDocumentUtf16Limit) {
+    throw new InputLimitError(
+      `Input text exceeds the ${effectiveWholeDocumentUtf16Limit.toLocaleString('en-US')} UTF-16 character limit (${text.length.toLocaleString('en-US')} provided). Input is rejected rather than truncated.`,
+    );
+  }
+
+  const effectiveWholeRunOccurrenceLimit = Math.min(
+    MAX_WHOLE_RUN_CANDIDATE_OCCURRENCES,
+    Math.max(
+      1,
+      options.maxWholeRunCandidateOccurrences ??
+        (limits.maxCandidateOccurrences < DEFAULT_CANDIDATE_OCCURRENCES
+          ? limits.maxCandidateOccurrences
+          : Math.max(limits.maxCandidateOccurrences, DEFAULT_WHOLE_RUN_CANDIDATE_OCCURRENCES)),
+    ),
+  );
+
   const overlapChars = deriveSafeBlockOverlapChars(snapshot, options.minOverlapChars ?? 192);
   const blocks = planBoundedDocumentBlocks({
     text,
@@ -430,6 +463,9 @@ export async function analyzeTextInBoundedBlocks(
       coveredUtf16Chars: text.length,
       overlapUtf16Chars: 0,
       overlapChars: 0,
+      maxBlockChars,
+      perBlockOccurrenceLimit: limits.maxCandidateOccurrences,
+      wholeRunOccurrenceLimit: limits.maxCandidateOccurrences,
       isComplete: true,
     };
     return {
@@ -439,7 +475,7 @@ export async function analyzeTextInBoundedBlocks(
     };
   }
 
-  const globalTracker = new OccurrenceLimitTracker(limits.maxCandidateOccurrences);
+  const globalTracker = new WholeRunOccurrenceLimitTracker(effectiveWholeRunOccurrenceLimit);
   const globalOccurrences = new Map<string, Occurrence>();
   const globalTokensBySpan = new Map<string, Token>();
   let globalEvidence: Map<string, CandidateEvidence> | undefined;
@@ -628,6 +664,9 @@ export async function analyzeTextInBoundedBlocks(
     coveredUtf16Chars: text.length,
     overlapUtf16Chars: overlapChars,
     overlapChars,
+    maxBlockChars,
+    perBlockOccurrenceLimit: limits.maxCandidateOccurrences,
+    wholeRunOccurrenceLimit: effectiveWholeRunOccurrenceLimit,
     isComplete: true,
   };
 
