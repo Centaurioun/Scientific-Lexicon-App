@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('application shell exposes four hubs and sends no document data', async ({
+test('application shell exposes workspace destinations and sends no document data', async ({
   page,
 }) => {
   const requests: string[] = [];
@@ -14,7 +14,7 @@ test('application shell exposes four hubs and sends no document data', async ({
   await expect(page.getByRole('navigation', { name: 'Workspace navigation' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Lexicon', exact: true })).toHaveAttribute('href', '/library');
   await expect(page.getByRole('link', { name: 'Discover', exact: true })).toHaveAttribute('href', '/extraction');
-  await expect(page.getByRole('link', { name: 'Academic Studio', exact: true })).toHaveAttribute('href', '/writing-qa');
+  await expect(page.getByRole('link', { name: 'Writing Studio', exact: true })).toHaveAttribute('href', '/writing-qa');
   await expect(page.getByRole('link', { name: 'Data Management', exact: true })).toHaveAttribute('href', '/exchange');
 
   // Direct links expose all supported legacy routes from the hub overview.
@@ -31,6 +31,7 @@ test('application shell exposes four hubs and sends no document data', async ({
       '/phrasebank',
       '/writing-qa',
       '/turkish',
+      '/settings',
     ]).toContain(href);
   }
 

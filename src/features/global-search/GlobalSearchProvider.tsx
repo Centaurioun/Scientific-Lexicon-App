@@ -160,7 +160,7 @@ export function GlobalSearchProvider({
     useState<PendingGlobalFocusIntent | null>(null);
 
   // Shell confirmations are independent of the search dialog's lifecycle.
-  // Only the new static Settings entry uses this pilot path.
+  // All fixed, allowlisted shell destinations use the same guarded path.
   type DirectRequest = PendingUnsavedNavigationConfirmation & {
     readonly origin: string;
     readonly invoker: HTMLElement;
@@ -702,7 +702,7 @@ export function GlobalSearchProvider({
   const navigateFromShell = useCallback(
     (intent: GlobalNavigationIntent, invoker: HTMLElement): boolean => {
       if (isOpen || directRequestRef.current || !invoker.isConnected ||
-          intent.kind !== 'workspace-route' || intent.route !== '/settings' ||
+          intent.kind !== 'workspace-route' ||
           !validateNavigationIntentTarget(intent, liveSources).valid) return false;
       if (pathname === intent.route) return true;
       const summary = checkUnsavedGuardForRouteChange(intent.route);
@@ -723,7 +723,7 @@ export function GlobalSearchProvider({
   const confirmDirectNavigation = useCallback(() => {
     const pending = directRequestRef.current;
     if (!pending || pending.origin !== pathname || !pending.invoker.isConnected ||
-        pending.intent.kind !== 'workspace-route' || pending.intent.route !== '/settings' ||
+        pending.intent.kind !== 'workspace-route' ||
         !validateNavigationIntentTarget(pending.intent, liveSources).valid) {
       cancelDirectNavigation();
       return;
