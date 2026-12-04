@@ -1486,3 +1486,178 @@ footer {
 
 
 
+
+/* UXP-00: dedicated Settings access; final app shell follows in UXP-01. */
+.settings-pilot-layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+.settings-pilot-content, .settings-pilot-nav {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-pilot .tag, .settings-pilot .btn {
+  white-space: normal;
+  max-width: 100%;
+}
+.settings-pilot-nav .btn { justify-content: flex-start; text-align: left; }
+.settings-pilot-content input { min-width: 0; }
+.direct-navigation-dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  color: var(--ink);
+  overflow: auto;
+}
+.direct-navigation-dialog:not([open]) { display: none; }
+.direct-navigation-dialog::backdrop { background: rgba(20, 40, 32, 0.48); }
+@media (max-width: 700px) {
+  .settings-pilot-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-pilot-content [data-testid="ai-connection-settings-panel"] > div {
+    min-width: 0;
+  }
+}
+
+/* UXP-01: owner-approved shared rail. Existing workspace behavior stays intact. */
+:root {
+  --uda-rail-width: 212px;
+  --uda-rail: #17392F;
+  --uda-rail-text: #DDEAE1;
+}
+.unified-rail {
+  background: var(--uda-rail);
+  color: var(--uda-rail-text);
+  min-width: 0;
+}
+.unified-rail .brand-group {
+  padding: 1rem;
+  display: flex;
+  flex-wrap: wrap;
+}
+.unified-rail .brand-mark { color: #fff; font-size: 1.5rem; }
+.unified-rail .brand-subtitle {
+  color: var(--uda-rail-text);
+  white-space: normal;
+  font-size: 0.68rem;
+}
+.unified-nav {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.2rem;
+  padding: 0 0.75rem 0.75rem;
+}
+.workspace-nav-entry { min-width: 0; }
+.workspace-nav-group {
+  text-transform: uppercase;
+  font-size: 0.69rem;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+  color: var(--uda-rail-text);
+  margin: 1rem 0.5rem 0.3rem;
+}
+.unified-nav .nav-link {
+  display: flex;
+  min-height: 38px;
+  padding: 0.45rem 0.65rem;
+  color: var(--uda-rail-text);
+  white-space: normal;
+}
+.unified-nav .nav-link:hover {
+  background: #284C3F;
+  color: #fff;
+}
+.unified-nav .nav-link.active {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.unified-rail :focus-visible {
+  outline-color: #C7E2CE;
+  outline-offset: 2px;
+}
+.workspace-rail-status {
+  margin: auto 0.75rem 1rem;
+  padding: 0.75rem 0.5rem 0;
+  border-top: 1px solid #4C6C60;
+  font-size: 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+.workspace-rail-status .workspace-nav-group { margin: 0 0 0.25rem; }
+.workspace-menu-toggle { display: none; }
+.unified-topbar {
+  min-height: 62px;
+  gap: 0.65rem;
+  justify-content: space-between;
+}
+.workspace-breadcrumb { font-size: 0.85rem; color: var(--muted); }
+.unified-topbar .header-meta { justify-content: flex-end; min-width: 0; }
+@media (min-width: 1100px) {
+  body { padding-left: var(--uda-rail-width); }
+  .unified-rail {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--uda-rail-width);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .unified-rail .brand-group {
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 1.5rem 1rem 1rem;
+  }
+  .unified-topbar { width: calc(100% - 48px); }
+  .shell, .workspace-container, .workspace-container-wide {
+    width: min(calc(100% - 48px), 110rem);
+  }
+  /* Breakpoints reflect content width after the rail, not the viewport alone. */
+  .discover-three-pane-grid {
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.35fr) minmax(0, 0.82fr);
+  }
+  .discover-two-pane-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  }
+  .lexicon-split-grid {
+    grid-template-columns: minmax(0, 1.55fr) minmax(0, 0.95fr);
+  }
+  .discover-three-pane-grid > *, .discover-two-pane-grid > *,
+  .lexicon-split-grid > * { min-width: 0; }
+}
+@media (min-width: 1100px) and (max-width: 1500px) {
+  .discover-three-pane-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+  }
+  .discover-three-pane-grid > .discover-inspector-col { grid-column: 1 / -1; }
+}
+@media (max-width: 1099px) {
+  .unified-app-header { position: relative; }
+  .unified-rail .brand-group {
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 1rem;
+  }
+  .unified-rail .brand-subtitle { display: none; }
+  .workspace-menu-toggle {
+    display: inline-flex;
+    margin-left: auto;
+    min-height: 44px;
+  }
+  .unified-nav[data-menu-open="false"] .workspace-nav-entry:not([data-quick-settings="true"]) {
+    display: none;
+  }
+  .unified-nav[data-menu-open="false"] .workspace-nav-group { display: none; }
+  .unified-nav[data-menu-open="false"] {
+    align-items: flex-start;
+    padding: 0 1rem 0.5rem;
+  }
+  .unified-nav .nav-link { min-height: 44px; }
+  .workspace-rail-status { display: none; }
+  .unified-topbar { width: calc(100% - 2rem); }
+  .unified-topbar .header-meta { justify-content: flex-start; }
+  .unified-topbar .global-search-trigger { min-height: 44px; }
+}

@@ -122,6 +122,15 @@ export const WORKSPACE_NAVIGATION_ACTIONS: readonly StaticNavigationAction[] = O
     intent: { kind: 'workspace-route', route: '/exchange', label: 'Data Management' },
   },
   {
+    id: 'nav:route:/settings',
+    title: 'Settings',
+    subtitle: 'Manage local models, semantic index and optional AI connections',
+    keywords: ['settings', 'preferences', 'setup'],
+    badgeLabel: 'Settings',
+    recordKind: 'workspace-route',
+    intent: { kind: 'workspace-route', route: '/settings', label: 'Settings' },
+  },
+  {
     id: 'nav:settings:local-model',
     title: 'Local EmbeddingGemma 2 & Semantic Index Settings',
     subtitle: 'Inspect local model status, storage source, and semantic index (read-only open)',
@@ -139,7 +148,7 @@ export const WORKSPACE_NAVIGATION_ACTIONS: readonly StaticNavigationAction[] = O
     recordKind: 'settings-panel',
     intent: {
       kind: 'settings-panel',
-      route: '/writing-qa',
+      route: '/settings',
       panel: 'local-model-settings',
       label: 'Local Model & Semantic Index Settings',
     },
@@ -161,7 +170,7 @@ export const WORKSPACE_NAVIGATION_ACTIONS: readonly StaticNavigationAction[] = O
     recordKind: 'settings-panel',
     intent: {
       kind: 'settings-panel',
-      route: '/writing-qa',
+      route: '/settings',
       panel: 'ai-connection-settings',
       label: 'AI Provider Connection Settings',
     },
@@ -904,8 +913,12 @@ export function validateNavigationIntentTarget(
 
   switch (intent.kind) {
     case 'workspace-route':
-    case 'settings-panel':
       return { valid: true };
+    case 'settings-panel':
+      return intent.route === '/settings' &&
+        (intent.panel === 'local-model-settings' || intent.panel === 'ai-connection-settings')
+        ? { valid: true }
+        : { valid: false, reason: 'Settings destination is not allowlisted.' };
 
     case 'lexicon-concept': {
       const snap = sources.librarySnapshot;

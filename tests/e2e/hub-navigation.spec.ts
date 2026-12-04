@@ -11,12 +11,12 @@ const legacyRoutes = [
   '/turkish',
 ];
 
-test('four task hubs retain direct access to all eight existing routes', async ({ page }) => {
+test('unified navigation retains direct access to all previous routes', async ({ page }) => {
   await page.goto('/');
   for (const [name, href] of [
     ['Discover', '/extraction'],
     ['Lexicon', '/library'],
-    ['Academic Studio', '/writing-qa'],
+    ['Writing Studio', '/writing-qa'],
     ['Data Management', '/exchange'],
   ] as const) {
     await expect(page.getByRole('link', { name, exact: true })).toHaveAttribute('href', href);

@@ -7,10 +7,12 @@ import { LocalModelInstallCard } from '@/components/LocalModelInstallCard';
 
 export interface AiConnectionSettingsPanelProps {
   readonly compact?: boolean;
+  readonly section?: 'all' | 'local' | 'external';
 }
 
 export function AiConnectionSettingsPanel({
   compact = false,
+  section = 'all',
 }: AiConnectionSettingsPanelProps) {
   const {
     callerAccessToken,
@@ -25,6 +27,8 @@ export function AiConnectionSettingsPanel({
     refreshProviderStatus,
   } = useAiSession();
 
+  const showLocal = section !== 'external';
+  const showExternal = section !== 'local';
   const hasCallerToken = callerAccessToken.trim().length > 0;
   const hasOauthToken = chatgptOauthToken.trim().length > 0;
   const externalProviders = providerStatus
@@ -50,13 +54,13 @@ export function AiConnectionSettingsPanel({
       >
         <div>
           <p className="status-label" style={{ margin: 0 }}>
-            SETTINGS / AI ASSISTANCE &amp; SESSION CREDENTIALS
+            {section === 'local' ? 'LOCAL ENGINES' : 'SETTINGS / AI ASSISTANCE & SESSION CREDENTIALS'}
           </p>
           <h4 style={{ margin: '0.2rem 0 0.2rem' }}>
-            Manage local engines &amp; optional external connections
+            {section === 'local' ? 'Manage local models and index' : section === 'external' ? 'Manage optional external connections' : 'Manage local engines & optional external connections'}
           </h4>
         </div>
-        <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
+        {showExternal && <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-sm"
@@ -76,20 +80,20 @@ export function AiConnectionSettingsPanel({
               Clear session credentials
             </button>
           )}
-        </div>
+        </div>}
       </div>
 
-      <p className="small muted" style={{ margin: 0 }}>
+      {showExternal && <p className="small muted" style={{ margin: 0 }}>
         Session credentials live only in memory and clear automatically on page reload or credential
         reset (never stored in browser storage, IndexedDB, logs, or exports). Configuration is not
         evidence of live reachability.
-      </p>
+      </p>}
 
       {/* Tier 1 & Tier 2: Local Deterministic Engines & Future Local Embedding Model */}
-      <div
+      {showLocal && <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+          gridTemplateColumns: section === 'local' ? 'minmax(0, 1fr)' : 'repeat(auto-fit, minmax(240px, 1fr))',
           gap: '0.6rem',
         }}
       >
@@ -116,9 +120,10 @@ export function AiConnectionSettingsPanel({
         </div>
 
         <LocalModelInstallCard />
-      </div>
+      </div>}
 
       {/* Tier 3: External Generative Providers */}
+      {showExternal && <>
       <div
         style={{
           display: 'grid',
@@ -225,6 +230,7 @@ export function AiConnectionSettingsPanel({
         tokens immediately cancels active external requests and invalidates prior transmission
         consent.
       </div>
+      </>}
     </div>
   );
 }
