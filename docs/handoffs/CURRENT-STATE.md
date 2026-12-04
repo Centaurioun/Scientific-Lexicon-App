@@ -1,3 +1,9 @@
+# Current dispatch — FC-B09 (2026-12-04)
+
+FC08B delivered at 886529b74de706c9b098dcf6f8f31b3289307b0d, 12 changed paths; FC08A/B accepted for progression. Ledger 407/407 units (98 files), 9 new, 54/54 focused, typecheck/build reported PASS. Native [47330784717](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47330784717) lock/npm ci/gate/typecheck/full unit step/build/perf PASS at review, E2E pending; prior 47317646103 cancelled during E2E. Active only on Owner prompt: [FC-B09](../overhaul/work-packages/FC-B09-REMAINING-DATA-OPERATIONS.md). Generated-only synthetic general CSV/TSV and reviewed sequential multi-batch, bundle/independent recovery and preview/duplicate/CAS checks. Real untrusted intake and combined destructive restore remain disabled. FC10 pending, no feature freeze or G4/G5/G6 change. Older checkpoints historical.
+
+---
+
 # Current dispatch — FC-B08B (2026-12-04)
 
 FC08A source e90c413ccb0197aaf5bd4b3980271a4e31f8ed9b, 13 changed paths; ledger 398/398 unit tests reported, 12 new; native [47317646103](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47317646103) lock/npm ci/gate/typecheck/full unit step/build PASS at review, remaining browser/perf/audit pending. FC08A accepted for progression, FC08 PARTIAL. Active on explicit Owner prompt: [FC-B08B](../overhaul/work-packages/FC-B08B-PHRASEBANK-AND-ACADEMIC-STUDIO-INTEGRATION.md), remaining Phrasebank/Academic Studio and optional reviewed-only alignment. FC09/10 pending, no overall qualification or G4/G5/G6 change. Prior exact-head 47301260811 failure 41/48 E2E remains tracked. Older checkpoints historical.
