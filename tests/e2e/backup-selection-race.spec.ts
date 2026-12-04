@@ -150,6 +150,7 @@ test('a stale slower backup selection cannot replace or restore over the later s
   await page.getByTestId('confirm-empty-restore').click();
   await expect(page.getByText(/Restored validated backup atomically/i)).toBeVisible();
   await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
+  await page.getByTestId('lexicon-detailed-view').click();
   await expect(page.getByTestId('concept-card')).toHaveCount(1);
   await expect(page.getByTestId('expression-row')).toHaveCount(1);
   await expect(

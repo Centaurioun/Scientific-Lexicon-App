@@ -45,6 +45,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
 
     // 5. Open Library, verify TNF-α persisted, add Turkish expression
     await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
+    await page.getByTestId('lexicon-detailed-view').click();
     await expect(page.getByTestId('concept-card')).toHaveCount(1);
     await expect(
       page.getByTestId('concept-card').getByRole('heading', { name: 'TNF-α', exact: true }),
@@ -64,6 +65,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
 
     // Reload and verify exact scientific case-sensitive search works after reload
     await page.reload();
+    await page.getByTestId('lexicon-detailed-view').click();
     await page.locator('#library-lookup-mode').selectOption('substring');
     const searchInput = page.locator('#library-search');
     await searchInput.fill('TNF-α');

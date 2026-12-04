@@ -35,6 +35,7 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     await page.getByRole('button', { name: 'Approve and save' }).click();
 
     await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
+    await page.getByTestId('lexicon-detailed-view').click();
     await expect(page.getByTestId('concept-card')).toHaveCount(1);
     await expect(
       page.getByTestId('concept-card').getByRole('heading', { name: 'TNF-α', exact: true }),
@@ -55,6 +56,7 @@ test.describe('bilingual terminology library workspace (A5)', () => {
 
     // Reload and verify persistence + search
     await page.reload();
+    await page.getByTestId('lexicon-detailed-view').click();
     await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
     await expect(page.getByTestId('concept-card')).toHaveCount(1);
     await expect(page.getByTestId('expression-row')).toHaveCount(2);

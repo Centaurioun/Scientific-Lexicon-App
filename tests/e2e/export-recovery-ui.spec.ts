@@ -30,6 +30,7 @@ test.describe('C4: Export and recovery workspace', () => {
     await page.getByRole('button', { name: 'Preview change' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('button', { name: 'Approve and save' }).click();
+    await page.getByTestId('lexicon-detailed-view').click();
     await expect(
       page.getByTestId('expression-row').getByText('2,4-dinitrophenol', { exact: true }),
     ).toBeVisible();
@@ -180,6 +181,7 @@ test.describe('C4: Export and recovery workspace', () => {
     await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
 
     await emptyPage.getByRole('link', { name: 'Lexicon', exact: true }).click();
+    await emptyPage.getByTestId('lexicon-detailed-view').click();
     await expect(emptyPage.getByTestId('concept-card')).toHaveCount(2);
     await expect(
       emptyPage.getByTestId('expression-row').getByText('2,4-dinitrophenol', { exact: true }),
