@@ -1,0 +1,2036 @@
+{
+  "status": "DRAFT_FOR_OWNER_REVIEW",
+  "baseline": "82493fa4368a8e35373e77250fecd33ad19ef986",
+  "scope": "35 reconciled capability families; each of 64 Codex and 56 ChatGPT source inventory IDs assigned exactly once. This is not an exhaustive independently reverified action-level inventory. Source references and classifications from submissions are retained as claims, not automatically accepted.",
+  "sources": {
+    "codex": {
+      "ref": "93deafcc5e0c40e98eb7946425137f9745855957",
+      "path": "docs/product-design/ux-rethink-2026-12-04/codex/CAPABILITY-CROSSWALK.csv"
+    },
+    "chatgpt": {
+      "ref": "06a1fadfce1a625b1dfc3d4553610c4286144091",
+      "path": "docs/product-design/ux-rethink-2026-12-04/chatgpt/round-02/CAPABILITY-CROSSWALK.json"
+    }
+  },
+  "validation": {
+    "codexRows": 64,
+    "chatgptRecords": 56,
+    "families": 35,
+    "uniqueSourceIdCoverage": true,
+    "independentRuntimeAudit": false
+  },
+  "families": [
+    {
+      "id": "UDA-01",
+      "task": "Home and task entry",
+      "destination": "Home",
+      "classification": "A/B",
+      "decision": "Show available tasks and resume only supported session state; no invented recent-project storage.",
+      "codexEvidence": [
+        {
+          "id": "NAV-01",
+          "source": "src/app/page.tsx:18-86",
+          "currentRoute": "/",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "B",
+          "requiredStates": "first visit; returning; empty library; route handoff",
+          "frame": "16:2"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C01",
+          "source": "src/app/page.tsx",
+          "location": "11–84",
+          "currentRoute": "/",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "ready",
+            "unavailable"
+          ],
+          "frameIds": [
+            "2:36"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-02",
+      "task": "Persistent task navigation and Settings discovery",
+      "destination": "All / Settings",
+      "classification": "B",
+      "decision": "Nine visible destinations in grouped rail; retain all eight baseline routes; new Settings route and safe deep links proposed; no hidden search-only setup.",
+      "codexEvidence": [
+        {
+          "id": "NAV-02",
+          "source": "src/components/AppHeader.tsx:12-77; src/features/global-search/GlobalSearchDialog.tsx:12-20",
+          "currentRoute": "All routes",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "A",
+          "requiredStates": "closed; open; query; results; no results; error; close",
+          "frame": "16:2"
+        },
+        {
+          "id": "NAV-03",
+          "source": "src/features/global-search/global-search-engine.ts:125-168; src/features/writing-qa/WritingQaWorkspace.tsx:557-587",
+          "currentRoute": "/writing-qa via search",
+          "reportedAvailability": "Existing read-only panel; redesigned entry",
+          "reportedClassification": "A",
+          "requiredStates": "direct entry; current category; settings changed; back",
+          "frame": "18:2"
+        },
+        {
+          "id": "NAV-04",
+          "source": "src/components/AppHeader.tsx:20-25; src/app/turkish/page.tsx:1-5",
+          "currentRoute": "/turkish",
+          "reportedAvailability": "Existing nested route",
+          "reportedClassification": "A",
+          "requiredStates": "EN/TR UI; Turkish; mixed language; back",
+          "frame": "16:2"
+        },
+        {
+          "id": "NAV-05",
+          "source": "src/components/AppHeader.tsx:20-25; src/app/enrichment/page.tsx:1-5",
+          "currentRoute": "/enrichment",
+          "reportedAvailability": "Gated synthetic-only",
+          "reportedClassification": "D",
+          "requiredStates": "available task; synthetic-only gate; blocked action",
+          "frame": "19:102"
+        },
+        {
+          "id": "NAV-06",
+          "source": "src/components/AppHeader.tsx:20-25; src/app/phrasebank/page.tsx:1-5",
+          "currentRoute": "/phrasebank",
+          "reportedAvailability": "Existing separate route",
+          "reportedClassification": "A",
+          "requiredStates": "empty; populated; rules; import/export",
+          "frame": "19:78"
+        },
+        {
+          "id": "XFLOW-04",
+          "source": "src/features/global-search/GlobalSearchDialog.tsx:12-20; src/features/writing-qa/WritingQaWorkspace.tsx:557-587",
+          "currentRoute": "All routes",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "B",
+          "requiredStates": "query; settings intent; direct settings; invalid destination",
+          "frame": "16:2"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C02",
+          "source": "src/components/AppHeader.tsx",
+          "location": "41–83",
+          "currentRoute": "all",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "active route",
+            "dirty state",
+            "back"
+          ],
+          "frameIds": [
+            "2:36"
+          ]
+        },
+        {
+          "id": "C26",
+          "source": "src/components/AppHeader.tsx",
+          "location": "12–25; 41–83",
+          "currentRoute": "all",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "active",
+            "dirty",
+            "back"
+          ],
+          "frameIds": [
+            "2:36"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-03",
+      "task": "Guarded navigation and stale targets",
+      "destination": "All",
+      "classification": "B",
+      "decision": "Route all new shell entry paths through compatible guard; AppHeader currently plain links; do not assume global guard already covers every path.",
+      "codexEvidence": [
+        {
+          "id": "NAV-07",
+          "source": "src/features/global-search/GlobalSearchProvider.tsx:644-675; src/features/extraction/ExtractionWorkspace.tsx:887",
+          "currentRoute": "Cross-route",
+          "reportedAvailability": "Existing guard",
+          "reportedClassification": "B",
+          "requiredStates": "guard; preserve; discard; cancel; stale route target; focus restore",
+          "frame": "16:2"
+        },
+        {
+          "id": "XFLOW-05",
+          "source": "src/features/global-search/GlobalSearchProvider.tsx:644-756; src/features/library/LibraryWorkspace.tsx:255-265; src/features/phrasebank/PhrasebankWorkspace.tsx:238-250",
+          "currentRoute": "Multiple routes",
+          "reportedAvailability": "Existing guards",
+          "reportedClassification": "B",
+          "requiredStates": "pending; guard; preserve; discard; cancel; focus restored",
+          "frame": "16:2"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C29",
+          "source": "src/features/global-search/global-search-engine.ts",
+          "location": "894–950",
+          "currentRoute": "all",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "valid",
+            "stale",
+            "blocked"
+          ],
+          "frameIds": [
+            "4:255"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-04",
+      "task": "Global Search: exact/lexical, categories and safe metadata",
+      "destination": "Global Search",
+      "classification": "A/B",
+      "decision": "Command palette is global, empty query navigation only; no raw bodies; archived option/allowlist, keyboard/focus, validated targets.",
+      "codexEvidence": [
+        {
+          "id": "SEARCH-01",
+          "source": "src/features/global-search/GlobalSearchProvider.tsx:400-449; src/features/global-search/GlobalSearchDialog.tsx:340-400",
+          "currentRoute": "All routes",
+          "reportedAvailability": "Existing default",
+          "reportedClassification": "A",
+          "requiredStates": "ready; empty; unavailable; error",
+          "frame": "19:123"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C03",
+          "source": "src/features/global-search/GlobalSearchDialog.tsx",
+          "location": "246–606",
+          "currentRoute": "all",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "results",
+            "fallback",
+            "error"
+          ],
+          "frameIds": [
+            "4:255",
+            "5:406"
+          ]
+        },
+        {
+          "id": "C27",
+          "source": "src/features/global-search/global-search-engine.ts",
+          "location": "478–555",
+          "currentRoute": "all",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "navigation-only",
+            "results"
+          ],
+          "frameIds": [
+            "4:255"
+          ]
+        },
+        {
+          "id": "C28",
+          "source": "src/features/global-search/global-search-engine.ts",
+          "location": "478–555",
+          "currentRoute": "all",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "default",
+            "archived opt-in",
+            "pages"
+          ],
+          "frameIds": [
+            "4:255"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-05",
+      "task": "Global hybrid execution and coverage",
+      "destination": "Global Search / Settings Search",
+      "classification": "B",
+      "decision": "Exact-first, opt-in compatible RRF; separate preference, availability, executed method, scope and fallback; no automatic model work.",
+      "codexEvidence": [
+        {
+          "id": "SEARCH-02",
+          "source": "src/features/global-search/GlobalSearchDialog.tsx:340-400; src/components/LocalModelInstallCard.tsx:453-536",
+          "currentRoute": "All routes",
+          "reportedAvailability": "Existing gated hybrid",
+          "reportedClassification": "B",
+          "requiredStates": "available; unavailable; partial; stale; fallback",
+          "frame": "19:123"
+        },
+        {
+          "id": "SEARCH-03",
+          "source": "src/features/global-search/GlobalSearchProvider.tsx:400-449; src/features/global-search/GlobalSearchDialog.tsx:340-400",
+          "currentRoute": "All routes",
+          "reportedAvailability": "Existing; presentation redesigned",
+          "reportedClassification": "B",
+          "requiredStates": "exact+lexical; hybrid; fallback; no results; query error",
+          "frame": "19:123"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C35",
+          "source": "tests/unit/fc07-global-search.test.ts",
+          "location": "630;745;859;889;1001;1017",
+          "currentRoute": "all",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "exact",
+            "lexical",
+            "hybrid",
+            "fallback",
+            "unavailable"
+          ],
+          "frameIds": [
+            "4:255",
+            "5:406"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-06",
+      "task": "Local model files and diagnostics",
+      "destination": "Settings / Local Models; Advanced",
+      "classification": "A/B",
+      "decision": "Pinned assets, explicit install/repair/verify/cancel/remove, browser vs supported managed disk; no arbitrary path picker; keep diagnostic details on demand.",
+      "codexEvidence": [
+        {
+          "id": "MODEL-01",
+          "source": "src/components/LocalModelInstallCard.tsx:68-155; 178-190; docs/overhaul/LOCAL-MODEL-USAGE.md:20-34",
+          "currentRoute": "Settings panel",
+          "reportedAvailability": "Existing explicit install",
+          "reportedClassification": "A",
+          "requiredStates": "not installed; downloading; progress; cancel; installed",
+          "frame": "18:2"
+        },
+        {
+          "id": "MODEL-03",
+          "source": "src/components/LocalModelInstallCard.tsx:301-440; docs/overhaul/LOCAL-MODEL-USAGE.md:20-34",
+          "currentRoute": "Settings panel",
+          "reportedAvailability": "Existing guarded lifecycle",
+          "reportedClassification": "A",
+          "requiredStates": "repair required; retry; remove confirm; removed; failed",
+          "frame": "19:123"
+        },
+        {
+          "id": "MODEL-04",
+          "source": "src/components/LocalModelInstallCard.tsx:178-190; 301-440",
+          "currentRoute": "Settings panel",
+          "reportedAvailability": "Existing diagnostics",
+          "reportedClassification": "A",
+          "requiredStates": "collapsed; expanded; diagnostic unavailable",
+          "frame": "19:123"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C04",
+          "source": "src/components/LocalModelInstallCard.tsx",
+          "location": "248–848",
+          "currentRoute": "/writing-qa; /extraction",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "absent",
+            "downloading",
+            "installed",
+            "loading",
+            "ready",
+            "failed",
+            "repair",
+            "cancelled",
+            "unloaded",
+            "removal"
+          ],
+          "frameIds": [
+            "2:103",
+            "4:326",
+            "4:731",
+            "5:319",
+            "5:364"
+          ]
+        },
+        {
+          "id": "C30",
+          "source": "src/components/LocalModelInstallCard.tsx",
+          "location": "685–850",
+          "currentRoute": "/writing-qa; /extraction",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "missing",
+            "downloading",
+            "cancelled",
+            "repair",
+            "installed",
+            "remove"
+          ],
+          "frameIds": [
+            "2:103",
+            "5:319",
+            "4:731"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-07",
+      "task": "Local model runtime",
+      "destination": "Settings / Local Models",
+      "classification": "A/B",
+      "decision": "Explicit load/test/unload/cancel; files installed != runtime ready != actual inference; backend truthful.",
+      "codexEvidence": [
+        {
+          "id": "MODEL-02",
+          "source": "src/components/LocalModelInstallCard.tsx:301-440",
+          "currentRoute": "Settings panel",
+          "reportedAvailability": "Existing explicit runtime controls",
+          "reportedClassification": "B",
+          "requiredStates": "installed; loading/testing; ready; unavailable; failed; unloaded",
+          "frame": "19:123"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C31",
+          "source": "src/components/LocalModelInstallCard.tsx",
+          "location": "248–848",
+          "currentRoute": "/writing-qa; /extraction",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "not loaded",
+            "loading",
+            "testing",
+            "ready",
+            "failed",
+            "unloaded"
+          ],
+          "frameIds": [
+            "5:364",
+            "4:326",
+            "4:731"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-08",
+      "task": "Index inventory and coverage",
+      "destination": "Settings / Semantic Index",
+      "classification": "B",
+      "decision": "Not calculated, zero eligible, unavailable, partial, stale and valid counts distinguish; separately Lexicon, Phrasebank and RAM Discover.",
+      "codexEvidence": [
+        {
+          "id": "INDEX-01",
+          "source": "src/features/semantic-index/semantic-index-types.ts:54-86; 146-169",
+          "currentRoute": "Settings panel",
+          "reportedAvailability": "Existing derived coverage",
+          "reportedClassification": "B",
+          "requiredStates": "not calculated; zero eligible; eligible; partial coverage",
+          "frame": "19:123"
+        },
+        {
+          "id": "INDEX-04",
+          "source": "src/components/LocalModelInstallCard.tsx:444-565",
+          "currentRoute": "Settings panel and Discover",
+          "reportedAvailability": "Existing distinct coverage",
+          "reportedClassification": "A",
+          "requiredStates": "Lexicon coverage; Phrasebank coverage; temporary query",
+          "frame": "19:123"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C05",
+          "source": "src/components/LocalModelInstallCard.tsx",
+          "location": "472–848",
+          "currentRoute": "/writing-qa; /extraction",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "not calculated",
+            "zero eligible",
+            "building",
+            "partial",
+            "stale",
+            "ready",
+            "error"
+          ],
+          "frameIds": [
+            "2:198",
+            "6:391"
+          ]
+        },
+        {
+          "id": "C32",
+          "source": "src/features/semantic-index/semantic-index-coordinator.ts",
+          "location": "310–350;867–945;1296",
+          "currentRoute": "all",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "not calculated",
+            "calculating",
+            "zero",
+            "failed",
+            "ready"
+          ],
+          "frameIds": [
+            "2:198",
+            "6:391"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-09",
+      "task": "Index lifecycle and invalidation",
+      "destination": "Settings / Semantic Index",
+      "classification": "A/B",
+      "decision": "Reuse provider/coordinator; opt-in persistence, explicit build/update/cancel/retry/clear; stale/foreign generation excluded; clearing derived does not delete canonical/model.",
+      "codexEvidence": [
+        {
+          "id": "INDEX-02",
+          "source": "src/features/semantic-index/semantic-index-types.ts:7-44; src/components/LocalModelInstallCard.tsx:453-565",
+          "currentRoute": "Settings panel",
+          "reportedAvailability": "Existing opt-in derived cache",
+          "reportedClassification": "A",
+          "requiredStates": "not built; building; ready; partial; stale; error",
+          "frame": "19:123"
+        },
+        {
+          "id": "INDEX-03",
+          "source": "src/components/LocalModelInstallCard.tsx:587-639",
+          "currentRoute": "Settings panel",
+          "reportedAvailability": "Existing explicit actions",
+          "reportedClassification": "B",
+          "requiredStates": "building; cancel; retry; clear confirm; persistence selected",
+          "frame": "19:123"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C33",
+          "source": "src/features/semantic-index/semantic-index-coordinator.ts",
+          "location": "555–665",
+          "currentRoute": "all",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "off",
+            "on",
+            "cancelled",
+            "cleared",
+            "failed"
+          ],
+          "frameIds": [
+            "2:198",
+            "6:391"
+          ]
+        },
+        {
+          "id": "C34",
+          "source": "src/features/semantic-index/SemanticIndexProvider.tsx",
+          "location": "61–245",
+          "currentRoute": "all",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "building",
+            "partial",
+            "stale",
+            "ready",
+            "error"
+          ],
+          "frameIds": [
+            "2:198",
+            "6:391",
+            "5:406"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-10",
+      "task": "Generative AI configuration and consent",
+      "destination": "Settings / AI Connections; task preview",
+      "classification": "A/B",
+      "decision": "Configured, authorized, unverified/reachable separate; session-only credentials, explicit preview/consent and destination, no direct Codex adapter.",
+      "codexEvidence": [
+        {
+          "id": "AI-01",
+          "source": "src/components/AiConnectionSettingsPanel.tsx:47-85; 121-212",
+          "currentRoute": "Settings panel",
+          "reportedAvailability": "Existing gated provider setup",
+          "reportedClassification": "A",
+          "requiredStates": "not configured; configured; unauthorized; unverified; reachable; unavailable; error",
+          "frame": "18:2"
+        },
+        {
+          "id": "AI-02",
+          "source": "src/components/AiConnectionSettingsPanel.tsx:121-226; src/application/ai-providers.ts:22-39",
+          "currentRoute": "Settings/Discover",
+          "reportedAvailability": "Existing consent gates",
+          "reportedClassification": "B",
+          "requiredStates": "authorize; preview; consent; edit invalidates; cancel; error",
+          "frame": "19:54"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C06",
+          "source": "src/components/AiConnectionSettingsPanel.tsx",
+          "location": "55–208",
+          "currentRoute": "/writing-qa; /extraction",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "not configured",
+            "configured",
+            "unauthorized",
+            "verified",
+            "unavailable",
+            "error"
+          ],
+          "frameIds": [
+            "2:300"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-11",
+      "task": "Discover setup and analysis",
+      "destination": "Discover",
+      "classification": "A/B",
+      "decision": "TXT/MD and paste limits, language/field/scope; shared source; explicit analyze/cancel; policy change invalidates prior run only after clear warning/guard (proposed orchestration).",
+      "codexEvidence": [
+        {
+          "id": "DISC-01",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx:155-234",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "B",
+          "requiredStates": "empty; input; setup; running; cancel; ready; error",
+          "frame": "19:28"
+        },
+        {
+          "id": "DISC-05",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx:554-675",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "B",
+          "requiredStates": "running; cancelled; cleared; stale; retry",
+          "frame": "19:28"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C07",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx",
+          "location": "1993–2162",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "parsed",
+            "invalid",
+            "cleared"
+          ],
+          "frameIds": [
+            "4:393"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-12",
+      "task": "Discover evidence and retrieval",
+      "destination": "Discover",
+      "classification": "A/B",
+      "decision": "Research/Reading same run and selection; Top-N display not eligibility; exact half-open UTF16 source spans, optional local contextual matching RAM-only.",
+      "codexEvidence": [
+        {
+          "id": "DISC-02",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx:2247-2402; 2320-2356",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "A",
+          "requiredStates": "no matches; results; filtered; incomplete; stale",
+          "frame": "19:28"
+        },
+        {
+          "id": "DISC-06",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx:2363-2402",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "Existing optional query-scoped",
+          "reportedClassification": "A",
+          "requiredStates": "offline; compatible index; unavailable; fallback",
+          "frame": "19:123"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C08",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx",
+          "location": "1904–2788",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "review",
+            "filtered",
+            "partial",
+            "selected",
+            "stale"
+          ],
+          "frameIds": [
+            "2:622"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-13",
+      "task": "Discover selection/cart/approval",
+      "destination": "Discover → Lexicon",
+      "classification": "A/B",
+      "decision": "Existing multi-select candidate groups; preview and explicit approval through canonical mutation gateway; provenance, stale guards, approved vs candidate.",
+      "codexEvidence": [
+        {
+          "id": "DISC-03",
+          "source": "src/features/extraction/StagedCurationCartPanel.tsx:1-40; src/application/curation-cart.ts:1-80",
+          "currentRoute": "/extraction → /library",
+          "reportedAvailability": "Existing human-approved",
+          "reportedClassification": "B",
+          "requiredStates": "selected; preview; backup; conflict; applied; rejected; failed",
+          "frame": "19:28"
+        },
+        {
+          "id": "XFLOW-01",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx:155; src/application/curation-cart.ts:1-80",
+          "currentRoute": "/extraction → /library",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "B",
+          "requiredStates": "select; staged; review; stale; approved; rejected",
+          "frame": "19:28"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C09",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx",
+          "location": "1904–2788",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "staged",
+            "preview",
+            "approved",
+            "conflict",
+            "cancelled",
+            "partial"
+          ],
+          "frameIds": [
+            "2:719",
+            "5:454",
+            "6:442"
+          ]
+        },
+        {
+          "id": "C43",
+          "source": "src/features/extraction/StagedCurationCartPanel.tsx",
+          "location": "52–218",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "selected",
+            "preview",
+            "stale",
+            "clear"
+          ],
+          "frameIds": [
+            "2:719",
+            "5:454"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-14",
+      "task": "Discover run-scoped optional AI",
+      "destination": "Discover / Review selected or full eligible run",
+      "classification": "A/B",
+      "decision": "Existing scoped review/packet export and partial outcomes; no hidden transfer, no first-N truncation, explicit consent and invalidation.",
+      "codexEvidence": [
+        {
+          "id": "DISC-04",
+          "source": "src/features/extraction/AiReviewPanel.tsx:89-1937; src/application/ai-providers.ts:22-39",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "Existing run-scoped and gated",
+          "reportedClassification": "B",
+          "requiredStates": "local; external; manual packet; cancel; partial; error",
+          "frame": "19:28"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C41",
+          "source": "src/features/extraction/AiReviewPanel.tsx",
+          "location": "754–769;1008;1046–1135",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "preview",
+            "running",
+            "partial",
+            "cancel",
+            "failed"
+          ],
+          "frameIds": [
+            "2:719",
+            "5:454"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-15",
+      "task": "Turkish analysis",
+      "destination": "Turkish Tools",
+      "classification": "A/B",
+      "decision": "Bounded morphology hypotheses; UI language separate; source/session, partial status, diagnostics/export and explicit handoff.",
+      "codexEvidence": [
+        {
+          "id": "TR-01",
+          "source": "src/features/turkish/TurkishWorkspace.tsx:228-246; 320-388",
+          "currentRoute": "/turkish",
+          "reportedAvailability": "Existing bounded/session-only",
+          "reportedClassification": "A",
+          "requiredStates": "empty; Turkish; mixed; exact; possible suffix; unmatched",
+          "frame": "16:2"
+        },
+        {
+          "id": "TR-02",
+          "source": "src/features/turkish/TurkishWorkspace.tsx:392-456; src/features/turkish/turkish-controller.ts:147-169",
+          "currentRoute": "/turkish",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "B",
+          "requiredStates": "Turkish only; mixed EN/TR; changed input; cancel",
+          "frame": "19:78"
+        },
+        {
+          "id": "TR-03",
+          "source": "src/features/turkish/TurkishResultsPanels.tsx:507-629",
+          "currentRoute": "/turkish",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "B",
+          "requiredStates": "complete; incomplete; error; export enabled/disabled",
+          "frame": "19:28"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C20",
+          "source": "src/features/turkish/TurkishWorkspace.tsx",
+          "location": "223–398",
+          "currentRoute": "/turkish",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "results",
+            "partial",
+            "error"
+          ],
+          "frameIds": [
+            "4:597"
+          ]
+        },
+        {
+          "id": "C48",
+          "source": "src/features/turkish/TurkishResultsPanels.tsx",
+          "location": "41–61;115–252;509–622",
+          "currentRoute": "/turkish",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "partial",
+            "results",
+            "error",
+            "export"
+          ],
+          "frameIds": [
+            "4:597"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-16",
+      "task": "Lexicon register and strict lookup",
+      "destination": "Lexicon",
+      "classification": "A/B",
+      "decision": "Preserve substring/exact/prefix/case-insensitive direct lookup, language/role filters, expression/concept view and existing import links.",
+      "codexEvidence": [
+        {
+          "id": "LEX-01",
+          "source": "src/features/library/LibraryWorkspace.tsx:556-664; 720-848",
+          "currentRoute": "/library",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "A",
+          "requiredStates": "empty; populated; filtered; selected; edited; saved",
+          "frame": "19:2"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C10",
+          "source": "src/features/library/LibraryWorkspace.tsx",
+          "location": "563–722",
+          "currentRoute": "/library",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "populated",
+            "filtered",
+            "loading"
+          ],
+          "frameIds": [
+            "2:387"
+          ]
+        },
+        {
+          "id": "C11",
+          "source": "src/features/library/LibraryWorkspace.tsx",
+          "location": "726–804",
+          "currentRoute": "/library",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "exact",
+            "lexical",
+            "compatible hybrid",
+            "none",
+            "fallback"
+          ],
+          "frameIds": [
+            "2:387",
+            "4:255"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-17",
+      "task": "Concept and expression editing",
+      "destination": "Lexicon / Inspector",
+      "classification": "A/B",
+      "decision": "Single selected concept and focused expression, metadata/definition/lexical policy, confirmation/provenance, immutable proposals and CAS.",
+      "codexEvidence": [
+        {
+          "id": "LEX-04",
+          "source": "src/features/library/LibraryWorkspace.tsx:720-848",
+          "currentRoute": "/library",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "A",
+          "requiredStates": "view; edit; proposal; conflict; save; cancel",
+          "frame": "19:2"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C36",
+          "source": "src/features/library/ConceptEditor.tsx",
+          "location": "201–214;406–528",
+          "currentRoute": "/library",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "draft",
+            "preflight",
+            "conflict",
+            "preview",
+            "cancel"
+          ],
+          "frameIds": [
+            "4:461"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-18",
+      "task": "Duplicate and homonym decisions",
+      "destination": "Lexicon / Duplicates",
+      "classification": "A/B",
+      "decision": "Same surface not same meaning; compare evidence/meaning, keep separate/defer, protected forms and explicit rationale/approval.",
+      "codexEvidence": [
+        {
+          "id": "LEX-02",
+          "source": "src/features/library/DuplicateReviewPanel.tsx:215-460; src/domain/duplicate-policy.ts:801-900",
+          "currentRoute": "/library",
+          "reportedAvailability": "Existing human decision",
+          "reportedClassification": "B",
+          "requiredStates": "candidate; compare; protected; conflict; defer; decision",
+          "frame": "19:2"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C12",
+          "source": "src/features/library/LibraryWorkspace.tsx",
+          "location": "563–1201",
+          "currentRoute": "/library",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "edit",
+            "comparison",
+            "approved",
+            "proposed",
+            "conflict"
+          ],
+          "frameIds": [
+            "2:539",
+            "4:461"
+          ]
+        },
+        {
+          "id": "C37",
+          "source": "src/features/library/DuplicateReviewPanel.tsx",
+          "location": "735–773;1039–1072",
+          "currentRoute": "/library",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "none",
+            "cluster",
+            "keep separate",
+            "propose",
+            "conflict"
+          ],
+          "frameIds": [
+            "2:539"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-19",
+      "task": "Concept graph and relation lifecycle",
+      "destination": "Lexicon / Relations",
+      "classification": "A/B",
+      "decision": "Approved vs proposed relations, graph scope/zoom, bounded STS advisory; no automatic edge or merge.",
+      "codexEvidence": [
+        {
+          "id": "LEX-03",
+          "source": "src/features/library/ConceptGraphPanel.tsx:125-288; 653-752",
+          "currentRoute": "/library",
+          "reportedAvailability": "Existing proposal/review/archive",
+          "reportedClassification": "B",
+          "requiredStates": "none; proposed; approved; rejected; archived",
+          "frame": "19:2"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C39",
+          "source": "src/features/library/ConceptGraphPanel.tsx",
+          "location": "247–382;555–590",
+          "currentRoute": "/library",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "filtered",
+            "selected",
+            "proposed"
+          ],
+          "frameIds": [
+            "2:539"
+          ]
+        },
+        {
+          "id": "C40",
+          "source": "src/features/library/LibraryWorkspace.tsx",
+          "location": "825–970",
+          "currentRoute": "/library",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "unavailable",
+            "loading",
+            "results",
+            "stale"
+          ],
+          "frameIds": [
+            "2:539"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-20",
+      "task": "Cross-page bulk Lexicon selection",
+      "destination": "Lexicon / Review & Improve",
+      "classification": "C",
+      "decision": "Conflict: Codex labels existing. Baseline LibraryWorkspace.tsx:64–76 holds single selectedConceptId/focusedExpressionId; 271–294 filters/selected details; 720–810 lookup controls. Do not represent arbitrary cross-page bulk as existing; define separately with scope snapshot.",
+      "codexEvidence": [
+        {
+          "id": "LEX-05",
+          "source": "src/features/library/LibraryWorkspace.tsx:556-664",
+          "currentRoute": "/library",
+          "reportedAvailability": "Existing selection; redesign presentation",
+          "reportedClassification": "B",
+          "requiredStates": "none; page selection; cross-page selection; deselect",
+          "frame": "19:2"
+        }
+      ],
+      "chatgptEvidence": [],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-21",
+      "task": "Synthetic source enrichment and missing-field tasks",
+      "destination": "Review & Improve / Qualification",
+      "classification": "D (presentation A/B allowed)",
+      "decision": "Existing gated max 50, synthetic registry/packets/three blind slots/allowlisted fixtures, read-only related terms. Reframe tasks; live sources and arbitrary responses stay disabled.",
+      "codexEvidence": [
+        {
+          "id": "ENR-01",
+          "source": "src/features/enrichment/EnrichmentWorkspace.tsx:511-546; 661; 1032-1078; 1169-1240",
+          "currentRoute": "/enrichment",
+          "reportedAvailability": "Gated synthetic-only",
+          "reportedClassification": "D",
+          "requiredStates": "eligible; gated; packet; blind slot; cancel; error",
+          "frame": "19:102"
+        },
+        {
+          "id": "ENR-02",
+          "source": "src/application/enrichment-tasks.ts:78-100; src/features/enrichment/enrichment-controller.ts:338-450",
+          "currentRoute": "/enrichment",
+          "reportedAvailability": "Gated / qualification only",
+          "reportedClassification": "D",
+          "requiredStates": "0 targets; selected; capped; packet ready; blocked",
+          "frame": "19:102"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C13",
+          "source": "src/features/enrichment/EnrichmentWorkspace.tsx",
+          "location": "595–668",
+          "currentRoute": "/enrichment",
+          "reportedAvailability": "gated",
+          "reportedClassification": "gated",
+          "requiredStates": [
+            "eligible",
+            "none",
+            "selected",
+            "gate closed"
+          ],
+          "frameIds": [
+            "2:811"
+          ]
+        },
+        {
+          "id": "C14",
+          "source": "src/features/enrichment/EnrichmentWorkspace.tsx",
+          "location": "509–1560",
+          "currentRoute": "/enrichment",
+          "reportedAvailability": "gated",
+          "reportedClassification": "gated",
+          "requiredStates": [
+            "qualification",
+            "rejected",
+            "validated",
+            "unavailable"
+          ],
+          "frameIds": [
+            "2:811"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-22",
+      "task": "Proposed library-review scope/objectives",
+      "destination": "Review & Improve / Library Review (proposed)",
+      "classification": "C",
+      "decision": "All/filtered/selected across pages, stable snapshot; objective and instructions; new scope contract, not an existing runnable action.",
+      "codexEvidence": [
+        {
+          "id": "LIBAI-01",
+          "source": "No current library-wide implementation; comparison: src/features/extraction/AiReviewPanel.tsx:89-1937",
+          "currentRoute": "None",
+          "reportedAvailability": "Proposed new",
+          "reportedClassification": "C",
+          "requiredStates": "scope unset; all; filtered; selected; empty; scope changed",
+          "frame": "19:54"
+        },
+        {
+          "id": "LIBAI-02",
+          "source": "No current library-wide implementation; existing provider contracts: src/application/ai-providers.ts:22-39",
+          "currentRoute": "None",
+          "reportedAvailability": "Proposed new",
+          "reportedClassification": "C",
+          "requiredStates": "objective; local check; provider unverified; authorized; skipped",
+          "frame": "19:54"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C15",
+          "source": "NEW (no existing route)",
+          "location": "—",
+          "currentRoute": "proposed",
+          "reportedAvailability": "new",
+          "reportedClassification": "proposed new",
+          "requiredStates": [
+            "draft scope",
+            "preview",
+            "running",
+            "partial",
+            "cancelled"
+          ],
+          "frameIds": [
+            "2:887",
+            "5:499"
+          ]
+        },
+        {
+          "id": "C52",
+          "source": "NEW (no baseline contract)",
+          "location": "—",
+          "currentRoute": "proposed",
+          "reportedAvailability": "not implemented",
+          "reportedClassification": "proposed new",
+          "requiredStates": [
+            "draft",
+            "disabled",
+            "scoped"
+          ],
+          "frameIds": [
+            "2:811",
+            "2:887"
+          ]
+        },
+        {
+          "id": "C53",
+          "source": "NEW (no baseline contract)",
+          "location": "—",
+          "currentRoute": "proposed",
+          "reportedAvailability": "not implemented",
+          "reportedClassification": "proposed new",
+          "requiredStates": [
+            "empty",
+            "selected",
+            "stale",
+            "cancel"
+          ],
+          "frameIds": [
+            "2:887"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-23",
+      "task": "Proposed agent exchange and exact preview",
+      "destination": "Review & Improve / Library Review (proposed)",
+      "classification": "C/D",
+      "decision": "Local checks vs bounded offline agent exchange; separately approve exact fields/manifest/destination/consent and response validator; direct integration unverified.",
+      "codexEvidence": [
+        {
+          "id": "LIBAI-03",
+          "source": "src/application/ai-providers.ts:22-39; src/components/AiConnectionSettingsPanel.tsx:121-212",
+          "currentRoute": "No library-wide route",
+          "reportedAvailability": "Existing consent contracts; proposed review scope",
+          "reportedClassification": "C",
+          "requiredStates": "preview; edit scope; consent; deny; auth error",
+          "frame": "19:54"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C16",
+          "source": "NEW (no direct Codex adapter)",
+          "location": "—",
+          "currentRoute": "proposed",
+          "reportedAvailability": "new",
+          "reportedClassification": "proposed new",
+          "requiredStates": [
+            "review",
+            "conflict",
+            "approval",
+            "applied",
+            "failed"
+          ],
+          "frameIds": [
+            "2:971",
+            "5:547",
+            "6:490"
+          ]
+        },
+        {
+          "id": "C54",
+          "source": "NEW (no direct Codex adapter)",
+          "location": "—",
+          "currentRoute": "proposed",
+          "reportedAvailability": "not implemented",
+          "reportedClassification": "proposed new",
+          "requiredStates": [
+            "preview",
+            "authorized",
+            "invalid",
+            "partial",
+            "cancel"
+          ],
+          "frameIds": [
+            "5:499"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-24",
+      "task": "Proposed review progress/diff/approval",
+      "destination": "Review & Improve / Library Review (proposed)",
+      "classification": "C",
+      "decision": "Explicit per-batch coverage, cancel/retry, before/after, protected/stale conflict, per-batch backup and <=250 actual operations; no automatic write.",
+      "codexEvidence": [
+        {
+          "id": "LIBAI-04",
+          "source": "Current run review only: src/features/extraction/AiReviewPanel.tsx:89-1937; src/application/discover-ai-review.ts:745-856",
+          "currentRoute": "/extraction only for existing run review",
+          "reportedAvailability": "Proposed library orchestration",
+          "reportedClassification": "C",
+          "requiredStates": "queued; running; partial; cancelled; retry; failed",
+          "frame": "19:54"
+        },
+        {
+          "id": "LIBAI-05",
+          "source": "src/features/extraction/AiReviewPanel.tsx:89-1937",
+          "currentRoute": "No library-wide route",
+          "reportedAvailability": "Proposed new",
+          "reportedClassification": "C",
+          "requiredStates": "pending; accepted; rejected; skipped; conflict; backup; applied",
+          "frame": "19:54"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C55",
+          "source": "NEW (no baseline contract)",
+          "location": "—",
+          "currentRoute": "proposed",
+          "reportedAvailability": "not implemented",
+          "reportedClassification": "proposed new",
+          "requiredStates": [
+            "partial",
+            "conflict",
+            "rejected",
+            "skipped",
+            "applied",
+            "failed"
+          ],
+          "frameIds": [
+            "2:971",
+            "5:547",
+            "6:490"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-25",
+      "task": "Manuscript QA and scoped local/AI context",
+      "destination": "Writing Studio",
+      "classification": "A/B",
+      "decision": "Session-only text; findings by passage; exact protected spans, selected context, optional consent; advisory not automatic manuscript edit.",
+      "codexEvidence": [
+        {
+          "id": "STU-01",
+          "source": "src/features/writing-qa/WritingQaWorkspace.tsx:126; 481-532; 590-650",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "Existing advisory/session-only",
+          "reportedClassification": "A",
+          "requiredStates": "empty; loaded; running; results; error; clear; leave guard",
+          "frame": "19:78"
+        },
+        {
+          "id": "STU-04",
+          "source": "src/features/writing-qa/WritingQaWorkspace.tsx:193-204; 481-532; 914",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "Existing session boundary",
+          "reportedClassification": "B",
+          "requiredStates": "text present; save session?; clear; cancel leave; discard leave",
+          "frame": "19:78"
+        },
+        {
+          "id": "STU-05",
+          "source": "src/features/writing-qa/writing-qa-controller.ts:123; src/features/writing-qa/WritingQaWorkspace.tsx:1050-1089; 1260-1275",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "B",
+          "requiredStates": "running; cancel; complete; partial; error; stale; export",
+          "frame": "19:78"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C17",
+          "source": "src/features/writing-qa/WritingQaWorkspace.tsx",
+          "location": "386–645",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "source absent",
+            "local findings",
+            "stale",
+            "error"
+          ],
+          "frameIds": [
+            "2:1082"
+          ]
+        },
+        {
+          "id": "C46",
+          "source": "src/features/writing-qa/ContextualLlmAdvisoryPanel.tsx",
+          "location": "671–963",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "selected",
+            "running",
+            "fallback",
+            "cancelled"
+          ],
+          "frameIds": [
+            "2:1082",
+            "5:595"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-26",
+      "task": "Bilingual alignment",
+      "destination": "Writing Studio / Bilingual Alignment",
+      "classification": "A/B",
+      "decision": "Explicit reviewed current one-to-one segments, optional bounded symmetric STS, stale invalidation; no auto-confirm.",
+      "codexEvidence": [
+        {
+          "id": "STU-02",
+          "source": "src/features/writing-qa/BilingualAlignmentPanel.tsx:36; 120-155; 454-460; 584-603",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "Existing suggestion review",
+          "reportedClassification": "A",
+          "requiredStates": "unaligned; suggested; ambiguous; accepted/rejected; stale",
+          "frame": "19:78"
+        },
+        {
+          "id": "STU-06",
+          "source": "src/application/writing-qa-bilingual.ts:254; src/features/writing-qa/BilingualAlignmentPanel.tsx:584-603",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "Existing bounded",
+          "reportedClassification": "B",
+          "requiredStates": "suggestion; incomplete; edit invalidates; review each pair",
+          "frame": "19:78"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C18",
+          "source": "src/features/writing-qa/WritingQaWorkspace.tsx",
+          "location": "595–1620",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "suggested",
+            "confirmed",
+            "rejected",
+            "invalidated"
+          ],
+          "frameIds": [
+            "2:1082",
+            "5:595"
+          ]
+        },
+        {
+          "id": "C44",
+          "source": "src/features/writing-qa/BilingualAlignmentPanel.tsx",
+          "location": "441–458;622–815",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "suggested",
+            "confirmed",
+            "rejected",
+            "invalidated"
+          ],
+          "frameIds": [
+            "2:1082",
+            "5:595"
+          ]
+        },
+        {
+          "id": "C45",
+          "source": "src/features/writing-qa/BilingualAlignmentPanel.tsx",
+          "location": "513–603",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "not ready",
+            "running",
+            "cancelled",
+            "results"
+          ],
+          "frameIds": [
+            "2:1082"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-27",
+      "task": "Phrasebank and editorial rules",
+      "destination": "Phrasebank",
+      "classification": "A/B",
+      "decision": "Separate store, phrases/rules/profiles/ngrams/portable exchange, review/approval, scoped functions/register, no universal Methods default; preserve Discover handoff.",
+      "codexEvidence": [
+        {
+          "id": "STU-03",
+          "source": "src/features/phrasebank/PhrasebankWorkspace.tsx:86; src/features/phrasebank/phrasebank-controller.ts:384-915",
+          "currentRoute": "/phrasebank",
+          "reportedAvailability": "Existing separate store",
+          "reportedClassification": "A",
+          "requiredStates": "empty; populated; rules; proposals; persistence; export",
+          "frame": "19:78"
+        },
+        {
+          "id": "STU-07",
+          "source": "src/features/phrasebank/phrasebank-controller.ts:441-740; 742-915",
+          "currentRoute": "/phrasebank",
+          "reportedAvailability": "Existing approval workflow",
+          "reportedClassification": "B",
+          "requiredStates": "suggested; proposed; conflict; approved; exported",
+          "frame": "19:78"
+        },
+        {
+          "id": "XFLOW-02",
+          "source": "src/features/extraction/ExtractionWorkspace.tsx:1558",
+          "currentRoute": "/extraction → /phrasebank",
+          "reportedAvailability": "Existing explicit handoff",
+          "reportedClassification": "A",
+          "requiredStates": "phrase selected; destination section; return",
+          "frame": "19:78"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C19",
+          "source": "src/features/phrasebank/PhrasebankWorkspace.tsx",
+          "location": "745–1109",
+          "currentRoute": "/phrasebank",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "editing",
+            "conflict",
+            "saved",
+            "error"
+          ],
+          "frameIds": [
+            "4:530"
+          ]
+        },
+        {
+          "id": "C47",
+          "source": "src/features/phrasebank/PhrasebankSecondaryTabPanels.tsx",
+          "location": "99–341",
+          "currentRoute": "/phrasebank",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "conflict",
+            "draft",
+            "preview",
+            "approved"
+          ],
+          "frameIds": [
+            "4:530"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-28",
+      "task": "Presentation export",
+      "destination": "Data Management / Export",
+      "classification": "A/B",
+      "decision": "Scope, format, sort, formula-neutralized projection; readable output is not restorable backup.",
+      "codexEvidence": [
+        {
+          "id": "DATA-01",
+          "source": "src/features/exchange/ExportWorkspace.tsx:202-255; 268-375",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Existing",
+          "reportedClassification": "A",
+          "requiredStates": "scope; format; preview; empty; downloaded; error",
+          "frame": "19:102"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C22",
+          "source": "src/features/exchange/ExportWorkspace.tsx",
+          "location": "269–318",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "scope",
+            "preview",
+            "download",
+            "failure"
+          ],
+          "frameIds": [
+            "2:1175"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-29",
+      "task": "Synthetic delimited intake and sequential batches",
+      "destination": "Data Management / Import (qualification)",
+      "classification": "D (presentation A/B allowed)",
+      "decision": "Generated and allowlisted fixture paths only, bounded parser, positional mapping, conflicts/skip/provenance, per-batch actual <=250, backup/drift/CAS, partial progress; general upload false.",
+      "codexEvidence": [
+        {
+          "id": "DATA-02",
+          "source": "src/features/exchange/DataOperationsPanel.tsx:434-565; src/domain/general-delimited-intake.ts:20-31",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Gated synthetic qualification",
+          "reportedClassification": "D",
+          "requiredStates": "file absent; mapped; invalid; staged; blocked; cancel",
+          "frame": "19:102"
+        },
+        {
+          "id": "DATA-07",
+          "source": "src/features/exchange/data-operations-controller.ts:236-246; 310-364; 686-716; 1007-1261",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Gated fixture workflow",
+          "reportedClassification": "D",
+          "requiredStates": "validate; stage; backup; approve; committed; cancel; partial",
+          "frame": "19:102"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C21",
+          "source": "src/features/exchange/DataOperationsPanel.tsx",
+          "location": "443–884",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "gated",
+          "reportedClassification": "gated",
+          "requiredStates": [
+            "fixture selected",
+            "mapped",
+            "invalid",
+            "preview",
+            "cancelled"
+          ],
+          "frameIds": [
+            "4:663"
+          ]
+        },
+        {
+          "id": "C49",
+          "source": "src/features/exchange/DataOperationsSubPanels.tsx",
+          "location": "56–317",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "synthetic only",
+          "reportedClassification": "gated",
+          "requiredStates": [
+            "mapping",
+            "invalid",
+            "locked",
+            "preview"
+          ],
+          "frameIds": [
+            "4:663"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-30",
+      "task": "Independent backup/restore/migration/reset",
+      "destination": "Data Management / Backup & Recovery",
+      "classification": "A/B",
+      "decision": "Canonical v2, frozen v1 reader; independent Phrasebank; bundle consistent capture/inspect/extract, separate restore, exact preview/ack/typed confirmation/backup/gen-CAS; no combined destructive restore.",
+      "codexEvidence": [
+        {
+          "id": "DATA-03",
+          "source": "src/features/exchange/BackupPanel.tsx:399-536; src/application/workspace-bundle.ts:216-282",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Existing separate backup options",
+          "reportedClassification": "A",
+          "requiredStates": "backup absent; prepared; success; failure; phrasebank optional",
+          "frame": "19:102"
+        },
+        {
+          "id": "DATA-04",
+          "source": "src/features/exchange/BackupPanel.tsx:567-779; src/application/workspace-bundle.ts:360-385",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Existing guarded restore",
+          "reportedClassification": "A",
+          "requiredStates": "file invalid; preview; backup; confirm; cancel; conflict; restored",
+          "frame": "19:102"
+        },
+        {
+          "id": "DATA-06",
+          "source": "src/application/phrasebank-export.ts:54-183; src/domain/phrasebank-portable.ts:263",
+          "currentRoute": "/exchange and /phrasebank",
+          "reportedAvailability": "Existing separate export",
+          "reportedClassification": "A",
+          "requiredStates": "preview; size limit; exported; invalid",
+          "frame": "19:102"
+        },
+        {
+          "id": "DATA-09",
+          "source": "src/features/exchange/BackupPanel.tsx:330-360; 435-536; 660-780",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Existing guarded / partially unavailable",
+          "reportedClassification": "B",
+          "requiredStates": "consent; inspect; backup; typed confirm; cancel; failure",
+          "frame": "19:102"
+        },
+        {
+          "id": "DATA-11",
+          "source": "src/features/exchange/BackupPanel.tsx:330-360; src/domain/repository.ts:42-51; src/adapters/storage/dexie-library.ts:926-1020",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Existing destructive guarded",
+          "reportedClassification": "A",
+          "requiredStates": "preflight; backup; typed phrase; cancel; reset success/error",
+          "frame": "19:102"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C23",
+          "source": "src/features/exchange/BackupPanel.tsx",
+          "location": "380–763",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "backup",
+            "validation",
+            "empty-target",
+            "replacement",
+            "cancelled"
+          ],
+          "frameIds": [
+            "2:1175",
+            "5:643"
+          ]
+        },
+        {
+          "id": "C50",
+          "source": "src/features/exchange/BackupRecoverySubPanels.tsx",
+          "location": "99–171",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "invalid",
+            "verified",
+            "extracted"
+          ],
+          "frameIds": [
+            "2:1175",
+            "5:643"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-31",
+      "task": "Storage and read-only diagnostics",
+      "destination": "Data Management / Inspect; Settings / Privacy & Storage",
+      "classification": "A/B",
+      "decision": "Quality facets/deep links, storage errors not empty, safe quota and sanitization; no auto repair, no credential/manuscript exposure.",
+      "codexEvidence": [
+        {
+          "id": "DATA-05",
+          "source": "src/features/exchange/QualityInspectorPanel.tsx:23-32; 138-243",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Existing read-only",
+          "reportedClassification": "A",
+          "requiredStates": "checking; empty; findings; facet; record link; error",
+          "frame": "19:102"
+        },
+        {
+          "id": "DATA-08",
+          "source": "src/features/exchange/BackupPanel.tsx:397-425",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Existing storage status",
+          "reportedClassification": "A",
+          "requiredStates": "available; quota warning; unavailable; recovery guidance",
+          "frame": "19:102"
+        },
+        {
+          "id": "DATA-10",
+          "source": "src/features/exchange/QualityInspectorPanel.tsx:138-243",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "Existing read-only",
+          "reportedClassification": "A",
+          "requiredStates": "none; finding; facet; selected record; stale target",
+          "frame": "19:102"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C24",
+          "source": "src/features/writing-qa/WritingQaWorkspace.tsx",
+          "location": "525–577",
+          "currentRoute": "/writing-qa",
+          "reportedAvailability": "existing",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "retention off",
+            "consent",
+            "scoped removal",
+            "diagnostics"
+          ],
+          "frameIds": [
+            "6:538"
+          ]
+        },
+        {
+          "id": "C51",
+          "source": "src/features/exchange/QualityInspectorPanel.tsx",
+          "location": "107–314",
+          "currentRoute": "/exchange",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "empty",
+            "results",
+            "filtered",
+            "unavailable"
+          ],
+          "frameIds": [
+            "2:1175",
+            "2:811"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-32",
+      "task": "Shared document scope and explicit retention",
+      "destination": "Discover / Writing / Turkish",
+      "classification": "A/B",
+      "decision": "One temporary doc/pair context, protected source spans; explicit retain/delete and cascade; no implicit persistence, no raw body in search; verify all retention controls before implementation.",
+      "codexEvidence": [
+        {
+          "id": "XFLOW-03",
+          "source": "tests/e2e/document-context-alignment.spec.ts:3-15",
+          "currentRoute": "/extraction → /turkish → /writing-qa",
+          "reportedAvailability": "Existing handoff contract",
+          "reportedClassification": "A",
+          "requiredStates": "context present; unsupported; cleared; return",
+          "frame": "19:78"
+        }
+      ],
+      "chatgptEvidence": [
+        {
+          "id": "C42",
+          "source": "src/features/extraction/SourceRetentionPanels.tsx",
+          "location": "15–170",
+          "currentRoute": "/extraction",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "off",
+            "consent",
+            "retained",
+            "delete",
+            "failure"
+          ],
+          "frameIds": [
+            "4:393",
+            "6:538"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-33",
+      "task": "Responsive, focus and accessibility",
+      "destination": "All",
+      "classification": "B",
+      "decision": "1440/1280/390; target size, focus/keyboard/scroll, modal return, text expansion. Current draft 1440 only; not WCAG certification.",
+      "codexEvidence": [],
+      "chatgptEvidence": [
+        {
+          "id": "C25",
+          "source": "docs/overhaul/DESIGN-TOKENS.json",
+          "location": "layout/rules",
+          "currentRoute": "all",
+          "reportedAvailability": "design requirement",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "1440",
+            "1280",
+            "390",
+            "focus",
+            "overflow"
+          ],
+          "frameIds": [
+            "2:1253",
+            "4:255"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-34",
+      "task": "Lexicon contextual semantic advisory",
+      "destination": "Lexicon / Related concepts",
+      "classification": "A/B",
+      "decision": "Existing distinct contextual advisory action, active compatible scope and coverage; do not silently redefine direct strict lookup as hybrid; proposed integration preserves direct results and separates related results.",
+      "codexEvidence": [],
+      "chatgptEvidence": [
+        {
+          "id": "C38",
+          "source": "src/features/library/DuplicateReviewPanel.tsx",
+          "location": "495–651",
+          "currentRoute": "/library",
+          "reportedAvailability": "source observed; not runtime tested",
+          "reportedClassification": "redesigned existing",
+          "requiredStates": [
+            "unavailable",
+            "requested",
+            "results",
+            "error"
+          ],
+          "frameIds": [
+            "2:539"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    },
+    {
+      "id": "UDA-35",
+      "task": "New exclusive global modes",
+      "destination": "Settings / Search (deferred)",
+      "classification": "C/deferred",
+      "decision": "Standalone global exact-only or semantic-only mode not established; no new mode/default in first UI package.",
+      "codexEvidence": [],
+      "chatgptEvidence": [
+        {
+          "id": "C56",
+          "source": "NEW (not established as implemented)",
+          "location": "—",
+          "currentRoute": "proposed",
+          "reportedAvailability": "not implemented",
+          "reportedClassification": "deferred",
+          "requiredStates": [
+            "deferred",
+            "unavailable"
+          ],
+          "frameIds": [
+            "6:538",
+            "4:255"
+          ]
+        }
+      ],
+      "status": "PROPOSED_RECONCILIATION; verify action-level mapping during design closure"
+    }
+  ]
+}
