@@ -31,6 +31,7 @@ export function SemanticIndexSettingsPanel() {
   const [confirmClearIndexOpen, setConfirmClearIndexOpen] = useState(false);
   const [checkingInventory, setCheckingInventory] = useState(false);
   const checkingRef = useRef(false);
+  const [inventoryCheckFailed, setInventoryCheckFailed] = useState(false);
   if (!semanticIdx) return <p role="status">Semantic index provider unavailable; exact and lexical retrieval remain available.</p>;
   const { status: inventoryStatus, label: inventoryLabel } = getInventoryPresentation(semanticIdx.state);
   const indexBusy = ['building', 'checking', 'reconciling'].includes(semanticIdx.state.status);
@@ -38,7 +39,9 @@ export function SemanticIndexSettingsPanel() {
     if (!semanticIdx || indexBusy || checkingRef.current) return;
     checkingRef.current = true;
     setCheckingInventory(true);
+    setInventoryCheckFailed(false);
     try { await semanticIdx.reconcileNow(); }
+    catch { setInventoryCheckFailed(true); }
     finally { checkingRef.current = false; setCheckingInventory(false); }
   }
   return (
@@ -76,7 +79,7 @@ export function SemanticIndexSettingsPanel() {
               checked={semanticIdx.state.persistenceEnabled}
               disabled={
                 !semanticIdx.state.storageSupported ||
-                indexBusy
+                indexBusy || checkingInventory || confirmClearIndexOpen
               }
               onChange={(e) => void semanticIdx.setPersistenceEnabled(e.target.checked)}
             />
@@ -88,9 +91,9 @@ export function SemanticIndexSettingsPanel() {
 
           <div className="settings-index-coverage stack-sm" data-testid="semantic-index-coverage">
             <p className="small muted" role="status" data-testid="semantic-index-inventory-status">
-              {inventoryLabel}
+              {inventoryCheckFailed ? 'Inventory check failed; retry before relying on counts.' : inventoryLabel}
             </p>
-            {inventoryStatus === 'known' && (
+            {inventoryStatus === 'known' && !inventoryCheckFailed && (
               <>
                 <p className="small muted">Last inventory reconciliation: {semanticIdx.state.lastReconciledIso}</p>
                 {[
@@ -164,7 +167,7 @@ export function SemanticIndexSettingsPanel() {
                 type="button"
                 className="btn btn-sm btn-primary"
                 data-testid="semantic-index-build-btn"
-                disabled={runtimeState.status !== 'ready' || indexBusy}
+                disabled={runtimeState.status !== 'ready' || indexBusy || checkingInventory || confirmClearIndexOpen}
                 onClick={() => void semanticIdx.buildOrUpdateIndex()}
               >
                 {semanticIdx.state.durableTotals.indexed > 0
@@ -182,7 +185,7 @@ export function SemanticIndexSettingsPanel() {
               </button>
             )}
 
-            {!indexBusy &&
+            {!indexBusy && !checkingInventory && !confirmClearIndexOpen &&
               runtimeState.status === 'ready' &&
               (semanticIdx.state.durableTotals.failed > 0 ||
                 semanticIdx.state.durableTotals.cancelled > 0 ||
@@ -197,7 +200,7 @@ export function SemanticIndexSettingsPanel() {
                 </button>
               )}
 
-            {!indexBusy &&
+            {!indexBusy && !checkingInventory &&
               !confirmClearIndexOpen &&
               (semanticIdx.state.durableTotals.indexed > 0 ||
                 semanticIdx.state.persistenceEnabled ||

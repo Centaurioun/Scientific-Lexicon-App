@@ -23,7 +23,7 @@ test('UXP-02 seven categories isolate actual controls and never initiate externa
   await expect(index).toBeVisible();
   await expect(model).toBeHidden();
   await expect(page.getByTestId('semantic-index-build-btn')).toBeDisabled();
-  await expect(page.getByTestId('semantic-index-inventory-status')).toContainText(/Not yet calculated|Checking eligible records/);
+  await expect(page.getByTestId('semantic-index-inventory-status')).toContainText(/Not yet calculated|Checking eligible records|No eligible records/);
   await page.getByTestId('semantic-index-check-inventory-btn').click();
   await expect(page.getByTestId('semantic-index-inventory-status')).toContainText('No eligible records');
   await expect(page.getByTestId('semantic-index-build-btn')).toBeDisabled();
@@ -35,4 +35,26 @@ test('UXP-02 seven categories isolate actual controls and never initiate externa
     expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
   }
   expect(external).toEqual([]);
+});
+
+
+test('UXP-02 reconciles a nonempty approved Lexicon without installing or loading a model', async ({ page }) => {
+  await page.goto('/library');
+  await page.getByRole('button', { name: 'New concept' }).click();
+  await page.getByLabel('Initial expression text').fill('TNF-α');
+  await page.getByLabel('Language', { exact: true }).selectOption('en');
+  await page.getByLabel('Role', { exact: true }).selectOption('preferred');
+  await page.getByRole('button', { name: 'Preview change' }).click();
+  await page.getByRole('button', { name: 'Approve and save' }).click();
+  await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Semantic Index', exact: true }).click();
+  await page.getByTestId('semantic-index-check-inventory-btn').click();
+  await expect(page.getByTestId('semantic-index-inventory-status')).toHaveText('0/2 eligible records indexed');
+  const coverage = page.getByTestId('semantic-index-coverage');
+  await expect(coverage.locator('.settings-index-row').filter({ hasText: 'Concepts' })).toContainText('0/1');
+  await expect(coverage.locator('.settings-index-row').filter({ hasText: 'Expressions' })).toContainText('0/1');
+  await expect(page.getByTestId('semantic-index-build-btn')).toBeDisabled();
+  await page.goto('/library');
+  await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
 });
