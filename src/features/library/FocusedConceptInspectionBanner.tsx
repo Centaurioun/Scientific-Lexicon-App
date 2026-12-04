@@ -94,7 +94,7 @@ export function FocusedConceptInspectionBanner({
             {showExpressionActions && <div className="row-inline">
               <button type="button" className="btn btn-sm" disabled={disabled} onClick={() => onEditExpression(expr)} aria-label={'Edit expression ' + expr.text}>Edit</button>
               <button type="button" className="btn btn-sm" disabled={disabled} onClick={() => onEditLexicalMetadata(expr)} aria-label={'Edit lexical metadata for ' + expr.text}>Lexical policy</button>
-              {!confirmed && <button type="button" className="btn btn-sm btn-subtle" disabled={disabled} onClick={() => onAssertExpression(expr)} aria-label={'Confirm expression ' + expr.text}>Confirm</button>}
+              {!confirmed && matchedExpressionIds.has(expr.id) && <button type="button" className="btn btn-sm btn-subtle" disabled={disabled} onClick={() => onAssertExpression(expr)} aria-label={'Confirm expression ' + expr.text}>Confirm</button>}
             </div>}
           </div>;
         })}

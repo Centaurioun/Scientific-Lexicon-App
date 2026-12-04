@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { formatLanguageUse, isExpressionProtected, type Expression, type LibrarySnapshot } from '@/domain/schema';
 
 const PAGE_SIZE = 25;
@@ -42,6 +42,11 @@ export function ConceptRegister({ snapshot, matchedExpressions, selectedConceptI
 }) {
   const rows = useMemo(() => projectConceptRegister(snapshot, matchedExpressions), [snapshot, matchedExpressions]);
   const [page, setPage] = useState(0);
+  useEffect(() => {
+    if (!selectedConceptId) return;
+    const index = rows.findIndex(row => row.concept.id === selectedConceptId);
+    if (index >= 0) setPage(Math.floor(index / PAGE_SIZE));
+  }, [rows, selectedConceptId]);
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
   const visible = rows.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);

@@ -184,7 +184,7 @@ export function LibrarySearchToolbar({
           className="tab-btn"
           onClick={() => setViewMode('duplicates')}
         >
-          Duplicate Review ({duplicateClusterCount})
+          Duplicates ({duplicateClusterCount})
         </button>
         <button
           type="button"
@@ -194,7 +194,7 @@ export function LibrarySearchToolbar({
           className="tab-btn"
           onClick={() => setViewMode('graph')}
         >
-          Concept Graph ({relationCount})
+          Relations ({relationCount})
         </button>
       </div>
     </div>
@@ -205,7 +205,7 @@ export function LibrarySearchToolbar({
 export function LibraryContextualResults({
   contextualSearchReport, lookupMode, canEmbedFocusedQuery, hasSearchQuery,
   localRuntimeReady, searchQueryLoading, searchQueryError,
-  hasEphemeralSearchQueryRecord, onRunSemanticSearch, onInspectConcept,
+  hasEphemeralSearchQueryRecord, onRunSemanticSearch, onCancelSemanticSearch, onInspectConcept,
 }: {
   contextualSearchReport: TerminologyRetrievalReport;
   lookupMode: LookupMode;
@@ -216,6 +216,7 @@ export function LibraryContextualResults({
   searchQueryError: string | null;
   hasEphemeralSearchQueryRecord: boolean;
   onRunSemanticSearch: () => void;
+  onCancelSemanticSearch: () => void;
   onInspectConcept: (conceptId: string, expressionId: string | null | undefined) => void;
 }) {
   return (
@@ -233,6 +234,8 @@ export function LibraryContextualResults({
       >
         <div>
           <h3>Related concepts — advisory</h3>
+          <p className="small muted">{searchQueryLoading ? 'Requested: combined search — computing local query vector.' : hasEphemeralSearchQueryRecord ? 'Requested: combined search.' : 'Contextual lexical search by default.'}</p>
+          {!localRuntimeReady && <p className="small muted">Load the local model in Settings → Local Models to request similarity assistance.</p>}
           <p className="small muted">Contextual matches in domain, definition or local similarity; never included in direct-match counts or automatically linked.</p>
           <div
             className="muted small"
@@ -248,6 +251,7 @@ export function LibraryContextualResults({
             )}
           </div>
         </div>
+        {searchQueryLoading && <button type="button" className="btn btn-sm" data-testid="lexicon-cancel-semantic-search-btn" onClick={onCancelSemanticSearch}>Cancel local similarity</button>}
         {canEmbedFocusedQuery && (
           <button
             type="button"

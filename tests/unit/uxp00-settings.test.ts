@@ -34,14 +34,19 @@ describe('UXP-00 direct Settings navigation contract', () => {
     }
   });
 
-  it('routes both existing Settings search actions to their dedicated sections', () => {
+  it('routes all seven Settings search actions to their dedicated sections', () => {
     const result = executeGlobalSearch({ query: '', sources: unavailableSources });
     const settings = result.items.map(item => item.intent)
       .filter(intent => intent.kind === 'settings-panel');
-    expect(settings).toHaveLength(2);
+    expect(settings).toHaveLength(7);
     expect(settings.map(intent => [intent.panel, intent.route]).sort()).toEqual([
+      ['advanced-diagnostics', '/settings'],
       ['ai-connection-settings', '/settings'],
+      ['general', '/settings'],
       ['local-model-settings', '/settings'],
+      ['privacy-storage', '/settings'],
+      ['search-preferences', '/settings'],
+      ['semantic-index', '/settings'],
     ]);
     for (const intent of settings) {
       expect(validateNavigationIntentTarget(intent, unavailableSources).valid).toBe(true);

@@ -823,6 +823,14 @@ export function LibraryWorkspace() {
                       searchQueryError={searchQueryError}
                       hasEphemeralSearchQueryRecord={Boolean(ephemeralSearchQueryRecord)}
                       onRunSemanticSearch={() => void handleRunLexiconSemanticSearch()}
+                      onCancelSemanticSearch={() => {
+                        searchQuerySeqRef.current += 1;
+                        searchQueryAbortRef.current?.abort();
+                        searchQueryAbortRef.current = null;
+                        setEphemeralSearchQueryRecord(null);
+                        setSearchQueryLoading(false);
+                        setSearchQueryError('Local similarity request cancelled; contextual lexical results remain.');
+                      }}
                       onInspectConcept={(conceptId, expressionId) => {
                         setSelectedConceptId(conceptId);
                         if (expressionId && viewMode === 'expressions') {
@@ -846,12 +854,35 @@ export function LibraryWorkspace() {
             )}
           </div>
 
-          <div className="stack-md lexicon-inspector-column">
+          <div className="stack-md lexicon-inspector-column" data-editor-open={editorMode.kind !== 'idle'}>
+          {snapshot && (editorMode.kind !== 'idle' || !selectedConceptDetails) ? (
+            <ConceptEditor
+              key={`${editorMode.kind}-${editorKey}`}
+              mode={editorMode}
+              snapshot={snapshot}
+              disabled={storageUnavailable}
+              onCancel={() => setEditorMode({ kind: 'idle' })}
+              onPropose={handlePropose}
+              onValidationError={(msg) => setActionError(msg)}
+              onSwitchToAddExpression={(targetConcept) => {
+                setActionError(null);
+                setSelectedConceptId(targetConcept.id);
+                setEditorMode({ kind: 'add-expression', concept: targetConcept });
+                setEditorKey((k) => k + 1);
+              }}
+            />
+          ) : !snapshot ? (
+            <section className="panel">
+              <p className="status-label">EDITOR PANEL</p>
+              <h2>Storage required</h2>
+              <p className="muted small">Editing is disabled until IndexedDB is accessible.</p>
+            </section>
+          ) : null}
         {selectedConceptDetails && (
           <FocusedConceptInspectionBanner
             details={selectedConceptDetails}
             snapshot={snapshot!}
-            disabled={storageUnavailable || applying || editorMode.kind !== 'idle'}
+            disabled={storageUnavailable || applying || pendingProposal !== null || editorMode.kind !== 'idle'}
             showExpressionActions={viewMode === 'concepts' && !detailedCards}
             matchedExpressionIds={new Set(filteredExpressions.map(e => e.id))}
             onEditExpression={(expression) => {
@@ -914,29 +945,6 @@ export function LibraryWorkspace() {
             </div>
           );
         })()}
-          {snapshot ? (
-            <ConceptEditor
-              key={`${editorMode.kind}-${editorKey}`}
-              mode={editorMode}
-              snapshot={snapshot}
-              disabled={storageUnavailable}
-              onCancel={() => setEditorMode({ kind: 'idle' })}
-              onPropose={handlePropose}
-              onValidationError={(msg) => setActionError(msg)}
-              onSwitchToAddExpression={(targetConcept) => {
-                setActionError(null);
-                setSelectedConceptId(targetConcept.id);
-                setEditorMode({ kind: 'add-expression', concept: targetConcept });
-                setEditorKey((k) => k + 1);
-              }}
-            />
-          ) : (
-            <section className="panel">
-              <p className="status-label">EDITOR PANEL</p>
-              <h2>Storage required</h2>
-              <p className="muted small">Editing is disabled until IndexedDB is accessible.</p>
-            </section>
-          )}
           </div>
         </div>
       </main>
