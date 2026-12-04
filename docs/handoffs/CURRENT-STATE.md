@@ -1,3 +1,9 @@
+# Current dispatch — FC-B10 (2026-12-04)
+
+FC09 delivered at aa7ab62364df8d69f8fcc993e9a1db3de4ad7814, 13 changed paths, 415/415 unit tests (99 files), 8 new, 35/35 focused, typecheck/build reported PASS. Native [47348447664](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47348447664) lock/npm ci/gate/typecheck/unit step/build PASS at review; browser pending. FC08A/B runs cancelled during E2E; prior completed 47301260811 41/48 failure queue retained. FC01–09 accepted for progression within measured scope, not full functional acceptance. Active only on Owner prompt: [FC-B10](../overhaul/work-packages/FC-B10-INTEGRATED-VERIFICATION-AND-CLOSURE.md). Evidence reconciliation, targeted residual fixes, final report/ledger and exact-head native qualification handoff. No new features, no self-declared freeze or G4/G5/G6 change. After final Owner sync allow native run to complete without new push/dispatch. CodeScene/optimization and independent qualification only after separate Architect/Owner acceptance. Older checkpoints historical.
+
+---
+
 # Current dispatch — FC-B09 (2026-12-04)
 
 FC08B delivered at 886529b74de706c9b098dcf6f8f31b3289307b0d, 12 changed paths; FC08A/B accepted for progression. Ledger 407/407 units (98 files), 9 new, 54/54 focused, typecheck/build reported PASS. Native [47330784717](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47330784717) lock/npm ci/gate/typecheck/full unit step/build/perf PASS at review, E2E pending; prior 47317646103 cancelled during E2E. Active only on Owner prompt: [FC-B09](../overhaul/work-packages/FC-B09-REMAINING-DATA-OPERATIONS.md). Generated-only synthetic general CSV/TSV and reviewed sequential multi-batch, bundle/independent recovery and preview/duplicate/CAS checks. Real untrusted intake and combined destructive restore remain disabled. FC10 pending, no feature freeze or G4/G5/G6 change. Older checkpoints historical.
