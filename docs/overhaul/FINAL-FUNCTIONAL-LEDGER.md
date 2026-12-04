@@ -249,3 +249,7 @@
   - **Unexecuted in Sandbox**: `tests/e2e/fc08a-terminology-workflows.spec.ts` (Playwright Chromium binary is absent in AI Studio sandbox) and native exact-head CI (`npm ci`, full `package-lock.json` dependency gate, all 49 E2E specs, production perf) remain pending Owner sync.
 - **Stop boundary**: Stopped cleanly after FC-B08A (`FC08` remains `PARTIAL`). `FC-B08B` (Phrasebank & Academic Studio), `FC09`, and `FC10` were not started.
 
+
+## Architect review — FC08A progression / FC08B dispatch (2026-12-04)
+- Actual main e90c413ccb0197aaf5bd4b3980271a4e31f8ed9b, parent 33e2314f41aac419e49c98164a93ed8b4978cad7, 13 changed paths; FC08A receipt and source present, no protected package/lock/CI changes in diff. AI Studio 398/398 units (97 files), 12 new, 32/32 focused, typecheck/build reported PASS. Native [47317646103](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47317646103) lock/npm ci/gate/typecheck/full unit step/build PASS at inspection, Chromium setup in progress; final browser/perf/audit results and exact native count not independently read yet. Accepted for progression within evidence, not scientific/overall qualification. Prior 47301260811 41/48 E2E failure queue retained.
+- FC08 remains PARTIAL. FC-B08B published as remaining Phrasebank/Academic Studio work only, explicit Owner dispatch required. FC09/10 pending. No source changes or new software tests by Architect. Preserve safety gates and all previous tests.

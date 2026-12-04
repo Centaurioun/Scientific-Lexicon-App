@@ -1,3 +1,9 @@
+# Current dispatch — FC-B08B (2026-12-04)
+
+FC08A source e90c413ccb0197aaf5bd4b3980271a4e31f8ed9b, 13 changed paths; ledger 398/398 unit tests reported, 12 new; native [47317646103](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47317646103) lock/npm ci/gate/typecheck/full unit step/build PASS at review, remaining browser/perf/audit pending. FC08A accepted for progression, FC08 PARTIAL. Active on explicit Owner prompt: [FC-B08B](../overhaul/work-packages/FC-B08B-PHRASEBANK-AND-ACADEMIC-STUDIO-INTEGRATION.md), remaining Phrasebank/Academic Studio and optional reviewed-only alignment. FC09/10 pending, no overall qualification or G4/G5/G6 change. Prior exact-head 47301260811 failure 41/48 E2E remains tracked. Older checkpoints historical.
+
+---
+
 # Current dispatch — FC-B08A (2026-12-04)
 
 Baseline d5bb540e924cdb2c206b19a137d4c22ef2c024cc; source 6857222. FC07 accepted for progression, not product qualification. Native [47301260811](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47301260811) completed FAILURE (386/386 units, 41/48 E2E; FC07 specific scenario PASS; gate/typecheck/build/perf/audit/integrity PASS). Six recurring storage/403 failures plus export/recovery failure; prior S2 timeout not repeated on this run. Root causes unestablished. Active only on Owner prompt: [FC-B08A](../overhaul/work-packages/FC-B08A-TERMINOLOGY-WORKFLOW-INTEGRATION.md), Discover/Lexicon/Enrichment. FC08B Phrasebank/Academic Studio, FC09/10 pending. No overall acceptance or G4/G5/G6 change. Prior checkpoints below historical.
