@@ -930,7 +930,10 @@ export function WritingQaWorkspace() {
             </div>
           ) : (
             <div className="stack-sm">
-              <BilingualAlignmentPanel onApply={(segments) => controller.setPairedSegments(segments)} />
+              <BilingualAlignmentPanel
+                onApply={(segments) => controller.setPairedSegments(segments)}
+                onInvalidateAppliedAlignment={() => controller.setPairedSegments([])}
+              />
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <span className="small">
                   <strong>
@@ -1213,6 +1216,9 @@ export function WritingQaWorkspace() {
               }
               documentEpoch={documentContext.source?.epoch ?? 0}
               segmentId={activePairedSegment?.id ?? null}
+              canonicalSnapshot={state.canonicalSnapshot}
+              policyWorkspace={state.policyWorkspace}
+              selectedPolicyProfileId={state.selectedPolicyProfileId}
             />
 
             {/* Result Sub-tabs */}

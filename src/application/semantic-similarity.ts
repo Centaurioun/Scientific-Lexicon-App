@@ -192,6 +192,7 @@ function expressionMatchesTerminologyLanguageFilter(
   if (langFilter === 'all') return true;
   if (langFilter === 'shared') return expr.language.kind === 'shared';
   if (langFilter === 'undetermined') return expr.language.kind === 'undetermined';
+  if (expr.language.kind === 'shared') return true;
   if (expr.language.kind !== 'language') return false;
   if (langFilter === 'en') {
     return (

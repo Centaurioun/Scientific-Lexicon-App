@@ -1,5 +1,10 @@
 import { z } from 'zod';
 import { digest } from './changes';
+import {
+  compareCodeUnits,
+  isExpressionProtected,
+  type LibrarySnapshot,
+} from './schema';
 import type { QaFinding, QaGlossaryEntry, QaSpan } from './writing-qa';
 
 export const StudioAiProviderIdSchema = z.enum(['gemini', 'chatgpt-siwc', 'claude']);
@@ -341,31 +346,279 @@ export function extractBoundedPassageWindow(
   };
 }
 
+export interface BuildScopedConceptContextsOptions {
+  readonly passageText?: string;
+  readonly targetPassageText?: string;
+  readonly focusedSpan?: StudioFocusedSpan | null;
+  /**
+   * Optional relevance scores (e.g., RRF or deterministic lexical similarity)
+   * keyed by `conceptId` to break ties among non-direct glossary entries.
+   */
+  readonly relevanceScoresByConceptId?:
+    | ReadonlyMap<string, number>
+    | Readonly<Record<string, number>>;
+  /**
+   * Optional locally retrieved canonical concepts that the user has EXPLICITLY
+   * selected to include in the outbound advisory context. Admitted only if they
+   * pass grounding/authorization rules and fit within MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT (8).
+   */
+  readonly userSelectedAdditionalConcepts?: readonly StudioScopedConceptContext[];
+  /**
+   * Optional active canonical snapshot used to verify that any
+   * `userSelectedAdditionalConcepts` are genuine active concepts in the current
+   * non-mixed termbase snapshot.
+   */
+  readonly canonicalSnapshot?: LibrarySnapshot | null;
+}
+
+function readConceptRelevanceScore(
+  scores:
+    | ReadonlyMap<string, number>
+    | Readonly<Record<string, number>>
+    | undefined,
+  conceptId: string,
+): number {
+  if (!scores) return 0;
+  if (scores instanceof Map) {
+    const val = (scores as ReadonlyMap<string, number>).get(conceptId);
+    return typeof val === 'number' && Number.isFinite(val) ? val : 0;
+  }
+  const val = (scores as Readonly<Record<string, number>>)[conceptId];
+  return typeof val === 'number' && Number.isFinite(val) ? val : 0;
+}
+
+function evaluateGlossaryEntryEvidenceTier(
+  entry: QaGlossaryEntry,
+  focusSurface: string,
+  passageText: string,
+  targetPassageText: string,
+): number {
+  const surfaces = [
+    ...entry.observedSurfaces,
+    ...entry.expressions.map((e) => e.text),
+  ]
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+
+  if (focusSurface.length > 0) {
+    // Tier 4: exact case & Unicode match to focused span / finding surface
+    if (surfaces.some((s) => s === focusSurface)) {
+      return 4;
+    }
+    const lowerFocus = focusSurface.toLowerCase();
+    // Tier 3: case-insensitive exact match to focused span / finding surface
+    if (surfaces.some((s) => s.toLowerCase() === lowerFocus)) {
+      return 3;
+    }
+    // Tier 2: exact substring overlap with focused span / finding surface
+    if (
+      surfaces.some(
+        (s) => focusSurface.includes(s) || s.includes(focusSurface),
+      )
+    ) {
+      return 2;
+    }
+  }
+
+  // Tier 1: verbatim occurrence inside the bounded source or target passage window
+  if (passageText.length > 0 || targetPassageText.length > 0) {
+    if (
+      surfaces.some(
+        (s) =>
+          (passageText.length > 0 && passageText.includes(s)) ||
+          (targetPassageText.length > 0 && targetPassageText.includes(s)),
+      )
+    ) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
+function validateUserSelectedCanonicalConcept(
+  candidate: StudioScopedConceptContext,
+  snapshot: LibrarySnapshot | null | undefined,
+): StudioScopedConceptContext | null {
+  const parsed = StudioScopedConceptContextSchema.safeParse({
+    conceptId: candidate.conceptId.trim().slice(0, 128),
+    preferredLabel: candidate.preferredLabel.trim().slice(0, 256),
+    expressions: candidate.expressions
+      .map((e) => e.trim().slice(0, 256))
+      .filter((e) => e.length > 0)
+      .slice(0, 12),
+    protectedByAssertion: Boolean(candidate.protectedByAssertion),
+  });
+  if (!parsed.success) return null;
+
+  if (snapshot) {
+    const canonicalConcept = snapshot.concepts.find(
+      (c) => c.id === parsed.data.conceptId && c.lifecycleStatus === 'active',
+    );
+    if (!canonicalConcept) return null;
+    const activeExprs = snapshot.expressions.filter(
+      (e) =>
+        e.conceptId === canonicalConcept.id && e.lifecycleStatus === 'active',
+    );
+    if (activeExprs.length === 0) return null;
+    const expressions = activeExprs
+      .map((e) => e.text.trim().slice(0, 256))
+      .filter((t) => t.length > 0)
+      .slice(0, 12);
+    if (expressions.length === 0) return null;
+    const preferred =
+      activeExprs.find((e) => e.role === 'preferred')?.text.trim().slice(0, 256) ??
+      expressions[0]!;
+    const protectedByAssertion = activeExprs.some((e) =>
+      isExpressionProtected(e, snapshot.assertions),
+    );
+    return {
+      conceptId: canonicalConcept.id,
+      preferredLabel: preferred,
+      expressions,
+      protectedByAssertion,
+    };
+  }
+
+  return parsed.data;
+}
+
 export function buildScopedConceptContexts(
   scopedGlossary: readonly QaGlossaryEntry[],
   selectedFinding: QaFinding | null,
+  options?: BuildScopedConceptContextsOptions,
 ): StudioScopedConceptContext[] {
   const prioritizedIds = new Set<string>(selectedFinding?.conceptIds ?? []);
+  const focusSurface = (
+    options?.focusedSpan?.surface ??
+    selectedFinding?.observedSurface ??
+    ''
+  ).trim();
+  const passageText = options?.passageText ?? '';
+  const targetPassageText = options?.targetPassageText ?? '';
+
+  const evidenceById = new Map<string, number>();
+  const relevanceById = new Map<string, number>();
+  for (const entry of scopedGlossary) {
+    evidenceById.set(
+      entry.conceptId,
+      evaluateGlossaryEntryEvidenceTier(
+        entry,
+        focusSurface,
+        passageText,
+        targetPassageText,
+      ),
+    );
+    relevanceById.set(
+      entry.conceptId,
+      readConceptRelevanceScore(
+        options?.relevanceScoresByConceptId,
+        entry.conceptId,
+      ),
+    );
+  }
+
   const sorted = [...scopedGlossary].sort((a, b) => {
     const aPrio = prioritizedIds.has(a.conceptId) ? 0 : 1;
     const bPrio = prioritizedIds.has(b.conceptId) ? 0 : 1;
     if (aPrio !== bPrio) return aPrio - bPrio;
-    return a.conceptId.localeCompare(b.conceptId);
+
+    const aEv = evidenceById.get(a.conceptId) ?? 0;
+    const bEv = evidenceById.get(b.conceptId) ?? 0;
+    if (bEv !== aEv) return bEv - aEv;
+
+    const aRel = relevanceById.get(a.conceptId) ?? 0;
+    const bRel = relevanceById.get(b.conceptId) ?? 0;
+    if (bRel !== aRel) return bRel - aRel;
+
+    if (b.occurrenceCount !== a.occurrenceCount) {
+      return b.occurrenceCount - a.occurrenceCount;
+    }
+
+    const aProt = a.hasProtectedExpression ? 1 : 0;
+    const bProt = b.hasProtectedExpression ? 1 : 0;
+    if (bProt !== aProt) return bProt - aProt;
+
+    return compareCodeUnits(a.conceptId, b.conceptId);
   });
 
-  return sorted.slice(0, MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT).map((concept) => {
-    const expressions = concept.expressions.map((e) => e.text).slice(0, 12);
-    const preferred =
-      concept.expressions.find((e) => e.role === 'preferred')?.text ??
-      expressions[0] ??
-      concept.conceptId;
-    return {
-      conceptId: concept.conceptId,
-      preferredLabel: preferred.slice(0, 256),
-      expressions: expressions.length > 0 ? expressions : [preferred.slice(0, 256)],
-      protectedByAssertion: concept.hasProtectedExpression,
-    };
-  });
+  const baseMapped: StudioScopedConceptContext[] = sorted
+    .slice(0, MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT)
+    .map((concept) => {
+      const expressions = concept.expressions
+        .map((e) => e.text.trim().slice(0, 256))
+        .filter((e) => e.length > 0)
+        .slice(0, 12);
+      const preferred =
+        concept.expressions
+          .find((e) => e.role === 'preferred')
+          ?.text.trim()
+          .slice(0, 256) ??
+        expressions[0] ??
+        concept.conceptId.slice(0, 256);
+      return {
+        conceptId: concept.conceptId,
+        preferredLabel: preferred,
+        expressions: expressions.length > 0 ? expressions : [preferred],
+        protectedByAssertion: concept.hasProtectedExpression,
+      };
+    });
+
+  if (
+    !options?.userSelectedAdditionalConcepts ||
+    options.userSelectedAdditionalConcepts.length === 0
+  ) {
+    return baseMapped;
+  }
+
+  const validatedAdditional: StudioScopedConceptContext[] = [];
+  const seenAdditionalIds = new Set<string>();
+  for (const extra of options.userSelectedAdditionalConcepts) {
+    if (seenAdditionalIds.has(extra.conceptId)) continue;
+    const validated = validateUserSelectedCanonicalConcept(
+      extra,
+      options.canonicalSnapshot,
+    );
+    if (!validated) continue;
+    seenAdditionalIds.add(validated.conceptId);
+    validatedAdditional.push(validated);
+  }
+
+  if (validatedAdditional.length === 0) {
+    return baseMapped;
+  }
+
+  // Preserve direct finding concepts and exact-evidence glossary concepts first,
+  // then admit explicitly user-selected grounded canonical concepts, then remaining
+  // glossary concepts up to MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT (8).
+  const out: StudioScopedConceptContext[] = [];
+  const emittedIds = new Set<string>();
+
+  for (const item of baseMapped) {
+    const ev = evidenceById.get(item.conceptId) ?? 0;
+    if (prioritizedIds.has(item.conceptId) || ev >= 2) {
+      if (out.length < MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT) {
+        out.push(item);
+        emittedIds.add(item.conceptId);
+      }
+    }
+  }
+
+  for (const extra of validatedAdditional) {
+    if (out.length >= MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT) break;
+    if (emittedIds.has(extra.conceptId)) continue;
+    out.push(extra);
+    emittedIds.add(extra.conceptId);
+  }
+
+  for (const item of baseMapped) {
+    if (out.length >= MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT) break;
+    if (emittedIds.has(item.conceptId)) continue;
+    out.push(item);
+    emittedIds.add(item.conceptId);
+  }
+
+  return out;
 }
 
 const VALID_ADVISORY_STATUSES = new Set<StudioAdvisoryItem['status']>([

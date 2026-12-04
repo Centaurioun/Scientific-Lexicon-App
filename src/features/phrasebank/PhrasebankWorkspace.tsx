@@ -10,10 +10,16 @@ import {
 } from '@/application/editorial-profiles';
 import { listLibrary } from '@/application/library';
 import {
+  buildFocusedPhrasebankQueryText,
+  formatPhrasebankFilterSignature,
+  isPhrasebankContextualRequestFresh,
+  retrievePhrasebankContextualMatches,
   searchPhrasebank,
+  type PhrasebankContextualRequestIdentity,
   type PhraseSearchLanguageFilter,
   type PhraseSearchSortMode,
 } from '@/application/phrasebank-discovery';
+import { formatOptionalScopeKey } from '@/application/semantic-similarity';
 import type { PhrasebankPresentationFormat } from '@/application/phrasebank-export';
 import { AppHeader } from '@/components/AppHeader';
 import {
@@ -48,6 +54,9 @@ import {
   PhrasebankPortableExportTabPanel,
 } from './PhrasebankSecondaryTabPanels';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useLocalModel } from '@/features/local-model/LocalModelProvider';
+import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
+import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 
 type WorkspaceTab = 'phrases' | 'editorial' | 'ngram' | 'portable';
 
@@ -97,6 +106,19 @@ export function PhrasebankWorkspace() {
   } | null>(null);
   const [globalFocusWarning, setGlobalFocusWarning] = useState<string | null>(null);
   const globalSearch = useOptionalGlobalSearch();
+  const semanticIndex = useOptionalSemanticIndex();
+  const localModel = useLocalModel();
+  const localRuntimeReady = localModel.runtimeState.status === 'ready';
+  const localSourceGeneration = String(
+    localModel.runtimeState.loadedSourceGeneration ??
+      localModel.state.sourceGeneration ??
+      '0',
+  );
+  const localRuntimeBackend =
+    localModel.runtimeState.backend === 'webgpu' ||
+    localModel.runtimeState.backend === 'wasm'
+      ? localModel.runtimeState.backend
+      : null;
 
   // Phrases search/filter & pagination state
   const [searchQuery, setSearchQuery] = useState('');
@@ -110,6 +132,16 @@ export function PhrasebankWorkspace() {
   const [sortMode, setSortMode] = useState<PhraseSearchSortMode>('alphabetical');
   const [includeArchived, setIncludeArchived] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
+
+  // FC-B08B: Contextual / related Phrasebank & rule retrieval state
+  const [includeContextInDenseQuery, setIncludeContextInDenseQuery] = useState(false);
+  const [onlyActiveProfileRules, setOnlyActiveProfileRules] = useState(false);
+  const [contextualQueryEmbedding, setContextualQueryEmbedding] =
+    useState<ValidatedEmbeddingRecord | null>(null);
+  const [contextualQueryBusy, setContextualQueryBusy] = useState(false);
+  const [contextualQueryError, setContextualQueryError] = useState<string | null>(null);
+  const contextualRequestIdRef = useRef(0);
+  const contextualAbortRef = useRef<AbortController | null>(null);
 
   // Create phrase form state (H09: neutral staging defaults instead of universal 'methods' / 'methods-analysis')
   const [newPhraseKind, setNewPhraseKind] = useState<PhraseKind>('phrase');
@@ -348,6 +380,231 @@ export function PhrasebankWorkspace() {
     () => searchResult.items.slice(safePageIndex * PAGE_SIZE, (safePageIndex + 1) * PAGE_SIZE),
     [searchResult.items, safePageIndex],
   );
+
+  // FC-B08B: Focused query spec & freshness identity for Phrasebank contextual retrieval
+  const focusedPhrasebankQuery = useMemo(
+    () =>
+      buildFocusedPhrasebankQueryText({
+        query: searchQuery,
+        includeContextInDenseQuery,
+        section: sectionFilter,
+        rhetoricalFunction: functionFilter,
+        register: registerFilter,
+        language: languageFilter,
+      }),
+    [
+      searchQuery,
+      includeContextInDenseQuery,
+      sectionFilter,
+      functionFilter,
+      registerFilter,
+      languageFilter,
+    ],
+  );
+
+  const filterSignature = useMemo(
+    () =>
+      formatPhrasebankFilterSignature(
+        {
+          language: languageFilter,
+          section: sectionFilter,
+          rhetoricalFunction: functionFilter,
+          register: registerFilter,
+          kind: kindFilter,
+          variantRole: roleFilter,
+          includeArchived,
+        },
+        effectiveProfileId || null,
+      ),
+    [
+      languageFilter,
+      sectionFilter,
+      functionFilter,
+      registerFilter,
+      kindFilter,
+      roleFilter,
+      includeArchived,
+      effectiveProfileId,
+    ],
+  );
+
+  const activeDocumentScope = semanticIndex?.state.activeDocumentScope ?? null;
+  const activeDocumentScopeKey = useMemo(
+    () => formatOptionalScopeKey(activeDocumentScope),
+    [activeDocumentScope],
+  );
+
+  const currentContextualIdentity = useMemo<PhrasebankContextualRequestIdentity>(
+    () => ({
+      requestId: contextualRequestIdRef.current,
+      rawQuery: focusedPhrasebankQuery.rawQuery,
+      focusedQueryText: focusedPhrasebankQuery.focusedQueryText,
+      workspaceId: state.persistenceIdentity?.workspaceId ?? null,
+      workspaceGeneration: state.persistenceIdentity?.workspaceGeneration ?? null,
+      workspaceRevision: workspace.workspaceRevision,
+      snapshotDigest: state.persistenceIdentity?.snapshotDigest ?? null,
+      filterSignature,
+      activeProfileId: effectiveProfileId || null,
+      sourceGeneration: localSourceGeneration,
+      backend: activeDocumentScope?.space.backend ?? localRuntimeBackend,
+      indexVersion: semanticIndex?.indexVersion ?? 0,
+      documentScopeKey: activeDocumentScopeKey,
+    }),
+    [
+      focusedPhrasebankQuery.rawQuery,
+      focusedPhrasebankQuery.focusedQueryText,
+      state.persistenceIdentity,
+      workspace.workspaceRevision,
+      filterSignature,
+      effectiveProfileId,
+      localSourceGeneration,
+      activeDocumentScope?.space.backend,
+      localRuntimeBackend,
+      semanticIndex?.indexVersion,
+      activeDocumentScopeKey,
+    ],
+  );
+
+  const liveContextualIdentityRef =
+    useRef<PhrasebankContextualRequestIdentity>(currentContextualIdentity);
+  liveContextualIdentityRef.current = currentContextualIdentity;
+
+  // Invalidate any in-flight or stale dense query vector whenever query/facets/workspace/runtime change
+  useEffect(() => {
+    contextualAbortRef.current?.abort();
+    contextualAbortRef.current = null;
+    contextualRequestIdRef.current += 1;
+    setContextualQueryBusy(false);
+    setContextualQueryEmbedding(null);
+    setContextualQueryError(null);
+  }, [
+    focusedPhrasebankQuery.rawQuery,
+    focusedPhrasebankQuery.focusedQueryText,
+    state.persistenceIdentity?.workspaceId,
+    state.persistenceIdentity?.workspaceGeneration,
+    state.persistenceIdentity?.snapshotDigest,
+    workspace.workspaceRevision,
+    state.pendingProposal,
+    filterSignature,
+    onlyActiveProfileRules,
+    localSourceGeneration,
+    localRuntimeBackend,
+    semanticIndex?.indexVersion,
+    activeDocumentScopeKey,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      contextualAbortRef.current?.abort();
+    };
+  }, []);
+
+  const contextualReport = useMemo(() => {
+    if (!focusedPhrasebankQuery.rawQuery) return null;
+    return retrievePhrasebankContextualMatches({
+      query: focusedPhrasebankQuery.rawQuery,
+      workspace,
+      filters: {
+        language: languageFilter,
+        section: sectionFilter,
+        rhetoricalFunction: functionFilter,
+        register: registerFilter,
+        kind: kindFilter,
+        variantRole: roleFilter,
+        includeArchived,
+      },
+      activeProfileId: effectiveProfileId || null,
+      onlyActiveProfileRules,
+      includeRules: true,
+      includeContextLexicalFields: true,
+      persistenceIdentity: state.persistenceIdentity,
+      hasPendingProposal: state.pendingProposal !== null,
+      embeddingIndex: semanticIndex?.index,
+      documentScope: activeDocumentScope,
+      queryEmbedding: contextualQueryEmbedding,
+      topK: 25,
+    });
+  }, [
+    focusedPhrasebankQuery.rawQuery,
+    workspace,
+    languageFilter,
+    sectionFilter,
+    functionFilter,
+    registerFilter,
+    kindFilter,
+    roleFilter,
+    includeArchived,
+    effectiveProfileId,
+    onlyActiveProfileRules,
+    state.persistenceIdentity,
+    state.pendingProposal,
+    semanticIndex?.index,
+    activeDocumentScope,
+    contextualQueryEmbedding,
+  ]);
+
+  const handleRunPhrasebankSemanticRrf = async () => {
+    if (
+      !semanticIndex ||
+      !localRuntimeReady ||
+      !focusedPhrasebankQuery.focusedQueryText ||
+      contextualQueryBusy
+    ) {
+      return;
+    }
+    contextualAbortRef.current?.abort();
+    const abortController = new AbortController();
+    contextualAbortRef.current = abortController;
+    const reqId = contextualRequestIdRef.current + 1;
+    contextualRequestIdRef.current = reqId;
+    const capturedIdentity: PhrasebankContextualRequestIdentity = {
+      ...liveContextualIdentityRef.current,
+      requestId: reqId,
+    };
+
+    setContextualQueryBusy(true);
+    setContextualQueryError(null);
+
+    try {
+      const langHint =
+        languageFilter === 'en' || languageFilter === 'tr'
+          ? languageFilter
+          : 'undetermined';
+      const vec = await semanticIndex.embedFocusedQuery(
+        focusedPhrasebankQuery.focusedQueryText,
+        langHint,
+        abortController.signal,
+      );
+      if (abortController.signal.aborted) return;
+      const currentLive: PhrasebankContextualRequestIdentity = {
+        ...liveContextualIdentityRef.current,
+        requestId: contextualRequestIdRef.current,
+      };
+      if (!isPhrasebankContextualRequestFresh(capturedIdentity, currentLive)) {
+        return;
+      }
+      setContextualQueryEmbedding(vec);
+    } catch (err) {
+      if (abortController.signal.aborted) return;
+      setContextualQueryError(
+        err instanceof Error
+          ? err.message
+          : 'Local semantic query embedding failed; deterministic lexical results remain active.',
+      );
+    } finally {
+      if (contextualAbortRef.current === abortController) {
+        contextualAbortRef.current = null;
+        setContextualQueryBusy(false);
+      }
+    }
+  };
+
+  const handleCancelPhrasebankSemanticRrf = () => {
+    contextualAbortRef.current?.abort();
+    contextualAbortRef.current = null;
+    contextualRequestIdRef.current += 1;
+    setContextualQueryBusy(false);
+  };
 
   const workspaceRuleConflicts = useMemo(
     () => detectEditorialRuleConflicts(workspace.rules),
@@ -1112,6 +1369,238 @@ export function PhrasebankWorkspace() {
                   <span>Include archived</span>
                 </label>
               </div>
+
+              {/* FC-B08B: Contextual & Related Phrasebank / Editorial Rule Retrieval Panel */}
+              {focusedPhrasebankQuery.rawQuery.length > 0 && contextualReport && (
+                <div
+                  className="panel stack-sm"
+                  style={{ background: 'var(--d-surface-subtle, #f8fafc)' }}
+                  data-testid="phrasebank-contextual-retrieval-panel"
+                >
+                  <div
+                    className="row-inline"
+                    style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
+                  >
+                    <div>
+                      <span className="status-label">
+                        CONTEXTUAL &amp; RELATED PHRASEBANK DISCOVERY (FC-B08B)
+                      </span>
+                      <h3 style={{ margin: '0.15rem 0 0' }}>
+                        Ranked Related Phrases ({contextualReport.phraseMatches.length} /{' '}
+                        {contextualReport.totalEligiblePhrases} eligible) &amp; Scoped Rules (
+                        {contextualReport.ruleMatches.length} / {contextualReport.totalEligibleRules}{' '}
+                        eligible)
+                      </h3>
+                    </div>
+                    <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+                      <span
+                        className="tag tag-indigo"
+                        data-testid="phrasebank-contextual-mode-badge"
+                      >
+                        {contextualReport.mode === 'hybrid-rrf'
+                          ? 'Hybrid RRF (Exact + Lexical + Local EmbeddingGemma 2)'
+                          : 'Exact + Deterministic Lexical Trigram'}
+                      </span>
+                      {localRuntimeReady &&
+                        !contextualReport.denseBlockedReason && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            data-testid="phrasebank-run-semantic-rrf-btn"
+                            disabled={contextualQueryBusy}
+                            onClick={() => void handleRunPhrasebankSemanticRrf()}
+                          >
+                            {contextualQueryBusy
+                              ? 'Embedding query…'
+                              : contextualQueryEmbedding
+                                ? 'Re-run local semantic RRF'
+                                : 'Run local semantic RRF'}
+                          </button>
+                        )}
+                      {contextualQueryBusy && (
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          data-testid="phrasebank-cancel-semantic-rrf-btn"
+                          onClick={handleCancelPhrasebankSemanticRrf}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div
+                    className="row-inline"
+                    style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
+                  >
+                    <label className="checkbox-row small">
+                      <input
+                        type="checkbox"
+                        data-testid="phrasebank-dense-context-toggle"
+                        checked={includeContextInDenseQuery}
+                        onChange={(e) => setIncludeContextInDenseQuery(e.target.checked)}
+                      />
+                      <span>
+                        Include active section, function &amp; register facets in local dense query
+                        (exact tier always uses raw query)
+                      </span>
+                    </label>
+                    {workspace.profiles.length > 0 && (
+                      <label className="checkbox-row small">
+                        <input
+                          type="checkbox"
+                          data-testid="phrasebank-only-profile-rules-toggle"
+                          checked={onlyActiveProfileRules}
+                          onChange={(e) => setOnlyActiveProfileRules(e.target.checked)}
+                        />
+                        <span>Restrict editorial rules to active profile</span>
+                      </label>
+                    )}
+                  </div>
+
+                  <div
+                    className="small muted"
+                    data-testid="phrasebank-contextual-coverage-note"
+                  >
+                    <span>{contextualReport.ruleScopeDisclosure}</span>
+                    {contextualReport.projectionNarrowedPhraseCount > 0 && (
+                      <span>
+                        {' '}
+                        · {contextualReport.projectionNarrowedPhraseCount} phrase(s) had variants
+                        filtered by active language/role facets (dense vector conservatively omitted
+                        for narrowed variant projections).
+                      </span>
+                    )}
+                    {contextualReport.denseBlockedReason && (
+                      <span> · {contextualReport.denseBlockedReason}</span>
+                    )}
+                  </div>
+
+                  {contextualQueryError && (
+                    <div
+                      className="banner banner-warning small"
+                      role="status"
+                      data-testid="phrasebank-contextual-error"
+                      style={{ marginBottom: 0 }}
+                    >
+                      {contextualQueryError}
+                    </div>
+                  )}
+
+                  {contextualReport.phraseMatches.length > 0 && (
+                    <div className="stack-xs" data-testid="phrasebank-contextual-phrases-list">
+                      <strong className="small">
+                        Contextual Phrase &amp; Collocation Matches ({contextualReport.phraseMatches.length})
+                      </strong>
+                      {contextualReport.phraseMatches.slice(0, 8).map((item) => (
+                        <div
+                          key={item.phrase.id}
+                          className="concept-card stack-xs"
+                          data-testid={`phrasebank-contextual-phrase-${item.phrase.id}`}
+                        >
+                          <div
+                            className="row-inline"
+                            style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+                          >
+                            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
+                              <span className="tag tag-mono">#{item.hit.fusedRank}</span>
+                              <strong>{item.hit.primarySurface}</strong>
+                              <span className="tag tag-indigo">
+                                {IMRAD_SECTION_LABELS[item.phrase.section]}
+                              </span>
+                              <span className="tag">
+                                {RHETORICAL_FUNCTION_LABELS[item.phrase.rhetoricalFunction]}
+                              </span>
+                              <span className="tag">{item.hit.advisoryStatusLabel}</span>
+                              {item.hit.matchedField && item.hit.matchedField !== 'surface' && (
+                                <span className="tag tag-amber">
+                                  via {item.hit.matchedField}: {item.hit.matchedSurface}
+                                </span>
+                              )}
+                              {item.denseOmittedByFacetProjection && (
+                                <span className="tag">
+                                  Lexical only (facet-filtered variant projection)
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() =>
+                                setFocusedGlobalTarget({
+                                  kind: 'phrase',
+                                  id: item.phrase.id,
+                                  label: item.hit.primarySurface,
+                                  detail: `${IMRAD_SECTION_LABELS[item.phrase.section]} · ${RHETORICAL_FUNCTION_LABELS[item.phrase.rhetoricalFunction]} · ${item.hit.advisoryStatusLabel}`,
+                                })
+                              }
+                            >
+                              Focus entry
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {contextualReport.ruleMatches.length > 0 && (
+                    <div className="stack-xs" data-testid="phrasebank-contextual-rules-list">
+                      <strong className="small">
+                        Separately Scoped Declarative Editorial Rule Matches (
+                        {contextualReport.ruleMatches.length})
+                      </strong>
+                      {contextualReport.ruleMatches.slice(0, 6).map((item) => (
+                        <div
+                          key={item.rule.id}
+                          className="concept-card stack-xs"
+                          data-testid={`phrasebank-contextual-rule-${item.rule.id}`}
+                        >
+                          <div
+                            className="row-inline"
+                            style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+                          >
+                            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
+                              <span className="tag tag-amber">Declarative Rule</span>
+                              <strong className="mono">{item.rule.literalTarget}</strong>
+                              {item.rule.preferredReplacement && (
+                                <span className="tag tag-accent">
+                                  &rarr; {item.rule.preferredReplacement}
+                                </span>
+                              )}
+                              <span className="tag">scope: {item.rule.scopeSection}</span>
+                              <span className="tag tag-mono">
+                                {formatLanguageUse(item.rule.language)}
+                              </span>
+                              {item.attachedToActiveProfile && (
+                                <span className="tag tag-indigo">in active profile</span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-sm"
+                              onClick={() => {
+                                setActiveTab('editorial');
+                                setFocusedGlobalTarget({
+                                  kind: 'rule',
+                                  id: item.rule.id,
+                                  label: item.rule.literalTarget,
+                                  detail: `${EDITORIAL_RULE_KIND_LABELS[item.rule.kind]} · scope: ${item.rule.scopeSection}`,
+                                });
+                              }}
+                            >
+                              Inspect rule in Editorial tab
+                            </button>
+                          </div>
+                          <p className="small muted" style={{ margin: 0 }}>
+                            {item.rule.rationale}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {pageItems.length === 0 ? (
                 <div className="empty-state" data-testid="phrasebank-empty-state">
