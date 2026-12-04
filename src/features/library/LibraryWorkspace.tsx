@@ -175,7 +175,12 @@ export function LibraryWorkspace() {
   useEffect(() => {
     if (!globalSearch || !snapshot || pendingFocusToken === null) return;
     const intent = globalSearch.consumeFocusIntent(
-      (candidate) =>
+      (
+        candidate,
+      ): candidate is Extract<
+        typeof candidate,
+        { kind: 'lexicon-concept' | 'lexicon-expression' }
+      > =>
         candidate.kind === 'lexicon-concept' || candidate.kind === 'lexicon-expression',
     );
     if (!intent) return;

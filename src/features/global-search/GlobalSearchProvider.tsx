@@ -75,9 +75,12 @@ export interface GlobalSearchContextValue {
   readonly confirmPendingUnsavedNavigation: () => Promise<boolean>;
   readonly cancelPendingUnsavedNavigation: () => void;
   readonly clearUnavailableNotice: () => void;
-  readonly consumeFocusIntent: (
+  consumeFocusIntent<T extends GlobalNavigationIntent>(
+    predicate: (intent: GlobalNavigationIntent) => intent is T,
+  ): T | null;
+  consumeFocusIntent(
     predicate: (intent: GlobalNavigationIntent) => boolean,
-  ) => GlobalNavigationIntent | null;
+  ): GlobalNavigationIntent | null;
   readonly registerUnsavedGuard: (
     guard: UnsavedNavigationGuardRegistration,
   ) => () => void;
@@ -86,7 +89,7 @@ export interface GlobalSearchContextValue {
 const GlobalSearchContext = createContext<GlobalSearchContextValue | null>(null);
 
 export interface GlobalSearchProviderProps {
-  readonly children: React.ReactNode;
+  readonly children?: React.ReactNode;
   /** Optional deterministic override for unit/integration tests. */
   readonly initialOpen?: boolean;
   readonly sourcesOverride?: GlobalSearchInventorySources;
@@ -151,6 +154,7 @@ export function GlobalSearchProvider({
   const [pendingFocusIntent, setPendingFocusIntent] =
     useState<PendingGlobalFocusIntent | null>(null);
 
+  const pendingFocusIntentRef = useRef<PendingGlobalFocusIntent | null>(null);
   const invokerRef = useRef<HTMLElement | null>(null);
   const focusTokenRef = useRef(0);
   const openTokenRef = useRef(0);
@@ -281,22 +285,28 @@ export function GlobalSearchProvider({
 
   useEffect(() => {
     setPendingFocusIntent((prev) => {
-      if (!prev) return null;
+      if (!prev) {
+        pendingFocusIntentRef.current = null;
+        return null;
+      }
       if (prev.intent.kind === 'discover-group') {
         if (
           prev.intent.expectedRunId !== currentRunId ||
           (prev.intent.expectedDocumentId &&
             prev.intent.expectedDocumentId !== currentSourceDocId)
         ) {
+          pendingFocusIntentRef.current = null;
           return null;
         }
       } else if (prev.intent.kind === 'session-document') {
         const expectedDoc =
           prev.intent.role === 'source' ? currentSourceDocId : currentTargetDocId;
         if (prev.intent.documentId !== expectedDoc) {
+          pendingFocusIntentRef.current = null;
           return null;
         }
       }
+      pendingFocusIntentRef.current = prev;
       return prev;
     });
   }, [currentDiscoverEpoch, currentRunId, currentSourceDocId, currentTargetDocId]);
@@ -545,10 +555,12 @@ export function GlobalSearchProvider({
         discoverSession.policyIdentity || sharedSource?.policyIdentity || 'default',
       sharedSource,
       sharedTarget,
+      sourceTitle: discoverSession.sourceTitle || null,
     };
   }, [
     currentDiscoverEpoch,
     discoverSession.policyIdentity,
+    discoverSession.sourceTitle,
     libraryError,
     librarySnapshot,
     phrasebankError,
@@ -690,10 +702,9 @@ export function GlobalSearchProvider({
         issuedAtEpoch: currentDiscoverEpoch,
         intent,
       };
-
-      setPendingFocusIntent(
-        intent.kind === 'workspace-route' ? null : nextFocus,
-      );
+      const nextStored = intent.kind === 'workspace-route' ? null : nextFocus;
+      pendingFocusIntentRef.current = nextStored;
+      setPendingFocusIntent(nextStored);
       closeSearch({ restoreFocus: false });
 
       if (intent.route !== pathname) {
@@ -759,17 +770,18 @@ export function GlobalSearchProvider({
   }, []);
 
   const consumeFocusIntent = useCallback(
-    (predicate: (intent: GlobalNavigationIntent) => boolean): GlobalNavigationIntent | null => {
-      let matched: GlobalNavigationIntent | null = null;
-      setPendingFocusIntent((prev) => {
-        if (!prev) return prev;
-        if (predicate(prev.intent)) {
-          matched = prev.intent;
-          return null;
-        }
-        return prev;
-      });
-      return matched;
+    <T extends GlobalNavigationIntent>(
+      predicate: (intent: GlobalNavigationIntent) => boolean,
+    ): T | null => {
+      const current = pendingFocusIntentRef.current;
+      if (!current || !predicate(current.intent)) {
+        return null;
+      }
+      pendingFocusIntentRef.current = null;
+      setPendingFocusIntent((prev) =>
+        prev && prev.token === current.token ? null : prev,
+      );
+      return current.intent as T;
     },
     [],
   );

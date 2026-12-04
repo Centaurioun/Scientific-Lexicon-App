@@ -17,23 +17,21 @@ test.describe('FC-B07 Global Search and Quick Navigation', () => {
       }
     });
 
-    // 1. Seed a synthetic Lexicon concept & expression via the existing Lexicon UI
+    // 1. Seed two synthetic Lexicon concepts ("p53" and "TNF-α") via the existing Lexicon UI
     await page.goto('/library');
     await expect(page.getByTestId('global-search-trigger')).toBeVisible();
 
-    const createBtn = page.getByRole('button', { name: /create (first )?concept/i }).first();
-    if (await createBtn.isVisible()) {
-      await createBtn.click();
-      await page.getByLabel(/preferred term|expression text/i).first().fill('p53');
-      const submitBtn = page.getByRole('button', { name: /preview|propose/i }).first();
-      if (await submitBtn.isVisible()) {
-        await submitBtn.click();
-        const approveBtn = page.getByRole('button', { name: /approve and save/i });
-        if (await approveBtn.isVisible()) {
-          await approveBtn.click();
-        }
-      }
-    }
+    await page.getByRole('button', { name: 'New concept' }).click();
+    await page.getByLabel('Initial expression text').fill('p53');
+    await page.getByRole('button', { name: 'Preview change' }).click();
+    await page.getByRole('button', { name: 'Approve and save' }).click();
+    await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
+
+    await page.getByRole('button', { name: 'New concept' }).click();
+    await page.getByLabel('Initial expression text').fill('TNF-α');
+    await page.getByRole('button', { name: 'Preview change' }).click();
+    await page.getByRole('button', { name: 'Approve and save' }).click();
+    await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
 
     // 2. Navigate to home and open Global Search via visible header trigger
     await page.goto('/');
@@ -55,23 +53,46 @@ test.describe('FC-B07 Global Search and Quick Navigation', () => {
     await expect(dialog).toBeHidden();
     await expect(trigger).toBeFocused();
 
-    // 4. Open via Ctrl+K (cross-platform headless Playwright shortcut)
+    // 4. Open via Ctrl+K, search for "p53", and navigate via keyboard Enter to exact /library concept
     await page.keyboard.press('Control+k');
     await expect(dialog).toBeVisible();
 
-    // Search for a workspace destination and navigate via keyboard ArrowDown/Enter
     const input = page.getByTestId('global-search-input');
-    await input.fill('Data Management');
+    await input.fill('p53');
+    await expect(page.getByTestId('global-search-option').first()).toContainText('p53');
+    await page.keyboard.press('Enter');
+
+    await expect(page).toHaveURL(/\/library$/);
+    expect(page.url()).not.toContain('?');
+    await expect(dialog).toBeHidden();
+    await expect(
+      page.getByTestId('concept-card').getByRole('heading', { name: 'p53', exact: true }),
+    ).toBeVisible();
+
+    // 5. Same-route navigation inside /library focuses "TNF-α" cleanly
+    await page.keyboard.press('Control+k');
+    await expect(dialog).toBeVisible();
+    await page.getByTestId('global-search-input').fill('TNF-α');
+    await expect(page.getByTestId('global-search-option').first()).toContainText('TNF-α');
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(
+      page.getByTestId('concept-card').getByRole('heading', { name: 'TNF-α', exact: true }),
+    ).toBeVisible();
+
+    // 6. Navigate to a static allowlisted route (Data Management) via keyboard
+    await page.keyboard.press('Control+k');
+    await expect(dialog).toBeVisible();
+    await page.getByTestId('global-search-input').fill('Data Management');
     await expect(page.getByTestId('global-search-option').first()).toContainText(
       'Data Management',
     );
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/exchange$/);
-    // URL must contain NO query parameters or temporary search strings
     expect(page.url()).not.toContain('?');
     await expect(dialog).toBeHidden();
 
-    // 5. Verify narrow viewport (390px) reflow with zero horizontal overflow
+    // 7. Verify narrow viewport (390px) reflow with zero horizontal overflow
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByTestId('global-search-trigger').click();
     await expect(dialog).toBeVisible();

@@ -258,14 +258,14 @@ function buildSafeDocumentMetadataEntries(
 
   if (sources.sharedSource) {
     const doc = sources.sharedSource;
-    const title = doc.parsedDocument.title?.trim() || 'Active Source Document';
-    const wordCount = doc.parsedDocument.stats.wordCount;
+    const title = sources.sourceTitle?.trim() || 'Active Source Document';
+    const sectionCount = doc.parsedDocument.sections.length;
     const fmt = doc.parsedDocument.format.toUpperCase();
     entries.push({
       id: `doc:session:source:${doc.documentId}`,
       recordKind: 'session-document',
       title,
-      subtitle: `Active source session · ${fmt} · ${wordCount} words · Discover`,
+      subtitle: `Active source session · ${fmt} · ${sectionCount} section${sectionCount === 1 ? '' : 's'} · Discover`,
       searchableSurfaces: [title, 'source document', fmt, doc.language],
       language: doc.language,
       badgeLabel: 'Session Source',
@@ -282,14 +282,14 @@ function buildSafeDocumentMetadataEntries(
 
   if (sources.sharedTarget) {
     const doc = sources.sharedTarget;
-    const title = doc.parsedDocument.title?.trim() || 'Active Target Document';
-    const wordCount = doc.parsedDocument.stats.wordCount;
+    const title = sources.targetTitle?.trim() || 'Active Target Document';
+    const sectionCount = doc.parsedDocument.sections.length;
     const fmt = doc.parsedDocument.format.toUpperCase();
     entries.push({
       id: `doc:session:target:${doc.documentId}`,
       recordKind: 'session-document',
       title,
-      subtitle: `Active target session · ${fmt} · ${wordCount} words · Academic Studio`,
+      subtitle: `Active target session · ${fmt} · ${sectionCount} section${sectionCount === 1 ? '' : 's'} · Academic Studio`,
       searchableSurfaces: [title, 'target document', fmt, doc.language],
       language: doc.language,
       badgeLabel: 'Session Target',
@@ -767,7 +767,7 @@ export function executeGlobalSearch(
           kind: 'discover-group',
           route: '/extraction',
           groupKey: item.itemId,
-          primaryOccurrenceId: group?.primaryOccurrenceId ?? null,
+          primaryOccurrenceId: group?.occurrences[0]?.id ?? null,
           expectedRunId: params.sources.activeRun.id,
           expectedEpoch: params.sources.discoverEpoch,
           expectedDocumentId: params.sources.sharedSource?.documentId ?? null,

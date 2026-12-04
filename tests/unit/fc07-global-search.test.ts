@@ -277,6 +277,7 @@ function makeSyntheticLibrarySnapshot(): LibrarySnapshot {
         documentId: 'retained-doc-01',
         algorithmVersion: 's1-v1',
         libraryRevision: 7,
+        occurrences: [],
         createdAt: TS,
       },
     ],
@@ -412,6 +413,7 @@ function makeSyntheticDiscoverRun(count: number): {
       end,
       surface,
       state: 'new-candidate',
+      resolvedConceptId: null,
       conceptIds: [],
       expressionIds: [],
     });
@@ -433,7 +435,6 @@ function makeSyntheticDiscoverRun(count: number): {
 
 function makeSyntheticSessionDocument(
   role: 'source' | 'target',
-  title: string,
   secretBodyToken: string,
 ): SharedDocumentSession {
   return {
@@ -444,17 +445,11 @@ function makeSyntheticSessionDocument(
     language: role === 'source' ? 'en' : 'tr',
     parsedDocument: {
       format: 'markdown',
-      title,
+      parserVersion: 'md-conservative-v1',
       text: `PRIVATE_SESSION_BODY_${secretBodyToken} must never be indexed by global search.`,
       sections: [],
       excludedRanges: [],
       warnings: [],
-      stats: {
-        charCount: 84,
-        wordCount: 12,
-        sectionCount: 1,
-        excludedRangeCount: 0,
-      },
     },
     libraryGeneration: 'gen-fc07-test',
     libraryRevision: 7,
@@ -518,12 +513,10 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     const { run, groups } = makeSyntheticDiscoverRun(130); // > 100 Top-N cap!
     const sharedSource = makeSyntheticSessionDocument(
       'source',
-      'Synthetic Oncology Manuscript Draft',
       'SOURCE_ONLY_88421',
     );
     const sharedTarget = makeSyntheticSessionDocument(
       'target',
-      'Sentetik Onkoloji Çeviri Taslağı',
       'TARGET_ONLY_77412',
     );
 
@@ -535,6 +528,8 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
       discoverEpoch: 2,
       sharedSource,
       sharedTarget,
+      sourceTitle: 'Synthetic Oncology Manuscript Draft',
+      targetTitle: 'Sentetik Onkoloji Çeviri Taslağı',
     };
 
     // 1. Discover tail candidate beyond Top-100 cap is found over full run
@@ -755,9 +750,18 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
       artifactRevision: PINNED_EMBEDDING_REVISION,
       backend: 'webgpu',
     });
-    const docScope = createLocalEmbeddingScopeKey(space, 'retrieval-document');
-    const queryScope = createLocalEmbeddingScopeKey(space, 'retrieval-query');
-    const stsScope = createLocalEmbeddingScopeKey(space, 'sts-similarity');
+    const docScope = createLocalEmbeddingScopeKey({
+      space,
+      taskProfile: 'retrieval-document',
+    });
+    const queryScope = createLocalEmbeddingScopeKey({
+      space,
+      taskProfile: 'retrieval-query',
+    });
+    const stsScope = createLocalEmbeddingScopeKey({
+      space,
+      taskProfile: 'sts-similarity',
+    });
 
     // Index only ONE concept ("concept-osmotic") to verify truthful partial coverage
     const conceptCandidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
@@ -771,29 +775,33 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
 
     const index = new ScopedSemanticEmbeddingIndex({ pinnedSpace: space });
     const indexedInput = inputs[0]!;
-    index.upsertRecord({
+    index.upsert({
       recordKey: formatEmbeddingRecordKey('lexicon-concept', indexedInput.itemId),
       kind: 'lexicon-concept',
       itemId: indexedInput.itemId,
+      surface: indexedInput.surface,
+      language: indexedInput.language,
       conceptId: indexedInput.conceptId,
       scope: docScope,
-      vector: makeUnitVector(10),
+      vector: new Float32Array(makeUnitVector(10)),
       contentDigest: indexedInput.contentDigest,
       inputSerializationVersion: indexedInput.inputSerializationVersion,
       freshness: indexedInput.freshness,
-      createdAt: TS,
+      computedAtIso: TS,
     });
 
     const queryEmbedding: ValidatedEmbeddingRecord = {
-      recordKey: formatEmbeddingRecordKey('ad-hoc-query', 'q-1'),
-      kind: 'ad-hoc-query',
+      recordKey: formatEmbeddingRecordKey('ephemeral-query', 'q-1'),
+      kind: 'ephemeral-query',
       itemId: 'q-1',
+      surface: 'saline cellular dehydration response',
+      language: 'en',
       scope: queryScope,
-      vector: makeUnitVector(10),
+      vector: new Float32Array(makeUnitVector(10)),
       contentDigest: 'a'.repeat(64),
       inputSerializationVersion: indexedInput.inputSerializationVersion,
       freshness: { sourceKind: 'local-directory', sourceGeneration: 1 },
-      createdAt: TS,
+      computedAtIso: TS,
     };
 
     const sources: GlobalSearchInventorySources = {
@@ -882,7 +890,7 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     const snapshot = makeSyntheticLibrarySnapshot();
     const pb = await makeSyntheticPhrasebankRecord();
     const { run, groups } = makeSyntheticDiscoverRun(3);
-    const sharedSource = makeSyntheticSessionDocument('source', 'Draft 1', 'X1');
+    const sharedSource = makeSyntheticSessionDocument('source', 'X1');
 
     const liveSources: GlobalSearchInventorySources = {
       librarySnapshot: snapshot,
@@ -958,7 +966,7 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
           kind: 'discover-group',
           route: '/extraction',
           groupKey: groups[0]!.key,
-          primaryOccurrenceId: groups[0]!.primaryOccurrenceId,
+          primaryOccurrenceId: groups[0]!.occurrences[0]?.id ?? null,
           expectedRunId: 'run-cleared-old',
           expectedEpoch: 1,
         },

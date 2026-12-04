@@ -172,6 +172,8 @@ export interface GlobalSearchInventorySources {
   readonly discoverPolicyIdentity?: string;
   readonly sharedSource: SharedDocumentSession | null;
   readonly sharedTarget: SharedDocumentSession | null;
+  readonly sourceTitle?: string | null;
+  readonly targetTitle?: string | null;
 }
 
 export interface GlobalSearchResponse {

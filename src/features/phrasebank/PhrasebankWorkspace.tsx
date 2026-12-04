@@ -219,7 +219,12 @@ export function PhrasebankWorkspace() {
   useEffect(() => {
     if (!globalSearch || pendingFocusToken === null) return;
     const intent = globalSearch.consumeFocusIntent(
-      (candidate) =>
+      (
+        candidate,
+      ): candidate is Extract<
+        typeof candidate,
+        { kind: 'phrasebank-entry' | 'phrasebank-rule' }
+      > =>
         candidate.kind === 'phrasebank-entry' || candidate.kind === 'phrasebank-rule',
     );
     if (!intent) return;

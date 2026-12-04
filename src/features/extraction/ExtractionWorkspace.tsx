@@ -842,11 +842,12 @@ export function ExtractionWorkspace() {
       if (!targetGroup) return;
       setSelectedGroupKey(targetGroup.key);
       setRevealedHiddenGroupKey(targetGroup.key);
+      const fallbackOccId = targetGroup.occurrences[0]?.id ?? null;
       if (intent.primaryOccurrenceId) {
         setSelectedOccurrenceId(intent.primaryOccurrenceId);
         setRevealOccurrenceSeq((seq) => seq + 1);
-      } else if (targetGroup.primaryOccurrenceId) {
-        setSelectedOccurrenceId(targetGroup.primaryOccurrenceId);
+      } else if (fallbackOccId) {
+        setSelectedOccurrenceId(fallbackOccId);
         setRevealOccurrenceSeq((seq) => seq + 1);
       }
       return;
