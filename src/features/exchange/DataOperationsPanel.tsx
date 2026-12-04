@@ -10,6 +10,10 @@ import {
   type DelimitedDelimiter,
 } from '@/domain/delimited-intake';
 import {
+  CONTROLLED_SYNTHETIC_QUALIFICATION_PRESETS,
+  planReviewedAdditiveImportBatches,
+} from '@/domain/general-delimited-intake';
+import {
   formatLanguageUse,
   type LanguageUse,
   type LibrarySnapshot,
@@ -27,6 +31,7 @@ import { RevisionReconciliationController } from '@/features/extraction/concurre
 import {
   DataOperationsSessionController,
   type DataOperationsViewState,
+  type MultiBatchImportSlot,
 } from './data-operations-controller';
 import {
   ImportProposalCard,
@@ -82,6 +87,14 @@ const INITIAL_VIEW_STATE: DataOperationsViewState = {
   planningError: null,
   commitNotice: null,
   preCommitBackupNotice: null,
+  intakeMode: null,
+  formulaFindings: [],
+  batchPlan: [],
+  activeBatchIndex: 0,
+  committedRowIds: [],
+  committedOperationCount: 0,
+  committedBatchCount: 0,
+  multiBatchReReviewRequiredReason: null,
 };
 
 export function DataOperationsPanel({
@@ -91,6 +104,9 @@ export function DataOperationsPanel({
 }: DataOperationsPanelProps) {
   const [selectedFixtureId, setSelectedFixtureId] = useState<string>(
     APPROVED_SYNTHETIC_IMPORT_FIXTURES[0].id
+  );
+  const [selectedQualificationPresetId, setSelectedQualificationPresetId] = useState<string>(
+    CONTROLLED_SYNTHETIC_QUALIFICATION_PRESETS[0].id
   );
   const [explicitDelimiter, setExplicitDelimiter] = useState<DelimitedDelimiter>(',');
   const [blankLinePolicy, setBlankLinePolicy] = useState<BlankLinePolicy>('skip');
@@ -155,7 +171,18 @@ export function DataOperationsPanel({
     planningError,
     commitNotice,
     preCommitBackupNotice,
+    intakeMode = null,
+    formulaFindings = [],
+    batchPlan = [],
+    activeBatchIndex = 0,
+    committedRowIds = [],
+    committedOperationCount = 0,
+    committedBatchCount = 0,
+    multiBatchReReviewRequiredReason = null,
   } = viewState;
+
+  const committedRowIdSet = useMemo(() => new Set(committedRowIds), [committedRowIds]);
+  const hasCommittedBatches = committedRowIds.length > 0;
 
   const reloadFreshSnapshot = useCallback(async (): Promise<LibrarySnapshot | null> => {
     try {
@@ -187,29 +214,74 @@ export function DataOperationsPanel({
     };
   }, [reloadFreshSnapshot]);
 
-  // Invalidate any stale proposal or backup proof whenever authoritative snapshot revision changes
+  // Invalidate stale proposals/backup proofs whenever authoritative snapshot revision OR generation changes
   const prevRevisionRef = useRef<number | null>(snapshot?.libraryRevision ?? null);
+  const prevGenerationRef = useRef<string | null>(snapshot?.libraryGeneration ?? null);
   useEffect(() => {
     const currentRev = snapshot?.libraryRevision ?? null;
-    if (prevRevisionRef.current !== null && currentRev !== prevRevisionRef.current) {
+    const currentGen = snapshot?.libraryGeneration ?? null;
+    if (prevGenerationRef.current !== null && currentGen !== prevGenerationRef.current) {
+      controllerRef.current?.notifyGenerationChanged();
+    } else if (prevRevisionRef.current !== null && currentRev !== prevRevisionRef.current) {
       controllerRef.current?.notifyRevisionChanged();
     }
     prevRevisionRef.current = currentRev;
-  }, [snapshot?.libraryRevision]);
+    prevGenerationRef.current = currentGen;
+  }, [snapshot?.libraryRevision, snapshot?.libraryGeneration]);
 
   const stagedTable = useMemo(() => {
     if (!rawStage || !mappingSpec || !snapshot) return null;
     try {
-      return applyStagingMapping(rawStage, mappingSpec, snapshot.libraryRevision);
+      return applyStagingMapping(
+        rawStage,
+        mappingSpec,
+        snapshot.libraryRevision,
+        snapshot.libraryGeneration,
+      );
     } catch {
       return null;
     }
   }, [rawStage, mappingSpec, snapshot]);
 
+  const effectiveDecisionsForReview = useMemo(() => {
+    if (committedRowIds.length === 0) return rowDecisions;
+    const next: Record<string, StagedRowUserDecision> = { ...rowDecisions };
+    for (const rowId of committedRowIds) {
+      next[rowId] = { action: 'skip' };
+    }
+    return next;
+  }, [rowDecisions, committedRowIds]);
+
   const reviewEvaluation = useMemo(() => {
     if (!stagedTable || !snapshot) return null;
-    return evaluateStagingReview(stagedTable, snapshot, rowDecisions);
-  }, [stagedTable, snapshot, rowDecisions]);
+    return evaluateStagingReview(stagedTable, snapshot, effectiveDecisionsForReview);
+  }, [stagedTable, snapshot, effectiveDecisionsForReview]);
+
+  const displayedBatchPlan = useMemo<readonly MultiBatchImportSlot[]>(() => {
+    if (!reviewEvaluation) return batchPlan;
+    if (batchPlan.length > 0 && (hasCommittedBatches || plannedImport)) {
+      return batchPlan;
+    }
+    if (!reviewEvaluation.canBuildProposal) return batchPlan;
+    try {
+      const specs = planReviewedAdditiveImportBatches(reviewEvaluation, {
+        excludeCommittedRowIds: committedRowIdSet,
+      });
+      return specs.map((spec) => ({
+        batchIndex: spec.batchIndex,
+        totalBatches: spec.totalBatches,
+        rowIds: spec.rowIds,
+        actualOperationCount: spec.actualOperationCount,
+        estimatedOperationCount: spec.estimatedOperationCount,
+        status: 'pending' as const,
+        appliedRevision: null,
+        committedBatchId: null,
+        error: null,
+      }));
+    } catch {
+      return batchPlan;
+    }
+  }, [reviewEvaluation, batchPlan, hasCommittedBatches, plannedImport, committedRowIdSet]);
 
   const isProposalCurrent = Boolean(
     plannedImport &&
@@ -219,6 +291,7 @@ export function DataOperationsPanel({
       reviewEvaluation &&
       snapshot &&
       plannedImport.proposal.payload.baseLibraryRevision === snapshot.libraryRevision &&
+      plannedImport.proposal.payload.libraryGeneration === snapshot.libraryGeneration &&
       rawStage.blankLinePolicy === blankLinePolicy &&
       rawStage.delimiter === explicitDelimiter
   );
@@ -232,7 +305,9 @@ export function DataOperationsPanel({
       backupProof.proposalDigest === plannedImport.proposal.digest &&
       backupProof.batchId === plannedImport.proposal.payload.batchId &&
       backupProof.reviewIntentDigest === reviewIntentDigest &&
-      backupProof.snapshotRevision === snapshot.libraryRevision
+      backupProof.snapshotRevision === snapshot.libraryRevision &&
+      (!backupProof.snapshotGeneration ||
+        backupProof.snapshotGeneration === snapshot.libraryGeneration)
   );
 
   const handleStageBuiltInFixture = async () => {
@@ -242,6 +317,20 @@ export function DataOperationsPanel({
     }
     setCurrentPage(1);
     await controllerRef.current?.stageBuiltInFixture(selectedFixtureId, blankLinePolicy);
+  };
+
+  const handleStageControlledQualificationPreset = async () => {
+    const preset = controllerRef.current?.getControlledQualificationPresetById(
+      selectedQualificationPresetId,
+    );
+    if (preset) {
+      setExplicitDelimiter(preset.delimiter);
+    }
+    setCurrentPage(1);
+    await controllerRef.current?.stageControlledGeneratedQualification(
+      selectedQualificationPresetId,
+      blankLinePolicy,
+    );
   };
 
   const handleDownloadSelectedFixture = () => {
@@ -507,6 +596,70 @@ export function DataOperationsPanel({
           )}
         </div>
 
+        {/* Controlled application-generated synthetic qualification entry (FC-B09 §1) */}
+        <div
+          className="panel stack-sm"
+          style={{ marginTop: '0.5rem' }}
+          data-testid="controlled-synthetic-qualification-card"
+        >
+          <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+            <div>
+              <p className="status-label">CONTROLLED GENERATED SYNTHETIC QUALIFICATION (FC-B09)</p>
+              <p className="muted small" style={{ margin: 0 }}>
+                Application-generated deterministic synthetic CSV/TSV tables for multi-batch
+                (&gt;250 ops) and formula-prefix qualification. Public file uploads remain strictly
+                gated behind the SHA-256 fixture allowlist (
+                <span className="mono">GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED = false</span>).
+              </p>
+            </div>
+            {intakeMode === 'bounded-general-synthetic-qualification' && (
+              <span className="tag tag-teal mono" data-testid="controlled-synthetic-active-badge">
+                Generated synthetic qualification active
+              </span>
+            )}
+          </div>
+
+          <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem', alignItems: 'flex-end' }}>
+            <div className="field" style={{ flex: '1 1 320px', marginBottom: 0 }}>
+              <label htmlFor="controlled-synthetic-preset-select">
+                Application-generated synthetic qualification table
+              </label>
+              <select
+                id="controlled-synthetic-preset-select"
+                className="select"
+                value={selectedQualificationPresetId}
+                disabled={disabled || applyingImport}
+                data-testid="controlled-synthetic-preset-select"
+                onChange={(event) => {
+                  const nextId = event.target.value;
+                  setSelectedQualificationPresetId(nextId);
+                  const found = CONTROLLED_SYNTHETIC_QUALIFICATION_PRESETS.find(
+                    (p) => p.id === nextId,
+                  );
+                  if (found) {
+                    setExplicitDelimiter(found.delimiter);
+                  }
+                }}
+              >
+                {CONTROLLED_SYNTHETIC_QUALIFICATION_PRESETS.map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="btn"
+              disabled={disabled || applyingImport}
+              onClick={() => void handleStageControlledQualificationPreset()}
+              data-testid="stage-controlled-synthetic-preset-btn"
+            >
+              Stage generated synthetic table
+            </button>
+          </div>
+        </div>
+
         {intakeError && (
           <div className="banner banner-error" role="alert" data-testid="delimited-intake-error">
             <strong>Intake rejected:</strong> {intakeError}
@@ -529,11 +682,40 @@ export function DataOperationsPanel({
       {/* Step 2: Positional Column Mapping & Loss Summary */}
       {rawStage && mappingSpec && stagedTable && reviewEvaluation && snapshot && (
         <>
+          {formulaFindings.length > 0 && (
+            <div
+              className="banner banner-warning stack-sm"
+              role="status"
+              data-testid="staged-formula-findings"
+            >
+              <div>
+                <strong>
+                  Spreadsheet formula-trigger inspection ({formulaFindings.length}{' '}
+                  {formulaFindings.length === 1 ? 'cell' : 'cells'} flagged):
+                </strong>{' '}
+                Cells starting with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>,
+                tab, or CR are stored as inert literal text in canonical terminology (preserving
+                scientific notation) and neutralized with a leading apostrophe on CSV/TSV export.
+              </div>
+              <div className="mono small">
+                {formulaFindings
+                  .slice(0, 5)
+                  .map(
+                    (f) =>
+                      `Row #${f.rowNumber} [${f.headerName}]: ${JSON.stringify(f.rawPreview)}`,
+                  )
+                  .join(' · ')}
+                {formulaFindings.length > 5 ? ` · (+${formulaFindings.length - 5} more)` : ''}
+              </div>
+            </div>
+          )}
+
           <StagingMappingCard
             rawStage={rawStage}
             mappingSpec={mappingSpec}
             stagedTable={stagedTable}
             applyingImport={applyingImport}
+            lockedByCommittedBatch={hasCommittedBatches}
             onUpdateMapping={handleUpdateMapping}
           />
 
@@ -652,6 +834,7 @@ export function DataOperationsPanel({
                 <tbody>
                   {pageRows.map((item) => {
                     const { row } = item;
+                    const isRowCommitted = committedRowIdSet.has(row.rowId);
                     return (
                       <tr key={row.rowId} data-testid={`staged-row-${row.rowNumber}`}>
                         <td className="mono small">
@@ -660,6 +843,14 @@ export function DataOperationsPanel({
                             L{row.startLine}
                             {row.endLine !== row.startLine ? `–${row.endLine}` : ''}
                           </div>
+                          {isRowCommitted && (
+                            <span
+                              className="tag tag-teal mono"
+                              data-testid={`staged-row-committed-badge-${row.rowNumber}`}
+                            >
+                              committed
+                            </span>
+                          )}
                         </td>
                         <td>
                           {row.wasTransformed ? (
@@ -735,7 +926,7 @@ export function DataOperationsPanel({
                             <select
                               aria-label={`Decision for row ${row.rowNumber}`}
                               className="select"
-                              disabled={applyingImport}
+                              disabled={applyingImport || isRowCommitted}
                               value={item.decision.action}
                               data-testid={`decision-select-row-${row.rowNumber}`}
                               onChange={(e) => {
@@ -866,6 +1057,15 @@ export function DataOperationsPanel({
             freshnessConfirmed={freshnessConfirmed}
             applyingImport={applyingImport}
             disabled={disabled}
+            batchPlan={displayedBatchPlan}
+            activeBatchIndex={activeBatchIndex}
+            committedRowIds={committedRowIds}
+            committedOperationCount={committedOperationCount}
+            committedBatchCount={committedBatchCount}
+            multiBatchReReviewRequiredReason={multiBatchReReviewRequiredReason}
+            onConfirmRemainingMultiBatchDecisions={() =>
+              controllerRef.current?.confirmRemainingMultiBatchDecisions()
+            }
             onBuildProposal={handleBuildProposal}
             onOfferPreCommitBackup={handleOfferPreCommitBackup}
             onSetPreCommitAck={(checked) => controllerRef.current?.setPreCommitAck(checked)}

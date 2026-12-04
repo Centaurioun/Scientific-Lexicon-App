@@ -123,6 +123,7 @@ export interface StagedMappedTable {
   readonly sourceName: string;
   readonly sourceRawByteSha256: string;
   readonly baseLibraryRevision: number;
+  readonly baseLibraryGeneration?: string;
   readonly mapping: StagingMappingSpec;
   readonly headers: readonly PositionalHeaderColumn[];
   readonly duplicateHeaderColumns: readonly PositionalHeaderColumn[];
@@ -270,6 +271,7 @@ export function applyStagingMapping(
   rawStage: RawDelimitedStage,
   mappingInput: StagingMappingSpec,
   baseLibraryRevision: number,
+  baseLibraryGeneration?: string,
 ): StagedMappedTable {
   const mapping = validateStagingMappingSpec(mappingInput, rawStage.headers.length);
 
@@ -453,6 +455,7 @@ export function applyStagingMapping(
     sourceName: rawStage.sourceName,
     sourceRawByteSha256: rawStage.rawByteSha256,
     baseLibraryRevision,
+    ...(baseLibraryGeneration !== undefined ? { baseLibraryGeneration } : {}),
     mapping,
     headers: rawStage.headers,
     duplicateHeaderColumns,
@@ -467,15 +470,18 @@ export function applyStagingMapping(
 }
 
 /**
- * Deterministic fingerprint over source raw digest, base library revision, and mapping configuration.
- * Any change to source file, column mapping, transform mode, or library revision invalidates previous
- * staging decisions and change proposals.
+ * Deterministic fingerprint over source raw digest, base library revision/generation, and mapping configuration.
+ * Any change to source file, column mapping, transform mode, library generation, or library revision
+ * invalidates previous staging decisions and change proposals.
  */
 export function computeStagingSessionFingerprint(table: StagedMappedTable): string {
   return canonicalJson({
     mappingVersion: table.mappingVersion,
     sourceRawByteSha256: table.sourceRawByteSha256,
     baseLibraryRevision: table.baseLibraryRevision,
+    ...(table.baseLibraryGeneration !== undefined
+      ? { baseLibraryGeneration: table.baseLibraryGeneration }
+      : {}),
     mapping: table.mapping,
   });
 }

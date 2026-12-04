@@ -17,6 +17,7 @@ import type {
   StagedMappedTable,
 } from '@/domain/staging-mapping';
 import type { StagedReviewEvaluation } from '@/domain/staging-review';
+import type { MultiBatchImportSlot } from './data-operations-controller';
 
 function encodeLanguageUseOption(lang: LanguageUse): string {
   if (lang.kind === 'shared') return 'shared';
@@ -38,6 +39,7 @@ export interface StagingMappingCardProps {
   readonly mappingSpec: StagingMappingSpec;
   readonly stagedTable: StagedMappedTable;
   readonly applyingImport: boolean;
+  readonly lockedByCommittedBatch?: boolean;
   readonly onUpdateMapping: (updater: (prev: StagingMappingSpec) => StagingMappingSpec) => void;
 }
 
@@ -46,8 +48,10 @@ export function StagingMappingCard({
   mappingSpec,
   stagedTable,
   applyingImport,
+  lockedByCommittedBatch = false,
   onUpdateMapping,
 }: StagingMappingCardProps) {
+  const controlsDisabled = applyingImport || lockedByCommittedBatch;
   return (
     <div className="setup-card stack-sm" style={{ padding: '1rem' }} data-testid="staging-mapping-card">
       <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
@@ -55,8 +59,17 @@ export function StagingMappingCard({
         <span className="mono small muted">
           Source SHA-256: {rawStage.rawByteSha256.slice(0, 16)}… · Base Rev{' '}
           {stagedTable.baseLibraryRevision}
+          {stagedTable.baseLibraryGeneration
+            ? ` · Gen ${stagedTable.baseLibraryGeneration.slice(0, 12)}…`
+            : ''}
         </span>
       </div>
+      {lockedByCommittedBatch && (
+        <div className="banner banner-info" data-testid="mapping-locked-multibatch-notice">
+          Column mapping is locked while a sequential multi-batch import is in progress so remaining
+          batches stay aligned with already-committed rows.
+        </div>
+      )}
 
       {stagedTable.duplicateHeaderColumns.length > 0 && (
         <div className="banner banner-info" data-testid="duplicate-headers-warning">
@@ -77,7 +90,7 @@ export function StagingMappingCard({
             id="mapping-term-col"
             className="select"
             value={mappingSpec.termColumnIndex}
-            disabled={applyingImport}
+            disabled={controlsDisabled}
             onChange={(e) =>
               onUpdateMapping((prev) => ({
                 ...prev,
@@ -99,7 +112,7 @@ export function StagingMappingCard({
             id="mapping-text-transform"
             className="select"
             value={mappingSpec.textTransform}
-            disabled={applyingImport}
+            disabled={controlsDisabled}
             onChange={(e) =>
               onUpdateMapping((prev) => ({
                 ...prev,
@@ -125,7 +138,7 @@ export function StagingMappingCard({
                 ? `col:${mappingSpec.languageSource.columnIndex}`
                 : `fixed:${encodeLanguageUseOption(mappingSpec.languageSource.value)}`
             }
-            disabled={applyingImport}
+            disabled={controlsDisabled}
             onChange={(e) => {
               const val = e.target.value;
               if (val.startsWith('col:')) {
@@ -172,7 +185,7 @@ export function StagingMappingCard({
               id="mapping-lang-missing-policy"
               className="select"
               value={mappingSpec.languageSource.missingPolicy}
-              disabled={applyingImport}
+              disabled={controlsDisabled}
               onChange={(e) => {
                 const policy = e.target.value as MissingLanguagePolicy;
                 onUpdateMapping((prev) =>
@@ -206,7 +219,7 @@ export function StagingMappingCard({
                 ? `col:${mappingSpec.roleSource.columnIndex}`
                 : `fixed:${mappingSpec.roleSource.value}`
             }
-            disabled={applyingImport}
+            disabled={controlsDisabled}
             onChange={(e) => {
               const val = e.target.value;
               if (val.startsWith('col:')) {
@@ -254,7 +267,7 @@ export function StagingMappingCard({
               id="mapping-role-missing-policy"
               className="select"
               value={mappingSpec.roleSource.missingPolicy}
-              disabled={applyingImport}
+              disabled={controlsDisabled}
               onChange={(e) => {
                 const policy = e.target.value as MissingRolePolicy;
                 onUpdateMapping((prev) =>
@@ -290,7 +303,7 @@ export function StagingMappingCard({
                 ? 'none'
                 : String(mappingSpec.groupKeyColumnIndex)
             }
-            disabled={applyingImport}
+            disabled={controlsDisabled}
             onChange={(e) => {
               const val = e.target.value;
               onUpdateMapping((prev) => ({
@@ -346,6 +359,13 @@ export interface ImportProposalCardProps {
   readonly freshnessConfirmed: boolean;
   readonly applyingImport: boolean;
   readonly disabled: boolean;
+  readonly batchPlan?: readonly MultiBatchImportSlot[];
+  readonly activeBatchIndex?: number;
+  readonly committedRowIds?: readonly string[];
+  readonly committedOperationCount?: number;
+  readonly committedBatchCount?: number;
+  readonly multiBatchReReviewRequiredReason?: string | null;
+  readonly onConfirmRemainingMultiBatchDecisions?: () => void;
   readonly onBuildProposal: () => Promise<void>;
   readonly onOfferPreCommitBackup: () => Promise<void>;
   readonly onSetPreCommitAck: (checked: boolean) => void;
@@ -365,20 +385,137 @@ export function ImportProposalCard({
   freshnessConfirmed,
   applyingImport,
   disabled,
+  batchPlan = [],
+  activeBatchIndex = 0,
+  committedRowIds = [],
+  committedOperationCount = 0,
+  committedBatchCount = 0,
+  multiBatchReReviewRequiredReason = null,
+  onConfirmRemainingMultiBatchDecisions,
   onBuildProposal,
   onOfferPreCommitBackup,
   onSetPreCommitAck,
   onApproveAndApply,
   onCancelProposal,
 }: ImportProposalCardProps) {
+  const remainingActionableOps =
+    reviewEvaluation.counts.createConceptCount +
+    reviewEvaluation.counts.addExpressionToExistingCount +
+    reviewEvaluation.counts.addExpressionToStagedGroupCount;
+  const isMultiBatch = batchPlan.length > 1 || committedBatchCount > 0;
+  const pendingSlot = batchPlan.find((slot) => slot.status !== 'committed') ?? null;
+  const totalBatchesCount = batchPlan.length > 0 ? batchPlan.length : 1;
+  const nextBatchNumber = pendingSlot ? pendingSlot.batchIndex + 1 : activeBatchIndex + 1;
+
   return (
     <div className="setup-card stack-sm" style={{ padding: '1rem' }} data-testid="import-proposal-card">
       <h3>4. Build immutable proposal, offer pre-commit backup &amp; commit atomically</h3>
       <p className="muted small">
-        Proposals are bound to the exact staging session fingerprint and library revision{' '}
-        <strong>Rev {snapshot.libraryRevision}</strong>. Maximum{' '}
+        Proposals are bound to the exact staging session fingerprint, library generation{' '}
+        <span className="mono">{snapshot.libraryGeneration.slice(0, 12)}…</span>, and library
+        revision <strong>Rev {snapshot.libraryRevision}</strong>. Maximum{' '}
         {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} additive operations per atomic commit.
       </p>
+
+      {isMultiBatch && (
+        <div
+          className="banner banner-info stack-sm"
+          data-testid="multi-batch-plan-summary"
+        >
+          <div>
+            <strong>
+              Reviewed Sequential Multi-Batch Plan ({totalBatchesCount} atomic batches — not
+              globally atomic across batches):
+            </strong>{' '}
+            This reviewed table exceeds{' '}
+            {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} operations. Each batch is
+            individually previewed, backed up, acknowledged, and committed atomically (&lt;={' '}
+            {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} actual ChangeOps) without splitting
+            any concept group. If a later batch fails or is cancelled, already-committed batches
+            remain preserved.
+          </div>
+
+          <div className="metrics-strip">
+            <div className="metric-chip">
+              <span>Committed Batches</span>
+              <strong data-testid="multibatch-committed-batches">
+                {committedBatchCount} / {totalBatchesCount}
+              </strong>
+            </div>
+            <div className="metric-chip">
+              <span>Committed Rows / Ops</span>
+              <strong data-testid="multibatch-committed-rows">
+                {committedRowIds.length} rows ({committedOperationCount} ops)
+              </strong>
+            </div>
+            <div className="metric-chip">
+              <span>Remaining Actionable Rows</span>
+              <strong data-testid="multibatch-remaining-rows">{remainingActionableOps}</strong>
+            </div>
+            {pendingSlot && (
+              <div className="metric-chip">
+                <span>Next Batch Size</span>
+                <strong data-testid="multibatch-next-batch-ops">
+                  Batch {pendingSlot.batchIndex + 1}: {pendingSlot.actualOperationCount} ops
+                </strong>
+              </div>
+            )}
+          </div>
+
+          <div
+            className="row-inline"
+            style={{ flexWrap: 'wrap', gap: '0.4rem' }}
+            data-testid="multi-batch-status-list"
+          >
+            {batchPlan.map((slot) => {
+              const badgeClass =
+                slot.status === 'committed'
+                  ? 'tag tag-teal mono'
+                  : slot.status === 'failed'
+                    ? 'tag tag-amber mono'
+                    : 'tag tag-mono mono';
+              return (
+                <span
+                  key={slot.batchIndex}
+                  className={badgeClass}
+                  data-testid={`multibatch-slot-${slot.batchIndex + 1}`}
+                  title={slot.error ?? undefined}
+                >
+                  Batch {slot.batchIndex + 1}/{slot.totalBatches}: {slot.status} (
+                  {slot.actualOperationCount} ops
+                  {slot.appliedRevision !== null ? ` · Rev ${slot.appliedRevision}` : ''})
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {multiBatchReReviewRequiredReason && (
+        <div
+          className="banner banner-warning stack-sm"
+          role="alert"
+          data-testid="multibatch-rereview-required-banner"
+        >
+          <div>
+            <strong>Re-review required for remaining rows:</strong>{' '}
+            {multiBatchReReviewRequiredReason}
+          </div>
+          {onConfirmRemainingMultiBatchDecisions && (
+            <div>
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={applyingImport || disabled}
+                onClick={onConfirmRemainingMultiBatchDecisions}
+                data-testid="confirm-remaining-multibatch-btn"
+              >
+                Confirm remaining row decisions for Rev {snapshot.libraryRevision}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {planningError && (
         <div className="banner banner-error" role="alert" data-testid="import-planning-error">
@@ -399,7 +536,9 @@ export function ImportProposalCard({
           onClick={() => void onBuildProposal()}
           data-testid="build-import-proposal-btn"
         >
-          Build immutable import proposal
+          {isMultiBatch
+            ? `Build immutable proposal for Batch ${nextBatchNumber} of ${totalBatchesCount}`
+            : 'Build immutable import proposal'}
         </button>
       </div>
 
@@ -409,7 +548,11 @@ export function ImportProposalCard({
           style={{ marginTop: '0.5rem' }}
           data-testid="planned-import-preview"
         >
-          <p className="status-label">IMMUTABLE ADDITIVE CHANGE PROPOSAL</p>
+          <p className="status-label">
+            {plannedImport.summary.totalBatches > 1
+              ? `IMMUTABLE ADDITIVE CHANGE PROPOSAL — BATCH ${plannedImport.summary.batchIndex + 1} OF ${plannedImport.summary.totalBatches}`
+              : 'IMMUTABLE ADDITIVE CHANGE PROPOSAL'}
+          </p>
           <div className="metrics-strip">
             <div className="metric-chip">
               <span>Base Revision</span>
@@ -514,7 +657,11 @@ export function ImportProposalCard({
               onClick={() => void onApproveAndApply()}
               data-testid="approve-apply-import-btn"
             >
-              {applyingImport ? 'Committing atomic batch…' : 'Approve and apply import batch'}
+              {applyingImport
+                ? 'Committing atomic batch…'
+                : plannedImport.summary.totalBatches > 1
+                  ? `Approve and apply Batch ${plannedImport.summary.batchIndex + 1} of ${plannedImport.summary.totalBatches}`
+                  : 'Approve and apply import batch'}
             </button>
             <button
               type="button"

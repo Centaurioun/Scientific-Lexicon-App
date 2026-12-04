@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   MAX_WORKSPACE_BUNDLE_BYTES,
   extractIndependentlyRestorableFiles,
@@ -21,11 +21,12 @@ function triggerDownload(filename: string, content: string): void {
 }
 
 /**
- * H01 / F10 — Non-destructive Workspace Bundle Inspector & Independent Component Extractor
+ * H01 / F10 / FC-B09 — Non-destructive Workspace Bundle Inspector & Independent Component Extractor
  *
  * Verifies the outer bundle SHA-256 digest and nested Lexicon + Phrasebank digests before
  * offering the two independently restorable component files (`termforge-backup` and
- * `termforge-phrasebank`). Keeps `combinedCrossStoreDestructiveRestoreEnabled: false`.
+ * `termforge-phrasebank`). Guards against stale async file-read races with a monotonic
+ * selection generation counter. Keeps `combinedCrossStoreDestructiveRestoreEnabled: false`.
  */
 export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: boolean }) {
   const [bundleFileName, setBundleFileName] = useState('');
@@ -37,8 +38,24 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
     readonly phrasebankPresent: boolean;
     readonly files: ExtractedWorkspaceBackupFiles;
   } | null>(null);
+  const selectionGenRef = useRef(0);
+
+  useEffect(() => {
+    const genRef = selectionGenRef;
+    return () => {
+      genRef.current += 1;
+    };
+  }, []);
+
+  const handleClearBundleSelection = () => {
+    selectionGenRef.current += 1;
+    setBundleFileName('');
+    setBundleError(null);
+    setExtracted(null);
+  };
 
   const handleSelectBundleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const capturedGen = ++selectionGenRef.current;
     const file = e.target.files?.[0];
     e.target.value = '';
     setBundleError(null);
@@ -56,7 +73,9 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
     }
     try {
       const text = await file.text();
+      if (capturedGen !== selectionGenRef.current) return;
       const validated = await parseAndValidateWorkspaceBundle(text);
+      if (capturedGen !== selectionGenRef.current) return;
       const files = extractIndependentlyRestorableFiles(validated);
       setExtracted({
         bundleDigest: validated.bundleDigest,
@@ -66,6 +85,7 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
         files,
       });
     } catch (err) {
+      if (capturedGen !== selectionGenRef.current) return;
       setBundleError(
         err instanceof Error ? err.message : 'Workspace bundle failed SHA-256 digest verification.',
       );
@@ -88,19 +108,32 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
         atomic cross-store rollback is qualified.
       </p>
 
-      <div className="field">
-        <label htmlFor="workspace-bundle-file-input">
-          Select workspace bundle file (.json) to inspect
-        </label>
-        <input
-          id="workspace-bundle-file-input"
-          type="file"
-          accept=".json,application/json"
-          className="input"
-          disabled={disabled}
-          data-testid="workspace-bundle-file-input"
-          onChange={(e) => void handleSelectBundleFile(e)}
-        />
+      <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem', alignItems: 'flex-end' }}>
+        <div className="field" style={{ flex: '1 1 280px', marginBottom: 0 }}>
+          <label htmlFor="workspace-bundle-file-input">
+            Select workspace bundle file (.json) to inspect
+          </label>
+          <input
+            id="workspace-bundle-file-input"
+            type="file"
+            accept=".json,application/json"
+            className="input"
+            disabled={disabled}
+            data-testid="workspace-bundle-file-input"
+            onChange={(e) => void handleSelectBundleFile(e)}
+          />
+        </div>
+        {(bundleFileName || bundleError || extracted) && (
+          <button
+            type="button"
+            className="btn btn-sm"
+            disabled={disabled}
+            onClick={handleClearBundleSelection}
+            data-testid="clear-bundle-selection-btn"
+          >
+            Clear selection
+          </button>
+        )}
       </div>
 
       {bundleError && (

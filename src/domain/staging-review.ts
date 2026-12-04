@@ -73,6 +73,7 @@ export interface StagedReviewCounts {
 export interface StagedReviewEvaluation {
   readonly table: StagedMappedTable;
   readonly baseLibraryRevision: number;
+  readonly baseLibraryGeneration: string;
   readonly rows: readonly ReviewedStagedRow[];
   readonly counts: StagedReviewCounts;
   readonly canBuildProposal: boolean;
@@ -400,6 +401,14 @@ export function evaluateStagingReview(
     createConceptCount + addExpressionToExistingCount + addExpressionToStagedGroupCount;
 
   const blockingReasons: string[] = [];
+  if (
+    table.baseLibraryGeneration !== undefined &&
+    table.baseLibraryGeneration !== snapshot.libraryGeneration
+  ) {
+    blockingReasons.push(
+      `Stale staging library generation: staged against "${table.baseLibraryGeneration}", but current library snapshot is "${snapshot.libraryGeneration}". Reload latest snapshot before building a proposal.`,
+    );
+  }
   if (table.hasBlockingParseIssues) {
     blockingReasons.push(
       'Delimited source contains blocking parse issues (irregular column count or blank-line errors).',
@@ -424,6 +433,7 @@ export function evaluateStagingReview(
   return deepFreeze({
     table,
     baseLibraryRevision: snapshot.libraryRevision,
+    baseLibraryGeneration: snapshot.libraryGeneration,
     rows: reviewedRows,
     counts: {
       totalRows: table.rows.length,

@@ -45,11 +45,17 @@ export interface WorkspaceBundleEnvelopeV1 {
   readonly bundleDigest: string;
 }
 
+export interface WorkspaceBundlePhrasebankRecord {
+  readonly workspaceId?: string;
+  readonly workspaceGeneration?: string;
+  readonly workspaceRevision?: number;
+  readonly snapshotDigest?: string;
+  readonly snapshot: PhraseEditorialWorkspaceSnapshot;
+}
+
 export interface WorkspaceBundleStoreReader {
   snapshot(): Promise<LibrarySnapshot>;
-  readPhrasebankWorkspace(): Promise<{
-    readonly snapshot: PhraseEditorialWorkspaceSnapshot;
-  } | null>;
+  readPhrasebankWorkspace(): Promise<WorkspaceBundlePhrasebankRecord | null>;
 }
 
 export interface ExtractedWorkspaceBackupFiles {
@@ -147,27 +153,65 @@ export async function createWorkspaceBundleEnvelope(params: {
   });
 }
 
-function phrasebankIdentityKey(
-  record:
-    | {
-        readonly workspaceGeneration?: string;
-        readonly snapshotDigest?: string;
-        readonly snapshot: PhraseEditorialWorkspaceSnapshot;
-      }
-    | null,
-): string {
+function assertAuthoritativePhrasebankRecord(
+  record: WorkspaceBundlePhrasebankRecord,
+): {
+  readonly workspaceId: string;
+  readonly workspaceGeneration: string;
+  readonly workspaceRevision: number;
+  readonly snapshotDigest: string;
+  readonly snapshot: PhraseEditorialWorkspaceSnapshot;
+} {
+  if (!record || typeof record !== 'object' || !record.snapshot || typeof record.snapshot !== 'object') {
+    throw new Error(
+      'Workspace bundle export aborted: local Phrasebank store returned an invalid workspace snapshot.',
+    );
+  }
+  const gen =
+    typeof record.workspaceGeneration === 'string' ? record.workspaceGeneration.trim() : '';
+  const dig = typeof record.snapshotDigest === 'string' ? record.snapshotDigest.trim() : '';
+  if (gen.length === 0 || dig.length === 0) {
+    throw new Error(
+      'Workspace bundle export aborted: local Phrasebank store record is missing authoritative identity metadata (workspaceGeneration or snapshotDigest). No partial bundle was written.',
+    );
+  }
+  const snapRev = record.snapshot.workspaceRevision;
+  if (!Number.isInteger(snapRev) || snapRev < 0) {
+    throw new Error(
+      'Workspace bundle export aborted: local Phrasebank snapshot revision is invalid.',
+    );
+  }
+  if (record.workspaceRevision !== undefined && record.workspaceRevision !== snapRev) {
+    throw new Error(
+      `Workspace bundle export aborted: Phrasebank record revision (${record.workspaceRevision}) disagrees with snapshot revision (${snapRev}).`,
+    );
+  }
+  const workspaceId =
+    typeof record.workspaceId === 'string' && record.workspaceId.trim().length > 0
+      ? record.workspaceId.trim()
+      : 'default';
+  return {
+    workspaceId,
+    workspaceGeneration: gen,
+    workspaceRevision: snapRev,
+    snapshotDigest: dig,
+    snapshot: record.snapshot,
+  };
+}
+
+function phrasebankIdentityKey(record: WorkspaceBundlePhrasebankRecord | null): string {
   if (!record) return 'absent';
-  const s = record.snapshot;
-  const gen = record.workspaceGeneration ?? 'gen-default';
-  const dig = record.snapshotDigest ?? 'no-digest';
-  return `${gen}:${s.workspaceRevision}:${dig}:${s.phrases.length}:${s.variants.length}:${s.rules.length}:${s.profiles.length}:${s.phrases.map((p) => `${p.id}@${p.revision}`).join(',')}`;
+  const auth = assertAuthoritativePhrasebankRecord(record);
+  const s = auth.snapshot;
+  return `${auth.workspaceId}:${auth.workspaceGeneration}:${auth.workspaceRevision}:${auth.snapshotDigest}:${s.phrases.length}:${s.variants.length}:${s.rules.length}:${s.profiles.length}:${s.phrases.map((p) => `${p.id}@${p.revision}`).join(',')}`;
 }
 
 /**
- * H01: Consistently capture both Lexicon and Phrasebank snapshots before creating
- * a workspace bundle. Never swallows Phrasebank read errors as "absent", and
- * re-verifies generation/revision consistency across both stores (retrying once
- * before aborting if either store mutated mid-capture).
+ * H01 / FC-B09: Consistently capture both Lexicon and Phrasebank snapshots before creating
+ * a workspace bundle. Never swallows Phrasebank read errors as "absent", requires complete
+ * authoritative Phrasebank identity metadata when present (never substituting placeholder
+ * defaults), and re-verifies generation/revision/digest consistency across both read windows
+ * (retrying boundedly before aborting if either store mutated mid-capture).
  */
 export async function captureConsistentWorkspaceBundle(
   reader: WorkspaceBundleStoreReader,
@@ -181,7 +225,7 @@ export async function captureConsistentWorkspaceBundle(
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const lexiconBefore = await reader.snapshot();
 
-    let phrasebankBefore: { readonly snapshot: PhraseEditorialWorkspaceSnapshot } | null;
+    let phrasebankBefore: WorkspaceBundlePhrasebankRecord | null;
     try {
       phrasebankBefore = await reader.readPhrasebankWorkspace();
     } catch (error) {
@@ -191,8 +235,10 @@ export async function captureConsistentWorkspaceBundle(
       );
     }
 
+    const beforePhrasebankIdentity = phrasebankIdentityKey(phrasebankBefore);
+
     const lexiconAfter = await reader.snapshot();
-    let phrasebankAfter: { readonly snapshot: PhraseEditorialWorkspaceSnapshot } | null;
+    let phrasebankAfter: WorkspaceBundlePhrasebankRecord | null;
     try {
       phrasebankAfter = await reader.readPhrasebankWorkspace();
     } catch (error) {
@@ -202,13 +248,22 @@ export async function captureConsistentWorkspaceBundle(
       );
     }
 
-    const lexiconStable =
+    const afterPhrasebankIdentity = phrasebankIdentityKey(phrasebankAfter);
+
+    const lexiconHeaderStable =
       lexiconBefore.libraryGeneration === lexiconAfter.libraryGeneration &&
       lexiconBefore.libraryRevision === lexiconAfter.libraryRevision;
-    const phrasebankStable =
-      phrasebankIdentityKey(phrasebankBefore) === phrasebankIdentityKey(phrasebankAfter);
+    const phrasebankStable = beforePhrasebankIdentity === afterPhrasebankIdentity;
 
-    if (lexiconStable && phrasebankStable) {
+    if (lexiconHeaderStable && phrasebankStable) {
+      const [beforeLexDigest, afterLexDigest] = await Promise.all([
+        digest(lexiconBefore),
+        digest(lexiconAfter),
+      ]);
+      if (beforeLexDigest !== afterLexDigest) {
+        continue;
+      }
+
       const bundle = await createWorkspaceBundleEnvelope({
         lexiconSnapshot: lexiconAfter,
         phrasebankSnapshot: phrasebankAfter ? phrasebankAfter.snapshot : null,

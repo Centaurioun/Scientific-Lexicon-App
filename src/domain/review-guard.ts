@@ -26,8 +26,10 @@ export interface DelimitedReviewIntentPayload {
   readonly delimiter: DelimitedDelimiter;
   readonly blankLinePolicy: BlankLinePolicy;
   readonly baseLibraryRevision: number;
+  readonly baseLibraryGeneration: string;
   readonly mappingVersion: StagingMappingSpec['mappingVersion'];
   readonly mapping: StagingMappingSpec;
+  readonly batchRowIds?: readonly string[];
   readonly orderedRowDecisions: readonly DelimitedReviewIntentDecisionRecord[];
 }
 
@@ -56,6 +58,7 @@ export interface PreCommitBackupProof {
   readonly batchId: string;
   readonly reviewIntentDigest: string;
   readonly snapshotRevision: number;
+  readonly snapshotGeneration: string;
   readonly backupDigest: string;
   readonly filename: string;
   readonly byteLength: number;
@@ -72,6 +75,7 @@ export interface CommitProposalSummary {
   readonly digest: string;
   readonly batchId: string;
   readonly baseLibraryRevision: number;
+  readonly libraryGeneration?: string;
 }
 
 export interface CommitAuthorizationCheckInput {
@@ -95,6 +99,10 @@ export type CommitAuthorizationResult =
  * user decisions (including skip, unresolved, create-new-concept, link-existing-concept + target,
  * and link-staged-group + groupKey). Zero ambiguous string concatenation.
  */
+export interface DelimitedReviewIntentOptions {
+  readonly batchRowIds?: readonly string[];
+}
+
 export function buildDelimitedReviewIntentPayload(
   rawStage: {
     readonly rawByteSha256: string;
@@ -102,6 +110,7 @@ export function buildDelimitedReviewIntentPayload(
     readonly blankLinePolicy: BlankLinePolicy;
   },
   review: StagedReviewEvaluation,
+  options?: DelimitedReviewIntentOptions,
 ): DelimitedReviewIntentPayload {
   const sourceRawByteSha256 = rawStage.rawByteSha256;
 
@@ -127,8 +136,10 @@ export function buildDelimitedReviewIntentPayload(
     delimiter: rawStage.delimiter,
     blankLinePolicy: rawStage.blankLinePolicy,
     baseLibraryRevision: review.baseLibraryRevision,
+    baseLibraryGeneration: review.baseLibraryGeneration,
     mappingVersion: review.table.mappingVersion,
     mapping: review.table.mapping,
+    ...(options?.batchRowIds ? { batchRowIds: [...options.batchRowIds] } : {}),
     orderedRowDecisions,
   });
 }
@@ -140,8 +151,9 @@ export function computeDelimitedReviewIntentCanonical(
     readonly blankLinePolicy: BlankLinePolicy;
   },
   review: StagedReviewEvaluation,
+  options?: DelimitedReviewIntentOptions,
 ): string {
-  return canonicalJson(buildDelimitedReviewIntentPayload(rawStage, review));
+  return canonicalJson(buildDelimitedReviewIntentPayload(rawStage, review, options));
 }
 
 export async function computeDelimitedReviewIntentDigest(
@@ -151,8 +163,9 @@ export async function computeDelimitedReviewIntentDigest(
     readonly blankLinePolicy: BlankLinePolicy;
   },
   review: StagedReviewEvaluation,
+  options?: DelimitedReviewIntentOptions,
 ): Promise<string> {
-  return digest(buildDelimitedReviewIntentPayload(rawStage, review));
+  return digest(buildDelimitedReviewIntentPayload(rawStage, review, options));
 }
 
 /**
@@ -222,6 +235,7 @@ export async function createValidatedPreCommitBackupOffer(params: {
     batchId: params.batchId,
     reviewIntentDigest: params.reviewIntentDigest,
     snapshotRevision: envelope.snapshot.libraryRevision,
+    snapshotGeneration: envelope.snapshot.libraryGeneration,
     backupDigest: envelope.digest,
     filename,
     byteLength,
@@ -261,6 +275,16 @@ export function verifyPreCommitCommitAuthorization(
     return {
       ok: false,
       reason: 'Current authoritative library snapshot is unavailable.',
+    };
+  }
+
+  if (
+    input.plannedProposal.libraryGeneration &&
+    input.plannedProposal.libraryGeneration !== input.authoritativeSnapshot.libraryGeneration
+  ) {
+    return {
+      ok: false,
+      reason: `Proposal targets library generation "${input.plannedProposal.libraryGeneration}", but authoritative snapshot is at generation "${input.authoritativeSnapshot.libraryGeneration}". Reload and rebuild the proposal against the current library generation.`,
     };
   }
 
@@ -309,6 +333,16 @@ export function verifyPreCommitCommitAuthorization(
       ok: false,
       reason:
         'Existing pre-commit backup offer is stale because review decisions or mapping changed. Offer a fresh backup.',
+    };
+  }
+
+  if (
+    input.backupProof.snapshotGeneration &&
+    input.backupProof.snapshotGeneration !== input.authoritativeSnapshot.libraryGeneration
+  ) {
+    return {
+      ok: false,
+      reason: `Pre-commit backup offer was generated for library generation "${input.backupProof.snapshotGeneration}", but current library generation is "${input.authoritativeSnapshot.libraryGeneration}". Offer a fresh pre-commit backup.`,
     };
   }
 

@@ -20,6 +20,7 @@ export class ImportPlanningError extends Error {
 
 export interface ImportPlanSummary {
   readonly baseLibraryRevision: number;
+  readonly baseLibraryGeneration: string;
   readonly sourceRawByteSha256: string;
   readonly totalStagedRows: number;
   readonly totalOperations: number;
@@ -33,6 +34,9 @@ export interface ImportPlanSummary {
   readonly unmappedNonEmptyCellCount: number;
   readonly transformedRowCount: number;
   readonly formulaWarningRowCount: number;
+  readonly batchRowIds: readonly string[];
+  readonly batchIndex: number;
+  readonly totalBatches: number;
   readonly provenanceLimitationDisclosure: string;
 }
 
@@ -46,6 +50,14 @@ export interface BuildAdditiveImportPlanOptions {
   timestamp?: string;
   idGenerator?: () => string;
   importFormat?: 'csv' | 'tsv';
+  /**
+   * Optional explicit subset of actionable row IDs for one reviewed batch in a sequential
+   * multi-batch import. Must not split a staged group's `create-new-concept` root from its
+   * `link-staged-group` rows and must produce <= 250 actual ChangeOps.
+   */
+  batchRowIds?: readonly string[];
+  batchIndex?: number;
+  totalBatches?: number;
 }
 
 export const PROVENANCE_LIMITATION_DISCLOSURE =
@@ -71,6 +83,16 @@ export async function buildAdditiveImportPlan(
   snapshot: LibrarySnapshot,
   options: BuildAdditiveImportPlanOptions = {},
 ): Promise<PlannedAdditiveImport> {
+  if (
+    review.baseLibraryGeneration !== snapshot.libraryGeneration ||
+    (review.table.baseLibraryGeneration !== undefined &&
+      review.table.baseLibraryGeneration !== snapshot.libraryGeneration)
+  ) {
+    throw new ImportPlanningError(
+      `Stale staging review generation: staging was evaluated against library generation "${review.table.baseLibraryGeneration ?? review.baseLibraryGeneration}", but current library snapshot is at generation "${snapshot.libraryGeneration}". Reload and review against the current library generation.`,
+    );
+  }
+
   if (
     review.baseLibraryRevision !== snapshot.libraryRevision ||
     review.table.baseLibraryRevision !== snapshot.libraryRevision
@@ -121,7 +143,60 @@ export async function buildAdditiveImportPlan(
     );
   }
 
-  const actionableRows = review.rows.filter((r) => r.isActionableOperation);
+  const allActionableRows = review.rows.filter((r) => r.isActionableOperation);
+  let actionableRows = allActionableRows;
+
+  if (options.batchRowIds !== undefined) {
+    if (options.batchRowIds.length === 0) {
+      throw new ImportPlanningError('Batch row selection cannot be empty.');
+    }
+    const requestedSet = new Set<string>();
+    for (const rowId of options.batchRowIds) {
+      if (requestedSet.has(rowId)) {
+        throw new ImportPlanningError(`Duplicate row ID "${rowId}" in batch row selection.`);
+      }
+      requestedSet.add(rowId);
+    }
+
+    const actionableById = new Map(allActionableRows.map((r) => [r.row.rowId, r]));
+    for (const rowId of requestedSet) {
+      if (!actionableById.has(rowId)) {
+        throw new ImportPlanningError(
+          `Batch row "${rowId}" is not an actionable reviewed row in the current staging evaluation.`,
+        );
+      }
+    }
+
+    // Verify no staged group is split across batch boundaries
+    const selectedGroupKeys = new Set<string>();
+    for (const rowId of requestedSet) {
+      const item = actionableById.get(rowId)!;
+      if (
+        item.row.groupKey &&
+        (item.decision.action === 'create-new-concept' ||
+          item.decision.action === 'link-staged-group')
+      ) {
+        selectedGroupKeys.add(item.row.groupKey);
+      }
+    }
+
+    for (const item of allActionableRows) {
+      if (
+        item.row.groupKey &&
+        selectedGroupKeys.has(item.row.groupKey) &&
+        (item.decision.action === 'create-new-concept' ||
+          item.decision.action === 'link-staged-group') &&
+        !requestedSet.has(item.row.rowId)
+      ) {
+        throw new ImportPlanningError(
+          `Batch selection splits staged group "${item.row.groupKey}" across batches (missing row "${item.row.rowId}"). Keep all rows of a created concept group in the same atomic batch.`,
+        );
+      }
+    }
+
+    actionableRows = allActionableRows.filter((r) => requestedSet.has(r.row.rowId));
+  }
+
   if (actionableRows.length === 0) {
     throw new ImportPlanningError(
       'No actionable rows are selected for import. Select at least one row to create or link.',
@@ -323,6 +398,12 @@ export async function buildAdditiveImportPlan(
     }
   }
 
+  if (ops.length > DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations) {
+    throw new ImportPlanningError(
+      `Actual ChangeOp count (${ops.length}) exceeds the maximum atomic batch limit of ${DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} operations.`,
+    );
+  }
+
   const payload: ChangePayload = {
     schemaVersion: 2,
     libraryGeneration: snapshot.libraryGeneration,
@@ -342,6 +423,7 @@ export async function buildAdditiveImportPlan(
     sessionFingerprint: computeStagingSessionFingerprint(review.table),
     summary: {
       baseLibraryRevision: snapshot.libraryRevision,
+      baseLibraryGeneration: snapshot.libraryGeneration,
       sourceRawByteSha256: review.table.sourceRawByteSha256,
       totalStagedRows: review.counts.totalRows,
       totalOperations: ops.length,
@@ -355,6 +437,9 @@ export async function buildAdditiveImportPlan(
       unmappedNonEmptyCellCount,
       transformedRowCount: review.table.transformedRowCount,
       formulaWarningRowCount: review.table.formulaWarningRowCount,
+      batchRowIds: orderedActionableRows.map((item) => item.row.rowId),
+      batchIndex: options.batchIndex ?? 0,
+      totalBatches: options.totalBatches ?? 1,
       provenanceLimitationDisclosure: PROVENANCE_LIMITATION_DISCLOSURE,
     },
   });
