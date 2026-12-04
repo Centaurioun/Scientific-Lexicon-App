@@ -79,6 +79,16 @@ test.describe('WP06 Scientific Writing QA — End-to-End Session & Privacy Verif
     await homonymRow.click();
     await expect(page.getByTestId('qa-highlighted-span')).toHaveText('plaque');
 
+    // Characterize the same protected/homonym findings across both render modes.
+    await page.getByTestId('qa-findings-table-toggle').click();
+    await expect(page.getByTestId('qa-finding-row-protected-expression-review').first()).toContainText('PROTECTED');
+    await expect(page.getByTestId('qa-finding-row-protected-expression-review').first()).toContainText('None');
+    await expect(page.getByTestId('qa-finding-row-ambiguous-homonym').first()).toContainText('None');
+    await expect(page.getByTestId('qa-highlighted-span')).toHaveText('plaque');
+    await page.getByTestId('qa-findings-grouped-toggle').click();
+    await expect(page.getByTestId('qa-passage-grouped-list')).toBeVisible();
+    await expect(page.getByTestId('qa-highlighted-span')).toHaveText('plaque');
+
     // Inspect Scoped Glossary, Phrase References, and Coverage tabs
     await page.getByTestId('tab-qa-glossary').click();
     await expect(page.getByTestId('qa-glossary-panel')).toContainText('syn-c-perio');
