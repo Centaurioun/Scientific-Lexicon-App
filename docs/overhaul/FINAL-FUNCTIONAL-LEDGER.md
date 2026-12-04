@@ -211,3 +211,7 @@
 
 
 
+
+## Architect review — FC07 progression / FC08A dispatch (2026-12-04)
+- Latest exact-head d5bb540e924cdb2c206b19a137d4c22ef2c024cc native [47301260811](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47301260811): 386/386 units (96 files), lock/npm ci/gate 4/4/typecheck/build/perf 2/2/audit/integrity PASS; 41/48 E2E, overall FAILURE. FC07 dedicated native test PASS. Prior 47299801112 also 41/48 with S2 failure instead of export/recovery. Six recurring failures remain (Library denied storage, R8/S4/S5/S6/S7 403 console errors); root cause not established. FC07 accepted for progression, not overall acceptance. Real WASM, derived-store/multitab, hosted install and scientific quality remain unqualified.
+- FC08 split under delegated scope sizing: FC-B08A terminology workflow integration (Discover/Lexicon/Enrichment); FC-B08B Phrasebank/Academic Studio. A published for explicit Owner dispatch only; no source implementation or new runtime verification by Architect. FC08 status PENDING before A delivery, PARTIAL after A only. FC09–10 pending. No gate change.
