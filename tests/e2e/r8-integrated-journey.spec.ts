@@ -216,6 +216,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
       const freshPage = await freshContext.newPage();
       monitorRequests(freshPage);
       await freshPage.goto(`${appOrigin}/exchange`);
+      await expect(freshPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
       await freshPage.getByLabel(/Select portable backup file/i).setInputFiles({
         name: 'r8-canonical-rev4.json',
         mimeType: 'application/json',

@@ -25,6 +25,7 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
   const v1Text = serializeBackupV1File(v1Backup);
 
   await page.goto('/exchange');
+  await expect(page.getByLabel(/Select portable backup file/i)).toBeEnabled();
   await page.getByLabel(/Select portable backup file/i).setInputFiles({
     name: 'frozen-v1.json',
     mimeType: 'application/json',

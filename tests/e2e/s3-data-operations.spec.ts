@@ -18,6 +18,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
     await expect(page.getByTestId('quality-inspector-panel')).toBeVisible();
 
     // 1. Reject unapproved arbitrary CSV upload fail-closed before staging
+    await expect(page.getByTestId('synthetic-delimited-file-input')).toBeEnabled();
     await page.getByTestId('synthetic-delimited-file-input').setInputFiles({
       name: 'unapproved-real-spreadsheet.csv',
       mimeType: 'text/csv',
@@ -156,6 +157,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
     const emptyContext = await context.browser()!.newContext();
     const emptyPage = await emptyContext.newPage();
     await emptyPage.goto('/exchange');
+    await expect(emptyPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
     await emptyPage.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'wp03-post-import-backup.json',
       mimeType: 'application/json',

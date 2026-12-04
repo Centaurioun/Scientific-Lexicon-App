@@ -51,7 +51,11 @@ test.describe('WP02 D11: Integrated synthetic Markdown -> S2 review -> approve -
     const freshContext = await browser.newContext();
     const freshPage = await freshContext.newPage();
     await freshPage.goto('/exchange');
-    await freshPage.locator('#backup-file-input').setInputFiles(backupPath!);
+    const restoreInput = freshPage.locator('#backup-file-input');
+    // File selection must wait for the authoritative empty-library snapshot.
+    await expect(restoreInput).toBeEnabled();
+    await restoreInput.setInputFiles(backupPath!);
+    await expect(freshPage.getByTestId('restore-preview')).toContainText('Rev 1');
     await freshPage.getByTestId('confirm-empty-restore').click();
     await expect(freshPage.locator('main').getByRole('status')).toContainText(/Restored validated backup atomically/i);
     await freshPage.goto('/library');

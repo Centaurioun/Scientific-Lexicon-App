@@ -14,6 +14,7 @@ test.describe('FC-B09: Controlled synthetic multi-batch import and independent w
     const preset = getControlledSyntheticQualificationPreset(
       'synth-qual-multibatch-160groups-csv-v1',
     );
+    await expect(page.getByTestId('synthetic-delimited-file-input')).toBeEnabled();
     await page.getByTestId('synthetic-delimited-file-input').setInputFiles({
       name: preset.filename,
       mimeType: 'text/csv',

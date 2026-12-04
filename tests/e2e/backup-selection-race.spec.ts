@@ -64,6 +64,8 @@ test('a stale slower backup selection cannot replace or restore over the later s
   const expectedDigestB = JSON.parse(backupB).digest as string;
   await page.goto('/exchange');
   const fileInput = page.getByLabel(/Select portable backup file/i);
+  // Establish readiness before deliberately racing the two file reads below.
+  await expect(fileInput).toBeEnabled();
 
   await fileInput.setInputFiles({
     name: 'slow-A.json',

@@ -98,6 +98,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     const freshContext = await browser.newContext();
     const freshPage = await freshContext.newPage();
     await freshPage.goto('http://127.0.0.1:3100/exchange');
+    await expect(freshPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
     await freshPage.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'termforge-backup.json',
       mimeType: 'application/json',

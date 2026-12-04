@@ -21,11 +21,15 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     const bilingualFixture = APPROVED_SYNTHETIC_IMPORT_FIXTURES.find(
       (f) => f.id === 'synth-bilingual-dirty-csv-v1',
     )!;
+    // setInputFiles does not wait for the IndexedDB-backed intake control to be enabled.
+    await expect(page.getByTestId('synthetic-delimited-file-input')).toBeEnabled();
     await page.getByTestId('synthetic-delimited-file-input').setInputFiles({
       name: bilingualFixture.filename,
       mimeType: 'text/csv',
       buffer: Buffer.from(bilingualFixture.rawText, 'utf8'),
     });
+    await expect(page.getByTestId('delimited-intake-notice')).toContainText(/Verified and staged uploaded synthetic file/i);
+    await expect(page.getByTestId('staged-total-rows')).toHaveText('12');
     await page.getByTestId('build-import-proposal-btn').click();
     const importBackupPromise = page.waitForEvent('download');
     await page.getByTestId('offer-precommit-backup-btn').click();
@@ -154,13 +158,14 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     try {
       const emptyPage = await emptyContext.newPage();
       await emptyPage.goto('/exchange');
+      await expect(emptyPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
       await emptyPage.getByLabel(/Select portable backup file/i).setInputFiles({
         name: 'wp04-post-enrichment-backup.json',
         mimeType: 'application/json',
         buffer: Buffer.from(backupContent, 'utf8'),
       });
       await expect(emptyPage.getByTestId('restore-preview')).toContainText(/Rev 2/i);
-    await emptyPage.getByTestId('confirm-empty-restore').click();
+      await emptyPage.getByTestId('confirm-empty-restore').click();
       await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
       await expect(emptyPage.getByTestId('header-revision')).toHaveText('Rev 3');
       await expect(emptyPage.getByTestId('export-preview')).toContainText('tümör baskılayıcı p53');

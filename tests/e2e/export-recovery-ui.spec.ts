@@ -169,6 +169,7 @@ test.describe('C4: Export and recovery workspace', () => {
     const emptyContext = await context.browser()!.newContext();
     const emptyPage = await emptyContext.newPage();
     await emptyPage.goto('/exchange');
+    await expect(emptyPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
     await emptyPage.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'valid-backup.json',
       mimeType: 'application/json',
