@@ -1,0 +1,17 @@
+# TF-CH-02 — Library and Discover component separation
+Status IMPLEMENTED_UNVERIFIED. Exact qualified base a6d7e06ee53007efbea716f37d6cb511dc0d7e37, main native run 47428490472 successful. Owner requested the other two CodeScene targets after TF-CH-01. Scope selected by assistant: one cohesive presentation-only package; no algorithm, storage or policy changes, no feature freeze.
+## Evidence and rationale
+CodeScene job 8746068 [hotspots](https://codescene.io/projects/88667/jobs/8746068/results/code/biomarkers). First package confirmed exact main via source links: system 6.72 → 6.75, Phrasebank main 3.67 → 3.67 / complexity 159 → 131, new panel 9.55; Writing QA 4.31 → 4.96 / complexity 131 → 103, new panel 8.35. Remaining Library 4.65 (1140 LoC, complexity 150), Extraction 4.69 (2620 LoC, top-level context 16, analyze 17, approval 26). Hotspot frequency/history, not correctness. No runtime acceleration claim. Scope matches owner request; original map target identities now owner-reported.
+## Six-cycle review
+1. Intent: reduce cognitive load on remaining two targets without another sprawling rewrite.
+2. Alternatives: wait until UXP-03/04, whole workspace rearchitecture, or bounded presentation extraction now. Select last because first scan shows useful separation and owner explicitly requests same treatment. Keep deep handlers until relevant UX work.
+3. Evidence: exact main source read; Library metrics, controlled search toolbar, contextual advisory render form coherent units. Discover setup, session strip, counts and selection bar form coherent units. Type definitions read in existing modules.
+4. Adversarial: preserve strict exact/lexical semantics, selection focus, disabled states, current query, model readiness, stale run invalidation, source consent, explicit preview, no raw document persistence or network. Parent owns all state, callbacks, retrieval, refs, controllers, CAS and effects. Original language/domain/scope invalidation callbacks retained at parent; no new effects or component-local state. Preserve testid multiset, native role/labels and markup order. No old test removed or changed. Existing E2E cover search/filter, document setup, run invalidation, approvals, source retention and bulk actions.
+5. Feasibility: direct GitHub source edits; no exact local runtime, independent reviewer unavailable; use one native CI package (425 units / 58 E2E / 2 perf / 4 gate). No new dependency, schema, lock, workflow, release gate or scientific contract. No arbitrary new test quota. No CodeScene score prediction.
+6. Reconcile: compare after green/merge against exact commit and same analysis scope; record original and new panel scores plus complexity; no automatic third refactor loop. UXP-02 remains next functional package.
+## Source changes
+- src/features/library/LibraryWorkspace.tsx: 1204 → 908 physical lines
+- src/features/extraction/ExtractionWorkspace.tsx: 2788 → 2503 physical lines
+- src/features/library/LibraryWorkspacePanels.tsx: 0 → 382 physical lines
+- src/features/extraction/DiscoverWorkspacePanels.tsx: 0 → 410 physical lines
+All original testid occurrences retained (programmatic before vs parent+child multiset check). No production state/effect/mutation logic moved into extracted panels. New typed view props introduce lines; total LoC reduction is not the objective. No native execution performed on candidate. Main unchanged until exact head qualified, PR and merge.
