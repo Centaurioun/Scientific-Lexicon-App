@@ -6,8 +6,10 @@ import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
 import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
+import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
 import { AppHeader } from '@/components/AppHeader';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
+import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { BilingualAlignmentPanel } from './BilingualAlignmentPanel';
 import { ContextualLlmAdvisoryPanel } from './ContextualLlmAdvisoryPanel';
 import {
@@ -123,6 +125,7 @@ function HighlightedTextBox({
 
 export function WritingQaWorkspace() {
   const documentContext = useDocumentContext();
+  const globalSearch = useOptionalGlobalSearch();
   const controllerRef = useRef<WritingQaSessionController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new WritingQaSessionController();
@@ -132,6 +135,10 @@ export function WritingQaWorkspace() {
   const [state, setState] = useState<WritingQaControllerState>(() => controller.getState());
   const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
   const [libraryLoadError, setLibraryLoadError] = useState<string | null>(null);
+  const [focusedSettingsPanel, setFocusedSettingsPanel] = useState<
+    'local-model-settings' | 'ai-connection-settings' | null
+  >(null);
+  const [focusedSessionDocBanner, setFocusedSessionDocBanner] = useState<string | null>(null);
 
   // Policy portable upload state
   const [policyUploadConsent, setPolicyUploadConsent] = useState(false);
@@ -170,6 +177,63 @@ export function WritingQaWorkspace() {
       policyDigest: policy.policyDigest,
     } : null);
   }, [documentContext, state.loadedPolicy]);
+
+  const draftRef = useRef({ hasDraft: false });
+  draftRef.current = {
+    hasDraft:
+      state.singleText.trim().length > 0 ||
+      state.pairedSegments.some(
+        (seg) => seg.sourceText.trim().length > 0 || seg.targetText.trim().length > 0,
+      ),
+  };
+
+  // FC-B07: Register unsaved-state navigation guard for active Academic Studio draft text
+  useEffect(() => {
+    if (!globalSearch) return;
+    return globalSearch.registerUnsavedGuard({
+      id: 'writing-qa-workspace',
+      route: '/writing-qa',
+      hasUnsavedChanges: () => draftRef.current.hasDraft,
+      summary: () =>
+        'Academic Studio has active session manuscript text in memory.',
+    });
+  }, [globalSearch]);
+
+  // FC-B07: Consume read-only Global Search focus intents for Settings Panel or Session Target Document
+  const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
+  useEffect(() => {
+    if (!globalSearch || pendingFocusToken === null) return;
+    const intent = globalSearch.consumeFocusIntent(
+      (candidate) =>
+        candidate.kind === 'settings-panel' ||
+        (candidate.kind === 'session-document' && candidate.route === '/writing-qa'),
+    );
+    if (!intent) return;
+
+    if (intent.kind === 'settings-panel') {
+      setFocusedSettingsPanel(intent.panel);
+      if (typeof document !== 'undefined') {
+        const panelEl = document.querySelector('[data-testid="global-search-settings-panel"]');
+        if (panelEl && typeof panelEl.scrollIntoView === 'function') {
+          panelEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+      return;
+    }
+
+    if (intent.kind === 'session-document') {
+      if (intent.role === 'target') {
+        controller.setMode('bilingual-pair');
+        setFocusedSessionDocBanner(
+          'Focused active target session document (read-only navigation).',
+        );
+      } else {
+        setFocusedSessionDocBanner(
+          'Focused active source session document (read-only navigation).',
+        );
+      }
+    }
+  }, [controller, globalSearch, pendingFocusToken]);
 
   // Read-only canonical snapshot load from browser IndexedDB (ZERO writes!)
   useEffect(() => {
@@ -473,6 +537,54 @@ export function WritingQaWorkspace() {
           <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
             <strong>Canonical library read error:</strong> {libraryLoadError}
           </div>
+        )}
+
+        {focusedSessionDocBanner && (
+          <div className="banner banner-info focused-record-highlight" role="status">
+            <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+              <span>{focusedSessionDocBanner}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setFocusedSessionDocBanner(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {focusedSettingsPanel && (
+          <section
+            className="panel stack-md focused-record-highlight"
+            aria-label="Workspace AI and Local Model Settings"
+            data-testid="global-search-settings-panel"
+            data-settings-panel-kind={focusedSettingsPanel}
+          >
+            <div className="panel-header" style={{ marginBottom: 0 }}>
+              <div>
+                <p className="status-label">READ-ONLY SETTINGS INSPECTION</p>
+                <h2>
+                  {focusedSettingsPanel === 'local-model-settings'
+                    ? 'Local EmbeddingGemma 2 & Semantic Index Settings'
+                    : 'AI Provider Connection Settings'}
+                </h2>
+                <p className="muted small" style={{ margin: 0 }}>
+                  Opened via Global Search. No model download, runtime load, index build, or
+                  external provider call was started automatically.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                data-testid="global-search-settings-close"
+                onClick={() => setFocusedSettingsPanel(null)}
+              >
+                Close settings
+              </button>
+            </div>
+            <AiConnectionSettingsPanel />
+          </section>
         )}
 
         {/* Configuration & Input Workbench */}

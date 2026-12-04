@@ -38,6 +38,7 @@ import {
   shouldApplyLibrarySnapshot,
 } from './library-guards';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
+import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 
 type LanguageFilter = LibraryLanguageFilter;
@@ -57,11 +58,16 @@ export function LibraryWorkspace() {
   const [roleFilter, setRoleFilter] = useState<'all' | ExpressionRole>('all');
 
   const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
+  const [focusedExpressionId, setFocusedExpressionId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>({ kind: 'idle' });
   const [editorKey, setEditorKey] = useState(0);
 
   const [pendingProposal, setPendingProposal] = useState<ProposedChange | null>(null);
   const [applying, setApplying] = useState(false);
+
+  const globalSearch = useOptionalGlobalSearch();
+  const editorModeRef = useRef<EditorMode>(editorMode);
+  editorModeRef.current = editorMode;
 
   // Shared local EmbeddingGemma 2 semantic index coordinator (bounded STS partition for Concept Graph)
   const { runtimeState: localModelRuntimeState } = useLocalModel();
@@ -163,6 +169,75 @@ export function LibraryWorkspace() {
       setViewMode('concepts');
     }
   }, []);
+
+  // FC-B07: Consume one-shot RAM-only Global Search focus intents for exact concepts/expressions
+  const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
+  useEffect(() => {
+    if (!globalSearch || !snapshot || pendingFocusToken === null) return;
+    const intent = globalSearch.consumeFocusIntent(
+      (candidate) =>
+        candidate.kind === 'lexicon-concept' || candidate.kind === 'lexicon-expression',
+    );
+    if (!intent) return;
+
+    if (snapshot.libraryGeneration !== intent.expectedGeneration) {
+      setActionError(
+        'Global Search target belongs to a previous library generation and was not selected.',
+      );
+      return;
+    }
+
+    if (intent.kind === 'lexicon-concept') {
+      const targetConcept = snapshot.concepts.find(
+        (c) => c.id === intent.conceptId && c.lifecycleStatus !== 'merged',
+      );
+      if (!targetConcept) {
+        setActionError(
+          'Global Search target concept is no longer available in this library snapshot.',
+        );
+        return;
+      }
+      setActionError(null);
+      setSelectedConceptId(targetConcept.id);
+      setFocusedExpressionId(null);
+      setViewMode('concepts');
+      return;
+    }
+
+    if (intent.kind === 'lexicon-expression') {
+      const targetExpr = snapshot.expressions.find(
+        (e) => e.id === intent.expressionId && e.conceptId === intent.conceptId,
+      );
+      const targetConcept = snapshot.concepts.find(
+        (c) => c.id === intent.conceptId && c.lifecycleStatus !== 'merged',
+      );
+      if (!targetExpr || !targetConcept) {
+        setActionError(
+          'Global Search target expression is no longer available in this library snapshot.',
+        );
+        return;
+      }
+      setActionError(null);
+      setSelectedConceptId(targetConcept.id);
+      setFocusedExpressionId(targetExpr.id);
+      setViewMode('expressions');
+    }
+  }, [globalSearch, pendingFocusToken, snapshot]);
+
+  // FC-B07: Register unsaved-state navigation guard for open editor or pending change proposal
+  useEffect(() => {
+    if (!globalSearch) return;
+    return globalSearch.registerUnsavedGuard({
+      id: 'library-workspace',
+      route: '/library',
+      hasUnsavedChanges: () =>
+        editorModeRef.current.kind !== 'idle' || pendingProposalRef.current !== null,
+      summary: () =>
+        pendingProposalRef.current
+          ? 'Lexicon has a pending change proposal awaiting approval.'
+          : 'Lexicon has an open concept/expression editor with unsaved changes.',
+    });
+  }, [globalSearch]);
 
   const filteredExpressions = useMemo(() => {
     if (!snapshot) return [];
@@ -419,10 +494,47 @@ export function LibraryWorkspace() {
               setEditorMode({ kind: 'edit-concept-metadata', concept });
               setEditorKey((k) => k + 1);
             }}
-            onClearFocus={() => setSelectedConceptId(null)}
-            onSelectSiblingConcept={(conceptId) => setSelectedConceptId(conceptId)}
+            onClearFocus={() => {
+              setSelectedConceptId(null);
+              setFocusedExpressionId(null);
+            }}
+            onSelectSiblingConcept={(conceptId) => {
+              setSelectedConceptId(conceptId);
+              setFocusedExpressionId(null);
+            }}
           />
         )}
+
+        {focusedExpressionId && selectedConceptDetails && (() => {
+          const focusedExpr = selectedConceptDetails.expressions.find(
+            (e) => e.id === focusedExpressionId,
+          );
+          if (!focusedExpr) return null;
+          return (
+            <div
+              className="banner banner-info focused-record-highlight"
+              role="status"
+              data-testid="lexicon-focused-expression-banner"
+              data-expression-id={focusedExpr.id}
+            >
+              <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+                <span>
+                  <strong>Focused Expression (read-only):</strong>{' '}
+                  <span className="mono">{focusedExpr.text}</span>{' '}
+                  <span className="tag">{focusedExpr.role}</span>{' '}
+                  <span className="tag tag-mono">{formatLanguageUse(focusedExpr.language)}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setFocusedExpressionId(null)}
+                >
+                  Clear highlight
+                </button>
+              </div>
+            </div>
+          );
+        })()}
 
         <div className="lexicon-split-grid">
           <div className="stack-md">

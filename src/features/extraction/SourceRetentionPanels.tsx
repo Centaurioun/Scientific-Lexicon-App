@@ -77,11 +77,13 @@ export function SourceRetentionOptInPanel({
 
 export interface PersistedRetainedSourcesPanelProps {
   snapshot: LibrarySnapshot;
+  highlightedDocumentId?: string | null;
   onProposeDeleteRetained: (documentId: string) => void;
 }
 
 export function PersistedRetainedSourcesPanel({
   snapshot,
+  highlightedDocumentId = null,
   onProposeDeleteRetained,
 }: PersistedRetainedSourcesPanelProps) {
   return (
@@ -122,14 +124,22 @@ export function PersistedRetainedSourcesPanel({
             <tbody>
               {snapshot.documents.map((doc) => {
                 const docRuns = snapshot.runs.filter((r) => r.documentId === doc.id);
+                const isHighlighted = highlightedDocumentId === doc.id;
                 return (
                   <tr
                     key={doc.id}
+                    className={isHighlighted ? 'focused-record-highlight' : undefined}
                     data-testid="retained-source-row"
                     data-document-id={doc.id}
+                    data-focused-retained-source={isHighlighted ? 'true' : undefined}
                   >
                     <td>
                       <strong data-testid="retained-source-title">{doc.title}</strong>
+                      {isHighlighted && (
+                        <span className="tag tag-accent" style={{ marginLeft: '0.4rem' }}>
+                          Focused metadata
+                        </span>
+                      )}
                       <div className="mono muted small">{doc.id.slice(0, 8)}</div>
                     </td>
                     <td className="mono">{doc.text.length.toLocaleString('en-US')} chars</td>

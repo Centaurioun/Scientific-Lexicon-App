@@ -47,6 +47,7 @@ import {
   PhrasebankNgramDemoTabPanel,
   PhrasebankPortableExportTabPanel,
 } from './PhrasebankSecondaryTabPanels';
+import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 
 type WorkspaceTab = 'phrases' | 'editorial' | 'ngram' | 'portable';
 
@@ -88,6 +89,14 @@ export function PhrasebankWorkspace() {
 
   // Tab navigation
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('phrases');
+  const [focusedGlobalTarget, setFocusedGlobalTarget] = useState<{
+    readonly kind: 'phrase' | 'rule';
+    readonly id: string;
+    readonly label: string;
+    readonly detail: string;
+  } | null>(null);
+  const [globalFocusWarning, setGlobalFocusWarning] = useState<string | null>(null);
+  const globalSearch = useOptionalGlobalSearch();
 
   // Phrases search/filter & pagination state
   const [searchQuery, setSearchQuery] = useState('');
@@ -179,6 +188,116 @@ export function PhrasebankWorkspace() {
     () => isPhraseEditorialWorkspaceEmpty(workspace),
     [workspace],
   );
+
+  const unsavedStateRef = useRef({
+    hasUnsaved: false,
+    hasPendingProposal: false,
+  });
+  unsavedStateRef.current = {
+    hasUnsaved:
+      (!workspaceIsEmpty && !state.persistenceIdentity) ||
+      state.pendingProposal !== null,
+    hasPendingProposal: state.pendingProposal !== null,
+  };
+
+  // FC-B07: Register unsaved-state navigation guard for unsaved Phrasebank session edits
+  useEffect(() => {
+    if (!globalSearch) return;
+    return globalSearch.registerUnsavedGuard({
+      id: 'phrasebank-workspace',
+      route: '/phrasebank',
+      hasUnsavedChanges: () => unsavedStateRef.current.hasUnsaved,
+      summary: () =>
+        unsavedStateRef.current.hasPendingProposal
+          ? 'Phrasebank has a pending reviewed proposal awaiting approval.'
+          : 'Phrasebank has session-only edits that are not persisted to local storage.',
+    });
+  }, [globalSearch]);
+
+  // FC-B07: Consume one-shot RAM-only Global Search focus intents for Phrasebank entries & editorial rules
+  const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
+  useEffect(() => {
+    if (!globalSearch || pendingFocusToken === null) return;
+    const intent = globalSearch.consumeFocusIntent(
+      (candidate) =>
+        candidate.kind === 'phrasebank-entry' || candidate.kind === 'phrasebank-rule',
+    );
+    if (!intent) return;
+
+    const applyFocusFromSnapshot = (
+      targetSnap: typeof workspace,
+    ): boolean => {
+      if (intent.kind === 'phrasebank-entry') {
+        const phrase = targetSnap.phrases.find((p) => p.id === intent.phraseId);
+        if (!phrase) return false;
+        const primaryVariant =
+          targetSnap.variants.find((v) => v.phraseId === phrase.id && v.role === 'preferred') ??
+          targetSnap.variants.find((v) => v.phraseId === phrase.id);
+        setActiveTab('phrases');
+        if (phrase.archived) setIncludeArchived(true);
+        setGlobalFocusWarning(null);
+        setFocusedGlobalTarget({
+          kind: 'phrase',
+          id: phrase.id,
+          label: primaryVariant?.text ?? phrase.grammaticalPattern ?? phrase.id,
+          detail: `${IMRAD_SECTION_LABELS[phrase.section]} · ${RHETORICAL_FUNCTION_LABELS[phrase.rhetoricalFunction]} · ${ACADEMIC_REGISTER_LABELS[phrase.register]}`,
+        });
+        return true;
+      }
+
+      if (intent.kind === 'phrasebank-rule') {
+        const rule = targetSnap.rules.find((r) => r.id === intent.ruleId);
+        if (!rule) return false;
+        setActiveTab('editorial');
+        setGlobalFocusWarning(null);
+        setFocusedGlobalTarget({
+          kind: 'rule',
+          id: rule.id,
+          label: rule.literalTarget,
+          detail: `${EDITORIAL_RULE_KIND_LABELS[rule.kind]} · scope: ${rule.scopeSection}${rule.preferredReplacement ? ` → ${rule.preferredReplacement}` : ''}`,
+        });
+        return true;
+      }
+      return false;
+    };
+
+    if (applyFocusFromSnapshot(workspace)) {
+      return;
+    }
+
+    // If session workspace is currently empty, safely open the verified durable workspace read-only
+    if (workspaceIsEmpty && controllerRef.current) {
+      void controllerRef.current.openDurableWorkspace().then((opened) => {
+        if (!opened || !controllerRef.current) {
+          setGlobalFocusWarning(
+            'Global Search target could not be opened from the verified Phrasebank workspace.',
+          );
+          return;
+        }
+        const loadedState = controllerRef.current.getState();
+        if (
+          loadedState.persistenceIdentity &&
+          loadedState.persistenceIdentity.workspaceGeneration !==
+            intent.expectedWorkspaceGeneration
+        ) {
+          setGlobalFocusWarning(
+            'Global Search target belongs to a previous Phrasebank workspace generation.',
+          );
+          return;
+        }
+        if (!applyFocusFromSnapshot(loadedState.workspace)) {
+          setGlobalFocusWarning(
+            'Global Search target no longer exists in the verified Phrasebank workspace.',
+          );
+        }
+      });
+      return;
+    }
+
+    setGlobalFocusWarning(
+      'Global Search target belongs to the saved local Phrasebank workspace and was not loaded over your current unsaved session.',
+    );
+  }, [globalSearch, pendingFocusToken, workspace, workspaceIsEmpty]);
 
   // Keep selectedProfileId synced when profiles are loaded/cleared
   const effectiveProfileId = useMemo(() => {
@@ -609,6 +728,47 @@ export function PhrasebankWorkspace() {
         {state.notice && (
           <div className="banner banner-info" role="status" data-testid="phrasebank-notice">
             {state.notice}
+          </div>
+        )}
+
+        {globalFocusWarning && (
+          <div className="banner banner-warning" role="status" data-testid="phrasebank-focus-warning">
+            <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+              <span>{globalFocusWarning}</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setGlobalFocusWarning(null)}
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {focusedGlobalTarget && (
+          <div
+            className="banner banner-info focused-record-highlight"
+            role="status"
+            data-testid="phrasebank-focused-target"
+            data-target-kind={focusedGlobalTarget.kind}
+            data-target-id={focusedGlobalTarget.id}
+          >
+            <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+              <span>
+                <strong>
+                  Focused {focusedGlobalTarget.kind === 'phrase' ? 'Phrasebank Entry' : 'Editorial Rule'} (read-only):
+                </strong>{' '}
+                <span className="mono">{focusedGlobalTarget.label}</span> · {focusedGlobalTarget.detail}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setFocusedGlobalTarget(null)}
+              >
+                Clear highlight
+              </button>
+            </div>
           </div>
         )}
 

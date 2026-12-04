@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 
 export interface NavItem {
   href: string;
@@ -31,6 +32,7 @@ export function AppHeader({
   revision?: number | null;
 }) {
   const pathname = usePathname();
+  const globalSearch = useOptionalGlobalSearch();
 
   return (
     <header className="app-header">
@@ -59,6 +61,20 @@ export function AppHeader({
         </nav>
 
         <div className="header-meta">
+          <button
+            type="button"
+            className="global-search-trigger"
+            data-testid="global-search-trigger"
+            aria-label="Open Global Search (Cmd+K or Ctrl+K)"
+            aria-keyshortcuts="Meta+K Control+K"
+            aria-haspopup="dialog"
+            aria-expanded={globalSearch?.isOpen ?? false}
+            onClick={(event) => globalSearch?.openSearch(event.currentTarget)}
+          >
+            <span aria-hidden="true">⌕</span>
+            <span>Search</span>
+            <kbd className="global-search-kbd">⌘K / Ctrl+K</kbd>
+          </button>
           <span className="small muted" data-testid="header-workspace-status">
             Local workspace · EN / TR
           </span>

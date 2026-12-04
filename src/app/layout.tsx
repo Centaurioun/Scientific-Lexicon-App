@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { AiSessionProvider } from '@/features/ai-session/AiSessionProvider';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
+import { GlobalSearchProvider } from '@/features/global-search/GlobalSearchProvider';
 import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
 import { SemanticIndexProvider } from '@/features/semantic-index/SemanticIndexProvider';
 
@@ -17,7 +18,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
         <AiSessionProvider>
           <LocalModelProvider>
             <DocumentContextProvider>
-              <SemanticIndexProvider>{children}</SemanticIndexProvider>
+              <SemanticIndexProvider>
+                <GlobalSearchProvider>{children}</GlobalSearchProvider>
+              </SemanticIndexProvider>
             </DocumentContextProvider>
           </LocalModelProvider>
         </AiSessionProvider>

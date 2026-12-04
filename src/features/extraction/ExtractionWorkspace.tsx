@@ -110,6 +110,7 @@ import {
   setSessionCurationCart,
   setSessionDiscoverLayoutMode,
   setSessionExtractionRun,
+  setSessionReviewGroups,
   setSessionSelectedGroupKey,
   setSessionSelectedGroupKeys,
   setSessionSelectedOccurrenceId,
@@ -139,6 +140,7 @@ import {
   type BulkApprovalSequenceState,
 } from './bulk-approval-coordinator';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
+import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 
@@ -152,9 +154,12 @@ const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
 
 export function ExtractionWorkspace() {
   const documentContext = useDocumentContext();
+  const globalSearch = useOptionalGlobalSearch();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [revealedHiddenGroupKey, setRevealedHiddenGroupKey] = useState<string | null>(null);
+  const [highlightedRetainedDocumentId, setHighlightedRetainedDocumentId] = useState<string | null>(null);
 
   const [sourceText, setSourceText] = useState('');
   const [run, setRun] = useState<ExtractionRun | null>(() => getSessionExtractionRun());
@@ -746,6 +751,16 @@ export function ExtractionWorkspace() {
     });
   }, [run, rankedGroups, rankMode]);
 
+  // FC-B07: Share full-run projected ReviewGroups in RAM-only session store for Global Search
+  useEffect(() => {
+    setSessionReviewGroups(allRunReviewGroups);
+  }, [allRunReviewGroups]);
+
+  // Clear reversible hidden-group reveal if active run resets
+  useEffect(() => {
+    setRevealedHiddenGroupKey(null);
+  }, [run?.id]);
+
   const rawVisibleReviewGroups = useMemo(() => {
     if (!run || visibleOccurrences.length === 0) return [];
     return projectReviewGroups({
@@ -782,13 +797,104 @@ export function ExtractionWorkspace() {
             const assessment = qualityByGroupKey.get(g.key);
             return assessment ? matchesScientificQualityFilter(assessment, qualityFilter) : true;
           });
-    if (!prioritizeScientificQuality) {
-      return filtered;
+    const ordered = prioritizeScientificQuality
+      ? sortReviewGroupsByScientificPriority(filtered, qualityByGroupKey)
+      : filtered;
+    // FC-B07: Reversibly reveal a Global Search focused group even if outside current filter/Top-N
+    if (
+      revealedHiddenGroupKey &&
+      !ordered.some((g) => g.key === revealedHiddenGroupKey)
+    ) {
+      const hiddenGroup = allRunReviewGroups.find(
+        (g) => g.key === revealedHiddenGroupKey,
+      );
+      if (hiddenGroup) {
+        return [hiddenGroup, ...ordered];
+      }
     }
-    return sortReviewGroupsByScientificPriority(filtered, qualityByGroupKey);
-  }, [rawVisibleReviewGroups, qualityFilter, prioritizeScientificQuality, qualityByGroupKey]);
+    return ordered;
+  }, [
+    allRunReviewGroups,
+    prioritizeScientificQuality,
+    qualityByGroupKey,
+    qualityFilter,
+    rawVisibleReviewGroups,
+    revealedHiddenGroupKey,
+  ]);
 
   const totalReviewGroupsCount = allRunReviewGroups.length;
+
+  // FC-B07: Consume one-shot RAM-only Global Search focus intents for Discover groups, source session, and retained metadata
+  const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
+  useEffect(() => {
+    if (!globalSearch || pendingFocusToken === null) return;
+    const intent = globalSearch.consumeFocusIntent(
+      (candidate) =>
+        candidate.kind === 'discover-group' ||
+        (candidate.kind === 'session-document' && candidate.route === '/extraction') ||
+        candidate.kind === 'retained-document',
+    );
+    if (!intent) return;
+
+    if (intent.kind === 'discover-group') {
+      if (!run || run.id !== intent.expectedRunId) return;
+      const targetGroup = allRunReviewGroups.find((g) => g.key === intent.groupKey);
+      if (!targetGroup) return;
+      setSelectedGroupKey(targetGroup.key);
+      setRevealedHiddenGroupKey(targetGroup.key);
+      if (intent.primaryOccurrenceId) {
+        setSelectedOccurrenceId(intent.primaryOccurrenceId);
+        setRevealOccurrenceSeq((seq) => seq + 1);
+      } else if (targetGroup.primaryOccurrenceId) {
+        setSelectedOccurrenceId(targetGroup.primaryOccurrenceId);
+        setRevealOccurrenceSeq((seq) => seq + 1);
+      }
+      return;
+    }
+
+    if (intent.kind === 'retained-document') {
+      if (
+        !snapshot ||
+        snapshot.libraryGeneration !== intent.expectedGeneration ||
+        !snapshot.documents.some((d) => d.id === intent.documentId)
+      ) {
+        return;
+      }
+      setHighlightedRetainedDocumentId(intent.documentId);
+      if (typeof document !== 'undefined') {
+        const panel = document.querySelector('[data-testid="persisted-retained-sources-panel"]');
+        if (panel && typeof panel.scrollIntoView === 'function') {
+          panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+      return;
+    }
+
+    if (intent.kind === 'session-document') {
+      if (typeof document !== 'undefined') {
+        const inputEl = document.getElementById('extraction-source-text');
+        if (inputEl && typeof inputEl.scrollIntoView === 'function') {
+          inputEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+    }
+  }, [allRunReviewGroups, globalSearch, pendingFocusToken, run, snapshot]);
+
+  // FC-B07: Register unsaved-state navigation guard for staged cart items or pending proposals
+  useEffect(() => {
+    if (!globalSearch) return;
+    return globalSearch.registerUnsavedGuard({
+      id: 'extraction-workspace',
+      route: '/extraction',
+      hasUnsavedChanges: () =>
+        (curationCartRef.current?.items.length ?? 0) > 0 ||
+        pendingEntryRef.current !== null,
+      summary: () =>
+        pendingEntryRef.current
+          ? 'Discover has a pending Lexicon approval proposal open.'
+          : `Discover has ${curationCartRef.current?.items.length ?? 0} staged item(s) in the curation cart not yet approved.`,
+    });
+  }, [globalSearch]);
 
   const selectedOccurrence = useMemo(() => {
     if (!run || !selectedOccurrenceId) return null;
@@ -2640,6 +2746,7 @@ export function ExtractionWorkspace() {
         {snapshot && (
           <PersistedRetainedSourcesPanel
             snapshot={snapshot}
+            highlightedDocumentId={highlightedRetainedDocumentId}
             onProposeDeleteRetained={(docId) => void handleProposeDeleteRetained(docId)}
           />
         )}

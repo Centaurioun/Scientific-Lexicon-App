@@ -937,12 +937,20 @@ export type DenseVectorOmissionReason =
   | 'incompatible-task-profile'
   | 'below-cosine-threshold';
 
+export type HybridMatchedField =
+  | 'surface'
+  | 'alias'
+  | 'domain'
+  | 'definition'
+  | 'dense';
+
 export interface LexicalRankedHit {
   readonly resultIdentityKey: string;
   readonly recordKey: string;
   readonly itemId: string;
   readonly primarySurface: string;
   readonly matchedSurface: string;
+  readonly matchedField?: HybridMatchedField;
   readonly lexicalScore: number;
   readonly lexicalRank: number; // 1-based
   readonly exactMatchTier: ExactMatchTier;
@@ -981,6 +989,7 @@ export interface HybridRetrievalResultItem {
   readonly conceptId?: string;
   readonly primarySurface: string;
   readonly matchedSurface: string;
+  readonly matchedField?: HybridMatchedField;
   readonly aliases: readonly string[];
   readonly language: string;
   readonly domainContext: string;
@@ -1042,6 +1051,12 @@ export interface HybridRetrievalOptions {
    * Explicit `documentScope` mismatches and wrong query task profiles always throw.
    */
   readonly strictDenseCompatibility?: boolean;
+  /**
+   * When true, also evaluates `domainContext` and `definitionText` lexically
+   * without ever elevating them into `exactMatchTier` (which remains strictly
+   * reserved for scientific surfaces and aliases). Defaults to false.
+   */
+  readonly includeContextLexicalFields?: boolean;
 }
 
 function resolveAdvisoryLabel(item: {
@@ -1092,6 +1107,7 @@ export function retrieveHybridMatches(
 
   const trimmedQuery = params.query.trim();
   const includeArchived = params.includeArchived ?? false;
+  const includeContextLexicalFields = params.includeContextLexicalFields ?? false;
   const minLexicalSimilarity = params.minLexicalSimilarity ?? 0.2;
   const minDenseCosine = params.minDenseCosine ?? 1e-6;
   const topK = params.topK ?? 20;
@@ -1219,6 +1235,7 @@ export function retrieveHybridMatches(
     readonly exact: ExactMatchEvaluation;
     readonly lexicalScore: number;
     readonly matchedSurface: string;
+    readonly matchedField: HybridMatchedField;
   }> = [];
 
   for (const cand of eligible) {
@@ -1228,7 +1245,13 @@ export function retrieveHybridMatches(
 
     let bestLexScore = 0;
     let bestLexSurface = exact.matchedSurface ?? cand.primarySurface;
-    for (const s of surfaces) {
+    let bestLexField: HybridMatchedField =
+      exact.matchedSurface !== null && exact.matchedSurface !== cand.primarySurface
+        ? 'alias'
+        : 'surface';
+
+    for (let i = 0; i < surfaces.length; i++) {
+      const s = surfaces[i]!;
       const score = computeDeterministicLexicalSimilarity(
         trimmedQuery,
         s,
@@ -1237,6 +1260,48 @@ export function retrieveHybridMatches(
       if (score > bestLexScore) {
         bestLexScore = score;
         bestLexSurface = s;
+        if (exact.tier === 'none') {
+          bestLexField = i === 0 ? 'surface' : 'alias';
+        }
+      }
+    }
+
+    if (includeContextLexicalFields) {
+      const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, cand.language);
+      const domainTrimmed = cand.domainContext.trim();
+      if (domainTrimmed.length > 0 && foldedQuery.length > 0) {
+        const foldedDomain = foldScientificCaseForAdvisory(domainTrimmed, cand.language);
+        const rawDomainScore =
+          computeDeterministicLexicalSimilarity(trimmedQuery, domainTrimmed, cand.language) *
+          0.85;
+        const domainScore = foldedDomain.includes(foldedQuery)
+          ? Math.max(rawDomainScore, 0.62)
+          : rawDomainScore;
+        if (domainScore > bestLexScore) {
+          bestLexScore = domainScore;
+          if (exact.tier === 'none') {
+            bestLexSurface = domainTrimmed;
+            bestLexField = 'domain';
+          }
+        }
+      }
+
+      const defTrimmed = cand.definitionText.trim();
+      if (defTrimmed.length > 0 && foldedQuery.length > 0) {
+        const foldedDef = foldScientificCaseForAdvisory(defTrimmed, cand.language);
+        const rawDefScore =
+          computeDeterministicLexicalSimilarity(trimmedQuery, defTrimmed, cand.language) *
+          0.8;
+        const defScore = foldedDef.includes(foldedQuery)
+          ? Math.max(rawDefScore, 0.55)
+          : rawDefScore;
+        if (defScore > bestLexScore) {
+          bestLexScore = defScore;
+          if (exact.tier === 'none') {
+            bestLexSurface = defTrimmed;
+            bestLexField = 'definition';
+          }
+        }
       }
     }
 
@@ -1247,6 +1312,7 @@ export function retrieveHybridMatches(
         exact,
         lexicalScore: bestLexScore,
         matchedSurface,
+        matchedField: bestLexField,
       });
     }
   }
@@ -1265,6 +1331,7 @@ export function retrieveHybridMatches(
     itemId: entry.cand.itemId,
     primarySurface: entry.cand.primarySurface,
     matchedSurface: entry.matchedSurface,
+    matchedField: entry.matchedField,
     lexicalScore: Number(entry.lexicalScore.toFixed(6)),
     lexicalRank: idx + 1,
     exactMatchTier: entry.exact.tier,
@@ -1393,6 +1460,8 @@ export function retrieveHybridMatches(
 
     const matchedSurface =
       exact.matchedSurface ?? lex?.matchedSurface ?? cand.primarySurface;
+    const matchedField: HybridMatchedField | undefined =
+      lex?.matchedField ?? (dense ? 'dense' : undefined);
 
     fusedDraft.push({
       resultIdentityKey: cand.resultIdentityKey,
@@ -1402,6 +1471,7 @@ export function retrieveHybridMatches(
       conceptId: cand.conceptId,
       primarySurface: cand.primarySurface,
       matchedSurface,
+      matchedField,
       aliases: cand.aliases,
       language: cand.language,
       domainContext: cand.domainContext,
