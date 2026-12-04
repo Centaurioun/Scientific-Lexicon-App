@@ -42,6 +42,7 @@ test.describe('UXP-00 centralized Settings pilot', () => {
       await expect(page).toHaveURL(/\/settings$/);
       await expect(page.getByTestId(expected)).toBeVisible();
       await expect(page.getByTestId('global-search-dialog')).toBeHidden();
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeFocused();
     }
   });
 

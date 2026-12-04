@@ -13,7 +13,7 @@ export function SettingsWorkspace() {
   const globalSearch = useGlobalSearch();
   const [section, setSection] = useState<SettingsSection>('local-model-settings');
   const heading = useRef<HTMLHeadingElement>(null);
-  const focusRequested = useRef(false);
+  const [focusRequest, setFocusRequest] = useState<number | null>(null);
   const token = globalSearch.pendingFocusIntent?.token ?? null;
   useEffect(() => {
     if (token === null) return;
@@ -22,23 +22,14 @@ export function SettingsWorkspace() {
         candidate.kind === 'settings-panel' && candidate.route === '/settings',
     );
     if (!intent) return;
-    focusRequested.current = true;
     setSection(intent.panel);
-    // Also focus when selecting the already visible section.
-    const frame = requestAnimationFrame(() => {
-      if (focusRequested.current) {
-        heading.current?.focus();
-        focusRequested.current = false;
-      }
-    });
-    return () => cancelAnimationFrame(frame);
+    setFocusRequest(token);
   }, [globalSearch.consumeFocusIntent, token]);
+  // The consumed intent clears the provider token. A separate local request
+  // survives that update and focuses the committed section even if unchanged.
   useEffect(() => {
-    if (focusRequested.current) {
-      heading.current?.focus();
-      focusRequested.current = false;
-    }
-  }, [section]);
+    if (focusRequest !== null) heading.current?.focus();
+  }, [focusRequest]);
 
   return (
     <>

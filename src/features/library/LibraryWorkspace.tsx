@@ -584,8 +584,9 @@ export function LibraryWorkspace() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={storageUnavailable}
+              disabled={storageUnavailable || applying}
               onClick={() => {
+                if (mutationGuardRef.current.isApplying()) return;
                 setActionError(null);
                 setEditorMode({ kind: 'create-concept' });
                 setEditorKey((k) => k + 1);
@@ -938,7 +939,9 @@ export function LibraryWorkspace() {
                   <button
                     type="button"
                     className="btn btn-primary"
+                    disabled={storageUnavailable || applying}
                     onClick={() => {
+                      if (mutationGuardRef.current.isApplying()) return;
                       setEditorMode({ kind: 'create-concept' });
                       setEditorKey((k) => k + 1);
                     }}
