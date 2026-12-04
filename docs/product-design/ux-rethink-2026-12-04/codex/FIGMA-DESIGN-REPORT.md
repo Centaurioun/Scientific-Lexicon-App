@@ -51,6 +51,25 @@ The journeys on page 03 are explicit storyboards with arrowed steps. The Figma c
 
 ## Visual inspection and limitations
 
-The coordinator inspected saved PNGs for all three alternatives, all six recommended desktop screens, the narrow frame, the journey board and the components page. Text is readable at export scale; the narrow screen content fits inside its 390×844 frame. A too-long line on the journey board was shortened after visual review. PNGs are saved under [`figma/`](figma/).
+Round 1 inspection covered its three alternatives, six desktop screens, narrow frame, journey board and components page. In Round 2, the coordinator separately exported and inspected frames A–H at 1440×900; saved files are in `figma/round-02/`. These inspections found and corrected missing fonts, foreground/background ordering and an oversized Turkish passage. Round 2 did not validate 1280px or 390px layouts. PNGs are saved under [`figma/`](figma/).
 
 The complete app was not available in an isolated live browser for source-to-mockup comparison. The frames are source- and brief-informed proposals; they do not prove implementation, WCAG conformance, keyboard interaction, or research acceptance. The one covered narrow frame does not represent all narrow states. Prototype connections were not added. Direct Codex provider integration, semantic-only search, live enrichment and general import remain proposals or blocked capabilities, not represented as current functionality.
+
+
+## Round 2 — design engineering refinement
+
+The existing editable file and all Round 1 pages are preserved. Page `05 — Round 2 design engineering` contains a decision board and eight editable frames A–H: application shell [16:2](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=16-2), Settings [18:2](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=18-2), Lexicon [19:2](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-2), Discover [19:28](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-28), proposed whole-library review [19:54](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-54), Academic Studio [19:78](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-78), Data Management [19:102](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-102), and model/index state map [19:123](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-123).
+
+R2 revises the shell from four workspace hubs to visible task groups with direct Settings, retains Global Search as a separate utility, and returns to a dense register/inspector pattern for Lexicon. The strongest alternative remains Knowledge Catalogue: it can be faster for experienced curators and bulk filtering. Guided Research remains preferable where synthetic-only gates, external consent or restore require explicit steps. The recommendation is a hybrid hypothesis for owner validation, not an approved design.
+
+### Visual QA and corrections
+
+Actual Figma screenshot exports initially omitted text because fonts had not been loaded in the plugin-created text nodes; in addition, panel fills were at the wrong layer order. The font assets were loaded and assigned to all 192 text nodes on the R2 page, panel rectangles were moved behind the content, and the oversized 54px Turkish passage was corrected to 14px. Frames A–H were individually re-exported and visually inspected at 1440×900 after correction; exports are indexed locally. Frame D still needs closer density/selection-boundary review, and E remains a storyboard-level proposal. Full 1280/390 responsive layouts and Turkish text expansion QA remain incomplete. These are editable native text/shape layers rather than raster mockups.
+
+### Prototype and state coverage
+
+`FRAME-STATE-COVERAGE.md` provides stable frame links and five critical transition storyboards, including model setup to search, Discover to Lexicon, proposed library review, bilingual review and guarded restore. The Figma plugin JavaScript runtime rejected `createInteractionAsync` as unavailable on its Frame node; no linked prototype interactions are claimed. Several error/loading/partial states are contractually described but not yet separate visual frames.
+
+### Limitations
+
+The generated Product Design imagery is separate research and was not imported to Figma. R2 uses only synthetic content. Scientific Turkish content is illustrative and unvalidated. No user tests, screen reader/keyboard execution, full contrast analysis, or WCAG conformance assessment is claimed. See [design-to-code mapping](DESIGN-TO-CODE-MAPPING.md), [frame/state coverage](FRAME-STATE-COVERAGE.md), and [screenshot index](SCREENSHOT-INDEX.md).

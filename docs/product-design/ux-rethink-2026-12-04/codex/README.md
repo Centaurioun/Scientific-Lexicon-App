@@ -4,6 +4,8 @@ Independent whole-product design and UX investigation. **Design and analysis onl
 
 ## Status
 
+- Round 2: PARTIAL; five redacted owner screenshots inspected as historic evidence; three Product Design visual directions produced; Figma frames A–H refined and inspected at 1440×900; see [Round 2 receipt](ROUND-02-RECEIPT.md). No live app browser observation. Prototype wiring unavailable in the Figma runtime; 1280/390 and full accessibility checks remain open.
+
 - Application baseline: `82493fa4368a8e35373e77250fecd33ad19ef986`
 - Branch: `design/tf-ux-rethink-codex`
 - Figma: [TermForge — Codex — UX Rethink 01](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi)
@@ -12,15 +14,18 @@ Independent whole-product design and UX investigation. **Design and analysis onl
 
 ## Deliverables
 
+- [Round 2 evidence closure](ROUND-02-EVIDENCE-CLOSURE.md), [design-to-code mapping](DESIGN-TO-CODE-MAPPING.md), [frame/state coverage](FRAME-STATE-COVERAGE.md), and [Round 2 receipt](ROUND-02-RECEIPT.md).
+- [Round 2 Product Design alternatives](product-design/) and [Figma exports](figma/round-02/).
+
 - [Product Design report](PRODUCT-DESIGN-REPORT.md) — three IA directions, journeys, terminology, six-cycle refinement, and evidence-based audit findings.
 - [Figma report](FIGMA-DESIGN-REPORT.md) — separate visual exploration, frame links, design system, and limits.
 - [Capability crosswalk](CAPABILITY-CROSSWALK.csv) — current task, route, source evidence, status, and proposed destinations.
 - [Findings](FINDINGS.md) — prioritized findings with evidence and acceptance criteria.
 - [Screenshot index](SCREENSHOT-INDEX.md) — Figma mockup exports and the unavailable current-app capture.
 - [Comparative recommendation](COMPARATIVE-RECOMMENDATION.md) — within-team comparison of both tracks; not a cross-team winner.
-- [Final receipt](FINAL-RECEIPT.md) — actual agents, tools, evidence counts, and limits.
+- [Round 1 final receipt](FINAL-RECEIPT.md) — preserved historical record, superseded for current disposition by the Round 2 receipt.
 
-Figma PNGs are in [`figma/`](figma/). All examples are synthetic. Owner-reported metrics and screenshots were not copied into this branch; only the assignment's textual descriptions informed the scope.
+Figma PNGs are in [`figma/`](figma/). All examples are synthetic. Five user-authorized, privacy-redacted owner screenshots were inspected from a local ZIP during Round 2; they were not copied into repository or Figma. Obscured information was not reconstructed. See the screenshot index for provenance and visual boundaries.
 
 ## Decision boundary
 

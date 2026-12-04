@@ -1,3 +1,5 @@
+> **Historical Round 1 receipt.** This records the Round 1 evidence state only and is superseded for current assignment status by [ROUND-02-RECEIPT.md](ROUND-02-RECEIPT.md). Do not use its “complete” disposition or unavailable-screenshot statements as current status.
+
 # Final receipt — TF-UX-RETHINK-01 (Codex)
 
 ## Scope and branch

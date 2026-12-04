@@ -1,0 +1,30 @@
+# Round 2 frame and state coverage
+
+Frames are native editable Figma nodes on page `05 — Round 2 design engineering` in [TermForge — Codex — UX Rethink 01](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi). Round 1 pages remain untouched. IDs below are stable Figma node references.
+
+| Frame | Figma link | Entry / user objective | Required inputs / active selection | Success / next action | States represented | Missing validation |
+|---|---|---|---|---|---|---|
+| A · Shell and terminology workbench | [16:2](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=16-2) | Direct job navigation and Settings from shell | synthetic populated Lexicon; selected alveolar crest | Review translation or compare meanings | populated list, filter/status, selected inspector, homonym decision cues | keyboard focus/return, 1280/390, actual hit targets |
+| B · Settings and readiness | [18:2](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=18-2) | Setup Local Model / index / providers | model not installed; index inventory unknown | explicit model install, then inspect readiness | not installed, unavailable semantic mode, exact+lexical fallback, unverified providers | progress, cancel, loaded runtime, error/repair, provider reachable details |
+| C · Lexicon editing and homonym review | [19:2](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-2) | Edit a concept and compare meanings | synthetic concept, expressions, evidence, two cementum meanings | save proposal / keep separate / propose relation / defer | approved identity, missing translation, homonym ambiguity, human approval | stale conflict dialog and complete before/after state |
+| D · Discover evidence review | [19:28](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-28) | Find terms in synthetic manuscript | language/scope/highlight limit; selected groups | stage candidates, preview, backup/revision and approve | exact/possible/new candidates, selection, session boundary, consent, cancel/stale | actual empty/loading/error interactions and filter control targets |
+| E · Proposed whole-library review | [19:54](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-54) | Plan and review new whole-library proposal | all/filtered/selected; goals; method; payload preview | adjudicate proposals; backup then explicit approval | proposed-only status, unverified provider, partial batch, protected homonym, conflict | complete setup form, cancel/retry and applied/rejected/skipped/failed outcome frame |
+| F · Academic Studio and bilingual review | [19:78](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-78) | Check manuscript and compare EN/TR pairs | synthetic paired passages; term evidence; selected alignment | review each match/ambiguous pair; return to writing | session-only text, two meanings, ambiguity, stale invalidation, separate Phrasebank | QA loading/error/partial state; validate Turkish scientific wording with domain expert |
+| G · Data management and guarded recovery | [19:102](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-102) | Export, backup, inspect, import qualification or restore | selected store/file/scope | validate, preview, backup, acknowledge and type confirmation | export != backup; separate Phrasebank store; qualification gate; partial batches; guarded restore | invalid archive and restore failure detailed screens; 1280/390 |
+| H · Model/index readiness map | [19:123](https://www.figma.com/design/BUG0h3doeomqv9nqHC5Sbi?node-id=19-123) | Understand lifecycle and query path | model, runtime, index and query state | setup/repair or use exact+lexical fallback | not installed, download/cancel, installed, runtime, index, partial/stale, fallback, provider status | individually rendered error/cancel/removal states and query result frame |
+
+## State transition storyboard (static, not a wired prototype)
+
+1. Model: A shell Settings → B model card (not installed) → H installation/runtime/index state summary → D query result state. Explicit install, load/test and index build remain separate user actions; unavailable hybrid falls back to exact+lexical.
+2. Discover: D input → running/cancel or results → exact/possible/new selection → preview → backup/revision guard → C approved concept review. Stale revisions return to fresh review.
+3. Whole-library review: E scope/goals → exact payload and consent → bounded packets with partial/cancel/retry → before/after proposal adjudication → backup/conflict check → human approval. No automatic write or merge. Some endpoints are specified in the report but do not yet have separate Figma state frames.
+4. Manuscript: F session-only text → QA/alignment suggestions → review each pair → edit invalidates old suggestions → clear or guarded exit.
+5. Recovery: G choose store/backup → validate → exact-scope preview → fresh backup → acknowledge/type RESTORE → independently restore store → count/result; general arbitrary import and combined atomic cross-store replacement remain unavailable.
+
+The connected `use_figma` runtime rejected the documented `createInteractionAsync` method (“no such property” on Frame). No prototype wiring is claimed. The above storyboards are explicit interaction contracts, not a substitute for a native linked prototype.
+
+## Layout/accessibility inspection
+
+- Frames A–H: individually exported and visually inspected at 1440×900. Inter fonts were loaded, panel backgrounds placed behind text, and an oversized Turkish passage corrected in the actual layer. Export files are indexed in `SCREENSHOT-INDEX.md`.
+- Frame D still warrants closer review of selection and coverage boundary; E is intentionally a static workflow storyboard with incomplete visual states. The visual inspection does not establish interaction behavior or responsive fit.
+- 1280×desktop and 390×narrow Round 2 frames were not authored/verified in this pass. R1 narrow frame is historical only. No keyboard, focus, screen-reader, zoom, forced-color or full WCAG validation was performed.

@@ -4,7 +4,7 @@
 
 Product: TermForge, a local-first scientific terminology and academic-language workbench, EN/TR first. This is a combined UX and accessibility **source audit** at immutable baseline `82493fa4368a8e35373e77250fecd33ad19ef986`. Seven independent reviewers inspected their bounded code and existing documentation/test evidence; the coordinator reconciled routes, capability status, cross-workspace handoffs and safety boundaries.
 
-The current application was not running in a permitted isolated browser during this pass. No current interface screenshots or interactions were captured. The five owner-supplied screenshots are described in the shared assignment but were not attached as inspectable image files here; they are reported as **owner-reported evidence**, never as current Codex observations. Existing screenshots and old design previews were not treated as current audit evidence. The Figma frames in this assignment are proposed mockups, not observations.
+The application was not opened in an isolated browser in this pass, so no live interaction or current-browser observation is claimed. I directly inspected the five privacy-redacted owner screenshots from the authorized local ZIP at `/Users/yusuf/Downloads/termforge-redacted-references.zip`. They are **historical owner-supplied interface evidence**, not current Codex captures. Obscured content was not reconstructed; no raw owner images were copied into repository or Figma artifacts. Generated alternatives use synthetic examples. Figma frames are proposals, not observations.
 
 The audit covers eight routes: `/`, `/extraction`, `/library`, `/enrichment`, `/turkish`, `/writing-qa`, `/phrasebank`, and `/exchange`; cross-cutting Global Search, settings, local model/runtime/index, AI connections, local persistence and approval boundaries are also included. Existing tests and the functional report were read as source-of-contract evidence, not executed during this assignment.
 
@@ -113,6 +113,16 @@ Name tasks **Export a table**, **Back up data**, **Restore data**, and clearly g
 
 ## Six-cycle refinement
 
+### Round 2 decision deltas
+
+- **1 · Intent and jobs:** the same seven scenarios remained the comparison set; direct owner screenshots confirmed multiple task contexts but did not provide participant evidence or justify changing scientific scope. The visual assignment explicitly authorizes historic reference use; generated examples remain synthetic.
+- **2 · Mental models:** new image ideation separately tested evidence workbench, dense catalogue and guided tasks. It challenged the assumption that the Round 1 hybrid automatically wins; no single navigation model is selected.
+- **3 · Evidence and falsification:** direct screenshots verified historic visual structure only. The 0/0 index display is not treated as a defect because eligible inventory was not observed. Local sources establish Settings entry and model/index distinctions; live behavior remains unobserved.
+- **4 · Adversarial review:** generated Turkish suggestions and Apply cues were rejected as content/interaction authority. The designs retain homonym ambiguity, proposal vs. evidence, synthetic enrichment gates and explicit human approval.
+- **5 · Design engineering:** Figma export defects (unloaded fonts, panel stacking, oversized Turkish passage) were corrected in the actual layers. Re-exporting A–H at 1440×900 did not resolve missing 1280/390 views, sparse occupancy in A/C/D/G, or E’s incomplete scope/consent form. Those remain implementation-design gaps.
+- **6 · Independent critique:** a separate read-only reviewer found the sparse screens and incomplete E form materially weaker than the strongest alternatives. Hybrid remains a validation candidate only; no winner or implementation readiness is claimed.
+
+
 1. **Intent and requirements.** Start at jobs across the whole product, not existing route count. Users need scientific nuance, translation and provenance; desktop is primary with 390px reflow also required. Never alter real library data in design work.
 2. **Independent mental models.** Compared hub-first continuity, task-launcher clean slate, and hybrid persistent task groups. Kept comparable scenario and screen hierarchy for all three.
 3. **Evidence and falsification.** Route code establishes hidden child routes and hidden Settings. Existing contracts establish human approval, session-only content and multiple model/index states. Assignment identifies user discovery pain; those observations are not a new interview. The design does not claim the 0/0 owner screenshot is a bug.
@@ -140,4 +150,39 @@ Name tasks **Export a table**, **Back up data**, **Restore data**, and clearly g
 8. Data Management and recovery — **safety-rich, discoverability mixed**: guards are substantial; task separation and recovery steps should be easier to scan.
 9. Settings, local model and search — **mixed**: state distinctions are implemented, but Settings is hidden and user-facing readiness terminology is technical.
 
-Current-app screenshots/notes are not available in this source audit. See [screenshot index](SCREENSHOT-INDEX.md) for provenance and Figma mockup exports.
+Round 2 visual ideation used the five owner-supplied historical screenshots as private references and produced three separate image alternatives, saved under `product-design/`. Those generated images are not scientific recommendations: the generator invented Turkish term/translation suggestions and visually implied an Apply action without a complete review guard in two directions. See [screenshot index](SCREENSHOT-INDEX.md) for provenance, redaction handling, Figma render limits and exports.
+
+
+## Round 2 — evidence closure and visual ideation
+
+### Historical screenshot observations
+
+- **Settings:** Settings is reached through Global Search rather than a persistent shell destination. The panel places installation, runtime, index and provider information together; implementation detail competes with readiness. The screenshot's 0/0 display is recorded as an observation only; it does not establish whether the eligible inventory was not calculated or whether the underlying library was unavailable.
+- **Enrichment overview/review/detail:** The route foregrounds “Concept Intelligence & Source Enrichment,” synthetic-only qualification, G4/G5 gates, target limits and packet/slot mechanics. Related-term context is present but spread across stages and a detail crop. The design problem is task framing and evidence continuity, not permission to claim live sources.
+- **Lexicon:** The four-hub shell and dense record table are visible; Settings is not a direct header destination. Concept review, missing translations and duplicate/homonym tasks compete for the same workspace. No private terms, IDs or counts from the screenshot are transcribed here.
+
+### Three image-based directions
+
+1. **Evidence Workbench** — coordinated source, terminology and evidence panes; strongest for inspecting context during Discover and bilingual work. Risk: persistent panes reduce room for the dense Lexicon and can overload novice setup. [Generated image](product-design/01-evidence-workbench.png).
+2. **Knowledge Catalogue** — high-density searchable register with filters, selection, and a record inspector; strongest for repeat library curation and bulk review. Risk: scientific evidence and manuscript context become secondary unless the inspector preserves provenance and ambiguity. [Generated image](product-design/02-knowledge-catalogue.png).
+3. **Guided Research Tasks** — user-goal queue with explicit next actions, stages, and gate disclosure; strongest for onboarding and gated workflows. Risk: sequential steps make expert lookup and cross-page selection feel slower. [Generated image](product-design/03-guided-research.png).
+
+The image generator was given the same five redacted references and synthetic scientific scenarios. It introduced unsourced Turkish suggestions (including “alveolar crest” content) and some premature-looking Apply affordances. Treat images as composition/interaction hypotheses only; do not reuse their generated scientific text or interpret them as evidence. The direct source/Figma specification keeps human approval, homonym safeguards, exact payload preview, and gated features explicit.
+
+### Comparable scenario walkthrough (expert estimate, not measured)
+
+| Scenario | Evidence Workbench | Knowledge Catalogue | Guided Research Tasks |
+|---|---|---|---|
+| Settings → model → search readiness | 4–5 transitions; settings panel can expose readiness alongside search | 3–4 transitions; model/index modes need a dedicated register view | 5–6 transitions; clear prompts, more sequential steps |
+| Find/filter/edit populated Lexicon | 2–3 transitions; inspector stays in context | 2 transitions; dense table and inspector are primary | 4–5 transitions; task choice adds an entry step |
+| Discover manuscript terms | 2–3 transitions; source and evidence panes remain visible | 3–4 transitions; switch from run to register for approval | 4–5 transitions; guided review clarifies next action |
+| Missing Turkish translation + homonym | 3 transitions; compare evidence side-by-side | 2–3 transitions; filters and meaning inspector help | 4 transitions; explicit distinguish/defer steps |
+| Proposed whole-library AI review | 4–5 transitions; scope/preview/proposals co-present | 3–4 transitions; multi-select and diff table lead | 5–6 transitions; strongest gate sequence, slowest overview |
+| Manuscript/bilingual consistency | 2–3 transitions; paired context is native | 3–4 transitions; document context feels secondary | 4 transitions; review each alignment step |
+| Backup and guarded recovery | 3–4 transitions; guard can be contextual | 3 transitions; data operations table surfaces actions | 4–5 transitions; explicit staged confirmations |
+
+These are design-team estimates of navigation transitions based on the pictured architecture, not participant performance or usability scores. All directions must preserve source evidence, concept/expression identity, homonym safeguards, external consent and explicit approval. No direction is selected on screenshot appeal alone.
+
+### Evidence and method limits
+
+The round used Product Design audit/ideation guidance and a manual six-cycle refinement because no exact installed Six-Cycle skill was available. There was no participant research, tree test or isolated current-app browser capture. Figma exports are proposed design evidence; owner screenshots are historical visual evidence. The comparative tree-test and moderated task plan remains in the validation plan above.

@@ -25,3 +25,13 @@ Severity ranks impact on the stated tasks, not implementation priority or a conf
 ## Screenshot-linked observation limits
 
 No current-app screenshots exist in this submission, so UX-01–14 are linked to source lines and/or explicitly identified owner-reported text rather than a screenshot ID. Mockup exports and their status are catalogued in [SCREENSHOT-INDEX.md](SCREENSHOT-INDEX.md). Do not treat them as observed current UI.
+
+
+## Round 2 additions
+
+- **Historical screenshot evidence now available:** Settings is not a shell destination; the owner screenshot shows model/index/provider information together and includes a 0/0 value that cannot be interpreted as a confirmed defect without knowing whether the inventory was calculated. Enrichment screens foreground synthetic qualification/packet machinery; Lexicon combines concepts, missing translation and meaning comparison in a dense workspace. The five images are private historic reference; no owner terms/IDs/counts were re-published.
+- **Product Design ideation completed:** Evidence Workbench, Knowledge Catalogue and Guided Research Tasks vary pane use, information density, task sequencing and bulk management. The generator invented Turkish term suggestions and Apply controls; disqualify that text as evidence/specification and retain only composition as exploratory stimulus.
+- **Crosswalk correction:** Real `csv` parsing of the R1 file found 28 of 33 data rows did not match the 11-column header. Rebuilt as 64 rows/12 columns with unique IDs, required fields, existing source paths, and Figma reference validation.
+- **Figma render defect corrected:** R2 text did not render because loaded font resources were missing. Loaded Inter Regular/Semi Bold for 192 text nodes and placed grouped backgrounds behind content. A frame renders at 1440×900; the 54px Turkish passage was corrected to 14px. Other frames and responsive layouts remain to be inspected.
+- **Prototype API limit:** Figma runtime returned that `createInteractionAsync` is not present on its Frame node. Native click transitions were not authored; explicit storyboards remain the handoff.
+- **State fidelity remains partial:** Eight A–H frames represent primary work areas, but separate visual loading/error/recovery states and 1280/390 layouts are incomplete. No static screenshot implies live product behavior, participant validation, or WCAG conformance.

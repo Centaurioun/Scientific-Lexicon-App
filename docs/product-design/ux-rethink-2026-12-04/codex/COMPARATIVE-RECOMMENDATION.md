@@ -4,7 +4,7 @@ This compares this team's independent Product Design analysis (P) and Figma expl
 
 | Criterion | Product Design track | Figma track | Reconciliation |
 |---|---|---|---|
-| Evidence | Source-based route/capability/gate audit; owner screenshot descriptions are attributed but not visually inspected | Source-informed mockups; no app capture used | Keep current-source status separate from visual proposal and owner report |
+| Evidence | Round 1 source audit; owner screenshot descriptions were not visually inspected then. Round 2 directly inspected five redacted owner screenshots as historical evidence. | Source-informed mockups; no live app capture used | Keep historical owner evidence, current source claims, and visual proposal distinct. No current browser observation. |
 | Alternatives | Hub-first, task launcher, hybrid described and compared via journeys | Three editable frames compare the same term/homonym scenario | All remain options until a blind tree test and task comparison |
 | Discoverability | Settings and nested-route issues are explicit high-priority findings | Direct Settings and four task groups shown in each design family | Test whether hybrid solves findability without increasing navigation overload |
 | Scientific fidelity | Emphasizes evidence classes, ambiguity, human decision and language distinctions | Shows exact/hypothesis/candidate, homonym and gap examples | Preserve labels and protected-history behavior as non-negotiable constraints |
@@ -45,6 +45,8 @@ The hybrid direction adds an explicit Settings destination and task-oriented she
 
 ## Six-cycle disposition
 
+Round 2 decision deltas: the five historical screenshots confirmed the visible shell and overloaded qualification vocabulary, but did not prove the reported 0/0 index discrepancy was a defect. This moved Settings into the always-visible shell while preserving the unknown inventory state. Product Design image generation exposed unsafe premature Apply cues and unvalidated Turkish suggestions, so those images were downgraded to composition-only hypotheses. Figma export inspection found missing fonts, incorrect panel stacking and an oversized Turkish text layer; the actual layers were corrected and A–H exported again. Independent critique found A/C/D/G too sparse for their dense-workbench claims and E missing its actual setup/consent form; those high-fidelity weaknesses remain open rather than being treated as resolved by the exports.
+
 1. Needs and constraints grounded in brief/source.
 2. Three mental models compared on the same task case.
 3. Owner-reported observations separated from source evidence.
@@ -55,3 +57,20 @@ The hybrid direction adds an explicit Settings destination and task-oriented she
 ## Decision rubric for later blind comparison
 
 Rate each direction with the same tasks and participant mix: discoverability, task completion/errors, information hierarchy, truthful engine/status comprehension, scientific-workflow fidelity, privacy/safety comprehension, keyboard/accessibility/reflow, feasibility/maintainability, and feature completeness. Record evidence per criterion; do not infer acceptance from screenshot preference alone. The owner and architect retain final decision authority.
+
+
+## Round 2 design comparison (Codex tracks only)
+
+Three image ideation directions now add interaction-model comparisons beyond the Round 1 navigation variants:
+
+| Model | Strongest task | Main cost / uncertainty |
+|---|---|---|
+| Evidence Workbench | Discover and bilingual context review with source and evidence visible beside edits | Persistent panes compete for space and can overload setup |
+| Knowledge Catalogue | Returning researcher filters, selects and reviews a populated Lexicon | Context/source evidence risks being secondary; bulk selection needs cross-page scope clarity |
+| Guided Research Tasks | First-time model setup, gated qualification and guarded restore | More sequential steps can make expert lookups slower |
+
+Seven comparable scenarios and expert-estimated transition counts are in `PRODUCT-DESIGN-REPORT.md`; they are not measured outcomes. The images contain generated Turkish scientific content and Apply affordances that are not accepted as requirements. Safety, scientific ambiguity and truthful current-vs-proposed status are pass/fail constraints.
+
+## Round 2 disposition
+
+The work still does not justify a final winner. Hybrid task navigation remains a candidate only if it preserves the Knowledge Catalogue's density and the Workbench's evidence continuity. Evolutionary hubs are the strongest lower-cost comparator; Guided Research is the strongest high-stakes gate pattern. A blind tree test and moderated tasks are required before selecting the design. The native Figma prototype links and 1280/390 Round 2 validation remain blocked/partial, so implementation readiness is not certified.
