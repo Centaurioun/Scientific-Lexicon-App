@@ -163,9 +163,38 @@ function classifyStorageError(error: unknown): Exclude<ApplyResult, { status: 'a
   };
 }
 
+export interface IndexedDbAccessProbe {
+  readonly available: boolean;
+  readonly reason: string | null;
+}
+
+export function probeIndexedDbAccess(): IndexedDbAccessProbe {
+  try {
+    if (typeof indexedDB === 'undefined' || indexedDB === null) {
+      return {
+        available: false,
+        reason: 'IndexedDB is unavailable in this runtime environment.',
+      };
+    }
+    return { available: true, reason: null };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      available: false,
+      reason: `Local IndexedDB storage is unavailable or denied: ${message}`,
+    };
+  }
+}
+
 function openExistingDatabase(name: string): Promise<IDBDatabase | null> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name);
+    let request: IDBOpenDBRequest;
+    try {
+      request = indexedDB.open(name);
+    } catch (error) {
+      reject(error);
+      return;
+    }
     let absent = false;
     request.onupgradeneeded = () => {
       absent = true;
@@ -425,7 +454,13 @@ export class DexieLibraryRepository implements RecoveryRepository {
   }
 
   async inspectStorageState(): Promise<LibraryStorageInspection> {
-    if (typeof indexedDB === 'undefined') return { status: 'corrupted-or-unavailable', reason: 'IndexedDB is unavailable.' };
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
+      return {
+        status: 'corrupted-or-unavailable',
+        reason: idbProbe.reason ?? 'IndexedDB is unavailable.',
+      };
+    }
     let db: IDBDatabase | null;
     try { db = await openExistingDatabase(this.dbName); }
     catch (error) { return { status: 'corrupted-or-unavailable', reason: error instanceof Error ? error.message : String(error) }; }
@@ -506,8 +541,9 @@ export class DexieLibraryRepository implements RecoveryRepository {
   }
 
   async snapshot(): Promise<LibrarySnapshot> {
-    if (typeof indexedDB === 'undefined') {
-      throw new Error('IndexedDB is unavailable in this runtime environment.');
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
+      throw new Error(idbProbe.reason ?? 'IndexedDB is unavailable in this runtime environment.');
     }
 
     await this.assertStorageReady();
@@ -521,10 +557,11 @@ export class DexieLibraryRepository implements RecoveryRepository {
   }
 
   async apply(proposal: ProposedChange, approval: Approval): Promise<ApplyResult> {
-    if (typeof indexedDB === 'undefined') {
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
       return {
         status: 'unavailable',
-        reason: 'IndexedDB is unavailable in this runtime environment.',
+        reason: idbProbe.reason ?? 'IndexedDB is unavailable in this runtime environment.',
       };
     }
     try { await this.assertStorageReady(); }
@@ -696,10 +733,11 @@ export class DexieLibraryRepository implements RecoveryRepository {
   }
 
   async restoreEmpty(backup: AnyBackupEnvelope, approval: RestoreApproval): Promise<ApplyResult> {
-    if (typeof indexedDB === 'undefined') {
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
       return {
         status: 'unavailable',
-        reason: 'IndexedDB is unavailable in this runtime environment.',
+        reason: idbProbe.reason ?? 'IndexedDB is unavailable in this runtime environment.',
       };
     }
     try { await this.assertStorageReady(); }
@@ -894,8 +932,12 @@ export class DexieLibraryRepository implements RecoveryRepository {
     backup: AnyBackupEnvelope | null,
     approval: ReplaceLibraryApproval,
   ): Promise<ApplyResult> {
-    if (typeof indexedDB === 'undefined') {
-      return { status: 'unavailable', reason: 'IndexedDB is unavailable in this runtime environment.' };
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
+      return {
+        status: 'unavailable',
+        reason: idbProbe.reason ?? 'IndexedDB is unavailable in this runtime environment.',
+      };
     }
     try {
       await this.assertStorageReady();
@@ -1105,7 +1147,7 @@ export function getBrowserLibraryRepository(): DexieLibraryRepository {
 export async function inspectBrowserStorageStatus(
   requestPersist = false,
 ): Promise<BrowserStorageStatus> {
-  const indexedDbAvailable = typeof indexedDB !== 'undefined';
+  const indexedDbAvailable = probeIndexedDbAccess().available;
   if (typeof navigator === 'undefined' || !navigator.storage) {
     return {
       indexedDbAvailable,

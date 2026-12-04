@@ -5,6 +5,7 @@ import { DocumentContextProvider } from '@/features/document-context/DocumentCon
 import { GlobalSearchProvider } from '@/features/global-search/GlobalSearchProvider';
 import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
 import { SemanticIndexProvider } from '@/features/semantic-index/SemanticIndexProvider';
+import { isTrustedLoopbackHostEnabled } from '@/server/local-model/loopback-guard';
 
 export const metadata: Metadata = {
   title: 'TermForge — Scientific Lexicon',
@@ -12,11 +13,12 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  const loopbackHostEnabled = isTrustedLoopbackHostEnabled();
   return (
     <html lang="en">
       <body>
         <AiSessionProvider>
-          <LocalModelProvider>
+          <LocalModelProvider loopbackHostEnabled={loopbackHostEnabled}>
             <DocumentContextProvider>
               <SemanticIndexProvider>
                 <GlobalSearchProvider>{children}</GlobalSearchProvider>

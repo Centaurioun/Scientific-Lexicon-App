@@ -83,24 +83,44 @@ export function resolveRuntimeBrowserCacheEnv(
   }
   const hasWindow = typeof window !== 'undefined';
   const hasNavigator = typeof navigator !== 'undefined';
+  let cacheStorage: CacheStorageLike | null = null;
+  try {
+    if (hasWindow && typeof caches !== 'undefined' && caches) {
+      cacheStorage = caches as unknown as CacheStorageLike;
+    }
+  } catch {
+    cacheStorage = null;
+  }
+  let subtle: SubtleCryptoDigestLike | null = null;
+  try {
+    if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto?.subtle) {
+      subtle = globalThis.crypto.subtle;
+    }
+  } catch {
+    subtle = null;
+  }
+  let storageManager: StorageManagerLike | null = null;
+  try {
+    if (hasNavigator && navigator.storage) {
+      storageManager = navigator.storage as StorageManagerLike;
+    }
+  } catch {
+    storageManager = null;
+  }
+  let locks: NavigatorLocksLike | null = null;
+  try {
+    if (hasNavigator && 'locks' in navigator && navigator.locks) {
+      locks = navigator.locks as unknown as NavigatorLocksLike;
+    }
+  } catch {
+    locks = null;
+  }
   return {
     isSecureContext: hasWindow ? Boolean(window.isSecureContext) : false,
-    cacheStorage:
-      hasWindow && typeof caches !== 'undefined'
-        ? (caches as unknown as CacheStorageLike)
-        : null,
-    subtle:
-      typeof globalThis.crypto !== 'undefined' && globalThis.crypto?.subtle
-        ? globalThis.crypto.subtle
-        : null,
-    storageManager:
-      hasNavigator && navigator.storage
-        ? (navigator.storage as StorageManagerLike)
-        : null,
-    locks:
-      hasNavigator && 'locks' in navigator && navigator.locks
-        ? (navigator.locks as unknown as NavigatorLocksLike)
-        : null,
+    cacheStorage,
+    subtle,
+    storageManager,
+    locks,
     nowIso: () => new Date().toISOString(),
   };
 }

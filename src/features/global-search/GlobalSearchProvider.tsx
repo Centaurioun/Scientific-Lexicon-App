@@ -10,7 +10,10 @@ import React, {
   useState,
 } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
+import {
+  getBrowserLibraryRepository,
+  probeIndexedDbAccess,
+} from '@/adapters/storage/dexie-library';
 import type { PhrasebankWorkspaceRecord } from '@/domain/phrasebank-persistence';
 import type { LibrarySnapshot } from '@/domain/schema';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
@@ -180,12 +183,15 @@ export function GlobalSearchProvider({
       };
     }
 
-    if (typeof indexedDB === 'undefined') {
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
+      const reason =
+        idbProbe.reason ?? 'Browser IndexedDB is unavailable in this environment.';
       return {
         librarySnapshot: null,
-        libraryError: 'Browser IndexedDB is unavailable in this environment.',
+        libraryError: reason,
         phrasebankRecord: null,
-        phrasebankError: 'Browser IndexedDB is unavailable in this environment.',
+        phrasebankError: reason,
       };
     }
 
@@ -236,7 +242,7 @@ export function GlobalSearchProvider({
       setSessionStoreVersion((v) => v + 1);
     });
 
-    if (sourcesOverride || typeof indexedDB === 'undefined') {
+    if (sourcesOverride || !probeIndexedDbAccess().available) {
       return () => {
         unsubSession();
       };

@@ -10,7 +10,10 @@ import React, {
   useState,
 } from 'react';
 import { getBrowserDerivedSemanticIndexStore } from '@/adapters/storage/derived-semantic-index';
-import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
+import {
+  getBrowserLibraryRepository,
+  probeIndexedDbAccess,
+} from '@/adapters/storage/dexie-library';
 import type { ScopedSemanticEmbeddingIndex } from '@/application/hybrid-retrieval';
 import type { ReviewGroup } from '@/application/review-groups';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
@@ -116,7 +119,7 @@ export function SemanticIndexProvider({
 
     let unsubLexicon: (() => void) | null = null;
     let unsubPhrasebank: (() => void) | null = null;
-    if (!coordinatorOverride && typeof indexedDB !== 'undefined') {
+    if (!coordinatorOverride && probeIndexedDbAccess().available) {
       const repo = getBrowserLibraryRepository();
       unsubLexicon = repo.subscribeRevision(() => {
         void coord.handleCanonicalSourceChanged();

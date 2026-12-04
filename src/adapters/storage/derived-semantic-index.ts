@@ -623,7 +623,11 @@ export class DexieDerivedSemanticIndexStore implements DerivedSemanticIndexStore
   }
 
   public isSupported(): boolean {
-    return typeof indexedDB !== 'undefined';
+    try {
+      return typeof indexedDB !== 'undefined' && indexedDB !== null;
+    } catch {
+      return false;
+    }
   }
 
   private ensureDb(): DerivedSemanticIndexDatabase {

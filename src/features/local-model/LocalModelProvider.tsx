@@ -28,6 +28,10 @@ import {
   LocalModelInstallationController,
 } from './local-model-installer';
 import {
+  createFetchLocalHostBridge,
+  isBrowserLoopbackHostContext,
+} from './local-host-bridge';
+import {
   describeRuntimeStatusLabel,
   LocalModelInferenceController,
 } from './transformers-embeddinggemma2';
@@ -140,6 +144,8 @@ const LocalModelContext = createContext<LocalModelContextValue>({
 
 export interface LocalModelProviderProps {
   readonly children: React.ReactNode;
+  /** Optional server-evaluated loopback host capability flag (false skips startup /api/local-model/status probes). */
+  readonly loopbackHostEnabled?: boolean;
   /** Optional shared controller override for unit/integration tests. */
   readonly controller?: LocalModelInstallationController;
   /** Optional shared inference controller override for unit/integration tests. */
@@ -148,6 +154,7 @@ export interface LocalModelProviderProps {
 
 export function LocalModelProvider({
   children,
+  loopbackHostEnabled,
   controller: controllerOverride,
   inferenceController: inferenceOverride,
 }: LocalModelProviderProps) {
@@ -179,10 +186,19 @@ export function LocalModelProvider({
 
   const ensureController = useCallback((): LocalModelInstallationController => {
     if (!controllerRef.current) {
-      controllerRef.current = new LocalModelInstallationController();
+      controllerRef.current = new LocalModelInstallationController(
+        loopbackHostEnabled === undefined
+          ? undefined
+          : {
+              localHostBridge: createFetchLocalHostBridge({
+                isLoopback: () =>
+                  loopbackHostEnabled && isBrowserLoopbackHostContext(),
+              }),
+            },
+      );
     }
     return controllerRef.current;
-  }, []);
+  }, [loopbackHostEnabled]);
 
   const ensureInferenceController =
     useCallback((): LocalModelInferenceController => {

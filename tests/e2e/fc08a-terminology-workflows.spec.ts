@@ -32,7 +32,7 @@ test.describe('FC-B08A Terminology Workflow Integration', () => {
     await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
 
     // 2. Verify Lexicon contextual retrieval panel appears alongside direct table filter
-    const searchInput = page.getByPlaceholder('Search expressions...');
+    const searchInput = page.locator('#library-search');
     await searchInput.fill('p53');
     const contextualPanel = page.getByTestId('lexicon-contextual-retrieval-panel');
     await expect(contextualPanel).toBeVisible();
@@ -40,12 +40,13 @@ test.describe('FC-B08A Terminology Workflow Integration', () => {
     await searchInput.fill('');
 
     // 3. Verify Duplicate Review advisory meaning comparison panel and Concept Graph STS advisory panel
-    await page.getByRole('button', { name: /Duplicates/i }).click();
+    await page.getByTestId('lexicon-tab-duplicates').click();
     await expect(page.getByTestId('duplicate-advisory-meaning-comparison')).toBeVisible();
 
-    await page.getByRole('button', { name: /Concept Graph/i }).click();
-    await expect(page.getByTestId('concept-graph-panel')).toBeVisible();
-    await expect(page.getByTestId('concept-graph-sts-advisory')).toBeVisible();
+    await page.getByTestId('lexicon-tab-graph').click();
+    await expect(page.getByTestId('lexicon-concept-graph-panel')).toBeVisible();
+    await expect(page.getByTestId('concept-graph-sts-coverage')).toBeVisible();
+    await expect(page.getByTestId('lexicon-compute-sts-btn')).toBeVisible();
 
     // 4. Verify Enrichment Step 1 related existing Lexicon terms advisory panel
     await page.goto('/enrichment');

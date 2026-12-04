@@ -19,27 +19,26 @@ test.describe('FC-B08B Phrasebank & Academic Studio Workflow Integration', () =>
 
     // 1. Phrasebank contextual search and rule scope disclosure
     await page.goto('/phrasebank');
-    const seedSampleBtn = page.getByTestId('seed-sample-btn');
-    if (await seedSampleBtn.isVisible()) {
-      await seedSampleBtn.click();
-    }
-    const queryInput = page.getByTestId('filter-query-input');
+    const seedSampleBtn = page.getByTestId('load-synthetic-sample-btn');
+    await expect(seedSampleBtn).toBeVisible();
+    await seedSampleBtn.click();
+    const queryInput = page.getByTestId('phrase-search-input');
     await queryInput.fill('methods');
     const pbContextualPanel = page.getByTestId('phrasebank-contextual-retrieval-panel');
     await expect(pbContextualPanel).toBeVisible();
     await expect(page.getByTestId('phrasebank-contextual-coverage-note')).toContainText(
-      'Rule scope:',
+      /Declarative editorial rules are scoped by language/i,
     );
 
     // 2. Academic Studio focused local context & bilingual alignment review boundary
     await page.goto('/writing-qa');
-    await page.getByRole('button', { name: /Load Synthetic Markdown Fixture/i }).click();
+    await page.getByTestId('load-synthetic-single-btn').click();
     await page.getByTestId('run-qa-btn').click();
-    await expect(page.getByTestId('qa-summary-bar')).toBeVisible();
+    await expect(page.getByTestId('qa-results-section')).toBeVisible();
     await expect(page.getByTestId('studio-local-focused-context-panel')).toBeVisible();
 
     // Switch to Bilingual Pair mode and verify alignment human review boundary & STS controls
-    await page.getByTestId('mode-bilingual-btn').click();
+    await page.getByTestId('qa-mode-bilingual').click();
     const alignmentPanel = page.getByTestId('bilingual-alignment');
     await expect(alignmentPanel).toBeVisible();
     await expect(page.getByTestId('alignment-run-semantic-sts-btn')).toBeVisible();
