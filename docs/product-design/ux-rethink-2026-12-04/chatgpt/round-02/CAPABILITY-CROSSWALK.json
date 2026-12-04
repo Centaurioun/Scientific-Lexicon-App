@@ -1,0 +1,1475 @@
+{
+  "baseline": "82493fa4368a8e35373e77250fecd33ad19ef986",
+  "round1Commit": "31abe01e399235a4aafa50fbc51a9e469f0263bb",
+  "scope": "Material source-observed actions, not exhaustive runtime certification",
+  "records": [
+    {
+      "id": "C01",
+      "task": "Start / choose task",
+      "source": "src/app/page.tsx",
+      "location": "11–84",
+      "route": "/",
+      "currentEntry": "Four task hubs",
+      "currentBehavior": "Four task hubs; Keep all eight routes accessible; no silent retirement",
+      "availability": "existing",
+      "proposedDestination": "Home",
+      "frameIds": [
+        "2:36"
+      ],
+      "guards": "Keep all eight routes accessible; no silent retirement",
+      "requiredStates": [
+        "empty",
+        "ready",
+        "unavailable"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C02",
+      "task": "Navigate and search",
+      "source": "src/components/AppHeader.tsx",
+      "location": "41–83",
+      "route": "all",
+      "currentEntry": "Four hubs, command search, details",
+      "currentBehavior": "Four hubs, command search, details; Cmd/Ctrl+K and unsaved guard",
+      "availability": "existing",
+      "proposedDestination": "Global shell",
+      "frameIds": [
+        "2:36"
+      ],
+      "guards": "Cmd/Ctrl+K and unsaved guard",
+      "requiredStates": [
+        "active route",
+        "dirty state",
+        "back"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C03",
+      "task": "Global search",
+      "source": "src/features/global-search/GlobalSearchDialog.tsx",
+      "location": "246–606",
+      "route": "all",
+      "currentEntry": "Dialog, category filters, toggle, confirmation",
+      "currentBehavior": "Dialog, category filters, toggle, confirmation; Exact priority, lexical default, compatible RRF optional; safe metadata only",
+      "availability": "existing",
+      "proposedDestination": "Global search",
+      "frameIds": [
+        "4:255",
+        "5:406"
+      ],
+      "guards": "Exact priority, lexical default, compatible RRF optional; safe metadata only",
+      "requiredStates": [
+        "empty",
+        "results",
+        "fallback",
+        "error"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C04",
+      "task": "Install / load / test model",
+      "source": "src/components/LocalModelInstallCard.tsx",
+      "location": "248–848",
+      "route": "/writing-qa; /extraction",
+      "currentEntry": "Nested model card",
+      "currentBehavior": "Nested model card; Explicit install, test, unload, runtime/cache/quota diagnostics",
+      "availability": "existing",
+      "proposedDestination": "Settings / Local Models",
+      "frameIds": [
+        "2:103",
+        "4:326",
+        "4:731",
+        "5:319",
+        "5:364"
+      ],
+      "guards": "Explicit install, test, unload, runtime/cache/quota diagnostics",
+      "requiredStates": [
+        "absent",
+        "downloading",
+        "installed",
+        "loading",
+        "ready",
+        "failed",
+        "repair",
+        "cancelled",
+        "unloaded",
+        "removal"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C05",
+      "task": "Index lifecycle",
+      "source": "src/components/LocalModelInstallCard.tsx",
+      "location": "472–848",
+      "route": "/writing-qa; /extraction",
+      "currentEntry": "Local model settings controls",
+      "currentBehavior": "Local model settings controls; Optional derived store; progress, stale/partial, cancel/retry/clear; RAM-only Discover",
+      "availability": "existing",
+      "proposedDestination": "Settings / Semantic Index",
+      "frameIds": [
+        "2:198",
+        "6:391"
+      ],
+      "guards": "Optional derived store; progress, stale/partial, cancel/retry/clear; RAM-only Discover",
+      "requiredStates": [
+        "not calculated",
+        "zero eligible",
+        "building",
+        "partial",
+        "stale",
+        "ready",
+        "error"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C06",
+      "task": "Manage AI providers",
+      "source": "src/components/AiConnectionSettingsPanel.tsx",
+      "location": "55–208",
+      "route": "/writing-qa; /extraction",
+      "currentEntry": "AI settings panel",
+      "currentBehavior": "AI settings panel; Config != authorization != consent; never reveal credentials",
+      "availability": "existing",
+      "proposedDestination": "Settings / AI Connections",
+      "frameIds": [
+        "2:300"
+      ],
+      "guards": "Config != authorization != consent; never reveal credentials",
+      "requiredStates": [
+        "not configured",
+        "configured",
+        "unauthorized",
+        "verified",
+        "unavailable",
+        "error"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C07",
+      "task": "Discover document / scope",
+      "source": "src/features/extraction/ExtractionWorkspace.tsx",
+      "location": "1993–2162",
+      "route": "/extraction",
+      "currentEntry": "Setup, text file, language, field, Top-N",
+      "currentBehavior": "Setup, text file, language, field, Top-N; Eligible scope, local source, no automatic upload",
+      "availability": "existing",
+      "proposedDestination": "Discover / Setup",
+      "frameIds": [
+        "4:393"
+      ],
+      "guards": "Eligible scope, local source, no automatic upload",
+      "requiredStates": [
+        "empty",
+        "parsed",
+        "invalid",
+        "cleared"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C08",
+      "task": "Review recommendations / source",
+      "source": "src/features/extraction/ExtractionWorkspace.tsx",
+      "location": "1904–2788",
+      "route": "/extraction",
+      "currentEntry": "Research/Reading; selection",
+      "currentBehavior": "Research/Reading; selection; Shared review state and evidence; Top-N not total",
+      "availability": "existing",
+      "proposedDestination": "Discover / Research and Reading",
+      "frameIds": [
+        "2:622"
+      ],
+      "guards": "Shared review state and evidence; Top-N not total",
+      "requiredStates": [
+        "review",
+        "filtered",
+        "partial",
+        "selected",
+        "stale"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C09",
+      "task": "Review cart / approve",
+      "source": "src/features/extraction/ExtractionWorkspace.tsx",
+      "location": "1904–2788",
+      "route": "/extraction",
+      "currentEntry": "Curation / approval panels",
+      "currentBehavior": "Curation / approval panels; Preview, consent, partial failure, CAS",
+      "availability": "existing",
+      "proposedDestination": "Discover / Review",
+      "frameIds": [
+        "2:719",
+        "5:454",
+        "6:442"
+      ],
+      "guards": "Preview, consent, partial failure, CAS",
+      "requiredStates": [
+        "staged",
+        "preview",
+        "approved",
+        "conflict",
+        "cancelled",
+        "partial"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C10",
+      "task": "Browse library / import links",
+      "source": "src/features/library/LibraryWorkspace.tsx",
+      "location": "563–722",
+      "route": "/library",
+      "currentEntry": "List, import, enrichment",
+      "currentBehavior": "List, import, enrichment; Concepts and expressions preserved",
+      "availability": "existing",
+      "proposedDestination": "Lexicon",
+      "frameIds": [
+        "2:387"
+      ],
+      "guards": "Concepts and expressions preserved",
+      "requiredStates": [
+        "empty",
+        "populated",
+        "filtered",
+        "loading"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C11",
+      "task": "Library lookup modes and filters",
+      "source": "src/features/library/LibraryWorkspace.tsx",
+      "location": "726–804",
+      "route": "/library",
+      "currentEntry": "Exact toggle / substring / exact / prefix / case-insensitive",
+      "currentBehavior": "Exact toggle / substring / exact / prefix / case-insensitive; Preserve scientific exactness and contextual semantic action",
+      "availability": "existing",
+      "proposedDestination": "Lexicon / Search",
+      "frameIds": [
+        "2:387",
+        "4:255"
+      ],
+      "guards": "Preserve scientific exactness and contextual semantic action",
+      "requiredStates": [
+        "exact",
+        "lexical",
+        "compatible hybrid",
+        "none",
+        "fallback"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C12",
+      "task": "Edit / compare duplicate / relations",
+      "source": "src/features/library/LibraryWorkspace.tsx",
+      "location": "563–1201",
+      "route": "/library",
+      "currentEntry": "Concepts / expressions / duplicate / graph",
+      "currentBehavior": "Concepts / expressions / duplicate / graph; No default merge; approved versus proposed; full subpanel audit pending",
+      "availability": "existing",
+      "proposedDestination": "Lexicon / Edit, Duplicates, Relations",
+      "frameIds": [
+        "2:539",
+        "4:461"
+      ],
+      "guards": "No default merge; approved versus proposed; full subpanel audit pending",
+      "requiredStates": [
+        "edit",
+        "comparison",
+        "approved",
+        "proposed",
+        "conflict"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C13",
+      "task": "Find missing EN/TR, role, language, unasserted",
+      "source": "src/features/enrichment/EnrichmentWorkspace.tsx",
+      "location": "595–668",
+      "route": "/enrichment",
+      "currentEntry": "Incomplete concepts max 50; packet kind",
+      "currentBehavior": "Incomplete concepts max 50; packet kind; Synthetic qualification only; no arbitrary external response",
+      "availability": "gated",
+      "proposedDestination": "Review & Improve / Objectives",
+      "frameIds": [
+        "2:811"
+      ],
+      "guards": "Synthetic qualification only; no arbitrary external response",
+      "requiredStates": [
+        "eligible",
+        "none",
+        "selected",
+        "gate closed"
+      ],
+      "classification": "gated",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "D"
+    },
+    {
+      "id": "C14",
+      "task": "Source review & semantic advice",
+      "source": "src/features/enrichment/EnrichmentWorkspace.tsx",
+      "location": "509–1560",
+      "route": "/enrichment",
+      "currentEntry": "Exact surface advisory / packet workflow",
+      "currentBehavior": "Exact surface advisory / packet workflow; No same-meaning inference, no live sources, no bypass",
+      "availability": "gated",
+      "proposedDestination": "Review & Improve / Qualification",
+      "frameIds": [
+        "2:811"
+      ],
+      "guards": "No same-meaning inference, no live sources, no bypass",
+      "requiredStates": [
+        "qualification",
+        "rejected",
+        "validated",
+        "unavailable"
+      ],
+      "classification": "gated",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "D"
+    },
+    {
+      "id": "C15",
+      "task": "Whole-library quality review",
+      "source": "NEW (no existing route)",
+      "location": "—",
+      "route": "proposed",
+      "currentEntry": "Absent from brief and owner notes",
+      "currentBehavior": "Absent from brief and owner notes; All/filtered/selected, exact transfer, bounded review, protected entries, human approval",
+      "availability": "new",
+      "proposedDestination": "Review & Improve / Proposed library review",
+      "frameIds": [
+        "2:887",
+        "5:499"
+      ],
+      "guards": "All/filtered/selected, exact transfer, bounded review, protected entries, human approval",
+      "requiredStates": [
+        "draft scope",
+        "preview",
+        "running",
+        "partial",
+        "cancelled"
+      ],
+      "classification": "proposed new",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "proposal, no baseline route",
+      "implementationClass": "C"
+    },
+    {
+      "id": "C16",
+      "task": "External agent exchange / diff",
+      "source": "NEW (no direct Codex adapter)",
+      "location": "—",
+      "route": "proposed",
+      "currentEntry": "No direct adapter per brief",
+      "currentBehavior": "No direct adapter per brief; New contract approval; immutable preview, CAS, backup, <=250 atomic ops",
+      "availability": "new",
+      "proposedDestination": "Review & Improve / Proposed diff",
+      "frameIds": [
+        "2:971",
+        "5:547",
+        "6:490"
+      ],
+      "guards": "New contract approval; immutable preview, CAS, backup, <=250 atomic ops",
+      "requiredStates": [
+        "review",
+        "conflict",
+        "approval",
+        "applied",
+        "failed"
+      ],
+      "classification": "proposed new",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "proposal, no baseline route",
+      "implementationClass": "C"
+    },
+    {
+      "id": "C17",
+      "task": "Writing QA task choice / context",
+      "source": "src/features/writing-qa/WritingQaWorkspace.tsx",
+      "location": "386–645",
+      "route": "/writing-qa",
+      "currentEntry": "Academic Studio tasks, setup, shared context",
+      "currentBehavior": "Academic Studio tasks, setup, shared context; Read-only advice, local text, separate consent",
+      "availability": "existing",
+      "proposedDestination": "Writing Studio",
+      "frameIds": [
+        "2:1082"
+      ],
+      "guards": "Read-only advice, local text, separate consent",
+      "requiredStates": [
+        "source absent",
+        "local findings",
+        "stale",
+        "error"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C18",
+      "task": "Bilingual alignment / grouped findings",
+      "source": "src/features/writing-qa/WritingQaWorkspace.tsx",
+      "location": "595–1620",
+      "route": "/writing-qa",
+      "currentEntry": "QA modes, results",
+      "currentBehavior": "QA modes, results; Verify correspondence; human review; detailed subpanel audit pending",
+      "availability": "existing",
+      "proposedDestination": "Writing Studio / Alignment",
+      "frameIds": [
+        "2:1082",
+        "5:595"
+      ],
+      "guards": "Verify correspondence; human review; detailed subpanel audit pending",
+      "requiredStates": [
+        "suggested",
+        "confirmed",
+        "rejected",
+        "invalidated"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C19",
+      "task": "Phrasebank / editorial profiles",
+      "source": "src/features/phrasebank/PhrasebankWorkspace.tsx",
+      "location": "745–1109",
+      "route": "/phrasebank",
+      "currentEntry": "Tabs / persistence / preview",
+      "currentBehavior": "Tabs / persistence / preview; Independent durable persistence, rule approval",
+      "availability": "existing",
+      "proposedDestination": "Phrasebank",
+      "frameIds": [
+        "4:530"
+      ],
+      "guards": "Independent durable persistence, rule approval",
+      "requiredStates": [
+        "empty",
+        "editing",
+        "conflict",
+        "saved",
+        "error"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C20",
+      "task": "Turkish morphology / analysis",
+      "source": "src/features/turkish/TurkishWorkspace.tsx",
+      "location": "223–398",
+      "route": "/turkish",
+      "currentEntry": "EN/TR toggle, file/mode/format, shared context",
+      "currentBehavior": "EN/TR toggle, file/mode/format, shared context; Diagnostic limits, preserve localization",
+      "availability": "existing",
+      "proposedDestination": "Turkish analysis",
+      "frameIds": [
+        "4:597"
+      ],
+      "guards": "Diagnostic limits, preserve localization",
+      "requiredStates": [
+        "empty",
+        "results",
+        "partial",
+        "error"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C21",
+      "task": "Import fixture / delimiter / mapping",
+      "source": "src/features/exchange/DataOperationsPanel.tsx",
+      "location": "443–884",
+      "route": "/exchange",
+      "currentEntry": "Synthetic staging / mapping / row review",
+      "currentBehavior": "Synthetic staging / mapping / row review; Approved fixture only; no general untrusted intake",
+      "availability": "gated",
+      "proposedDestination": "Data Management / Import",
+      "frameIds": [
+        "4:663"
+      ],
+      "guards": "Approved fixture only; no general untrusted intake",
+      "requiredStates": [
+        "fixture selected",
+        "mapped",
+        "invalid",
+        "preview",
+        "cancelled"
+      ],
+      "classification": "gated",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "D"
+    },
+    {
+      "id": "C22",
+      "task": "Export presentation",
+      "source": "src/features/exchange/ExportWorkspace.tsx",
+      "location": "269–318",
+      "route": "/exchange",
+      "currentEntry": "Scope / format / sort",
+      "currentBehavior": "Scope / format / sort; Formula safe; not canonical backup",
+      "availability": "existing",
+      "proposedDestination": "Data Management / Export",
+      "frameIds": [
+        "2:1175"
+      ],
+      "guards": "Formula safe; not canonical backup",
+      "requiredStates": [
+        "scope",
+        "preview",
+        "download",
+        "failure"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C23",
+      "task": "Backup / restore / migration",
+      "source": "src/features/exchange/BackupPanel.tsx",
+      "location": "380–763",
+      "route": "/exchange",
+      "currentEntry": "Migration, backup, empty target, replace",
+      "currentBehavior": "Migration, backup, empty target, replace; Validate scope, independent recovery, typed consent",
+      "availability": "existing",
+      "proposedDestination": "Data Management / Recovery",
+      "frameIds": [
+        "2:1175",
+        "5:643"
+      ],
+      "guards": "Validate scope, independent recovery, typed consent",
+      "requiredStates": [
+        "backup",
+        "validation",
+        "empty-target",
+        "replacement",
+        "cancelled"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C24",
+      "task": "Data privacy / diagnostics",
+      "source": "src/features/writing-qa/WritingQaWorkspace.tsx",
+      "location": "525–577",
+      "route": "/writing-qa",
+      "currentEntry": "Session boundary / nested settings",
+      "currentBehavior": "Session boundary / nested settings; Preserve gate status and sanitized diagnostics",
+      "availability": "existing",
+      "proposedDestination": "Settings / Privacy and diagnostics",
+      "frameIds": [
+        "6:538"
+      ],
+      "guards": "Preserve gate status and sanitized diagnostics",
+      "requiredStates": [
+        "retention off",
+        "consent",
+        "scoped removal",
+        "diagnostics"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "Round 1 pinned source; Round 2 mapped design",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C25",
+      "task": "Narrow layout / focus",
+      "source": "docs/overhaul/DESIGN-TOKENS.json",
+      "location": "layout/rules",
+      "route": "all",
+      "currentEntry": "Design requirement, not observed",
+      "currentBehavior": "Design requirement, not observed; 390px single-column reflow; keyboard/focus, no color-only states",
+      "availability": "design requirement",
+      "proposedDestination": "All workspaces",
+      "frameIds": [
+        "2:1253",
+        "4:255"
+      ],
+      "guards": "390px single-column reflow; keyboard/focus, no color-only states",
+      "requiredStates": [
+        "1440",
+        "1280",
+        "390",
+        "focus",
+        "overflow"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained or explicitly proposed; no capability removed",
+      "evidenceType": "design specification, not runtime evidence",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C26",
+      "task": "Header route groups and direct Settings",
+      "source": "src/components/AppHeader.tsx",
+      "location": "12–25; 41–83",
+      "route": "all",
+      "currentEntry": "Header navigation",
+      "currentBehavior": "Four grouped hubs; Settings direct route proposed",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Global shell",
+      "frameIds": [
+        "2:36"
+      ],
+      "guards": "All routes remain reachable; dirty navigation guard",
+      "requiredStates": [
+        "active",
+        "dirty",
+        "back"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C27",
+      "task": "Global empty query and allowlist",
+      "source": "src/features/global-search/global-search-engine.ts",
+      "location": "478–555",
+      "route": "all",
+      "currentEntry": "Global search empty input",
+      "currentBehavior": "Navigation-only allowlist, categories and safe metadata",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Global search",
+      "frameIds": [
+        "4:255"
+      ],
+      "guards": "No arbitrary target; no full document text",
+      "requiredStates": [
+        "empty",
+        "navigation-only",
+        "results"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C28",
+      "task": "Global archived inclusion and pagination",
+      "source": "src/features/global-search/global-search-engine.ts",
+      "location": "478–555",
+      "route": "all",
+      "currentEntry": "Search filters",
+      "currentBehavior": "Archive opt-in and retrieval scope; detailed behavior in fc07 test",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Global search",
+      "frameIds": [
+        "4:255"
+      ],
+      "guards": "Archived excluded by default; keep counts",
+      "requiredStates": [
+        "default",
+        "archived opt-in",
+        "pages"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C29",
+      "task": "Global navigation revalidation",
+      "source": "src/features/global-search/global-search-engine.ts",
+      "location": "894–950",
+      "route": "all",
+      "currentEntry": "Open result",
+      "currentBehavior": "Target revalidation",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Global search",
+      "frameIds": [
+        "4:255"
+      ],
+      "guards": "Revalidate allowlist and current target; preserve unsaved guard",
+      "requiredStates": [
+        "valid",
+        "stale",
+        "blocked"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C30",
+      "task": "Model download / repair / reverify",
+      "source": "src/components/LocalModelInstallCard.tsx",
+      "location": "685–850",
+      "route": "/writing-qa; /extraction",
+      "currentEntry": "Nested model controls",
+      "currentBehavior": "Install location availability, repair reuse, scoped removal",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Settings / Local Models",
+      "frameIds": [
+        "2:103",
+        "5:319",
+        "4:731"
+      ],
+      "guards": "Explicit install, verify files, no silent download; supported host only",
+      "requiredStates": [
+        "missing",
+        "downloading",
+        "cancelled",
+        "repair",
+        "installed",
+        "remove"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C31",
+      "task": "Load/test/unload runtime",
+      "source": "src/components/LocalModelInstallCard.tsx",
+      "location": "248–848",
+      "route": "/writing-qa; /extraction",
+      "currentEntry": "Model card",
+      "currentBehavior": "Separate runtime actions and backend status",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Settings / Local Models",
+      "frameIds": [
+        "5:364",
+        "4:326",
+        "4:731"
+      ],
+      "guards": "No automatic inference; truthful backend/test",
+      "requiredStates": [
+        "not loaded",
+        "loading",
+        "testing",
+        "ready",
+        "failed",
+        "unloaded"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C32",
+      "task": "Inventory reconciliation and uncalculated coverage",
+      "source": "src/features/semantic-index/semantic-index-coordinator.ts",
+      "location": "310–350;867–945;1296",
+      "route": "all",
+      "currentEntry": "Derived index status",
+      "currentBehavior": "Counters initialize empty; last reconciliation null; authoritative read and fail closed",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Settings / Semantic Index",
+      "frameIds": [
+        "2:198",
+        "6:391"
+      ],
+      "guards": "Never equate uncalculated or failed read with zero eligible; no confirmed owner defect",
+      "requiredStates": [
+        "not calculated",
+        "calculating",
+        "zero",
+        "failed",
+        "ready"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C33",
+      "task": "Derived persistence, cancellation and clear",
+      "source": "src/features/semantic-index/semantic-index-coordinator.ts",
+      "location": "555–665",
+      "route": "all",
+      "currentEntry": "Derived index controls",
+      "currentBehavior": "Optional persistence and scoped clearing; cancel active job",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Settings / Semantic Index",
+      "frameIds": [
+        "2:198",
+        "6:391"
+      ],
+      "guards": "Never remove canonical records or model; explicit clear",
+      "requiredStates": [
+        "off",
+        "on",
+        "cancelled",
+        "cleared",
+        "failed"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C34",
+      "task": "Index invalidation / provider subscriptions",
+      "source": "src/features/semantic-index/SemanticIndexProvider.tsx",
+      "location": "61–245",
+      "route": "all",
+      "currentEntry": "Provider and index card",
+      "currentBehavior": "Reconciliation, revision/runtime/source changes, focused ephemeral query",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Settings / Semantic Index",
+      "frameIds": [
+        "2:198",
+        "6:391",
+        "5:406"
+      ],
+      "guards": "Separate durable and RAM; stale/generation guard",
+      "requiredStates": [
+        "building",
+        "partial",
+        "stale",
+        "ready",
+        "error"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C35",
+      "task": "Exact priority and hybrid coverage",
+      "source": "tests/unit/fc07-global-search.test.ts",
+      "location": "630;745;859;889;1001;1017",
+      "route": "all",
+      "currentEntry": "Search tests corroborate implementation",
+      "currentBehavior": "Exact case/symbol priority; opt-in RRF; STS rejection and unavailable collection fail-closed",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Global search",
+      "frameIds": [
+        "4:255",
+        "5:406"
+      ],
+      "guards": "No pure-semantic global search claim; lexical fallback labelled; RAM only",
+      "requiredStates": [
+        "exact",
+        "lexical",
+        "hybrid",
+        "fallback",
+        "unavailable"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned test source, not executed",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C36",
+      "task": "Concept / expression edit, lexical policy",
+      "source": "src/features/library/ConceptEditor.tsx",
+      "location": "201–214;406–528",
+      "route": "/library",
+      "currentEntry": "Concept editor",
+      "currentBehavior": "Edit concept and expressions separately, tag language/role and policy; preflight",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Lexicon / Edit",
+      "frameIds": [
+        "4:461"
+      ],
+      "guards": "Rationale for homonym override; no forced merge",
+      "requiredStates": [
+        "draft",
+        "preflight",
+        "conflict",
+        "preview",
+        "cancel"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C37",
+      "task": "Duplicate cluster and homonym decisions",
+      "source": "src/features/library/DuplicateReviewPanel.tsx",
+      "location": "735–773;1039–1072",
+      "route": "/library",
+      "currentEntry": "Duplicate review",
+      "currentBehavior": "Cluster types and empty state, surviving target and homonym rationale",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Lexicon / Duplicates",
+      "frameIds": [
+        "2:539"
+      ],
+      "guards": "Evidence before merge; identity vs similarity",
+      "requiredStates": [
+        "none",
+        "cluster",
+        "keep separate",
+        "propose",
+        "conflict"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C38",
+      "task": "Focused similarity advice",
+      "source": "src/features/library/DuplicateReviewPanel.tsx",
+      "location": "495–651",
+      "route": "/library",
+      "currentEntry": "Focused similarity panel",
+      "currentBehavior": "Optional local semantic advisory",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Lexicon / Duplicates",
+      "frameIds": [
+        "2:539"
+      ],
+      "guards": "Advisory only; scope and readiness; no auto merge",
+      "requiredStates": [
+        "unavailable",
+        "requested",
+        "results",
+        "error"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C39",
+      "task": "Graph scope and zoom",
+      "source": "src/features/library/ConceptGraphPanel.tsx",
+      "location": "247–382;555–590",
+      "route": "/library",
+      "currentEntry": "Concept graph",
+      "currentBehavior": "Domain/type/depth/zoom, relation source selection",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Lexicon / Relations",
+      "frameIds": [
+        "2:539"
+      ],
+      "guards": "Approved vs proposed edges distinct; bounded STS advisory",
+      "requiredStates": [
+        "empty",
+        "filtered",
+        "selected",
+        "proposed"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C40",
+      "task": "Bounded graph semantic STS",
+      "source": "src/features/library/LibraryWorkspace.tsx",
+      "location": "825–970",
+      "route": "/library",
+      "currentEntry": "Graph semantic action",
+      "currentBehavior": "Explicit bounded comparison up to 80; duplicate and graph panels",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Lexicon / Relations",
+      "frameIds": [
+        "2:539"
+      ],
+      "guards": "Compatible vectors; never retrieval-mode substitution",
+      "requiredStates": [
+        "unavailable",
+        "loading",
+        "results",
+        "stale"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C41",
+      "task": "Discover packet export and partial cancellation",
+      "source": "src/features/extraction/AiReviewPanel.tsx",
+      "location": "754–769;1008;1046–1135",
+      "route": "/extraction",
+      "currentEntry": "AI review panel",
+      "currentBehavior": "Bounded packet summary, export, cancel remaining",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Discover / Review",
+      "frameIds": [
+        "2:719",
+        "5:454"
+      ],
+      "guards": "Exact consent/payload; retain completed; no auto write",
+      "requiredStates": [
+        "preview",
+        "running",
+        "partial",
+        "cancel",
+        "failed"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C42",
+      "task": "Explicit source retention and delete",
+      "source": "src/features/extraction/SourceRetentionPanels.tsx",
+      "location": "15–170",
+      "route": "/extraction",
+      "currentEntry": "Source retention controls",
+      "currentBehavior": "Consent for current source, persisted list and delete",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Discover / Setup; Settings / Privacy",
+      "frameIds": [
+        "4:393",
+        "6:538"
+      ],
+      "guards": "Session default; no source upload by default; scoped deletion",
+      "requiredStates": [
+        "off",
+        "consent",
+        "retained",
+        "delete",
+        "failure"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C43",
+      "task": "Staged cart actions and source context",
+      "source": "src/features/extraction/StagedCurationCartPanel.tsx",
+      "location": "52–218",
+      "route": "/extraction",
+      "currentEntry": "Curation cart",
+      "currentBehavior": "Language/role edit; remove; retain checkbox; propose and clear",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Discover / Review",
+      "frameIds": [
+        "2:719",
+        "5:454"
+      ],
+      "guards": "Immutable preview; stale source/record check; explicit approval",
+      "requiredStates": [
+        "empty",
+        "selected",
+        "preview",
+        "stale",
+        "clear"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C44",
+      "task": "Bilingual alignment stale handling",
+      "source": "src/features/writing-qa/BilingualAlignmentPanel.tsx",
+      "location": "441–458;622–815",
+      "route": "/writing-qa",
+      "currentEntry": "Alignment suggestions",
+      "currentBehavior": "Stage, review, confirm/adjust/reject; stale invalidation",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Writing Studio / Alignment",
+      "frameIds": [
+        "2:1082",
+        "5:595"
+      ],
+      "guards": "Only reviewed groups enter bilingual QA",
+      "requiredStates": [
+        "suggested",
+        "confirmed",
+        "rejected",
+        "invalidated"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C45",
+      "task": "Bilingual STS run/cancel",
+      "source": "src/features/writing-qa/BilingualAlignmentPanel.tsx",
+      "location": "513–603",
+      "route": "/writing-qa",
+      "currentEntry": "Alignment semantic action",
+      "currentBehavior": "Source/target, optional STS, cancel and unavailable",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Writing Studio / Alignment",
+      "frameIds": [
+        "2:1082"
+      ],
+      "guards": "Separate STS from retrieval; no automatic correspondence",
+      "requiredStates": [
+        "not ready",
+        "running",
+        "cancelled",
+        "results"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C46",
+      "task": "Writing contextual local advisory",
+      "source": "src/features/writing-qa/ContextualLlmAdvisoryPanel.tsx",
+      "location": "671–963",
+      "route": "/writing-qa",
+      "currentEntry": "Contextual advisory panel",
+      "currentBehavior": "Local context query, RRF run/cancel, passage opt-in, select extra concept, phrase/rule context",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Writing Studio / Local context",
+      "frameIds": [
+        "2:1082",
+        "5:595"
+      ],
+      "guards": "Read-only; exact payload preview before external transfer",
+      "requiredStates": [
+        "empty",
+        "selected",
+        "running",
+        "fallback",
+        "cancelled"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C47",
+      "task": "Editorial rule conflict and proposal",
+      "source": "src/features/phrasebank/PhrasebankSecondaryTabPanels.tsx",
+      "location": "99–341",
+      "route": "/phrasebank",
+      "currentEntry": "Editorial profiles",
+      "currentBehavior": "Conflict inspection, policy projection, propose kind/lang/scope/target/replacement/rationale",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Phrasebank / Profiles",
+      "frameIds": [
+        "4:530"
+      ],
+      "guards": "Rule approval; independent persistence",
+      "requiredStates": [
+        "empty",
+        "conflict",
+        "draft",
+        "preview",
+        "approved"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C48",
+      "task": "Turkish span/partial/diagnostics/export",
+      "source": "src/features/turkish/TurkishResultsPanels.tsx",
+      "location": "41–61;115–252;509–622",
+      "route": "/turkish",
+      "currentEntry": "Analysis results",
+      "currentBehavior": "Highlighted spans, partial output, result tabs, coverage/limitations and export",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Turkish analysis",
+      "frameIds": [
+        "4:597"
+      ],
+      "guards": "Hypotheses not confirmed forms; preserve diagnostic limitations",
+      "requiredStates": [
+        "empty",
+        "partial",
+        "results",
+        "error",
+        "export"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C49",
+      "task": "Positional mapping and transforms",
+      "source": "src/features/exchange/DataOperationsSubPanels.tsx",
+      "location": "56–317",
+      "route": "/exchange",
+      "currentEntry": "Mapping subpanel",
+      "currentBehavior": "Duplicate headers, mapping, missing language/role, grouping, locked mapping",
+      "availability": "synthetic only",
+      "proposedDestination": "Data Management / Import",
+      "frameIds": [
+        "4:663"
+      ],
+      "guards": "Approved synthetic fixtures only; lock mapping after staging",
+      "requiredStates": [
+        "mapping",
+        "invalid",
+        "locked",
+        "preview"
+      ],
+      "classification": "gated",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "D"
+    },
+    {
+      "id": "C50",
+      "task": "Workspace bundle inspection/extraction",
+      "source": "src/features/exchange/BackupRecoverySubPanels.tsx",
+      "location": "99–171",
+      "route": "/exchange",
+      "currentEntry": "Bundle panel",
+      "currentBehavior": "Select/clear/error/verified and extract independent members",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Data Management / Recovery",
+      "frameIds": [
+        "2:1175",
+        "5:643"
+      ],
+      "guards": "Not combined atomic restore; validate separately",
+      "requiredStates": [
+        "empty",
+        "invalid",
+        "verified",
+        "extracted"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "A"
+    },
+    {
+      "id": "C51",
+      "task": "Quality inspector categories",
+      "source": "src/features/exchange/QualityInspectorPanel.tsx",
+      "location": "107–314",
+      "route": "/exchange",
+      "currentEntry": "Quality inspector",
+      "currentBehavior": "Counts/tabs for duplicates, homonyms, coverage, advisories, protected",
+      "availability": "source observed; not runtime tested",
+      "proposedDestination": "Data Management / Inspect; Review & Improve",
+      "frameIds": [
+        "2:1175",
+        "2:811"
+      ],
+      "guards": "Read-only diagnostics; no scientific correction",
+      "requiredStates": [
+        "empty",
+        "results",
+        "filtered",
+        "unavailable"
+      ],
+      "classification": "redesigned existing",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "pinned source inspection",
+      "implementationClass": "B"
+    },
+    {
+      "id": "C52",
+      "task": "Proposed objective extensions",
+      "source": "NEW (no baseline contract)",
+      "location": "—",
+      "route": "proposed",
+      "currentEntry": "Not available",
+      "currentBehavior": "Review definitions, variants, terminology, existing entries",
+      "availability": "not implemented",
+      "proposedDestination": "Review & Improve",
+      "frameIds": [
+        "2:811",
+        "2:887"
+      ],
+      "guards": "Gate live sources; new approved scope",
+      "requiredStates": [
+        "draft",
+        "disabled",
+        "scoped"
+      ],
+      "classification": "proposed new",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "proposal; no baseline route",
+      "implementationClass": "C"
+    },
+    {
+      "id": "C53",
+      "task": "Cross-page scoped review selection",
+      "source": "NEW (no baseline contract)",
+      "location": "—",
+      "route": "proposed",
+      "currentEntry": "Not available",
+      "currentBehavior": "All/filtered/selected snapshot; instructions and engine selection",
+      "availability": "not implemented",
+      "proposedDestination": "Review & Improve",
+      "frameIds": [
+        "2:887"
+      ],
+      "guards": "Freeze scope/generation; local deterministic checks first",
+      "requiredStates": [
+        "empty",
+        "selected",
+        "stale",
+        "cancel"
+      ],
+      "classification": "proposed new",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "proposal; no baseline route",
+      "implementationClass": "C"
+    },
+    {
+      "id": "C54",
+      "task": "Proposed external packet exchange",
+      "source": "NEW (no direct Codex adapter)",
+      "location": "—",
+      "route": "proposed",
+      "currentEntry": "Not available",
+      "currentBehavior": "Bounded explicit export/import, validate response schema and exact manifest",
+      "availability": "not implemented",
+      "proposedDestination": "Review & Improve",
+      "frameIds": [
+        "5:499"
+      ],
+      "guards": "No direct IndexedDB or consumer credentials; no live provider; exact transfer consent",
+      "requiredStates": [
+        "preview",
+        "authorized",
+        "invalid",
+        "partial",
+        "cancel"
+      ],
+      "classification": "proposed new",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "proposal; no baseline route",
+      "implementationClass": "C"
+    },
+    {
+      "id": "C55",
+      "task": "Proposed review outcome and per-batch approval",
+      "source": "NEW (no baseline contract)",
+      "location": "—",
+      "route": "proposed",
+      "currentEntry": "Not available",
+      "currentBehavior": "Before/after, evidence, protected/stale exclusion, per-batch result counts",
+      "availability": "not implemented",
+      "proposedDestination": "Review & Improve",
+      "frameIds": [
+        "2:971",
+        "5:547",
+        "6:490"
+      ],
+      "guards": "Immutable preview, generation/revision/record CAS, backup, <=250 atomic ops; no auto-write",
+      "requiredStates": [
+        "partial",
+        "conflict",
+        "rejected",
+        "skipped",
+        "applied",
+        "failed"
+      ],
+      "classification": "proposed new",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "proposal; no baseline route",
+      "implementationClass": "C"
+    },
+    {
+      "id": "C56",
+      "task": "Standalone global exact-only or semantic-only mode",
+      "source": "NEW (not established as implemented)",
+      "location": "—",
+      "route": "proposed",
+      "currentEntry": "Not available",
+      "currentBehavior": "Global exact priority and lexical default already exist; new exclusive mode not recommended",
+      "availability": "not implemented",
+      "proposedDestination": "Settings / Search",
+      "frameIds": [
+        "6:538",
+        "4:255"
+      ],
+      "guards": "Do not imply existing semantic-only or automatic behavior",
+      "requiredStates": [
+        "deferred",
+        "unavailable"
+      ],
+      "classification": "deferred",
+      "disposition": "retained / redesigned / explicitly proposed or deferred",
+      "evidenceType": "proposal; no baseline route",
+      "implementationClass": "C"
+    }
+  ]
+}
