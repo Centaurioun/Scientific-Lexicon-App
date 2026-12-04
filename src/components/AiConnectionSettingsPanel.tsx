@@ -131,8 +131,8 @@ export function AiConnectionSettingsPanel({
           gap: '0.6rem',
         }}
       >
-        {!statusChecked && externalProviders.length === 0 ? (
-          <div className="small muted">Checking server provider configuration…</div>
+        {externalProviders.length === 0 ? (
+          <div className="small muted" role="status">{statusLoading || !statusChecked ? 'Checking server provider configuration…' : 'Provider configuration unavailable. Refresh status to retry; no live connection verified.'}</div>
         ) : (
           externalProviders.map((p) => {
             const badge = describeProviderConnectionBadge({
@@ -175,6 +175,8 @@ export function AiConnectionSettingsPanel({
           })
         )}
       </div>
+
+      <p className="small muted">External transfer requires a reviewed exact payload and destination, explicit consent and caller authorization at the point of use. No direct Codex connection.</p>
 
       {!hasCallerToken && (
         <div
