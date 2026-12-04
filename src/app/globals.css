@@ -1486,3 +1486,36 @@ footer {
 
 
 
+
+/* UXP-00: dedicated Settings access; final app shell follows in UXP-01. */
+.settings-pilot-layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 15rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 1rem;
+}
+.settings-pilot-content, .settings-pilot-nav {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.settings-pilot .tag, .settings-pilot .btn {
+  white-space: normal;
+  max-width: 100%;
+}
+.settings-pilot-nav .btn { justify-content: flex-start; text-align: left; }
+.settings-pilot-content input { min-width: 0; }
+.direct-navigation-dialog {
+  width: min(32rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  margin: auto;
+  color: var(--ink);
+  overflow: auto;
+}
+.direct-navigation-dialog:not([open]) { display: none; }
+.direct-navigation-dialog::backdrop { background: rgba(20, 40, 32, 0.48); }
+@media (max-width: 700px) {
+  .settings-pilot-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-pilot-content [data-testid="ai-connection-settings-panel"] > div {
+    min-width: 0;
+  }
+}

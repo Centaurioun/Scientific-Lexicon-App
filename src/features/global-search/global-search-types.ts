@@ -20,6 +20,7 @@ export const ALLOWED_WORKSPACE_ROUTES = [
   '/writing-qa',
   '/turkish',
   '/exchange',
+  '/settings',
 ] as const;
 
 export type AllowedWorkspaceRoute = (typeof ALLOWED_WORKSPACE_ROUTES)[number];
@@ -105,7 +106,7 @@ export type GlobalNavigationIntent =
     }
   | {
       readonly kind: 'settings-panel';
-      readonly route: '/writing-qa';
+      readonly route: '/settings';
       readonly panel: 'local-model-settings' | 'ai-connection-settings';
       readonly label: string;
     };

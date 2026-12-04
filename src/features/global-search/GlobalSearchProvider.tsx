@@ -40,6 +40,7 @@ import type {
   UnsavedNavigationGuardRegistration,
 } from './global-search-types';
 import { GlobalSearchDialog } from './GlobalSearchDialog';
+import { DirectNavigationConfirmation } from './DirectNavigationConfirmation';
 
 export interface PendingUnsavedNavigationConfirmation {
   readonly intent: GlobalNavigationIntent;
@@ -75,6 +76,7 @@ export interface GlobalSearchContextValue {
   readonly setSemanticOptIn: (next: boolean) => void;
   readonly showMoreResults: () => void;
   readonly selectIntent: (intent: GlobalNavigationIntent) => Promise<boolean>;
+  readonly navigateFromShell: (intent: GlobalNavigationIntent, invoker: HTMLElement) => boolean;
   readonly confirmPendingUnsavedNavigation: () => Promise<boolean>;
   readonly cancelPendingUnsavedNavigation: () => void;
   readonly clearUnavailableNotice: () => void;
@@ -157,6 +159,14 @@ export function GlobalSearchProvider({
   const [pendingFocusIntent, setPendingFocusIntent] =
     useState<PendingGlobalFocusIntent | null>(null);
 
+  // Shell confirmations are independent of the search dialog's lifecycle.
+  // Only the new static Settings entry uses this pilot path.
+  type DirectRequest = PendingUnsavedNavigationConfirmation & {
+    readonly origin: string;
+    readonly invoker: HTMLElement;
+  };
+  const [directRequest, setDirectRequest] = useState<DirectRequest | null>(null);
+  const directRequestRef = useRef<DirectRequest | null>(null);
   const pendingFocusIntentRef = useRef<PendingGlobalFocusIntent | null>(null);
   const invokerRef = useRef<HTMLElement | null>(null);
   const focusTokenRef = useRef(0);
@@ -360,6 +370,7 @@ export function GlobalSearchProvider({
 
   const openSearch = useCallback(
     (invoker?: HTMLElement | null) => {
+      if (directRequestRef.current) return;
       if (invoker) {
         invokerRef.current = invoker;
       } else if (
@@ -667,6 +678,63 @@ export function GlobalSearchProvider({
     [pathname],
   );
 
+  const cancelDirectNavigation = useCallback(() => {
+    const pending = directRequestRef.current;
+    directRequestRef.current = null;
+    setDirectRequest(null);
+    if (pending?.invoker.isConnected) {
+      requestAnimationFrame(() => {
+        if (pending.invoker.isConnected) pending.invoker.focus();
+      });
+    }
+  }, []);
+
+  useEffect(() => {
+    const pending = directRequestRef.current;
+    if (pending && (pending.origin !== pathname || !pending.invoker.isConnected)) {
+      directRequestRef.current = null;
+      setDirectRequest(null);
+    }
+  }, [pathname]);
+
+  // Static destinations require no canonical reads. Validate synchronously so
+  // a second click or an asynchronous store refresh cannot overwrite a guard.
+  const navigateFromShell = useCallback(
+    (intent: GlobalNavigationIntent, invoker: HTMLElement): boolean => {
+      if (isOpen || directRequestRef.current || !invoker.isConnected ||
+          intent.kind !== 'workspace-route' || intent.route !== '/settings' ||
+          !validateNavigationIntentTarget(intent, liveSources).valid) return false;
+      if (pathname === intent.route) return true;
+      const summary = checkUnsavedGuardForRouteChange(intent.route);
+      if (summary) {
+        const pending = { intent, summary, origin: pathname, invoker };
+        directRequestRef.current = pending;
+        setDirectRequest(pending);
+        return false;
+      }
+      pendingFocusIntentRef.current = null;
+      setPendingFocusIntent(null);
+      router.push(intent.route);
+      return true;
+    },
+    [checkUnsavedGuardForRouteChange, isOpen, liveSources, pathname, router],
+  );
+
+  const confirmDirectNavigation = useCallback(() => {
+    const pending = directRequestRef.current;
+    if (!pending || pending.origin !== pathname || !pending.invoker.isConnected ||
+        pending.intent.kind !== 'workspace-route' || pending.intent.route !== '/settings' ||
+        !validateNavigationIntentTarget(pending.intent, liveSources).valid) {
+      cancelDirectNavigation();
+      return;
+    }
+    directRequestRef.current = null;
+    setDirectRequest(null);
+    pendingFocusIntentRef.current = null;
+    setPendingFocusIntent(null);
+    router.push(pending.intent.route);
+  }, [cancelDirectNavigation, liveSources, pathname, router]);
+
   const buildFreshValidationSources = useCallback(async (): Promise<GlobalSearchInventorySources> => {
     if (sourcesOverride) return sourcesOverride;
     const fresh = await refreshCanonicalSources();
@@ -730,6 +798,7 @@ export function GlobalSearchProvider({
 
   const selectIntent = useCallback(
     async (intent: GlobalNavigationIntent): Promise<boolean> => {
+      if (directRequestRef.current) return false;
       setUnavailableNotice(null);
 
       // First revalidate target immediately against live canonical/session state
@@ -832,6 +901,7 @@ export function GlobalSearchProvider({
       setSemanticOptIn,
       showMoreResults,
       selectIntent,
+      navigateFromShell,
       confirmPendingUnsavedNavigation,
       cancelPendingUnsavedNavigation,
       clearUnavailableNotice,
@@ -848,6 +918,7 @@ export function GlobalSearchProvider({
       includeArchived,
       isOpen,
       loadingSources,
+      navigateFromShell,
       openSearch,
       pageLimit,
       pendingFocusIntent,
@@ -870,6 +941,13 @@ export function GlobalSearchProvider({
     <GlobalSearchContext.Provider value={value}>
       {children}
       <GlobalSearchDialog />
+      {directRequest && directRequest.origin === pathname && (
+        <DirectNavigationConfirmation
+          summary={directRequest.summary}
+          onStay={cancelDirectNavigation}
+          onLeave={confirmDirectNavigation}
+        />
+      )}
     </GlobalSearchContext.Provider>
   );
 }

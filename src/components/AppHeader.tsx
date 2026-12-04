@@ -63,6 +63,19 @@ export function AppHeader({
         <div className="header-meta">
           <button
             type="button"
+            className={pathname === '/settings' ? 'nav-link active' : 'nav-link'}
+            data-testid="settings-nav-trigger"
+            aria-current={pathname === '/settings' ? 'page' : undefined}
+            disabled={!globalSearch}
+            onClick={(event) => globalSearch?.navigateFromShell(
+              { kind: 'workspace-route', route: '/settings', label: 'Settings' },
+              event.currentTarget,
+            )}
+          >
+            Settings
+          </button>
+          <button
+            type="button"
             className="global-search-trigger"
             data-testid="global-search-trigger"
             aria-label="Open Global Search (Cmd+K or Ctrl+K)"
