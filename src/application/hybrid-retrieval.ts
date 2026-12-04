@@ -370,7 +370,9 @@ export interface RetrievalCandidateRecord {
   readonly resultIdentityKey: string;
   readonly itemId: string;
   readonly kind: RetrievalCandidateKind;
+  readonly itemType?: RetrievalCandidateKind;
   readonly conceptId?: string;
+  readonly expressionId?: string;
   readonly primarySurface: string;
   readonly aliases: readonly string[];
   readonly language: string;
@@ -393,6 +395,8 @@ export interface RetrievalCandidateRecord {
     readonly sessionPolicyIdentity?: string;
   };
 }
+
+export type HybridRetrievalCandidate = RetrievalCandidateRecord;
 
 /**
  * Extracts 100% of eligible Lexicon concepts (or expressions) into the shared

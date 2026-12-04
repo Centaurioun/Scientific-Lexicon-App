@@ -41,11 +41,17 @@ import type {
 import type { ExtractionRun } from '@/domain/extraction';
 import type { ImradSection } from '@/domain/phrasebank';
 import type { LanguageUse, LibrarySnapshot } from '@/domain/schema';
+import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
+import { formatOptionalScopeKey } from '@/application/semantic-similarity';
+import { useLocalModel } from '@/features/local-model/LocalModelProvider';
+import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 
 import {
   inferDiscoverExpressionLanguage,
   type DiscoverSourceLanguageMode,
 } from '@/features/extraction/bulk-approval-coordinator';
+
+const MAX_EXPLICIT_AI_SEMANTIC_QUERIES = 16 as const;
 
 export interface AiReviewPanelProps {
   run: ExtractionRun;
@@ -182,10 +188,32 @@ export function AiReviewPanel({
     sessionEpoch,
   };
 
+  const { runtimeState: localModelRuntimeState } = useLocalModel();
+  const semanticIdx = useOptionalSemanticIndex();
+  const localRuntimeReady = localModelRuntimeState.status === 'ready';
+  const activeDocumentScope = semanticIdx?.state.activeDocumentScope ?? null;
+  const activeDocumentScopeKey = useMemo(
+    () => formatOptionalScopeKey(activeDocumentScope),
+    [activeDocumentScope],
+  );
+
+  const [preparedQueryEmbeddings, setPreparedQueryEmbeddings] = useState<
+    ReadonlyMap<string, ValidatedEmbeddingRecord>
+  >(() => new Map());
+  const [preparingSemanticContext, setPreparingSemanticContext] = useState(false);
+
+  const semanticContextAbortRef = useRef<AbortController | null>(null);
+  const semanticContextSeqRef = useRef(0);
+  const planRefreshSeqRef = useRef(0);
+
   useEffect(() => {
     const controller = controllerRef.current;
     return () => {
       controller?.dispose();
+      semanticContextAbortRef.current?.abort();
+      semanticContextAbortRef.current = null;
+      semanticContextSeqRef.current += 1;
+      planRefreshSeqRef.current += 1;
     };
   }, []);
 
@@ -195,36 +223,90 @@ export function AiReviewPanel({
 
   useEffect(() => {
     controllerRef.current?.invalidateAndAbort();
+    semanticContextAbortRef.current?.abort();
+    semanticContextAbortRef.current = null;
+    semanticContextSeqRef.current += 1;
+    setPreparingSemanticContext(false);
     setIsRunningProvider(false);
     setConsentedPlanDigest(null);
   }, [sessionEpoch]);
 
+  // Clear prepared query vectors when run, library generation/revision, index scope, or runtime readiness changes
+  useEffect(() => {
+    semanticContextAbortRef.current?.abort();
+    semanticContextAbortRef.current = null;
+    semanticContextSeqRef.current += 1;
+    setPreparingSemanticContext(false);
+    setPreparedQueryEmbeddings((prev) => (prev.size === 0 ? prev : new Map()));
+  }, [
+    run.id,
+    snapshot.libraryGeneration,
+    snapshot.libraryRevision,
+    activeDocumentScopeKey,
+    semanticIdx?.indexVersion,
+    localRuntimeReady,
+  ]);
+
   const packetPlan: DiscoverAiMultiPacketPlan | null = ledger?.plan ?? null;
 
-  const refreshPacketPlan = useCallback(async () => {
-    controllerRef.current?.invalidateAndAbort();
-    setIsRunningProvider(false);
-    try {
-      const plan = await buildDiscoverAiReviewPacketPlan({
-        run,
-        groups: eligibleGroups,
-        qualityByGroupKey,
-        snapshot,
-        sourceLanguage,
-        researchField,
-        providerId: selectedProvider,
-        modelId: effectiveModelId,
-        refinementInstruction,
-      });
-      setLedger(createInitialAiReviewLedger(plan));
-      setInspectedPacketIdx(0);
-      return plan;
-    } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to build AI review packet plan.');
-      return null;
-    }
-  }, [run, eligibleGroups, qualityByGroupKey, snapshot, sourceLanguage, researchField, selectedProvider, effectiveModelId, refinementInstruction]);
+  const refreshPacketPlan = useCallback(
+    async (
+      overrideQueryEmbeddings?: ReadonlyMap<string, ValidatedEmbeddingRecord>,
+    ) => {
+      const seq = ++planRefreshSeqRef.current;
+      controllerRef.current?.invalidateAndAbort();
+      setIsRunningProvider(false);
+      try {
+        const plan = await buildDiscoverAiReviewPacketPlan({
+          run,
+          groups: eligibleGroups,
+          qualityByGroupKey,
+          snapshot,
+          sourceLanguage,
+          researchField,
+          providerId: selectedProvider,
+          modelId: effectiveModelId,
+          refinementInstruction,
+          embeddingIndex: semanticIdx?.index ?? undefined,
+          documentScope: activeDocumentScope,
+          queryEmbeddingsBySurface:
+            overrideQueryEmbeddings ?? preparedQueryEmbeddings,
+        });
+        if (seq !== planRefreshSeqRef.current) {
+          return null;
+        }
+        setLedger(createInitialAiReviewLedger(plan));
+        setInspectedPacketIdx(0);
+        return plan;
+      } catch (err) {
+        if (seq !== planRefreshSeqRef.current) {
+          return null;
+        }
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : 'Failed to build AI review packet plan.',
+        );
+        return null;
+      }
+    },
+    [
+      run,
+      eligibleGroups,
+      qualityByGroupKey,
+      snapshot,
+      sourceLanguage,
+      researchField,
+      selectedProvider,
+      effectiveModelId,
+      refinementInstruction,
+      semanticIdx?.index,
+      activeDocumentScope,
+      preparedQueryEmbeddings,
+    ],
+  );
 
+  // Authoritative plan inputs reset any evaluated review and selection
   useEffect(() => {
     let cancelled = false;
     void refreshPacketPlan().then((plan) => {
@@ -239,13 +321,133 @@ export function AiReviewPanel({
       cancelled = true;
       controllerRef.current?.invalidateAndAbort();
     };
-  }, [refreshPacketPlan]);
+    // Intentionally exclude preparedQueryEmbeddings from clearing evaluatedReview when unchanged;
+    // explicit semantic context preparation refreshes the packet plan without silently mutating user-selected proposals.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    run,
+    eligibleGroups,
+    qualityByGroupKey,
+    snapshot,
+    sourceLanguage,
+    researchField,
+    selectedProvider,
+    effectiveModelId,
+    refinementInstruction,
+  ]);
 
-  // Consent is strictly bound to the current plan digest + provider + model + snapshot + sessionEpoch
+  const handlePrepareLocalSemanticContext = async () => {
+    if (
+      !semanticIdx ||
+      !localRuntimeReady ||
+      !activeDocumentScope ||
+      eligibleGroups.length === 0
+    ) {
+      return;
+    }
+    semanticContextAbortRef.current?.abort();
+    const controller = new AbortController();
+    semanticContextAbortRef.current = controller;
+    const seq = ++semanticContextSeqRef.current;
+
+    const capturedRunId = run.id;
+    const capturedLibGen = snapshot.libraryGeneration;
+    const capturedLibRev = snapshot.libraryRevision;
+    const capturedScopeKey = activeDocumentScopeKey;
+
+    setPreparingSemanticContext(true);
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    try {
+      const uniqueSurfaces: string[] = [];
+      const seen = new Set<string>();
+      for (const group of eligibleGroups) {
+        const trimmed = group.displaySurface.trim();
+        if (!trimmed || seen.has(trimmed)) continue;
+        seen.add(trimmed);
+        uniqueSurfaces.push(trimmed);
+        if (uniqueSurfaces.length >= MAX_EXPLICIT_AI_SEMANTIC_QUERIES) break;
+      }
+
+      const nextMap = new Map<string, ValidatedEmbeddingRecord>();
+      const langTag =
+        sourceLanguage === 'tr'
+          ? 'tr'
+          : sourceLanguage === 'en'
+            ? 'en'
+            : 'undetermined';
+
+      for (const surface of uniqueSurfaces) {
+        if (
+          controller.signal.aborted ||
+          seq !== semanticContextSeqRef.current
+        ) {
+          return;
+        }
+        const rec = await semanticIdx.embedFocusedQuery(
+          surface,
+          langTag,
+          controller.signal,
+        );
+        if (
+          controller.signal.aborted ||
+          seq !== semanticContextSeqRef.current ||
+          liveIdentityRef.current.run.id !== capturedRunId ||
+          liveIdentityRef.current.snapshot.libraryGeneration !==
+            capturedLibGen ||
+          liveIdentityRef.current.snapshot.libraryRevision !== capturedLibRev ||
+          formatOptionalScopeKey(semanticIdx.state.activeDocumentScope) !==
+            capturedScopeKey
+        ) {
+          return;
+        }
+        nextMap.set(surface, rec);
+      }
+
+      setPreparedQueryEmbeddings(nextMap);
+      setConsentedPlanDigest(null);
+      const refreshed = await refreshPacketPlan(nextMap);
+      if (refreshed && seq === semanticContextSeqRef.current) {
+        setStatusMessage(
+          `Prepared local EmbeddingGemma 2 hybrid RRF context (${nextMap.size} bounded query vectors) across ${refreshed.packets.length} packet(s). Prior consent cleared; review packet payload before sending.`,
+        );
+      }
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        seq !== semanticContextSeqRef.current
+      ) {
+        return;
+      }
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : 'Unable to prepare local semantic context; exact and lexical Lexicon retrieval remains active.',
+      );
+    } finally {
+      if (seq === semanticContextSeqRef.current) {
+        setPreparingSemanticContext(false);
+      }
+    }
+  };
+
+  // Consent is strictly bound to the current plan digest (which binds all packetDigests and packetSerializedContentDigests) + provider + model + snapshot + sessionEpoch
   const activeConsentKey = useMemo(() => {
     if (!packetPlan) return null;
-    return `${selectedProvider}:${effectiveModelId}:${packetPlan.planDigest}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sessionEpoch}`;
-  }, [packetPlan, selectedProvider, effectiveModelId, snapshot.libraryGeneration, snapshot.libraryRevision, sessionEpoch]);
+    const serializedDigestsJoined = packetPlan.packets
+      .map((p) => p.serializedContentDigest ?? p.packet.packetDigest)
+      .join('|');
+    return `${selectedProvider}:${effectiveModelId}:${packetPlan.planDigest}:${serializedDigestsJoined}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sessionEpoch}`;
+  }, [
+    packetPlan,
+    selectedProvider,
+    effectiveModelId,
+    snapshot.libraryGeneration,
+    snapshot.libraryRevision,
+    sessionEpoch,
+  ]);
 
   const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
 
@@ -874,6 +1076,34 @@ export function AiReviewPanel({
               </span>
             </div>
           )}
+          {semanticIdx && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="ai-review-prepare-semantic-context-btn"
+              disabled={
+                !localRuntimeReady ||
+                !activeDocumentScope ||
+                semanticIdx.state.collections.lexiconConcepts.indexed === 0 ||
+                eligibleGroups.length === 0 ||
+                preparingSemanticContext ||
+                isRunningProvider
+              }
+              onClick={() => void handlePrepareLocalSemanticContext()}
+              title={
+                localRuntimeReady &&
+                semanticIdx.state.collections.lexiconConcepts.indexed > 0
+                  ? 'Embed bounded candidate group queries locally to enrich AI review packet Lexicon context via hybrid RRF'
+                  : 'Load local EmbeddingGemma 2 runtime and index Lexicon concepts first'
+              }
+            >
+              {preparingSemanticContext
+                ? 'Preparing semantic context…'
+                : preparedQueryEmbeddings.size > 0
+                  ? `Refresh local semantic context (${preparedQueryEmbeddings.size})`
+                  : 'Prepare local semantic context'}
+            </button>
+          )}
           <button
             type="button"
             className="btn btn-sm"
@@ -883,6 +1113,22 @@ export function AiReviewPanel({
           </button>
         </div>
       </div>
+
+      {packetPlan?.packets[safeInspectedIdx]?.contextRetrievalSummary && (
+        <div
+          className="muted small"
+          data-testid="ai-review-lexicon-context-status"
+          style={{ fontSize: '0.78rem' }}
+        >
+          {(() => {
+            const ctx =
+              packetPlan.packets[safeInspectedIdx]!.contextRetrievalSummary!;
+            return ctx.mode === 'hybrid-rrf'
+              ? `Lexicon context retrieval (Packet ${safeInspectedIdx + 1}/${packetPlan.packets.length}): Hybrid RRF (k=60) attached ${ctx.attachedConceptCount}/${ctx.totalEligibleActiveConcepts} active Lexicon concepts (${ctx.directMatchedConceptCount} direct, ${ctx.exactSurfaceMatchedConceptCount} exact surface, ${ctx.denseIndexedConceptCount} dense-indexed, ${ctx.queryVectorsUsedCount} query vectors${ctx.unprocessedOrOmittedConceptCount > 0 ? `, ${ctx.unprocessedOrOmittedConceptCount} omitted by packet cap` : ''}).`
+              : `Lexicon context retrieval (Packet ${safeInspectedIdx + 1}/${packetPlan.packets.length}): Exact & deterministic lexical retrieval attached ${ctx.attachedConceptCount}/${ctx.totalEligibleActiveConcepts} active Lexicon concepts (${ctx.directMatchedConceptCount} direct, ${ctx.exactSurfaceMatchedConceptCount} exact surface${ctx.unprocessedOrOmittedConceptCount > 0 ? `, ${ctx.unprocessedOrOmittedConceptCount} omitted by packet cap` : ''}${ctx.fallbackReason ? `; ${ctx.fallbackReason}` : ''}).`;
+          })()}
+        </div>
+      )}
 
       {/* Unified Design D Coverage Bar (Frame 05 & Frame 20) */}
       <div

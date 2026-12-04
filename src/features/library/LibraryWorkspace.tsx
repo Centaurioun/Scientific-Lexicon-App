@@ -14,10 +14,18 @@ import {
   type LibraryLanguageFilter,
   type LookupMode,
 } from '@/application/library';
-import { ScopedSemanticEmbeddingIndex } from '@/application/semantic-similarity';
+import {
+  buildFocusedTerminologyQueryText,
+  formatOptionalScopeKey,
+  isSemanticRequestIdentityFresh,
+  retrieveTerminologyMatchesWithCoverage,
+  ScopedSemanticEmbeddingIndex,
+  type SemanticRequestIdentity,
+} from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
 import type { ChangePayload, ProposedChange } from '@/domain/changes';
+import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 import {
   EXPRESSION_ROLES,
   formatLanguageUse,
@@ -69,12 +77,24 @@ export function LibraryWorkspace() {
   const editorModeRef = useRef<EditorMode>(editorMode);
   editorModeRef.current = editorMode;
 
-  // Shared local EmbeddingGemma 2 semantic index coordinator (bounded STS partition for Concept Graph)
+  // Shared local EmbeddingGemma 2 semantic index coordinator (retrieval-document + bounded STS partition)
   const { runtimeState: localModelRuntimeState } = useLocalModel();
   const semanticIdx = useOptionalSemanticIndex();
   const semanticIndex: ScopedSemanticEmbeddingIndex | null =
     semanticIdx?.index ?? null;
   const localRuntimeReady = localModelRuntimeState.status === 'ready';
+  const activeDocumentScope = semanticIdx?.state.activeDocumentScope ?? null;
+  const activeDocumentScopeKey = useMemo(
+    () => formatOptionalScopeKey(activeDocumentScope),
+    [activeDocumentScope],
+  );
+
+  const [ephemeralSearchQueryRecord, setEphemeralSearchQueryRecord] =
+    useState<ValidatedEmbeddingRecord | null>(null);
+  const [searchQueryLoading, setSearchQueryLoading] = useState(false);
+  const [searchQueryError, setSearchQueryError] = useState<string | null>(null);
+  const searchQuerySeqRef = useRef(0);
+  const searchQueryAbortRef = useRef<AbortController | null>(null);
 
   const mountedRef = useRef(true);
   const snapshotLoadSeqRef = useRef(0);
@@ -270,6 +290,162 @@ export function LibraryWorkspace() {
     );
     return { concept, expressions, siblings, relations };
   }, [snapshot, selectedConceptId]);
+
+  const trimmedSearchQuery = searchQuery.trim();
+  const searchFocusedSpec = useMemo(
+    () =>
+      buildFocusedTerminologyQueryText({
+        surface: trimmedSearchQuery,
+        includeContextInDenseQuery: false,
+      }),
+    [trimmedSearchQuery],
+  );
+
+  const searchTargetIdentityKey = `lexicon-search::${languageFilter}::${roleFilter}`;
+  const libraryGeneration = snapshot?.libraryGeneration ?? 'none';
+  const libraryRevision = snapshot?.libraryRevision ?? -1;
+  const activeBackend = activeDocumentScope?.space.backend ?? null;
+  const currentIndexVersion = semanticIdx?.indexVersion ?? 0;
+
+  const searchLiveIdentityRef = useRef<SemanticRequestIdentity>({
+    requestId: 0,
+    rawQuery: trimmedSearchQuery,
+    focusedQueryText: searchFocusedSpec.focusedQueryText,
+    targetKey: searchTargetIdentityKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGeneration: `${libraryGeneration}:${libraryRevision}`,
+    backend: activeBackend,
+    indexVersion: currentIndexVersion,
+    documentScopeKey: activeDocumentScopeKey,
+  });
+
+  searchLiveIdentityRef.current = {
+    requestId: searchQuerySeqRef.current,
+    rawQuery: trimmedSearchQuery,
+    focusedQueryText: searchFocusedSpec.focusedQueryText,
+    targetKey: searchTargetIdentityKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGeneration: `${libraryGeneration}:${libraryRevision}`,
+    backend: activeBackend,
+    indexVersion: currentIndexVersion,
+    documentScopeKey: activeDocumentScopeKey,
+  };
+
+  useEffect(() => {
+    searchQueryAbortRef.current?.abort();
+    searchQueryAbortRef.current = null;
+    searchQuerySeqRef.current += 1;
+    setEphemeralSearchQueryRecord(null);
+    setSearchQueryError(null);
+    setSearchQueryLoading(false);
+  }, [
+    trimmedSearchQuery,
+    languageFilter,
+    roleFilter,
+    libraryGeneration,
+    libraryRevision,
+    activeBackend,
+    currentIndexVersion,
+    activeDocumentScopeKey,
+    localRuntimeReady,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      searchQueryAbortRef.current?.abort();
+      searchQueryAbortRef.current = null;
+      searchQuerySeqRef.current += 1;
+    };
+  }, []);
+
+  const handleRunLexiconSemanticSearch = async () => {
+    if (
+      !trimmedSearchQuery ||
+      !semanticIdx?.embedFocusedQuery ||
+      !localRuntimeReady
+    ) {
+      return;
+    }
+    searchQueryAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchQueryAbortRef.current = controller;
+    const seq = ++searchQuerySeqRef.current;
+
+    const capturedIdentity: SemanticRequestIdentity = {
+      ...searchLiveIdentityRef.current,
+      requestId: seq,
+    };
+    searchLiveIdentityRef.current = capturedIdentity;
+
+    setSearchQueryLoading(true);
+    setSearchQueryError(null);
+    try {
+      const langHint =
+        languageFilter === 'en' || languageFilter === 'tr'
+          ? languageFilter
+          : 'undetermined';
+      const rec = await semanticIdx.embedFocusedQuery(
+        searchFocusedSpec.focusedQueryText,
+        langHint,
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        !isSemanticRequestIdentityFresh(capturedIdentity, {
+          ...searchLiveIdentityRef.current,
+          requestId: searchQuerySeqRef.current,
+        })
+      ) {
+        return;
+      }
+      setEphemeralSearchQueryRecord(rec);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        seq !== searchQuerySeqRef.current
+      ) {
+        return;
+      }
+      setEphemeralSearchQueryRecord(null);
+      setSearchQueryError(
+        err instanceof Error
+          ? err.message
+          : 'Could not compute local semantic query vector; contextual lexical matches stay active.',
+      );
+    } finally {
+      if (seq === searchQuerySeqRef.current) {
+        setSearchQueryLoading(false);
+      }
+    }
+  };
+
+  const contextualSearchReport = useMemo(() => {
+    if (!snapshot || !trimmedSearchQuery) return null;
+    return retrieveTerminologyMatchesWithCoverage({
+      surface: trimmedSearchQuery,
+      snapshot,
+      includeContextLexicalFields: true,
+      includeArchived: false,
+      languageFilter,
+      roleFilter,
+      embeddingIndex: semanticIndex ?? undefined,
+      documentScope: activeDocumentScope,
+      queryEmbedding: ephemeralSearchQueryRecord,
+      topK: 6,
+    });
+  }, [
+    snapshot,
+    trimmedSearchQuery,
+    languageFilter,
+    roleFilter,
+    semanticIndex,
+    currentIndexVersion,
+    activeDocumentScope,
+    ephemeralSearchQueryRecord,
+  ]);
 
 
   const handlePropose = async (payload: ChangePayload) => {
@@ -686,6 +862,12 @@ export function LibraryWorkspace() {
               ) : viewMode === 'duplicates' ? (
                 <DuplicateReviewPanel
                   snapshot={snapshot}
+                  selectedConceptId={selectedConceptId}
+                  embeddingIndex={semanticIndex ?? undefined}
+                  indexVersion={currentIndexVersion}
+                  activeDocumentScope={activeDocumentScope}
+                  runtimeReady={localRuntimeReady}
+                  onEmbedFocusedQuery={semanticIdx?.embedFocusedQuery}
                   disabled={storageUnavailable || applying}
                   onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
                   onPropose={handlePropose}
@@ -765,39 +947,209 @@ export function LibraryWorkspace() {
                   </button>
                 </div>
               ) : (
-                <ExpressionList
-                  viewMode={viewMode}
-                  snapshot={snapshot}
-                  filteredExpressions={filteredExpressions}
-                  selectedConceptId={selectedConceptId}
-                  disabled={storageUnavailable}
-                  onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
-                  onAddExpression={(concept) => {
-                    setActionError(null);
-                    setSelectedConceptId(concept.id);
-                    setEditorMode({ kind: 'add-expression', concept });
-                    setEditorKey((k) => k + 1);
-                  }}
-                  onEditConceptMetadata={(concept) => {
-                    setActionError(null);
-                    setSelectedConceptId(concept.id);
-                    setEditorMode({ kind: 'edit-concept-metadata', concept });
-                    setEditorKey((k) => k + 1);
-                  }}
-                  onEditExpression={(expression) => {
-                    setActionError(null);
-                    setSelectedConceptId(expression.conceptId);
-                    setEditorMode({ kind: 'edit-expression', expression });
-                    setEditorKey((k) => k + 1);
-                  }}
-                  onEditLexicalMetadata={(expression) => {
-                    setActionError(null);
-                    setSelectedConceptId(expression.conceptId);
-                    setEditorMode({ kind: 'edit-expression-lexical-metadata', expression });
-                    setEditorKey((k) => k + 1);
-                  }}
-                  onAssertExpression={(expression) => void handleAssertExpression(expression)}
-                />
+                <div className="stack-md">
+                  {contextualSearchReport && (
+                    <div
+                      className="collapsible-drawer stack-sm"
+                      data-testid="lexicon-contextual-retrieval-panel"
+                    >
+                      <div
+                        className="row-inline"
+                        style={{
+                          justifyContent: 'space-between',
+                          gap: '0.5rem',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div>
+                          <strong className="small">
+                            Contextual &amp; Related Concepts Advisory (Domain, Definition &amp;
+                            Local Hybrid RRF)
+                          </strong>
+                          <div
+                            className="muted small"
+                            data-testid="lexicon-contextual-retrieval-coverage"
+                          >
+                            {contextualSearchReport.mode === 'hybrid-rrf'
+                              ? `Hybrid RRF (k=60) active: ${contextualSearchReport.coverage.denseIndexedCount}/${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts dense-indexed (${contextualSearchReport.coverage.denseMissingCount} lexical-only).`
+                              : `Exact & deterministic contextual lexical retrieval active across ${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts (direct lookup mode "${lookupMode}" above remains strict).`}
+                            {contextualSearchReport.denseRejectionReason && (
+                              <span style={{ color: 'var(--d-warning)', marginLeft: '0.35rem' }}>
+                                ({contextualSearchReport.denseRejectionReason})
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {semanticIdx?.embedFocusedQuery && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            data-testid="lexicon-run-semantic-search-btn"
+                            disabled={
+                              !localRuntimeReady ||
+                              !trimmedSearchQuery ||
+                              searchQueryLoading
+                            }
+                            onClick={() => void handleRunLexiconSemanticSearch()}
+                            title={
+                              localRuntimeReady
+                                ? 'Compute an ephemeral local query vector for RRF hybrid retrieval over filter-eligible Lexicon concepts'
+                                : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                            }
+                          >
+                            {searchQueryLoading
+                              ? 'Embedding query…'
+                              : ephemeralSearchQueryRecord
+                                ? 'Re-run local semantic RRF'
+                                : 'Run local semantic RRF'}
+                          </button>
+                        )}
+                      </div>
+
+                      {searchQueryError && (
+                        <p
+                          className="small"
+                          style={{ color: 'var(--danger)', margin: 0 }}
+                        >
+                          {searchQueryError}
+                        </p>
+                      )}
+
+                      {contextualSearchReport.suggestions.length === 0 ? (
+                        <p className="muted small" style={{ margin: 0 }}>
+                          No contextual or semantic concept matches above threshold for active
+                          language/role filters.
+                        </p>
+                      ) : (
+                        <div className="stack-xs">
+                          {contextualSearchReport.suggestions.map((sug) => {
+                            const isExactTier = sug.exactMatchTier !== 'none';
+                            return (
+                              <div
+                                key={sug.conceptId}
+                                data-testid={`lexicon-contextual-hit-${sug.conceptId}`}
+                                className="row-inline"
+                                style={{
+                                  justifyContent: 'space-between',
+                                  alignItems: 'flex-start',
+                                  gap: '0.5rem',
+                                  flexWrap: 'wrap',
+                                  padding: '0.45rem 0.6rem',
+                                  borderRadius: '4px',
+                                  backgroundColor: '#ffffff',
+                                  border: '1px solid var(--d-border)',
+                                  fontSize: '0.8rem',
+                                }}
+                              >
+                                <div className="stack-xs" style={{ flex: 1, minWidth: '220px' }}>
+                                  <div
+                                    className="row-inline"
+                                    style={{ gap: '0.35rem', flexWrap: 'wrap' }}
+                                  >
+                                    <strong>{sug.preferredLabel}</strong>
+                                    <span className="muted">({sug.domain})</span>
+                                    <span
+                                      className="tag"
+                                      style={
+                                        sug.exactCaseMatched
+                                          ? {
+                                              backgroundColor: '#dcfce7',
+                                              color: '#166534',
+                                              fontWeight: 600,
+                                            }
+                                          : isExactTier
+                                            ? {
+                                                backgroundColor: '#eff6ff',
+                                                color: '#1e40af',
+                                              }
+                                            : undefined
+                                      }
+                                    >
+                                      {sug.exactCaseMatched
+                                        ? 'Exact scientific match'
+                                        : isExactTier
+                                          ? `Surface tier: ${sug.exactMatchTier}`
+                                          : 'Contextual / related advisory'}
+                                    </span>
+                                    {sug.matchedField && (
+                                      <span className="tag tag-mono">
+                                        Matched field: {sug.matchedField}
+                                      </span>
+                                    )}
+                                    <span className="tag">
+                                      {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
+                                        ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
+                                        : `Lexical ${sug.similarity.toFixed(3)} · Advisory`}
+                                    </span>
+                                  </div>
+                                  {sug.definitionText && (
+                                    <div className="small muted">
+                                      <strong>Definition:</strong>{' '}
+                                      {sug.definitionText.length > 150
+                                        ? `${sug.definitionText.slice(0, 150)}…`
+                                        : sug.definitionText}
+                                    </div>
+                                  )}
+                                </div>
+                                <div className="row-inline" style={{ gap: '0.35rem' }}>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm"
+                                    data-testid={`lexicon-contextual-inspect-${sug.conceptId}`}
+                                    onClick={() => {
+                                      setSelectedConceptId(sug.conceptId);
+                                      if (sug.expressionId && viewMode === 'expressions') {
+                                        setFocusedExpressionId(sug.expressionId);
+                                      } else {
+                                        setFocusedExpressionId(null);
+                                      }
+                                    }}
+                                  >
+                                    Inspect concept
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <ExpressionList
+                    viewMode={viewMode}
+                    snapshot={snapshot}
+                    filteredExpressions={filteredExpressions}
+                    selectedConceptId={selectedConceptId}
+                    disabled={storageUnavailable}
+                    onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
+                    onAddExpression={(concept) => {
+                      setActionError(null);
+                      setSelectedConceptId(concept.id);
+                      setEditorMode({ kind: 'add-expression', concept });
+                      setEditorKey((k) => k + 1);
+                    }}
+                    onEditConceptMetadata={(concept) => {
+                      setActionError(null);
+                      setSelectedConceptId(concept.id);
+                      setEditorMode({ kind: 'edit-concept-metadata', concept });
+                      setEditorKey((k) => k + 1);
+                    }}
+                    onEditExpression={(expression) => {
+                      setActionError(null);
+                      setSelectedConceptId(expression.conceptId);
+                      setEditorMode({ kind: 'edit-expression', expression });
+                      setEditorKey((k) => k + 1);
+                    }}
+                    onEditLexicalMetadata={(expression) => {
+                      setActionError(null);
+                      setSelectedConceptId(expression.conceptId);
+                      setEditorMode({ kind: 'edit-expression-lexical-metadata', expression });
+                      setEditorKey((k) => k + 1);
+                    }}
+                    onAssertExpression={(expression) => void handleAssertExpression(expression)}
+                  />
+                </div>
               )}
             </section>
 

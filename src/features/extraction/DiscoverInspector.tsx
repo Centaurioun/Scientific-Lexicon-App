@@ -3,15 +3,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItem } from '@/application/curation-cart';
-import {
-  buildRetrievalCandidatesFromLibrarySnapshot,
-  retrieveHybridMatches,
-} from '@/application/hybrid-retrieval';
 import { evaluateCandidateDuplicatePreflight } from '@/application/library';
 import type { ReviewGroup } from '@/application/review-groups';
 import {
-  retrieveSemanticMatchesForSurface,
+  buildFocusedTerminologyQueryText,
+  formatOptionalScopeKey,
+  isSemanticRequestIdentityFresh,
+  retrieveTerminologyMatchesWithCoverage,
   type ScopedSemanticEmbeddingIndex,
+  type SemanticRequestIdentity,
 } from '@/application/semantic-similarity';
 import type { ImradSection } from '@/domain/phrasebank';
 import type { RankedCandidate } from '@/domain/ranking';
@@ -26,6 +26,8 @@ import {
 } from './bulk-approval-coordinator';
 
 export interface DiscoverInspectorProps {
+  runId?: string;
+  researchField?: string;
   selectedGroup: ReviewGroup | null;
   selectedOccurrence: Occurrence | null;
   selectedRanked: RankedCandidate | null;
@@ -54,6 +56,8 @@ export interface DiscoverInspectorProps {
 }
 
 export function DiscoverInspector({
+  runId,
+  researchField,
   selectedGroup,
   selectedOccurrence,
   selectedRanked,
@@ -78,11 +82,13 @@ export function DiscoverInspector({
 }: DiscoverInspectorProps) {
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
   const [phraseSection, setPhraseSection] = useState<ImradSection | ''>('');
+  const [includeContextInDenseQuery, setIncludeContextInDenseQuery] = useState(false);
   const [ephemeralQueryRecord, setEphemeralQueryRecord] =
     useState<ValidatedEmbeddingRecord | null>(null);
   const [queryLoading, setQueryLoading] = useState(false);
   const [queryError, setQueryError] = useState<string | null>(null);
   const querySeqRef = useRef(0);
+  const queryAbortRef = useRef<AbortController | null>(null);
 
   const activeOccurrence =
     selectedOccurrence ?? selectedGroup?.occurrences[0] ?? null;
@@ -93,17 +99,113 @@ export function DiscoverInspector({
     sourceLanguage,
   );
 
-  // Clear ephemeral query vector whenever focused surface or index version changes
+  const contextSnippet = useMemo(() => {
+    if (!activeOccurrence || !sourceText) return null;
+    const start = Math.max(0, activeOccurrence.start - 80);
+    const end = Math.min(sourceText.length, activeOccurrence.end + 80);
+    const before = sourceText.slice(start, activeOccurrence.start);
+    const exact = sourceText.slice(activeOccurrence.start, activeOccurrence.end);
+    const after = sourceText.slice(activeOccurrence.end, end);
+    return { before, exact, after };
+  }, [activeOccurrence, sourceText]);
+
+  const contextSnippetPlainText = useMemo(() => {
+    if (!contextSnippet) return '';
+    return `${contextSnippet.before}${contextSnippet.exact}${contextSnippet.after}`
+      .replace(/\s+/g, ' ')
+      .trim();
+  }, [contextSnippet]);
+
+  const focusedQuerySpec = useMemo(
+    () =>
+      buildFocusedTerminologyQueryText({
+        surface: activeSurface,
+        includeContextInDenseQuery,
+        domainContext: researchField,
+        contextSnippet: contextSnippetPlainText,
+      }),
+    [activeSurface, includeContextInDenseQuery, researchField, contextSnippetPlainText],
+  );
+
+  const scopeKeyString = useMemo(
+    () => formatOptionalScopeKey(activeDocumentScope),
+    [activeDocumentScope],
+  );
+
+  const targetIdentityKey = `${runId ?? 'no-run'}::${selectedGroup?.key ?? 'no-group'}::${activeOccurrence?.id ?? 'no-occ'}::${activeOccurrence?.start ?? -1}-${activeOccurrence?.end ?? -1}`;
+  const sourceGenerationKey = `${runId ?? 'no-run'}::${sourceLanguage}::${researchField ?? ''}`;
+  const libraryGeneration = snapshot?.libraryGeneration ?? 'none';
+  const libraryRevision = snapshot?.libraryRevision ?? -1;
+  const activeBackend = activeDocumentScope?.space.backend ?? null;
+
+  const liveIdentityRef = useRef<SemanticRequestIdentity>({
+    requestId: 0,
+    rawQuery: activeSurface.trim(),
+    focusedQueryText: focusedQuerySpec.focusedQueryText,
+    targetKey: targetIdentityKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGeneration: sourceGenerationKey,
+    backend: activeBackend,
+    indexVersion,
+    documentScopeKey: scopeKeyString,
+  });
+
+  liveIdentityRef.current = {
+    requestId: querySeqRef.current,
+    rawQuery: activeSurface.trim(),
+    focusedQueryText: focusedQuerySpec.focusedQueryText,
+    targetKey: targetIdentityKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGeneration: sourceGenerationKey,
+    backend: activeBackend,
+    indexVersion,
+    documentScopeKey: scopeKeyString,
+  };
+
+  // Clear and abort ephemeral query vector whenever any selection, occurrence, run, library, or scope identity changes
   useEffect(() => {
-    querySeqRef.current++;
+    queryAbortRef.current?.abort();
+    queryAbortRef.current = null;
+    querySeqRef.current += 1;
     setEphemeralQueryRecord(null);
     setQueryError(null);
     setQueryLoading(false);
-  }, [activeSurface, indexVersion]);
+  }, [
+    activeSurface,
+    focusedQuerySpec.focusedQueryText,
+    targetIdentityKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGenerationKey,
+    activeBackend,
+    indexVersion,
+    scopeKeyString,
+    runtimeReady,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      queryAbortRef.current?.abort();
+      queryAbortRef.current = null;
+      querySeqRef.current += 1;
+    };
+  }, []);
 
   const handleRunFocusedHybridQuery = async () => {
-    if (!activeSurface || !onEmbedFocusedQuery || !runtimeReady) return;
+    if (!activeSurface.trim() || !onEmbedFocusedQuery || !runtimeReady) return;
+    queryAbortRef.current?.abort();
+    const controller = new AbortController();
+    queryAbortRef.current = controller;
     const seq = ++querySeqRef.current;
+
+    const capturedIdentity: SemanticRequestIdentity = {
+      ...liveIdentityRef.current,
+      requestId: seq,
+    };
+    liveIdentityRef.current = capturedIdentity;
+
     setQueryLoading(true);
     setQueryError(null);
     try {
@@ -113,11 +215,29 @@ export function DiscoverInspector({
           : activeLanguage.kind === 'shared'
             ? 'shared'
             : 'undetermined';
-      const rec = await onEmbedFocusedQuery(activeSurface, langTag);
-      if (seq !== querySeqRef.current) return;
+      const rec = await onEmbedFocusedQuery(
+        focusedQuerySpec.focusedQueryText,
+        langTag,
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        !isSemanticRequestIdentityFresh(capturedIdentity, {
+          ...liveIdentityRef.current,
+          requestId: querySeqRef.current,
+        })
+      ) {
+        return;
+      }
       setEphemeralQueryRecord(rec);
     } catch (err) {
-      if (seq !== querySeqRef.current) return;
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        seq !== querySeqRef.current
+      ) {
+        return;
+      }
       setEphemeralQueryRecord(null);
       setQueryError(
         err instanceof Error
@@ -160,27 +280,18 @@ export function DiscoverInspector({
     [duplicatePreflight],
   );
 
-  const hybridCoverage = useMemo(() => {
-    if (!snapshot || !activeSurface) return null;
-    const candidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
-      includeArchived: false,
-      mode: 'concept',
-    });
-    const res = retrieveHybridMatches({
-      query: activeSurface,
-      candidates,
+  // Single coherent retrieval pass for both coverage diagnostics and ranked suggestions
+  const retrievalReport = useMemo(() => {
+    if (!snapshot || !activeSurface.trim()) return null;
+    return retrieveTerminologyMatchesWithCoverage({
+      surface: activeSurface,
+      snapshot,
+      includeContextLexicalFields: true,
       embeddingIndex,
-      documentScope: activeDocumentScope ?? undefined,
-      queryEmbedding: ephemeralQueryRecord ?? undefined,
-      includeArchived: false,
-      topK: 5,
+      documentScope: activeDocumentScope,
+      queryEmbedding: ephemeralQueryRecord,
+      topK: 6,
     });
-    return {
-      mode: res.mode,
-      denseIndexedCount: res.coverage.denseIndexedCount,
-      totalEligibleCount: res.coverage.totalEligibleCount,
-      denseMissingCount: res.coverage.denseMissingCount,
-    };
   }, [
     snapshot,
     activeSurface,
@@ -190,26 +301,19 @@ export function DiscoverInspector({
     ephemeralQueryRecord,
   ]);
 
-  const semanticSuggestions = useMemo(() => {
-    if (!snapshot || !activeSurface) return [];
-    return retrieveSemanticMatchesForSurface({
-      surface: activeSurface,
-      groupKey: selectedGroup?.key,
-      snapshot,
-      embeddingIndex,
-      documentScope: activeDocumentScope ?? undefined,
-      queryEmbedding: ephemeralQueryRecord ?? undefined,
-      topK: 5,
-    });
-  }, [
-    snapshot,
-    activeSurface,
-    selectedGroup?.key,
-    embeddingIndex,
-    indexVersion,
-    activeDocumentScope,
-    ephemeralQueryRecord,
-  ]);
+  const hybridCoverage = retrievalReport
+    ? {
+        mode: retrievalReport.mode,
+        denseIndexedCount: retrievalReport.coverage.denseIndexedCount,
+        totalEligibleCount: retrievalReport.coverage.totalEligibleCount,
+        denseMissingCount: retrievalReport.coverage.denseMissingCount,
+        denseStaleCount: retrievalReport.coverage.denseStaleCount,
+        denseIncompatibleCount: retrievalReport.coverage.denseIncompatibleCount,
+        denseRejectionReason: retrievalReport.denseRejectionReason,
+      }
+    : null;
+
+  const semanticSuggestions = retrievalReport?.suggestions ?? [];
 
   const isStagedInCart = useMemo(() => {
     if (!activeSurface) return false;
@@ -220,16 +324,6 @@ export function DiscoverInspector({
   const isRejected = activeOccurrence
     ? rejectedOccurrenceIds.has(activeOccurrence.id)
     : false;
-
-  const contextSnippet = useMemo(() => {
-    if (!activeOccurrence || !sourceText) return null;
-    const start = Math.max(0, activeOccurrence.start - 80);
-    const end = Math.min(sourceText.length, activeOccurrence.end + 80);
-    const before = sourceText.slice(start, activeOccurrence.start);
-    const exact = sourceText.slice(activeOccurrence.start, activeOccurrence.end);
-    const after = sourceText.slice(activeOccurrence.end, end);
-    return { before, exact, after };
-  }, [activeOccurrence, sourceText]);
 
   const activeOccIndexInGroup = useMemo(() => {
     if (!selectedGroup || !activeOccurrence) return -1;
@@ -683,15 +777,37 @@ export function DiscoverInspector({
             </button>
           )}
         </div>
+        {onEmbedFocusedQuery && (
+          <label
+            className="checkbox-row small"
+            style={{ marginTop: '0.3rem', fontSize: '0.75rem' }}
+          >
+            <input
+              type="checkbox"
+              data-testid="inspector-include-context-query-checkbox"
+              checked={includeContextInDenseQuery}
+              onChange={(e) => setIncludeContextInDenseQuery(e.target.checked)}
+            />
+            <span>
+              Include verified passage &amp; field context in local semantic query (raw surface
+              preserved for exact/lexical tiers)
+            </span>
+          </label>
+        )}
         {hybridCoverage && (
           <div
             className="muted small"
             data-testid="inspector-semantic-coverage"
-            style={{ marginTop: '0.2rem', fontSize: '0.74rem' }}
+            style={{ marginTop: '0.25rem', fontSize: '0.74rem' }}
           >
             {hybridCoverage.mode === 'hybrid-rrf'
-              ? `Hybrid RRF (k=60) active: ${hybridCoverage.denseIndexedCount}/${hybridCoverage.totalEligibleCount} active Lexicon concepts indexed (${hybridCoverage.denseMissingCount} lexical-only).`
+              ? `Hybrid RRF (k=60) active: ${hybridCoverage.denseIndexedCount}/${hybridCoverage.totalEligibleCount} active Lexicon concepts indexed (${hybridCoverage.denseMissingCount} lexical-only${hybridCoverage.denseStaleCount > 0 ? `, ${hybridCoverage.denseStaleCount} stale` : ''}${hybridCoverage.denseIncompatibleCount > 0 ? `, ${hybridCoverage.denseIncompatibleCount} incompatible` : ''}).`
               : `Exact & deterministic lexical retrieval active (${hybridCoverage.totalEligibleCount} active Lexicon concepts; ephemeral query ${ephemeralQueryRecord ? 'ready' : 'not run'}).`}
+            {hybridCoverage.denseRejectionReason && (
+              <div style={{ color: 'var(--d-warning)', marginTop: '0.15rem' }}>
+                Dense retrieval fallback: {hybridCoverage.denseRejectionReason}
+              </div>
+            )}
           </div>
         )}
         {queryError && (
@@ -705,51 +821,86 @@ export function DiscoverInspector({
           </p>
         ) : (
           <div className="stack-sm" style={{ marginTop: '0.4rem' }}>
-            {semanticSuggestions.map((sug) => (
-              <div
-                key={sug.conceptId}
-                style={{
-                  padding: '0.45rem 0.55rem',
-                  borderRadius: '4px',
-                  backgroundColor: 'var(--d-surface)',
-                  border: '1px solid var(--d-border)',
-                  fontSize: '0.78rem',
-                }}
-              >
+            {semanticSuggestions.map((sug) => {
+              const isExactOrPrefix = sug.exactMatchTier !== 'none';
+              return (
                 <div
-                  className="row-inline"
-                  style={{ justifyContent: 'space-between', gap: '0.35rem' }}
+                  key={sug.conceptId}
+                  data-testid={`inspector-lexicon-suggestion-${sug.conceptId}`}
+                  style={{
+                    padding: '0.45rem 0.55rem',
+                    borderRadius: '4px',
+                    backgroundColor: 'var(--d-surface)',
+                    border: '1px solid var(--d-border)',
+                    fontSize: '0.78rem',
+                  }}
                 >
-                  <strong>
-                    {sug.preferredLabel}{' '}
-                    <span className="muted" style={{ fontWeight: 400 }}>
-                      ({sug.domain})
-                    </span>
-                  </strong>
-                  <span className="tag">
-                    {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
-                      ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
-                      : sug.sourceKind === 'local-embeddinggemma2-sts'
-                        ? `Cosine ${sug.similarity.toFixed(3)} · Local EmbeddingGemma 2 (STS)`
-                        : `${sug.exactCaseMatched ? 'Exact match' : `Lexical ${sug.similarity.toFixed(3)}`} · Lexical advisory`}
-                  </span>
-                </div>
-                <div className="muted small" style={{ marginTop: '0.15rem' }}>
-                  {sug.explanation} &middot; <em>Unverified retrieval candidate</em>
-                </div>
-                {activeOccurrence && (
-                  <div className="row-inline" style={{ gap: '0.35rem', marginTop: '0.3rem' }}>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => onLinkToExistingConcept(activeOccurrence, sug.conceptId)}
-                    >
-                      Link as Synonym to {sug.preferredLabel}
-                    </button>
+                  <div
+                    className="row-inline"
+                    style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
+                  >
+                    <strong>
+                      {sug.preferredLabel}{' '}
+                      <span className="muted" style={{ fontWeight: 400 }}>
+                        ({sug.domain})
+                      </span>
+                    </strong>
+                    <div className="row-inline" style={{ gap: '0.25rem', flexWrap: 'wrap' }}>
+                      <span
+                        className="tag"
+                        style={
+                          sug.exactCaseMatched
+                            ? { backgroundColor: '#dcfce7', color: '#166534', fontWeight: 600 }
+                            : isExactOrPrefix
+                              ? { backgroundColor: '#eff6ff', color: '#1e40af' }
+                              : undefined
+                        }
+                      >
+                        {sug.exactCaseMatched
+                          ? 'Exact scientific match'
+                          : isExactOrPrefix
+                            ? `Surface tier: ${sug.exactMatchTier}`
+                            : 'Advisory neighbor'}
+                      </span>
+                      <span className="tag">
+                        {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
+                          ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
+                          : sug.sourceKind === 'local-embeddinggemma2-sts'
+                            ? `Cosine ${sug.similarity.toFixed(3)} · Local EmbeddingGemma 2 (STS)`
+                            : `${sug.exactCaseMatched ? 'Exact match' : `Lexical ${sug.similarity.toFixed(3)}`} · Lexical advisory`}
+                      </span>
+                    </div>
                   </div>
-                )}
-              </div>
-            ))}
+                  {sug.definitionText && (
+                    <div className="small" style={{ marginTop: '0.2rem' }}>
+                      <strong>Approved definition:</strong>{' '}
+                      {sug.definitionText.length > 160
+                        ? `${sug.definitionText.slice(0, 160)}…`
+                        : sug.definitionText}
+                    </div>
+                  )}
+                  {sug.aliases && sug.aliases.length > 0 && (
+                    <div className="muted small" style={{ marginTop: '0.15rem' }}>
+                      <strong>Expressions:</strong> {sug.aliases.slice(0, 5).join(', ')}
+                    </div>
+                  )}
+                  <div className="muted small" style={{ marginTop: '0.15rem' }}>
+                    {sug.explanation} &middot; <em>Unverified retrieval candidate</em>
+                  </div>
+                  {activeOccurrence && (
+                    <div className="row-inline" style={{ gap: '0.35rem', marginTop: '0.3rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => onLinkToExistingConcept(activeOccurrence, sug.conceptId)}
+                      >
+                        Link as Synonym to {sug.preferredLabel}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

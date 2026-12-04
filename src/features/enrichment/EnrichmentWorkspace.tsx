@@ -13,16 +13,29 @@ import {
   REVIEW_RESPONSE_WORKFLOW_DISCLOSURE,
   type SyntheticSimulationScenario,
 } from '@/application/review-response';
+import {
+  buildFocusedTerminologyQueryText,
+  formatOptionalScopeKey,
+  isSemanticRequestIdentityFresh,
+  resolvePreferredConceptLabel,
+  retrieveTerminologyMatchesWithCoverage,
+  type ScopedSemanticEmbeddingIndex,
+  type SemanticRequestIdentity,
+} from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
 import {
   formatLanguageUse,
+  type Expression,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 import {
   listSourceRegistryEntries,
   type SourceRegistryEntry,
 } from '@/domain/source-registry';
 import { shouldApplySnapshotLoad } from '@/features/extraction/concurrency-controller';
+import { useLocalModel } from '@/features/local-model/LocalModelProvider';
+import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import {
   createInitialEnrichmentViewState,
   EnrichmentSessionController,
@@ -54,6 +67,24 @@ export function EnrichmentWorkspace() {
   const [scenario, setScenario] = useState<SyntheticSimulationScenario>('consensus-with-source');
   const [freshnessConfirmed, setFreshnessConfirmed] = useState(true);
   const [comparisonPage, setComparisonPage] = useState(1);
+  const [relatedFocusConceptId, setRelatedFocusConceptId] = useState<string>('');
+  const [ephemeralRelatedQueryRecord, setEphemeralRelatedQueryRecord] =
+    useState<ValidatedEmbeddingRecord | null>(null);
+  const [relatedQueryLoading, setRelatedQueryLoading] = useState(false);
+  const [relatedQueryError, setRelatedQueryError] = useState<string | null>(null);
+  const relatedQuerySeqRef = useRef(0);
+  const relatedQueryAbortRef = useRef<AbortController | null>(null);
+
+  const { runtimeState: localModelRuntimeState } = useLocalModel();
+  const semanticIdx = useOptionalSemanticIndex();
+  const semanticIndex: ScopedSemanticEmbeddingIndex | null =
+    semanticIdx?.index ?? null;
+  const localRuntimeReady = localModelRuntimeState.status === 'ready';
+  const activeDocumentScope = semanticIdx?.state.activeDocumentScope ?? null;
+  const activeDocumentScopeKey = useMemo(
+    () => formatOptionalScopeKey(activeDocumentScope),
+    [activeDocumentScope],
+  );
 
   const mountedRef = useRef(true);
   const snapshotLoadSeqRef = useRef(0);
@@ -213,6 +244,233 @@ export function EnrichmentWorkspace() {
       return null;
     }
   }, [snapshot, viewState.taskKindFilter, viewState.searchQuery, viewState.page]);
+
+  const activeConcepts = useMemo(
+    () =>
+      snapshot
+        ? snapshot.concepts.filter((c) => c.lifecycleStatus === 'active')
+        : [],
+    [snapshot],
+  );
+
+  const activeExpressionsByConcept = useMemo(() => {
+    const map = new Map<string, Expression[]>();
+    if (!snapshot) return map;
+    for (const expr of snapshot.expressions) {
+      if (expr.lifecycleStatus !== 'active') continue;
+      const list = map.get(expr.conceptId) ?? [];
+      list.push(expr);
+      map.set(expr.conceptId, list);
+    }
+    return map;
+  }, [snapshot]);
+
+  const activeDefinitionsByConcept = useMemo(() => {
+    const map = new Map<string, string[]>();
+    if (!snapshot) return map;
+    for (const concept of snapshot.concepts) {
+      if (concept.lifecycleStatus !== 'active') continue;
+      const defs = concept.definitions
+        .map((d) => d.text.trim())
+        .filter((t) => t.length > 0);
+      if (defs.length > 0) {
+        map.set(concept.id, defs);
+      }
+    }
+    return map;
+  }, [snapshot]);
+
+  const effectiveRelatedConcept = useMemo(() => {
+    if (activeConcepts.length === 0) return null;
+    if (relatedFocusConceptId) {
+      const explicit = activeConcepts.find((c) => c.id === relatedFocusConceptId);
+      if (explicit) return explicit;
+    }
+    const firstSelectedId = viewState.selectedTargets[0]?.conceptId;
+    if (firstSelectedId) {
+      const selected = activeConcepts.find((c) => c.id === firstSelectedId);
+      if (selected) return selected;
+    }
+    const firstPageId = discoveryPage?.items[0]?.conceptId;
+    if (firstPageId) {
+      const pageConcept = activeConcepts.find((c) => c.id === firstPageId);
+      if (pageConcept) return pageConcept;
+    }
+    return activeConcepts[0] ?? null;
+  }, [
+    activeConcepts,
+    relatedFocusConceptId,
+    viewState.selectedTargets,
+    discoveryPage?.items,
+  ]);
+
+  const effectiveRelatedLabel = useMemo(() => {
+    if (!effectiveRelatedConcept) return '';
+    return resolvePreferredConceptLabel(
+      effectiveRelatedConcept,
+      activeExpressionsByConcept.get(effectiveRelatedConcept.id) ?? [],
+    );
+  }, [effectiveRelatedConcept, activeExpressionsByConcept]);
+
+  const relatedQuerySpec = useMemo(() => {
+    if (!effectiveRelatedConcept) {
+      return buildFocusedTerminologyQueryText({ surface: '' });
+    }
+    const defs = activeDefinitionsByConcept.get(effectiveRelatedConcept.id) ?? [];
+    return buildFocusedTerminologyQueryText({
+      surface: effectiveRelatedLabel,
+      includeContextInDenseQuery: true,
+      domainContext: effectiveRelatedConcept.subjectFields.join(', '),
+      definitionSnippet: defs[0],
+    });
+  }, [
+    effectiveRelatedConcept,
+    effectiveRelatedLabel,
+    activeDefinitionsByConcept,
+  ]);
+
+  const relatedTargetKey = `enrichment-related::${effectiveRelatedConcept?.id ?? 'none'}`;
+  const libraryGeneration = snapshot?.libraryGeneration ?? 'none';
+  const libraryRevision = snapshot?.libraryRevision ?? -1;
+  const activeBackend = activeDocumentScope?.space.backend ?? null;
+  const currentIndexVersion = semanticIdx?.indexVersion ?? 0;
+
+  const relatedIdentityRef = useRef<SemanticRequestIdentity>({
+    requestId: 0,
+    rawQuery: effectiveRelatedLabel,
+    focusedQueryText: relatedQuerySpec.focusedQueryText,
+    targetKey: relatedTargetKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGeneration: `${libraryGeneration}:${libraryRevision}`,
+    backend: activeBackend,
+    indexVersion: currentIndexVersion,
+    documentScopeKey: activeDocumentScopeKey,
+  });
+
+  relatedIdentityRef.current = {
+    requestId: relatedQuerySeqRef.current,
+    rawQuery: effectiveRelatedLabel,
+    focusedQueryText: relatedQuerySpec.focusedQueryText,
+    targetKey: relatedTargetKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGeneration: `${libraryGeneration}:${libraryRevision}`,
+    backend: activeBackend,
+    indexVersion: currentIndexVersion,
+    documentScopeKey: activeDocumentScopeKey,
+  };
+
+  useEffect(() => {
+    relatedQueryAbortRef.current?.abort();
+    relatedQueryAbortRef.current = null;
+    relatedQuerySeqRef.current += 1;
+    setEphemeralRelatedQueryRecord(null);
+    setRelatedQueryError(null);
+    setRelatedQueryLoading(false);
+  }, [
+    effectiveRelatedLabel,
+    relatedQuerySpec.focusedQueryText,
+    relatedTargetKey,
+    libraryGeneration,
+    libraryRevision,
+    activeBackend,
+    currentIndexVersion,
+    activeDocumentScopeKey,
+    localRuntimeReady,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      relatedQueryAbortRef.current?.abort();
+      relatedQueryAbortRef.current = null;
+      relatedQuerySeqRef.current += 1;
+    };
+  }, []);
+
+  const handleRunRelatedSemanticLookup = async () => {
+    if (
+      !effectiveRelatedConcept ||
+      !effectiveRelatedLabel ||
+      !semanticIdx?.embedFocusedQuery ||
+      !localRuntimeReady
+    ) {
+      return;
+    }
+    relatedQueryAbortRef.current?.abort();
+    const controller = new AbortController();
+    relatedQueryAbortRef.current = controller;
+    const seq = ++relatedQuerySeqRef.current;
+
+    const capturedIdentity: SemanticRequestIdentity = {
+      ...relatedIdentityRef.current,
+      requestId: seq,
+    };
+    relatedIdentityRef.current = capturedIdentity;
+
+    setRelatedQueryLoading(true);
+    setRelatedQueryError(null);
+    try {
+      const rec = await semanticIdx.embedFocusedQuery(
+        relatedQuerySpec.focusedQueryText,
+        'undetermined',
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        !isSemanticRequestIdentityFresh(capturedIdentity, {
+          ...relatedIdentityRef.current,
+          requestId: relatedQuerySeqRef.current,
+        })
+      ) {
+        return;
+      }
+      setEphemeralRelatedQueryRecord(rec);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        seq !== relatedQuerySeqRef.current
+      ) {
+        return;
+      }
+      setEphemeralRelatedQueryRecord(null);
+      setRelatedQueryError(
+        err instanceof Error
+          ? err.message
+          : 'Could not compute local query vector; deterministic lexical related terms stay active.',
+      );
+    } finally {
+      if (seq === relatedQuerySeqRef.current) {
+        setRelatedQueryLoading(false);
+      }
+    }
+  };
+
+  const relatedRetrievalReport = useMemo(() => {
+    if (!snapshot || !effectiveRelatedConcept || !effectiveRelatedLabel) {
+      return null;
+    }
+    return retrieveTerminologyMatchesWithCoverage({
+      surface: effectiveRelatedLabel,
+      snapshot,
+      includeContextLexicalFields: true,
+      includeArchived: false,
+      excludeConceptIds: [effectiveRelatedConcept.id],
+      embeddingIndex: semanticIndex ?? undefined,
+      documentScope: activeDocumentScope,
+      queryEmbedding: ephemeralRelatedQueryRecord,
+      topK: 5,
+    });
+  }, [
+    snapshot,
+    effectiveRelatedConcept,
+    effectiveRelatedLabel,
+    semanticIndex,
+    currentIndexVersion,
+    activeDocumentScope,
+    ephemeralRelatedQueryRecord,
+  ]);
 
   const handleResponseFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -484,6 +742,18 @@ export function EnrichmentWorkspace() {
                               </span>
                             )}
                             <div>Absence is open scope, not error.</div>
+                            <div style={{ marginTop: '0.25rem' }}>
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-subtle"
+                                data-testid={`enrichment-inspect-related-${item.conceptId}`}
+                                onClick={() => setRelatedFocusConceptId(item.conceptId)}
+                              >
+                                {effectiveRelatedConcept?.id === item.conceptId
+                                  ? 'Inspecting related terms'
+                                  : 'Inspect related terms'}
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -517,6 +787,228 @@ export function EnrichmentWorkspace() {
                 </div>
               </div>
             </>
+          )}
+
+          {effectiveRelatedConcept && (
+            <div
+              className="collapsible-drawer stack-sm"
+              data-testid="enrichment-related-lexicon-panel"
+            >
+              <div
+                className="row-inline"
+                style={{
+                  justifyContent: 'space-between',
+                  alignItems: 'flex-start',
+                  gap: '0.5rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div>
+                  <strong className="small">
+                    Related Existing Lexicon Terms (Read-Only Local Context · Zero External Fetch)
+                  </strong>
+                  <p className="muted small" style={{ margin: 0 }}>
+                    Inspect related approved Lexicon concepts before preparing missing-field tasks.
+                    Read-only inspection never alters target selection, evidence, provenance, or
+                    canonical records.
+                  </p>
+                </div>
+                <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+                  <label className="small">
+                    Focused concept:{' '}
+                    <select
+                      className="select"
+                      aria-label="Focused concept for related Lexicon term inspection"
+                      data-testid="enrichment-related-focus-select"
+                      value={effectiveRelatedConcept.id}
+                      onChange={(e) => setRelatedFocusConceptId(e.target.value)}
+                      disabled={storageUnavailable}
+                    >
+                      {activeConcepts.map((c) => {
+                        const label = resolvePreferredConceptLabel(
+                          c,
+                          activeExpressionsByConcept.get(c.id) ?? [],
+                        );
+                        return (
+                          <option key={c.id} value={c.id}>
+                            {label} ({c.id.slice(0, 8)})
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </label>
+                  {semanticIdx?.embedFocusedQuery && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="enrichment-run-semantic-related-btn"
+                      disabled={
+                        !localRuntimeReady ||
+                        !effectiveRelatedLabel ||
+                        relatedQueryLoading
+                      }
+                      onClick={() => void handleRunRelatedSemanticLookup()}
+                      title={
+                        localRuntimeReady
+                          ? 'Compute an ephemeral local query vector for RRF hybrid related-term lookup'
+                          : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                      }
+                    >
+                      {relatedQueryLoading
+                        ? 'Embedding query…'
+                        : ephemeralRelatedQueryRecord
+                          ? 'Re-run local semantic RRF'
+                          : 'Run local semantic RRF'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {relatedRetrievalReport && (
+                <div
+                  className="muted small"
+                  data-testid="enrichment-related-coverage"
+                  style={{ fontSize: '0.75rem' }}
+                >
+                  {relatedRetrievalReport.mode === 'hybrid-rrf'
+                    ? `Hybrid RRF (k=60) active: ${relatedRetrievalReport.coverage.denseIndexedCount}/${relatedRetrievalReport.coverage.totalEligibleCount} eligible active peer concepts dense-indexed (${relatedRetrievalReport.coverage.denseMissingCount} lexical-only).`
+                    : `Exact & deterministic contextual lexical lookup active across ${relatedRetrievalReport.coverage.totalEligibleCount} eligible active peer concepts (self and archived excluded).`}
+                  {relatedRetrievalReport.denseRejectionReason && (
+                    <span style={{ color: 'var(--d-warning)', marginLeft: '0.35rem' }}>
+                      ({relatedRetrievalReport.denseRejectionReason})
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {relatedQueryError && (
+                <p className="small" style={{ color: 'var(--danger)', margin: 0 }}>
+                  {relatedQueryError}
+                </p>
+              )}
+
+              <div
+                style={{
+                  padding: '0.55rem 0.7rem',
+                  borderRadius: '6px',
+                  backgroundColor: '#ffffff',
+                  border: '1px solid var(--d-border)',
+                  fontSize: '0.8rem',
+                }}
+              >
+                <div
+                  className="row-inline"
+                  style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
+                >
+                  <strong>
+                    Focused Concept: {effectiveRelatedLabel} ({effectiveRelatedConcept.id})
+                  </strong>
+                  <span className="tag">
+                    Domain: {effectiveRelatedConcept.subjectFields.join(', ') || 'General'}
+                  </span>
+                </div>
+                <div className="small muted" style={{ marginTop: '0.15rem' }}>
+                  <strong>Approved forms:</strong>{' '}
+                  {(activeExpressionsByConcept.get(effectiveRelatedConcept.id) ?? [])
+                    .map((e) => `${e.text} (${formatLanguageUse(e.language)} · ${e.role})`)
+                    .join(', ')}
+                </div>
+                {(activeDefinitionsByConcept.get(effectiveRelatedConcept.id) ?? [])[0] && (
+                  <div className="small muted" style={{ marginTop: '0.15rem' }}>
+                    <strong>Approved definition:</strong>{' '}
+                    {(activeDefinitionsByConcept.get(effectiveRelatedConcept.id) ?? [])[0]}
+                  </div>
+                )}
+              </div>
+
+              {!relatedRetrievalReport || relatedRetrievalReport.suggestions.length === 0 ? (
+                <p className="muted small" style={{ margin: 0 }}>
+                  No related active Lexicon concepts above similarity threshold.
+                </p>
+              ) : (
+                <div className="stack-xs">
+                  {relatedRetrievalReport.suggestions.map((sug) => {
+                    const peerExprs = activeExpressionsByConcept.get(sug.conceptId) ?? [];
+                    const isExactTier = sug.exactMatchTier !== 'none';
+                    return (
+                      <div
+                        key={sug.conceptId}
+                        data-testid={`enrichment-related-hit-${sug.conceptId}`}
+                        style={{
+                          padding: '0.5rem 0.65rem',
+                          borderRadius: '4px',
+                          backgroundColor: '#ffffff',
+                          border: '1px solid var(--d-border)',
+                          fontSize: '0.8rem',
+                        }}
+                      >
+                        <div
+                          className="row-inline"
+                          style={{
+                            justifyContent: 'space-between',
+                            gap: '0.35rem',
+                            flexWrap: 'wrap',
+                          }}
+                        >
+                          <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
+                            <strong>{sug.preferredLabel}</strong>
+                            <span className="muted">({sug.domain})</span>
+                            <span className="mono muted small">{sug.conceptId}</span>
+                          </div>
+                          <div className="row-inline" style={{ gap: '0.25rem', flexWrap: 'wrap' }}>
+                            <span
+                              className="tag"
+                              style={
+                                sug.exactCaseMatched
+                                  ? {
+                                      backgroundColor: '#dcfce7',
+                                      color: '#166534',
+                                      fontWeight: 600,
+                                    }
+                                  : isExactTier
+                                    ? { backgroundColor: '#eff6ff', color: '#1e40af' }
+                                    : undefined
+                              }
+                            >
+                              {sug.exactCaseMatched
+                                ? 'Exact scientific match'
+                                : isExactTier
+                                  ? `Surface tier: ${sug.exactMatchTier}`
+                                  : 'Related advisory'}
+                            </span>
+                            {sug.matchedField && (
+                              <span className="tag tag-mono">
+                                Matched field: {sug.matchedField}
+                              </span>
+                            )}
+                            <span className="tag">
+                              {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
+                                ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
+                                : `Lexical ${sug.similarity.toFixed(3)} · Advisory`}
+                            </span>
+                          </div>
+                        </div>
+                        {sug.definitionText && (
+                          <div className="small muted" style={{ marginTop: '0.15rem' }}>
+                            <strong>Approved definition:</strong>{' '}
+                            {sug.definitionText.length > 150
+                              ? `${sug.definitionText.slice(0, 150)}…`
+                              : sug.definitionText}
+                          </div>
+                        )}
+                        <div className="small muted" style={{ marginTop: '0.15rem' }}>
+                          <strong>Approved forms:</strong>{' '}
+                          {peerExprs
+                            .slice(0, 6)
+                            .map((e) => `${e.text} (${formatLanguageUse(e.language)} · ${e.role})`)
+                            .join(', ')}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
         </section>
 

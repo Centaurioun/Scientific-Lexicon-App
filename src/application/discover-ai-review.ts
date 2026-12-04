@@ -15,6 +15,7 @@ import {
 import { evaluateCandidateDuplicatePreflight } from '../domain/duplicate-policy';
 import type { ExtractionRun } from '../domain/extraction';
 import {
+  compareCodeUnits,
   isExpressionProtected,
   type ConceptRelationKind,
   type Expression,
@@ -23,14 +24,45 @@ import {
   type LanguageUse,
   type LibrarySnapshot,
 } from '../domain/schema';
+import {
+  areEmbeddingSpacesCompatible,
+  assertValidEmbeddingScope,
+  formatEmbeddingRecordKey,
+  type EmbeddingIndexScopeKey,
+  type ValidatedEmbeddingRecord,
+} from '../domain/semantic-embeddings';
 import type { ScientificCandidateAssessment } from './candidate-quality';
+import {
+  buildRetrievalCandidatesFromLibrarySnapshot,
+  computeDeterministicLexicalSimilarity,
+  evaluateExactMatchTier,
+  retrieveHybridMatches,
+  type ExactMatchTier,
+  type HybridRetrievalCandidate,
+  type ScopedSemanticEmbeddingIndex,
+} from './hybrid-retrieval';
 import type { ReviewGroup } from './review-groups';
 import { resolvePreferredConceptLabel } from './semantic-similarity';
 
 /**
- * PR06 & OP04a–OP04c — Discover AI Review Packet Builder, Multi-Packet Partitioner,
- * Full-Library Relevant Lexicon Context Retriever, Validator & Local Grounding Engine
+ * PR06 & OP04a–OP04c / FC-B08A — Discover AI Review Packet Builder, Multi-Packet Partitioner,
+ * Shared Hybrid Full-Library Relevant Lexicon Context Retriever, Validator & Local Grounding Engine
  */
+
+export const MAX_AI_CONTEXT_HYBRID_QUERIES_PER_PACKET = 24 as const;
+
+export interface DiscoverAiLexiconContextRetrievalSummary {
+  readonly mode: 'hybrid-rrf' | 'exact-and-lexical-only';
+  readonly totalEligibleActiveConcepts: number;
+  readonly attachedConceptCount: number;
+  readonly directMatchedConceptCount: number;
+  readonly exactSurfaceMatchedConceptCount: number;
+  readonly denseIndexedConceptCount: number;
+  readonly denseMissingConceptCount: number;
+  readonly queryVectorsUsedCount: number;
+  readonly unprocessedOrOmittedConceptCount: number;
+  readonly fallbackReason: string | null;
+}
 
 export interface GroundedAiGroupRecommendation {
   readonly recommendation: DiscoverAiGroupRecommendation;
@@ -84,6 +116,8 @@ export interface DiscoverAiPacketPlanItem {
   readonly byteLength: number;
   readonly groupCount: number;
   readonly status: DiscoverAiPacketExecutionStatus;
+  readonly serializedContentDigest?: string;
+  readonly contextRetrievalSummary?: DiscoverAiLexiconContextRetrievalSummary;
   readonly errorMessage?: string;
   readonly evaluated?: EvaluatedDiscoverAiReview;
 }
@@ -100,6 +134,7 @@ export interface DiscoverAiMultiPacketPlan {
   readonly totalEligibleGroups: number;
   readonly totalByteLength: number;
   readonly packets: readonly DiscoverAiPacketPlanItem[];
+  readonly contextRetrievalSummary?: DiscoverAiLexiconContextRetrievalSummary;
 }
 
 export interface DiscoverAiCoverageSummary {
@@ -204,44 +239,205 @@ function toLanguageUse(tag: LanguageTag): LanguageUse {
   return { kind: 'language', tag };
 }
 
+export interface PreparedLexiconContextEntry {
+  readonly conceptId: string;
+  readonly summary: DiscoverAiPacketLexiconConceptSummary;
+  readonly retrievalCandidate: HybridRetrievalCandidate;
+  readonly subjectFieldTokens: ReadonlySet<string>;
+  readonly expressionTokens: ReadonlySet<string>;
+}
+
+export interface PreparedLexiconContextInventory {
+  readonly libraryGeneration: string;
+  readonly libraryRevision: number;
+  readonly entries: readonly PreparedLexiconContextEntry[];
+  readonly retrievalCandidates: readonly HybridRetrievalCandidate[];
+  readonly entryByConceptId: ReadonlyMap<string, PreparedLexiconContextEntry>;
+}
+
 /**
- * Retrieves relevant Lexicon concept summaries across the ENTIRE active Lexicon snapshot
- * (never blindly truncating via `.slice(0, 120)` before relevance scoring — TF-03).
+ * Pre-builds the active Lexicon retrieval candidate inventory and summary lookup once
+ * per snapshot so multi-packet AI review planning avoids repeating O(library) work per slice.
  */
-export function retrieveRelevantLexiconContextForGroups(params: {
-  readonly groups: readonly ReviewGroup[];
-  readonly snapshot: LibrarySnapshot;
-  readonly maxConcepts?: number;
-  readonly researchField?: string;
-}): DiscoverAiPacketLexiconConceptSummary[] {
-  const maxConcepts = params.maxConcepts ?? 120;
-  const activeConcepts = params.snapshot.concepts.filter(
-    (c) => c.lifecycleStatus === 'active',
-  );
-  if (activeConcepts.length === 0) return [];
+export function prepareLexiconContextInventory(
+  snapshot: LibrarySnapshot,
+): PreparedLexiconContextInventory {
+  const retrievalCandidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
+    includeArchived: false,
+    mode: 'concept',
+  });
+  const candidateByConceptId = new Map<string, HybridRetrievalCandidate>();
+  for (const cand of retrievalCandidates) {
+    if (cand.conceptId) {
+      candidateByConceptId.set(cand.conceptId, cand);
+    }
+  }
 
   const exprsByConcept = new Map<string, Expression[]>();
-  for (const expr of params.snapshot.expressions) {
+  for (const expr of snapshot.expressions) {
     if (expr.lifecycleStatus !== 'active') continue;
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push(expr);
     exprsByConcept.set(expr.conceptId, list);
   }
 
+  const entries: PreparedLexiconContextEntry[] = [];
+  const entryByConceptId = new Map<string, PreparedLexiconContextEntry>();
+
+  for (const concept of snapshot.concepts) {
+    if (concept.lifecycleStatus !== 'active') continue;
+    const exprs = exprsByConcept.get(concept.id) ?? [];
+    const preferredLabel = resolvePreferredConceptLabel(concept, exprs);
+    const hasProtectedExpressions = exprs.some((e) =>
+      isExpressionProtected(e, snapshot.assertions),
+    );
+    const exprTexts = exprs.map((e) => e.text);
+    const recordKey = formatEmbeddingRecordKey('lexicon-concept', concept.id);
+    const retrievalCandidate: HybridRetrievalCandidate =
+      candidateByConceptId.get(concept.id) ?? {
+        recordKey,
+        resultIdentityKey: recordKey,
+        kind: 'lexicon-concept',
+        itemType: 'lexicon-concept',
+        itemId: concept.id,
+        conceptId: concept.id,
+        primarySurface: preferredLabel,
+        aliases: exprTexts.filter((t) => t !== preferredLabel),
+        domainContext: concept.subjectFields.join(', ') || 'General',
+        definitionText: concept.definitions.map((d) => d.text).join(' '),
+        language: 'undetermined',
+        lifecycleStatus: concept.lifecycleStatus,
+        archived: false,
+        protectedForm: hasProtectedExpressions,
+      };
+
+    const subjectFieldTokens = new Set<string>();
+    for (const sf of concept.subjectFields) {
+      for (const tok of sf.toLowerCase().split(/[^a-z0-9ğüşıöç]+/i)) {
+        if (tok.length >= 3) subjectFieldTokens.add(tok);
+      }
+    }
+
+    const expressionTokens = new Set<string>();
+    for (const text of exprTexts) {
+      for (const tok of text.toLowerCase().split(/[^a-z0-9ğüşıöçα-ω+-]+/i)) {
+        if (tok.length >= 2) expressionTokens.add(tok);
+      }
+    }
+
+    const entry: PreparedLexiconContextEntry = {
+      conceptId: concept.id,
+      summary: {
+        conceptId: concept.id,
+        preferredLabel,
+        subjectFields: concept.subjectFields,
+        lifecycleStatus: concept.lifecycleStatus,
+        hasProtectedExpressions,
+        expressions: exprTexts.slice(0, 8),
+      },
+      retrievalCandidate,
+      subjectFieldTokens,
+      expressionTokens,
+    };
+
+    entries.push(entry);
+    entryByConceptId.set(concept.id, entry);
+  }
+
+  return {
+    libraryGeneration: snapshot.libraryGeneration,
+    libraryRevision: snapshot.libraryRevision,
+    entries,
+    retrievalCandidates,
+    entryByConceptId,
+  };
+}
+
+/**
+ * Computes a cryptographic digest over the full serialized content of a Discover AI Review
+ * packet (including all `lexiconConcepts` summaries, their order, and all `candidateGroups`),
+ * ensuring any change to retrieved context list, order, or serialized content invalidates
+ * prior consent while keeping `packet.packetDigest` compatible with server transport validation.
+ */
+export async function computeDiscoverPacketSerializedContentDigest(
+  packet: DiscoverAiReviewPacketV1,
+): Promise<string> {
+  return digest({
+    schemaVersion: packet.schemaVersion,
+    packetDigest: packet.packetDigest,
+    runId: packet.runId,
+    sourceTextDigest: packet.sourceTextDigest,
+    libraryGeneration: packet.libraryGeneration,
+    baseLibraryRevision: packet.baseLibraryRevision,
+    refinementInstruction: (packet.refinementInstruction ?? '').trim(),
+    candidateGroups: packet.candidateGroups,
+    lexiconConcepts: packet.lexiconConcepts,
+  });
+}
+
+/**
+ * Retrieves relevant Lexicon concept summaries across the ENTIRE active Lexicon snapshot
+ * (never blindly truncating via `.slice(0, 120)` before relevance scoring — TF-03)
+ * using the shared hybrid retrieval contract:
+ * 1. Direct matched concept IDs (`occ.conceptIds`) rank first.
+ * 2. Exact scientific surface matches (`evaluateExactMatchTier`, preserving `p53`/`P53`,
+ *    `Co`/`CO`, `CD4+`/`CD4++`, `TNF-α`, and Turkish `İ/I/ı/i` without promoting folded
+ *    protected forms to exact match) rank before advisory lexical/semantic neighbors.
+ * 3. Optional compatible local EmbeddingGemma 2 hybrid RRF (`k = 60`) and deterministic
+ *    lexical/domain context signals rank remaining concepts across the full active inventory.
+ */
+export function retrieveRelevantLexiconContextForGroupsWithSummary(params: {
+  readonly groups: readonly ReviewGroup[];
+  readonly snapshot: LibrarySnapshot;
+  readonly maxConcepts?: number;
+  readonly researchField?: string;
+  readonly embeddingIndex?: ScopedSemanticEmbeddingIndex;
+  readonly documentScope?: EmbeddingIndexScopeKey | null;
+  readonly queryEmbeddingsBySurface?: ReadonlyMap<string, ValidatedEmbeddingRecord>;
+  readonly preparedInventory?: PreparedLexiconContextInventory;
+}): {
+  readonly concepts: DiscoverAiPacketLexiconConceptSummary[];
+  readonly summary: DiscoverAiLexiconContextRetrievalSummary;
+} {
+  const maxConcepts = params.maxConcepts ?? 120;
+  const inventory =
+    params.preparedInventory &&
+    params.preparedInventory.libraryGeneration === params.snapshot.libraryGeneration &&
+    params.preparedInventory.libraryRevision === params.snapshot.libraryRevision
+      ? params.preparedInventory
+      : prepareLexiconContextInventory(params.snapshot);
+
+  const totalEligibleActiveConcepts = inventory.entries.length;
+  if (totalEligibleActiveConcepts === 0) {
+    return {
+      concepts: [],
+      summary: {
+        mode: 'exact-and-lexical-only',
+        totalEligibleActiveConcepts: 0,
+        attachedConceptCount: 0,
+        directMatchedConceptCount: 0,
+        exactSurfaceMatchedConceptCount: 0,
+        denseIndexedConceptCount: 0,
+        denseMissingConceptCount: 0,
+        queryVectorsUsedCount: 0,
+        unprocessedOrOmittedConceptCount: 0,
+        fallbackReason: null,
+      },
+    };
+  }
+
   const directMatchedConceptIds = new Set<string>();
+  const uniqueSurfaces: string[] = [];
+  const seenSurfaces = new Set<string>();
   const candidateTokens = new Set<string>();
-  const candidateSurfacesLower = new Set<string>();
-  const researchFieldTokens = new Set<string>(
-    (params.researchField ?? '')
-      .toLowerCase()
-      .split(/[^a-z0-9ğüşıöç]+/i)
-      .filter((t) => t.length >= 3),
-  );
 
   for (const group of params.groups) {
-    const lower = group.displaySurface.trim().toLowerCase();
-    candidateSurfacesLower.add(lower);
-    for (const tok of lower.split(/[^a-z0-9ğüşıöçα-ω+-]+/i)) {
+    const trimmed = group.displaySurface.trim();
+    if (trimmed && !seenSurfaces.has(trimmed)) {
+      seenSurfaces.add(trimmed);
+      uniqueSurfaces.push(trimmed);
+    }
+    for (const tok of trimmed.toLowerCase().split(/[^a-z0-9ğüşıöçα-ω+-]+/i)) {
       if (tok.length >= 2) candidateTokens.add(tok);
     }
     for (const occ of group.occurrences) {
@@ -251,61 +447,295 @@ export function retrieveRelevantLexiconContextForGroups(params: {
     }
   }
 
-  const scored = activeConcepts.map((concept) => {
-    const exprs = exprsByConcept.get(concept.id) ?? [];
-    const preferredLabel = resolvePreferredConceptLabel(concept, exprs);
-    const hasProtectedExpressions = exprs.some((e) =>
-      isExpressionProtected(e, params.snapshot.assertions),
-    );
-    const exprTexts = exprs.map((e) => e.text);
+  const researchFieldTokens = new Set<string>(
+    (params.researchField ?? '')
+      .toLowerCase()
+      .split(/[^a-z0-9ğüşıöç]+/i)
+      .filter((t) => t.length >= 3),
+  );
 
-    let relevanceScore = 0;
-    if (directMatchedConceptIds.has(concept.id)) {
-      relevanceScore += 1000;
-    }
-    if (researchFieldTokens.size > 0 && concept.subjectFields.length > 0) {
-      for (const sf of concept.subjectFields) {
-        const sfTokens = sf.toLowerCase().split(/[^a-z0-9ğüşıöç]+/i);
-        if (sfTokens.some((t) => researchFieldTokens.has(t))) {
-          relevanceScore += 60;
-          break;
+  // Validate optional documentScope and queryEmbeddingsBySurface compatibility
+  let validDocScope: EmbeddingIndexScopeKey | null = params.documentScope ?? null;
+  let fallbackReason: string | null = null;
+  if (validDocScope) {
+    try {
+      assertValidEmbeddingScope(validDocScope);
+      const docGen = (
+        validDocScope as EmbeddingIndexScopeKey & {
+          readonly libraryGeneration?: string;
         }
+      ).libraryGeneration;
+      if (validDocScope.taskProfile !== 'retrieval-document') {
+        fallbackReason = `Document scope taskProfile "${validDocScope.taskProfile}" is not "retrieval-document"; using exact/lexical retrieval.`;
+        validDocScope = null;
+      } else if (docGen && docGen !== params.snapshot.libraryGeneration) {
+        fallbackReason = `Document scope generation "${docGen}" does not match active generation "${params.snapshot.libraryGeneration}"; using exact/lexical retrieval.`;
+        validDocScope = null;
       }
+    } catch (err) {
+      fallbackReason =
+        err instanceof Error
+          ? err.message
+          : 'Document embedding scope is invalid; using exact/lexical retrieval.';
+      validDocScope = null;
     }
-    for (const text of exprTexts) {
-      const lower = text.trim().toLowerCase();
-      if (candidateSurfacesLower.has(lower)) {
-        relevanceScore += 500;
-      } else {
-        for (const tok of lower.split(/[^a-z0-9ğüşıöçα-ω+-]+/i)) {
-          if (tok.length >= 2 && candidateTokens.has(tok)) {
-            relevanceScore += 25;
+  }
+
+  let denseIndexedConceptCount = 0;
+  if (params.embeddingIndex && validDocScope) {
+    for (const entry of inventory.entries) {
+      const rec = params.embeddingIndex.getRecordByKey(
+        validDocScope,
+        formatEmbeddingRecordKey('lexicon-concept', entry.conceptId),
+      );
+      if (rec) denseIndexedConceptCount += 1;
+    }
+  }
+  const denseMissingConceptCount = Math.max(
+    0,
+    totalEligibleActiveConcepts - denseIndexedConceptCount,
+  );
+
+  // Accumulate RRF & dense scores from bounded explicit query embeddings when available
+  const rrfScoreByConceptId = new Map<string, number>();
+  const bestDenseCosineByConceptId = new Map<string, number>();
+  let queryVectorsUsedCount = 0;
+
+  if (
+    params.embeddingIndex &&
+    validDocScope &&
+    denseIndexedConceptCount > 0 &&
+    params.queryEmbeddingsBySurface &&
+    params.queryEmbeddingsBySurface.size > 0
+  ) {
+    for (const surface of uniqueSurfaces) {
+      if (queryVectorsUsedCount >= MAX_AI_CONTEXT_HYBRID_QUERIES_PER_PACKET) {
+        break;
+      }
+      const qVec = params.queryEmbeddingsBySurface.get(surface);
+      if (!qVec) continue;
+      try {
+        assertValidEmbeddingScope(qVec.scope);
+        if (qVec.scope.taskProfile !== 'retrieval-query') {
+          fallbackReason = `Query vector taskProfile "${qVec.scope.taskProfile}" is not "retrieval-query"; dense vector ignored.`;
+          continue;
+        }
+        if (!areEmbeddingSpacesCompatible(qVec.scope.space, validDocScope.space)) {
+          fallbackReason = `Query vector backend/space "${qVec.scope.space.backend}" does not match document scope "${validDocScope.space.backend}"; dense vector ignored.`;
+          continue;
+        }
+      } catch (err) {
+        fallbackReason =
+          err instanceof Error
+            ? err.message
+            : 'Query vector space is incompatible with document scope; dense vector ignored.';
+        continue;
+      }
+
+      const hybrid = retrieveHybridMatches({
+        query: surface,
+        candidates: inventory.retrievalCandidates,
+        embeddingIndex: params.embeddingIndex,
+        documentScope: validDocScope,
+        queryEmbedding: qVec,
+        includeArchived: false,
+        includeContextLexicalFields: true,
+        topK: Math.min(30, totalEligibleActiveConcepts),
+        minLexicalSimilarity: 0.3,
+        minDenseCosine: 0.35,
+      });
+
+      if (hybrid.mode === 'hybrid-rrf') {
+        queryVectorsUsedCount += 1;
+        for (const hit of hybrid.results) {
+          if (!hit.conceptId) continue;
+          const prevRrf = rrfScoreByConceptId.get(hit.conceptId) ?? 0;
+          if (hit.rrfScore > prevRrf) {
+            rrfScoreByConceptId.set(hit.conceptId, hit.rrfScore);
+          }
+          if (hit.denseCosine !== null) {
+            const prevCos = bestDenseCosineByConceptId.get(hit.conceptId) ?? -1;
+            if (hit.denseCosine > prevCos) {
+              bestDenseCosineByConceptId.set(hit.conceptId, hit.denseCosine);
+            }
           }
         }
       }
     }
+  }
+
+  let directMatchedConceptCount = 0;
+  let exactSurfaceMatchedConceptCount = 0;
+
+  const scored = inventory.entries.map((entry) => {
+    const isDirectMatched = directMatchedConceptIds.has(entry.conceptId);
+    if (isDirectMatched) {
+      directMatchedConceptCount += 1;
+    }
+
+    const cand = entry.retrievalCandidate;
+    const candSurfaces = [cand.primarySurface, ...cand.aliases];
+    const isCaseSensitiveScientificOrProtected =
+      cand.protectedForm ||
+      (/^[A-Za-z0-9α-ωΑ-Ω+-]{1,6}$/.test(cand.primarySurface) &&
+        /[A-Z]/.test(cand.primarySurface));
+    let bestExactTier: ExactMatchTier = 'none';
+    let bestExactRank = 0;
+
+    for (const surface of uniqueSurfaces) {
+      const evalRes = evaluateExactMatchTier(
+        surface,
+        candSurfaces,
+        cand.language,
+      );
+      // Do not promote case-folded short/protected scientific tokens (e.g. P53 vs p53, CO vs Co) to exact surface tier
+      const effectivePriority =
+        isCaseSensitiveScientificOrProtected &&
+        (evalRes.tier === 'case-insensitive-scientific' ||
+          evalRes.tier === 'case-insensitive-substring')
+          ? 0
+          : evalRes.priority;
+      if (effectivePriority > bestExactRank) {
+        bestExactRank = effectivePriority;
+        bestExactTier = evalRes.tier;
+        if (effectivePriority === 5) break; // maximum exact-case-unicode tier
+      }
+    }
+
+    if (bestExactRank >= 3) {
+      exactSurfaceMatchedConceptCount += 1;
+    }
+
+    let tokenOverlapCount = 0;
+    for (const tok of entry.expressionTokens) {
+      if (candidateTokens.has(tok)) {
+        tokenOverlapCount += 1;
+      }
+    }
+
+    let bestLexicalSim = 0;
+    if (bestExactRank > 0 || tokenOverlapCount > 0 || uniqueSurfaces.length <= 24) {
+      for (const surface of uniqueSurfaces) {
+        const primarySim = computeDeterministicLexicalSimilarity(
+          surface,
+          cand.primarySurface,
+          cand.language,
+        );
+        if (primarySim > bestLexicalSim) bestLexicalSim = primarySim;
+        for (const alias of cand.aliases) {
+          const aliasSim = computeDeterministicLexicalSimilarity(
+            surface,
+            alias,
+            cand.language,
+          );
+          if (aliasSim > bestLexicalSim) bestLexicalSim = aliasSim;
+        }
+        if (cand.definitionText) {
+          const defSim =
+            computeDeterministicLexicalSimilarity(
+              surface,
+              cand.definitionText,
+              cand.language,
+            ) * 0.85;
+          if (defSim > bestLexicalSim) bestLexicalSim = defSim;
+        }
+      }
+    }
+
+    let fieldMatchBonus = 0;
+    if (researchFieldTokens.size > 0 && entry.subjectFieldTokens.size > 0) {
+      for (const tok of entry.subjectFieldTokens) {
+        if (researchFieldTokens.has(tok)) {
+          fieldMatchBonus = 60;
+          break;
+        }
+      }
+    }
+
+    const rrfScore = rrfScoreByConceptId.get(entry.conceptId) ?? 0;
+    const denseCosine = bestDenseCosineByConceptId.get(entry.conceptId) ?? null;
+
+    // Strict hierarchical priority:
+    // 1. Direct occurrence conceptId match
+    // 2. Scientific exact match tier (exact-case-unicode > case-insensitive-scientific > exact-prefix > exact-substring > case-insensitive-substring)
+    //    Protected forms (p53 vs P53, Co vs CO) never receive case-folded exact tier promotion!
+    // 3. Hybrid RRF + deterministic lexical similarity + token overlap + researchField context
+    const advisoryRelevanceScore =
+      rrfScore * 1200 +
+      (denseCosine !== null ? denseCosine * 120 : 0) +
+      bestLexicalSim * 100 +
+      Math.min(4, tokenOverlapCount) * 25 +
+      fieldMatchBonus;
 
     return {
-      relevanceScore,
-      summary: {
-        conceptId: concept.id,
-        preferredLabel,
-        subjectFields: concept.subjectFields,
-        lifecycleStatus: concept.lifecycleStatus,
-        hasProtectedExpressions,
-        expressions: exprTexts.slice(0, 8),
-      } satisfies DiscoverAiPacketLexiconConceptSummary,
+      isDirectMatched,
+      bestExactTier,
+      bestExactRank,
+      advisoryRelevanceScore,
+      summary: entry.summary,
     };
   });
 
   scored.sort((a, b) => {
-    if (b.relevanceScore !== a.relevanceScore) {
-      return b.relevanceScore - a.relevanceScore;
+    if (a.isDirectMatched !== b.isDirectMatched) {
+      return a.isDirectMatched ? -1 : 1;
     }
-    return a.summary.preferredLabel.localeCompare(b.summary.preferredLabel);
+    if (b.bestExactRank !== a.bestExactRank) {
+      return b.bestExactRank - a.bestExactRank;
+    }
+    if (Math.abs(b.advisoryRelevanceScore - a.advisoryRelevanceScore) > 1e-6) {
+      return b.advisoryRelevanceScore - a.advisoryRelevanceScore;
+    }
+    const labelCmp = a.summary.preferredLabel.localeCompare(
+      b.summary.preferredLabel,
+    );
+    if (labelCmp !== 0) return labelCmp;
+    return compareCodeUnits(a.summary.conceptId, b.summary.conceptId);
   });
 
-  return scored.slice(0, maxConcepts).map((item) => item.summary);
+  const selectedSummaries = scored.slice(0, maxConcepts).map((item) => item.summary);
+  const mode: 'hybrid-rrf' | 'exact-and-lexical-only' =
+    queryVectorsUsedCount > 0 && denseIndexedConceptCount > 0
+      ? 'hybrid-rrf'
+      : 'exact-and-lexical-only';
+
+  return {
+    concepts: selectedSummaries,
+    summary: {
+      mode,
+      totalEligibleActiveConcepts,
+      attachedConceptCount: selectedSummaries.length,
+      directMatchedConceptCount,
+      exactSurfaceMatchedConceptCount,
+      denseIndexedConceptCount,
+      denseMissingConceptCount,
+      queryVectorsUsedCount,
+      unprocessedOrOmittedConceptCount: Math.max(
+        0,
+        totalEligibleActiveConcepts - selectedSummaries.length,
+      ),
+      fallbackReason,
+    },
+  };
+}
+
+/**
+ * Retrieves relevant Lexicon concept summaries across the ENTIRE active Lexicon snapshot
+ * (never blindly truncating via `.slice(0, 120)` before relevance scoring — TF-03).
+ */
+export function retrieveRelevantLexiconContextForGroups(params: {
+  readonly groups: readonly ReviewGroup[];
+  readonly snapshot: LibrarySnapshot;
+  readonly maxConcepts?: number;
+  readonly researchField?: string;
+  readonly embeddingIndex?: ScopedSemanticEmbeddingIndex;
+  readonly documentScope?: EmbeddingIndexScopeKey | null;
+  readonly queryEmbeddingsBySurface?: ReadonlyMap<string, ValidatedEmbeddingRecord>;
+  readonly preparedInventory?: PreparedLexiconContextInventory;
+}): DiscoverAiPacketLexiconConceptSummary[] {
+  return [
+    ...retrieveRelevantLexiconContextForGroupsWithSummary(params).concepts,
+  ];
 }
 
 /**
@@ -322,7 +752,16 @@ export async function buildDiscoverAiReviewPacket(params: {
   readonly refinementInstruction?: string;
   readonly maxCandidateGroups?: number;
   readonly maxLexiconConcepts?: number;
-}): Promise<{ packet: DiscoverAiReviewPacketV1; byteLength: number }> {
+  readonly embeddingIndex?: ScopedSemanticEmbeddingIndex;
+  readonly documentScope?: EmbeddingIndexScopeKey | null;
+  readonly queryEmbeddingsBySurface?: ReadonlyMap<string, ValidatedEmbeddingRecord>;
+  readonly preparedInventory?: PreparedLexiconContextInventory;
+}): Promise<{
+  packet: DiscoverAiReviewPacketV1;
+  byteLength: number;
+  serializedContentDigest: string;
+  contextRetrievalSummary: DiscoverAiLexiconContextRetrievalSummary;
+}> {
   const sourceTextDigest = await digest(params.run.text);
   const maxGroups = params.maxCandidateGroups ?? 120;
   const maxConcepts = params.maxLexiconConcepts ?? 120;
@@ -359,12 +798,17 @@ export async function buildDiscoverAiReviewPacket(params: {
     };
   });
 
-  const lexiconConcepts = retrieveRelevantLexiconContextForGroups({
-    groups: selectedGroups,
-    snapshot: params.snapshot,
-    maxConcepts,
-    researchField: params.researchField,
-  });
+  const { concepts: lexiconConcepts, summary: contextRetrievalSummary } =
+    retrieveRelevantLexiconContextForGroupsWithSummary({
+      groups: selectedGroups,
+      snapshot: params.snapshot,
+      maxConcepts,
+      researchField: params.researchField,
+      embeddingIndex: params.embeddingIndex,
+      documentScope: params.documentScope,
+      queryEmbeddingsBySurface: params.queryEmbeddingsBySurface,
+      preparedInventory: params.preparedInventory,
+    });
 
   const packetDigest = await digest({
     schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
@@ -400,14 +844,23 @@ export async function buildDiscoverAiReviewPacket(params: {
     );
   }
 
-  return { packet, byteLength };
+  const serializedContentDigest =
+    await computeDiscoverPacketSerializedContentDigest(packet);
+
+  return {
+    packet,
+    byteLength,
+    serializedContentDigest,
+    contextRetrievalSummary,
+  };
 }
 
 /**
- * OP04c — Partitions the complete eligible candidate group inventory into bounded
+ * OP04c / FC-B08A — Partitions the complete eligible candidate group inventory into bounded
  * packets (<= maxGroupsPerPacket, <= 256 KiB per packet) with full-library relevant
  * Lexicon retrieval and a cryptographic planDigest bound to runId, sourceTextDigest,
- * libraryGeneration, baseLibraryRevision, providerId, modelId, and refinementInstruction.
+ * libraryGeneration, baseLibraryRevision, providerId, modelId, refinementInstruction,
+ * packetDigests, and exact serialized packet payload content digests.
  */
 export async function buildDiscoverAiReviewPacketPlan(params: {
   readonly run: ExtractionRun;
@@ -421,6 +874,9 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
   readonly refinementInstruction?: string;
   readonly maxGroupsPerPacket?: number;
   readonly maxLexiconConceptsPerPacket?: number;
+  readonly embeddingIndex?: ScopedSemanticEmbeddingIndex;
+  readonly documentScope?: EmbeddingIndexScopeKey | null;
+  readonly queryEmbeddingsBySurface?: ReadonlyMap<string, ValidatedEmbeddingRecord>;
 }): Promise<DiscoverAiMultiPacketPlan> {
   const maxGroupsPerPacket = Math.max(1, Math.min(120, params.maxGroupsPerPacket ?? 120));
   const maxConcepts = params.maxLexiconConceptsPerPacket ?? 120;
@@ -429,12 +885,25 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
   const refinementInstruction = (params.refinementInstruction ?? '').trim();
   const sourceTextDigest = await digest(params.run.text);
 
-  const builtSlices: Array<{ packet: DiscoverAiReviewPacketV1; byteLength: number }> = [];
+  // Build the active Lexicon inventory once per plan to avoid O(packets × groups × library)
+  const preparedInventory = prepareLexiconContextInventory(params.snapshot);
+
+  const builtSlices: Array<{
+    packet: DiscoverAiReviewPacketV1;
+    byteLength: number;
+    serializedContentDigest: string;
+    contextRetrievalSummary: DiscoverAiLexiconContextRetrievalSummary;
+  }> = [];
   let cursor = 0;
 
   while (cursor < params.groups.length || (params.groups.length === 0 && builtSlices.length === 0)) {
     let sliceSize = Math.min(maxGroupsPerPacket, Math.max(1, params.groups.length - cursor));
-    let built: { packet: DiscoverAiReviewPacketV1; byteLength: number } | null = null;
+    let built: {
+      packet: DiscoverAiReviewPacketV1;
+      byteLength: number;
+      serializedContentDigest: string;
+      contextRetrievalSummary: DiscoverAiLexiconContextRetrievalSummary;
+    } | null = null;
 
     while (sliceSize >= 1) {
       const sliceGroups = params.groups.slice(cursor, cursor + sliceSize);
@@ -449,6 +918,10 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
           refinementInstruction,
           maxCandidateGroups: sliceSize,
           maxLexiconConcepts: maxConcepts,
+          embeddingIndex: params.embeddingIndex,
+          documentScope: params.documentScope,
+          queryEmbeddingsBySurface: params.queryEmbeddingsBySurface,
+          preparedInventory,
         });
         break;
       } catch (err) {
@@ -471,7 +944,11 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
     byteLength: b.byteLength,
     groupCount: b.packet.candidateGroups.length,
     status: 'pending',
+    serializedContentDigest: b.serializedContentDigest,
+    contextRetrievalSummary: b.contextRetrievalSummary,
   }));
+
+  const planContextSummary = packets[0]?.contextRetrievalSummary;
 
   const planDigest = await digest({
     schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
@@ -483,6 +960,9 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
     modelId,
     refinementInstruction,
     packetDigests: packets.map((p) => p.packet.packetDigest),
+    packetSerializedContentDigests: packets.map(
+      (p) => p.serializedContentDigest ?? p.packet.packetDigest,
+    ),
   });
 
   return {
@@ -497,6 +977,7 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
     totalEligibleGroups: params.groups.length,
     totalByteLength: packets.reduce((acc, p) => acc + p.byteLength, 0),
     packets,
+    ...(planContextSummary ? { contextRetrievalSummary: planContextSummary } : {}),
   };
 }
 

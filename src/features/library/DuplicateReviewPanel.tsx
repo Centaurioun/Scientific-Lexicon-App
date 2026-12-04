@@ -1,17 +1,40 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createHomonymOverrideDecisionOp,
   projectLexiconDuplicateReview,
   type LexiconDuplicateCluster,
   type LexiconDuplicateClusterKind,
 } from '@/application/library';
+import {
+  buildFocusedTerminologyQueryText,
+  formatOptionalScopeKey,
+  isSemanticRequestIdentityFresh,
+  resolvePreferredConceptLabel,
+  retrieveTerminologyMatchesWithCoverage,
+  type ScopedSemanticEmbeddingIndex,
+  type SemanticRequestIdentity,
+} from '@/application/semantic-similarity';
 import type { ChangeOp, ChangePayload } from '@/domain/changes';
-import { formatLanguageUse, type LibrarySnapshot } from '@/domain/schema';
+import { formatLanguageUse, type Expression, type LibrarySnapshot } from '@/domain/schema';
+import type {
+  EmbeddingIndexScopeKey,
+  ValidatedEmbeddingRecord,
+} from '@/domain/semantic-embeddings';
 
 export interface DuplicateReviewPanelProps {
   snapshot: LibrarySnapshot;
+  selectedConceptId?: string | null;
+  embeddingIndex?: ScopedSemanticEmbeddingIndex;
+  indexVersion?: number;
+  activeDocumentScope?: EmbeddingIndexScopeKey | null;
+  runtimeReady?: boolean;
+  onEmbedFocusedQuery?: (
+    queryText: string,
+    language?: string,
+    signal?: AbortSignal,
+  ) => Promise<ValidatedEmbeddingRecord>;
   disabled?: boolean;
   onPropose: (payload: ChangePayload) => Promise<void>;
   onSelectConcept: (conceptId: string) => void;
@@ -40,6 +63,12 @@ const KIND_BADGE_BG: Record<LexiconDuplicateClusterKind, string> = {
 
 export function DuplicateReviewPanel({
   snapshot,
+  selectedConceptId = null,
+  embeddingIndex,
+  indexVersion = 0,
+  activeDocumentScope = null,
+  runtimeReady = false,
+  onEmbedFocusedQuery,
   disabled = false,
   onPropose,
   onSelectConcept,
@@ -50,7 +79,271 @@ export function DuplicateReviewPanel({
   const [targetConceptByCluster, setTargetConceptByCluster] = useState<Record<string, string>>({});
   const [deferredNoticeByCluster, setDeferredNoticeByCluster] = useState<Record<string, string>>({});
 
+  const activeConcepts = useMemo(
+    () => snapshot.concepts.filter((c) => c.lifecycleStatus === 'active'),
+    [snapshot.concepts],
+  );
+
+  const [advisoryFocusConceptId, setAdvisoryFocusConceptId] = useState<string>(() => {
+    if (selectedConceptId && snapshot.concepts.some((c) => c.id === selectedConceptId && c.lifecycleStatus === 'active')) {
+      return selectedConceptId;
+    }
+    return snapshot.concepts.find((c) => c.lifecycleStatus === 'active')?.id ?? '';
+  });
+
+  useEffect(() => {
+    if (
+      selectedConceptId &&
+      activeConcepts.some((c) => c.id === selectedConceptId)
+    ) {
+      setAdvisoryFocusConceptId(selectedConceptId);
+    } else if (
+      advisoryFocusConceptId &&
+      !activeConcepts.some((c) => c.id === advisoryFocusConceptId)
+    ) {
+      setAdvisoryFocusConceptId(activeConcepts[0]?.id ?? '');
+    }
+  }, [selectedConceptId, activeConcepts, advisoryFocusConceptId]);
+
+  const [ephemeralAdvisoryQueryRecord, setEphemeralAdvisoryQueryRecord] =
+    useState<ValidatedEmbeddingRecord | null>(null);
+  const [advisoryQueryLoading, setAdvisoryQueryLoading] = useState(false);
+  const [advisoryQueryError, setAdvisoryQueryError] = useState<string | null>(null);
+  const advisoryQuerySeqRef = useRef(0);
+  const advisoryQueryAbortRef = useRef<AbortController | null>(null);
+
   const review = useMemo(() => projectLexiconDuplicateReview(snapshot), [snapshot]);
+
+  const activeExpressionsByConcept = useMemo(() => {
+    const map = new Map<string, Expression[]>();
+    for (const expr of snapshot.expressions) {
+      if (expr.lifecycleStatus !== 'active') continue;
+      const list = map.get(expr.conceptId) ?? [];
+      list.push(expr);
+      map.set(expr.conceptId, list);
+    }
+    return map;
+  }, [snapshot.expressions]);
+
+  const activeDefinitionsByConcept = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const concept of snapshot.concepts) {
+      if (concept.lifecycleStatus !== 'active') continue;
+      const defs = concept.definitions
+        .map((d) => d.text.trim())
+        .filter((t) => t.length > 0);
+      if (defs.length > 0) {
+        map.set(concept.id, defs);
+      }
+    }
+    return map;
+  }, [snapshot.concepts]);
+
+  const evidenceCountByConcept = useMemo(() => {
+    const exprToConcept = new Map<string, string>();
+    for (const expr of snapshot.expressions) {
+      exprToConcept.set(expr.id, expr.conceptId);
+    }
+    const map = new Map<string, number>();
+    for (const ev of snapshot.evidence ?? []) {
+      if (ev.targetKind === 'concept-metadata') {
+        map.set(ev.targetId, (map.get(ev.targetId) ?? 0) + 1);
+      } else if (ev.targetKind === 'expression') {
+        const cid = exprToConcept.get(ev.targetId);
+        if (cid) {
+          map.set(cid, (map.get(cid) ?? 0) + 1);
+        }
+      }
+    }
+    return map;
+  }, [snapshot.evidence, snapshot.expressions]);
+
+  const focusedAdvisoryConcept = useMemo(
+    () => activeConcepts.find((c) => c.id === advisoryFocusConceptId) ?? activeConcepts[0] ?? null,
+    [activeConcepts, advisoryFocusConceptId],
+  );
+
+  const focusedAdvisoryLabel = useMemo(() => {
+    if (!focusedAdvisoryConcept) return '';
+    return resolvePreferredConceptLabel(
+      focusedAdvisoryConcept,
+      activeExpressionsByConcept.get(focusedAdvisoryConcept.id) ?? [],
+    );
+  }, [focusedAdvisoryConcept, activeExpressionsByConcept]);
+
+  const focusedAdvisoryQuerySpec = useMemo(() => {
+    if (!focusedAdvisoryConcept) {
+      return buildFocusedTerminologyQueryText({ surface: '' });
+    }
+    const defs = activeDefinitionsByConcept.get(focusedAdvisoryConcept.id) ?? [];
+    return buildFocusedTerminologyQueryText({
+      surface: focusedAdvisoryLabel,
+      includeContextInDenseQuery: true,
+      domainContext: focusedAdvisoryConcept.subjectFields.join(', '),
+      definitionSnippet: defs[0],
+    });
+  }, [focusedAdvisoryConcept, focusedAdvisoryLabel, activeDefinitionsByConcept]);
+
+  const scopeKeyString = useMemo(
+    () => formatOptionalScopeKey(activeDocumentScope),
+    [activeDocumentScope],
+  );
+
+  const advisoryTargetKey = `dup-advisory::${focusedAdvisoryConcept?.id ?? 'none'}`;
+  const libraryGeneration = snapshot.libraryGeneration;
+  const libraryRevision = snapshot.libraryRevision;
+  const activeBackend = activeDocumentScope?.space.backend ?? null;
+
+  const advisoryIdentityRef = useRef<SemanticRequestIdentity>({
+    requestId: 0,
+    rawQuery: focusedAdvisoryLabel,
+    focusedQueryText: focusedAdvisoryQuerySpec.focusedQueryText,
+    targetKey: advisoryTargetKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGeneration: `${libraryGeneration}:${libraryRevision}`,
+    backend: activeBackend,
+    indexVersion,
+    documentScopeKey: scopeKeyString,
+  });
+
+  advisoryIdentityRef.current = {
+    requestId: advisoryQuerySeqRef.current,
+    rawQuery: focusedAdvisoryLabel,
+    focusedQueryText: focusedAdvisoryQuerySpec.focusedQueryText,
+    targetKey: advisoryTargetKey,
+    libraryGeneration,
+    libraryRevision,
+    sourceGeneration: `${libraryGeneration}:${libraryRevision}`,
+    backend: activeBackend,
+    indexVersion,
+    documentScopeKey: scopeKeyString,
+  };
+
+  useEffect(() => {
+    advisoryQueryAbortRef.current?.abort();
+    advisoryQueryAbortRef.current = null;
+    advisoryQuerySeqRef.current += 1;
+    setEphemeralAdvisoryQueryRecord(null);
+    setAdvisoryQueryError(null);
+    setAdvisoryQueryLoading(false);
+  }, [
+    focusedAdvisoryLabel,
+    focusedAdvisoryQuerySpec.focusedQueryText,
+    advisoryTargetKey,
+    libraryGeneration,
+    libraryRevision,
+    activeBackend,
+    indexVersion,
+    scopeKeyString,
+    runtimeReady,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      advisoryQueryAbortRef.current?.abort();
+      advisoryQueryAbortRef.current = null;
+      advisoryQuerySeqRef.current += 1;
+    };
+  }, []);
+
+  const handleRunAdvisorySemanticLookup = async () => {
+    if (
+      !focusedAdvisoryConcept ||
+      !focusedAdvisoryLabel ||
+      !onEmbedFocusedQuery ||
+      !runtimeReady
+    ) {
+      return;
+    }
+    advisoryQueryAbortRef.current?.abort();
+    const controller = new AbortController();
+    advisoryQueryAbortRef.current = controller;
+    const seq = ++advisoryQuerySeqRef.current;
+
+    const capturedIdentity: SemanticRequestIdentity = {
+      ...advisoryIdentityRef.current,
+      requestId: seq,
+    };
+    advisoryIdentityRef.current = capturedIdentity;
+
+    setAdvisoryQueryLoading(true);
+    setAdvisoryQueryError(null);
+    try {
+      const rec = await onEmbedFocusedQuery(
+        focusedAdvisoryQuerySpec.focusedQueryText,
+        'undetermined',
+        controller.signal,
+      );
+      if (
+        controller.signal.aborted ||
+        !isSemanticRequestIdentityFresh(capturedIdentity, {
+          ...advisoryIdentityRef.current,
+          requestId: advisoryQuerySeqRef.current,
+        })
+      ) {
+        return;
+      }
+      setEphemeralAdvisoryQueryRecord(rec);
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        seq !== advisoryQuerySeqRef.current
+      ) {
+        return;
+      }
+      setEphemeralAdvisoryQueryRecord(null);
+      setAdvisoryQueryError(
+        err instanceof Error
+          ? err.message
+          : 'Could not compute local query vector; deterministic lexical comparison stays active.',
+      );
+    } finally {
+      if (seq === advisoryQuerySeqRef.current) {
+        setAdvisoryQueryLoading(false);
+      }
+    }
+  };
+
+  // Exclude self and concepts already in the same deterministic duplicate cluster
+  const excludedAdvisoryConceptIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!focusedAdvisoryConcept) return set;
+    set.add(focusedAdvisoryConcept.id);
+    for (const cluster of review.clusters) {
+      if (cluster.concepts.some((c) => c.concept.id === focusedAdvisoryConcept.id)) {
+        for (const c of cluster.concepts) {
+          set.add(c.concept.id);
+        }
+      }
+    }
+    return set;
+  }, [focusedAdvisoryConcept, review.clusters]);
+
+  const advisoryRetrievalReport = useMemo(() => {
+    if (!focusedAdvisoryConcept || !focusedAdvisoryLabel) return null;
+    return retrieveTerminologyMatchesWithCoverage({
+      surface: focusedAdvisoryLabel,
+      snapshot,
+      includeContextLexicalFields: true,
+      includeArchived: false,
+      excludeConceptIds: excludedAdvisoryConceptIds,
+      embeddingIndex,
+      documentScope: activeDocumentScope,
+      queryEmbedding: ephemeralAdvisoryQueryRecord,
+      topK: 4,
+    });
+  }, [
+    focusedAdvisoryConcept,
+    focusedAdvisoryLabel,
+    snapshot,
+    excludedAdvisoryConceptIds,
+    embeddingIndex,
+    indexVersion,
+    activeDocumentScope,
+    ephemeralAdvisoryQueryRecord,
+  ]);
 
   const filteredClusters = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -224,6 +517,198 @@ export function DuplicateReviewPanel({
           </span>
         </div>
       </div>
+
+      {focusedAdvisoryConcept && (
+        <div
+          className="collapsible-drawer stack-sm"
+          data-testid="duplicate-advisory-meaning-comparison"
+        >
+          <div
+            className="row-inline"
+            style={{
+              justifyContent: 'space-between',
+              alignItems: 'flex-start',
+              gap: '0.5rem',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <strong className="small">
+                Advisory Related Concepts &amp; Meaning Comparison (Read-Only Retrieval Neighbor
+                Check)
+              </strong>
+              <p className="muted small" style={{ margin: 0 }}>
+                Advisory neighbors are ranked via shared hybrid RRF or deterministic lexical
+                comparison. They never create a duplicate cluster, never auto-select a merge
+                target, and never assert scientific equivalence.
+              </p>
+            </div>
+            <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+              <label className="small">
+                Focus concept:{' '}
+                <select
+                  className="select"
+                  aria-label="Focused concept for advisory meaning comparison"
+                  data-testid="duplicate-advisory-focus-select"
+                  value={focusedAdvisoryConcept.id}
+                  onChange={(e) => setAdvisoryFocusConceptId(e.target.value)}
+                  disabled={disabled}
+                >
+                  {activeConcepts.map((c) => {
+                    const label = resolvePreferredConceptLabel(
+                      c,
+                      activeExpressionsByConcept.get(c.id) ?? [],
+                    );
+                    return (
+                      <option key={c.id} value={c.id}>
+                        {label} ({c.id.slice(0, 8)})
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+              {onEmbedFocusedQuery && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  data-testid="duplicate-run-semantic-advisory-btn"
+                  disabled={!runtimeReady || !focusedAdvisoryLabel || advisoryQueryLoading}
+                  onClick={() => void handleRunAdvisorySemanticLookup()}
+                  title={
+                    runtimeReady
+                      ? 'Compute an ephemeral local query vector for RRF hybrid neighbor comparison'
+                      : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                  }
+                >
+                  {advisoryQueryLoading
+                    ? 'Embedding query…'
+                    : ephemeralAdvisoryQueryRecord
+                      ? 'Re-run local semantic RRF'
+                      : 'Run local semantic RRF'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          {advisoryRetrievalReport && (
+            <div
+              className="muted small"
+              data-testid="duplicate-advisory-coverage"
+              style={{ fontSize: '0.75rem' }}
+            >
+              {advisoryRetrievalReport.mode === 'hybrid-rrf'
+                ? `Hybrid RRF (k=60) active: ${advisoryRetrievalReport.coverage.denseIndexedCount}/${advisoryRetrievalReport.coverage.totalEligibleCount} eligible peer concepts dense-indexed (${advisoryRetrievalReport.coverage.denseMissingCount} lexical-only).`
+                : `Deterministic lexical & contextual comparison active across ${advisoryRetrievalReport.coverage.totalEligibleCount} eligible peer concepts (self and same-cluster concepts excluded).`}
+            </div>
+          )}
+
+          {advisoryQueryError && (
+            <p className="small" style={{ color: 'var(--danger)', margin: 0 }}>
+              {advisoryQueryError}
+            </p>
+          )}
+
+          <div
+            style={{
+              padding: '0.6rem 0.75rem',
+              borderRadius: '6px',
+              backgroundColor: '#ffffff',
+              border: '1px solid var(--d-border)',
+              fontSize: '0.8rem',
+            }}
+          >
+            <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+              <strong>
+                Focused Concept: {focusedAdvisoryLabel} ({focusedAdvisoryConcept.id.slice(0, 8)})
+              </strong>
+              <span className="tag">
+                Domain:{' '}
+                {focusedAdvisoryConcept.subjectFields.join(', ') || 'General'} &middot; Evidence:{' '}
+                {evidenceCountByConcept.get(focusedAdvisoryConcept.id) ?? 0}
+              </span>
+            </div>
+            <div className="small muted" style={{ marginTop: '0.2rem' }}>
+              <strong>Approved definition:</strong>{' '}
+              {(activeDefinitionsByConcept.get(focusedAdvisoryConcept.id) ?? [])[0] ??
+                'No active definition recorded.'}
+            </div>
+          </div>
+
+          {!advisoryRetrievalReport || advisoryRetrievalReport.suggestions.length === 0 ? (
+            <p className="muted small" style={{ margin: 0 }}>
+              No advisory related concepts above similarity threshold outside existing duplicate
+              clusters.
+            </p>
+          ) : (
+            <div className="d-meaning-compare-grid">
+              {advisoryRetrievalReport.suggestions.map((sug) => {
+                const peerExprs = activeExpressionsByConcept.get(sug.conceptId) ?? [];
+                const peerDefs = activeDefinitionsByConcept.get(sug.conceptId) ?? [];
+                const peerEvidenceCount = evidenceCountByConcept.get(sug.conceptId) ?? 0;
+                return (
+                  <div
+                    key={sug.conceptId}
+                    data-testid={`duplicate-advisory-neighbor-${sug.conceptId}`}
+                    className="stack-xs"
+                    style={{
+                      padding: '0.65rem 0.75rem',
+                      backgroundColor: '#ffffff',
+                      border: '1px solid var(--d-border)',
+                      borderRadius: '6px',
+                      fontSize: '0.8rem',
+                    }}
+                  >
+                    <div
+                      className="row-inline"
+                      style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
+                    >
+                      <strong>
+                        {sug.preferredLabel} ({sug.conceptId.slice(0, 8)})
+                      </strong>
+                      <span className="tag">
+                        {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
+                          ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
+                          : `Lexical ${sug.similarity.toFixed(3)} · Advisory only`}
+                      </span>
+                    </div>
+                    <div className="small" style={{ color: 'var(--d-primary)', fontWeight: 600 }}>
+                      {sug.domain} &middot; Evidence: {peerEvidenceCount}
+                      {sug.matchedField ? ` · Matched field: ${sug.matchedField}` : ''}
+                    </div>
+                    <div className="small muted">
+                      <strong>Approved definition:</strong>{' '}
+                      {peerDefs[0]
+                        ? peerDefs[0].length > 140
+                          ? `${peerDefs[0].slice(0, 140)}…`
+                          : peerDefs[0]
+                        : 'No active definition recorded.'}
+                    </div>
+                    <div className="small muted">
+                      <strong>Active forms:</strong>{' '}
+                      {peerExprs
+                        .slice(0, 5)
+                        .map((e) => `${e.text} (${formatLanguageUse(e.language)} · ${e.role})`)
+                        .join(', ')}
+                    </div>
+                    <div className="row-inline" style={{ justifyContent: 'space-between', marginTop: '0.2rem' }}>
+                      <span className="muted small">
+                        <em>Advisory only — not a duplicate cluster</em>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => onSelectConcept(sug.conceptId)}
+                      >
+                        Inspect concept
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="toolbar" style={{ alignItems: 'flex-end' }}>
         <div className="field field-grow">

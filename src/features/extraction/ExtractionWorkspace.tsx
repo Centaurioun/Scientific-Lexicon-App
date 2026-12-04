@@ -2642,6 +2642,8 @@ export function ExtractionWorkspace() {
 
               <div className="discover-inspector-col">
                 <DiscoverInspector
+                  runId={run.id}
+                  researchField={researchField}
                   selectedGroup={selectedGroup}
                   selectedOccurrence={selectedOccurrence}
                   selectedRanked={selectedGroup?.primaryRankedCandidate ?? null}

@@ -60,15 +60,59 @@ export function ConceptGraphPanel({
   const [newToId, setNewToId] = useState<string>('');
   const [newRelationKind, setNewRelationKind] = useState<ConceptRelationKind>('related');
 
-  const semanticClusterReport = useMemo(() => {
-    if (!includeProposedEdges) return null;
-    return retrieveLexiconSemanticClusterReport({
-      snapshot,
-      embeddingIndex,
-      stsScope: stsScope ?? undefined,
-      focusConceptId: selectedConceptId ?? 'all',
-      maxClusters: 24,
-    });
+  const semanticClusterResult = useMemo(() => {
+    if (!includeProposedEdges) {
+      return { report: null, scopeRejectionReason: null as string | null };
+    }
+    if (stsScope) {
+      if (stsScope.taskProfile !== 'sts-similarity') {
+        return {
+          report: retrieveLexiconSemanticClusterReport({
+            snapshot,
+            focusConceptId: selectedConceptId ?? 'all',
+            maxClusters: 24,
+          }),
+          scopeRejectionReason: `Rejected STS scope with incompatible taskProfile "${stsScope.taskProfile}" (expected "sts-similarity"); using deterministic lexical fallback.`,
+        };
+      }
+      const scopeGen = (
+        stsScope as EmbeddingIndexScopeKey & {
+          readonly libraryGeneration?: string;
+        }
+      ).libraryGeneration;
+      if (scopeGen && scopeGen !== snapshot.libraryGeneration) {
+        return {
+          report: retrieveLexiconSemanticClusterReport({
+            snapshot,
+            focusConceptId: selectedConceptId ?? 'all',
+            maxClusters: 24,
+          }),
+          scopeRejectionReason: `Rejected stale STS scope from libraryGeneration "${scopeGen}" (active "${snapshot.libraryGeneration}"); using deterministic lexical fallback.`,
+        };
+      }
+    }
+    try {
+      const report = retrieveLexiconSemanticClusterReport({
+        snapshot,
+        embeddingIndex,
+        stsScope: stsScope ?? undefined,
+        focusConceptId: selectedConceptId ?? 'all',
+        maxClusters: 24,
+      });
+      return { report, scopeRejectionReason: null as string | null };
+    } catch (err) {
+      return {
+        report: retrieveLexiconSemanticClusterReport({
+          snapshot,
+          focusConceptId: selectedConceptId ?? 'all',
+          maxClusters: 24,
+        }),
+        scopeRejectionReason:
+          err instanceof Error
+            ? err.message
+            : 'STS scope rejected; using deterministic lexical fallback.',
+      };
+    }
   }, [
     snapshot,
     embeddingIndex,
@@ -78,6 +122,8 @@ export function ConceptGraphPanel({
     selectedConceptId,
   ]);
 
+  const semanticClusterReport = semanticClusterResult.report;
+  const stsScopeRejectionReason = semanticClusterResult.scopeRejectionReason;
   const semanticClusters = semanticClusterReport?.clusters ?? [];
 
   const projection = useMemo(() => {
@@ -562,10 +608,40 @@ export function ConceptGraphPanel({
       </form>
 
       <div className="stack-sm">
-        <h3 style={{ margin: 0, fontSize: '0.95rem' }}>
-          Accessible Structured Relation List ({projection.edges.length} edges across{' '}
-          {projection.nodes.length} concepts)
-        </h3>
+        <div
+          className="row-inline"
+          style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
+        >
+          <h3 style={{ margin: 0, fontSize: '0.95rem' }}>
+            Accessible Structured Relation List ({projection.edges.length} edges across{' '}
+            {projection.nodes.length} concepts)
+          </h3>
+          {semanticClusterReport && (
+            <span
+              className="tag"
+              data-testid="concept-graph-sts-coverage"
+              style={{ fontSize: '0.76rem' }}
+            >
+              STS scope:{' '}
+              {semanticClusterReport.scannedConceptCount -
+                semanticClusterReport.missingStsVectorConceptIds.length}
+              /{semanticClusterReport.scannedConceptCount} scanned concepts indexed (
+              {semanticClusterReport.totalActiveConcepts} total active,{' '}
+              {semanticClusterReport.omittedConceptCount} omitted by scan cap;{' '}
+              {semanticClusterReport.densePairsEvaluated} STS pairs,{' '}
+              {semanticClusterReport.lexicalPairsEvaluated} lexical pairs)
+            </span>
+          )}
+        </div>
+        {stsScopeRejectionReason && (
+          <p
+            className="small"
+            data-testid="concept-graph-sts-rejection"
+            style={{ color: 'var(--d-warning)', margin: '0 0 0.25rem 0' }}
+          >
+            {stsScopeRejectionReason}
+          </p>
+        )}
         {semanticClusterReport?.omissionSummary && (
           <p className="muted small" style={{ margin: '0 0 0.35rem 0' }}>
             {semanticClusterReport.omissionSummary}
