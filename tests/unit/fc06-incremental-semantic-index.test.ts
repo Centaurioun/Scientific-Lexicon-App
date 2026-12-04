@@ -1087,6 +1087,8 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
     const readFailState = await coord.reconcileWithCanonical();
     expect(readFailState.status).toBe('error');
     expect(readFailState.errorCode).toBe('CANONICAL_READ_FAILED');
+    expect(readFailState.lastReconciledIso).toBeNull();
+    expect(readFailState.lastLibraryRevision).toBeNull();
     expect(coord.getIndex().size()).toBe(0); // Stale vectors revoked from RAM
     expect(store.inspectRawRowsForTest().size).toBe(35); // Disk rows NOT mistakenly wiped as "empty library"
     failCanonicalRead = false;
@@ -1192,7 +1194,9 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
     expect(retriedItems).toBe(4); // Retried ONLY the 4 failed items!
 
     // Run 2: clear mid-job -> cacheEpoch increments, in-flight job aborted/discarded, ZERO resurrected rows on disk
-    await coordRace.clearDerivedIndex(true);
+    const clearedInventory = await coordRace.clearDerivedIndex(true);
+    expect(clearedInventory.lastReconciledIso).toBeNull();
+    expect(clearedInventory.lastLibraryRevision).toBeNull();
     raceMock.calls.length = 0;
     clearMidJob = true;
     await coordRace.buildOrUpdateDurableIndex();

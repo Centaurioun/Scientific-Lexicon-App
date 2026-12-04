@@ -13,7 +13,10 @@ test.describe('UXP-00 centralized Settings pilot', () => {
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
     await expect(page.getByTestId('local-model-install-card')).toBeVisible();
+    await expect(page.getByTestId('semantic-index-panel')).toBeHidden();
+    await page.getByRole('button', { name: 'Semantic Index', exact: true }).click();
     await expect(page.getByTestId('semantic-index-panel')).toBeVisible();
+    await expect(page.getByTestId('local-model-install-card')).toBeHidden();
     await page.getByRole('button', { name: 'AI Connections', exact: true }).click();
     const token = page.getByTestId('ai-caller-access-token-input');
     await expect(token).toBeVisible();
@@ -30,13 +33,13 @@ test.describe('UXP-00 centralized Settings pilot', () => {
     await page.goto('/');
     for (const [query, heading, expected] of [
       ['Local EmbeddingGemma 2 & Semantic Index Settings',
-       'Local EmbeddingGemma 2 & Semantic Index Settings', 'local-model-install-card'],
+       'Local Models', 'local-model-install-card'],
       ['AI Provider Connection Settings',
-       'AI Provider Connection Settings', 'ai-caller-access-token-input'],
+       'AI Connections', 'ai-caller-access-token-input'],
     ]) {
       await page.getByTestId('global-search-trigger').click();
       await page.getByTestId('global-search-input').fill(query);
-      const option = page.getByTestId('global-search-option').filter({ hasText: heading });
+      const option = page.getByTestId('global-search-option').filter({ hasText: query });
       await expect(option).toBeVisible();
       await option.click();
       await expect(page).toHaveURL(/\/settings$/);
