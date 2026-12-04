@@ -1679,3 +1679,25 @@ footer {
   .settings-workspace [data-testid="ai-connection-settings-panel"] > div { grid-template-columns: minmax(0, 1fr) !important; }
   .settings-status-list { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
 }
+
+/* UXP-03: compact direct register with a separate concept inspector. */
+.lexicon-lookup-panel { margin-bottom: 1rem; }
+.lexicon-lookup-panel .toolbar { margin-bottom: 0; flex-wrap: wrap; }
+.lexicon-view-heading, .lexicon-register-footer { justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.lexicon-view-heading h2, .lexicon-view-heading p, .lexicon-concept-inspector h2,
+.lexicon-concept-inspector h3, .lexicon-inspector-expression p { margin: 0; }
+.lexicon-register-wrap { max-width: 100%; overflow-x: auto; }
+.lexicon-register { width: 100%; min-width: 32rem; }
+.lexicon-register th { background: var(--d-primary-soft); font-size: .75rem; }
+.lexicon-register td { padding: .5rem .65rem; overflow-wrap: anywhere; }
+.lexicon-register tr[data-selected="true"] { background: var(--d-primary-soft); }
+.lexicon-register-select { font: inherit; font-weight: 600; color: var(--d-text); background: transparent; border: 0; padding: .2rem 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.lexicon-register-select:focus-visible { outline: 2px solid var(--d-primary); outline-offset: 3px; }
+.lexicon-inspector-column, .lexicon-concept-inspector { min-width: 0; overflow-wrap: anywhere; }
+.lexicon-inspector-expression { border: 1px solid var(--d-border); border-radius: 5px; padding: .55rem .65rem; background: var(--surface-subtle); }
+.lexicon-inspector-expression .row-inline, .lexicon-concept-inspector .row-inline { flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .lexicon-workspace .lexicon-split-grid { grid-template-columns: minmax(0, 1fr); }
+  .lexicon-workspace .lexicon-split-grid > *, .lexicon-lookup-panel { min-width: 0; }
+  .lexicon-lookup-panel .field { min-width: 0; flex-basis: 100%; }
+}

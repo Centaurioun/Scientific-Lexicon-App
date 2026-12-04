@@ -19,6 +19,7 @@ import type {
 } from '@/domain/semantic-embeddings';
 import {
   isAllowedWorkspaceRoute,
+  SETTINGS_PANEL_KEYS,
   type AllowedWorkspaceRoute,
   type GlobalNavigationIntent,
   type GlobalSearchCategory,
@@ -78,12 +79,12 @@ export const WORKSPACE_NAVIGATION_ACTIONS: readonly StaticNavigationAction[] = O
   },
   {
     id: 'nav:route:/writing-qa',
-    title: 'Academic Studio & Writing QA',
+    title: 'Writing Studio & Writing QA',
     subtitle: 'Manuscript terminology QA, bilingual audit, and guarded advisory',
-    keywords: ['academic studio', 'writing qa', 'manuscript', 'bilingual', 'qa', 'audit'],
-    badgeLabel: 'Academic Studio',
+    keywords: ['writing studio', 'academic studio', 'writing qa', 'manuscript', 'bilingual', 'qa', 'audit'],
+    badgeLabel: 'Writing Studio',
     recordKind: 'workspace-route',
-    intent: { kind: 'workspace-route', route: '/writing-qa', label: 'Academic Studio' },
+    intent: { kind: 'workspace-route', route: '/writing-qa', label: 'Writing Studio' },
   },
   {
     id: 'nav:route:/phrasebank',
@@ -96,16 +97,16 @@ export const WORKSPACE_NAVIGATION_ACTIONS: readonly StaticNavigationAction[] = O
   },
   {
     id: 'nav:route:/enrichment',
-    title: 'Enrichment Packets & Review',
+    title: 'Review & Improve — Enrichment Packets',
     subtitle: 'Offline terminology enrichment packets and guarded response review',
-    keywords: ['enrichment', 'packets', 'suggestions', 'terminology'],
+    keywords: ['review & improve', 'enrichment', 'packets', 'suggestions', 'terminology'],
     badgeLabel: 'Enrichment',
     recordKind: 'workspace-route',
     intent: { kind: 'workspace-route', route: '/enrichment', label: 'Enrichment' },
   },
   {
     id: 'nav:route:/turkish',
-    title: 'Turkish Morphology Review',
+    title: 'Turkish Tools — Morphology Review',
     subtitle: 'Turkish suffix analysis, stem verification, and protected forms',
     keywords: ['turkish', 'turkce', 'türkçe', 'morphology', 'morfoloji', 'tr'],
     badgeLabel: 'Turkish',
@@ -133,7 +134,7 @@ export const WORKSPACE_NAVIGATION_ACTIONS: readonly StaticNavigationAction[] = O
   {
     id: 'nav:settings:local-model',
     title: 'Local EmbeddingGemma 2 & Semantic Index Settings',
-    subtitle: 'Inspect local model status, storage source, and semantic index (read-only open)',
+    subtitle: 'Open Local Models; Semantic Index is a separate Settings category',
     keywords: [
       'settings',
       'local model',
@@ -174,6 +175,51 @@ export const WORKSPACE_NAVIGATION_ACTIONS: readonly StaticNavigationAction[] = O
       panel: 'ai-connection-settings',
       label: 'AI Provider Connection Settings',
     },
+  },
+  {
+    id: 'nav:settings:general',
+    title: "General Settings",
+    subtitle: "Workspace behavior and supported preferences",
+    keywords: ["general","workspace preferences"],
+    badgeLabel: 'Settings',
+    recordKind: 'settings-panel',
+    intent: { kind: 'settings-panel', route: '/settings', panel: 'general', label: "General Settings" },
+  },
+  {
+    id: 'nav:settings:semantic-index',
+    title: "Semantic Index",
+    subtitle: "Open derived index coverage and controls",
+    keywords: ["index","indexing","vectors","coverage"],
+    badgeLabel: 'Settings',
+    recordKind: 'settings-panel',
+    intent: { kind: 'settings-panel', route: '/settings', panel: 'semantic-index', label: "Semantic Index" },
+  },
+  {
+    id: 'nav:settings:search-preferences',
+    title: "Search Preferences",
+    subtitle: "Inspect exact, lexical and combined search readiness",
+    keywords: ["search preferences","rrf","search mode"],
+    badgeLabel: 'Settings',
+    recordKind: 'settings-panel',
+    intent: { kind: 'settings-panel', route: '/settings', panel: 'search-preferences', label: "Search Preferences" },
+  },
+  {
+    id: 'nav:settings:privacy-storage',
+    title: "Privacy & Storage Settings",
+    subtitle: "Inspect local storage and transfer boundaries",
+    keywords: ["privacy","storage","local data"],
+    badgeLabel: 'Settings',
+    recordKind: 'settings-panel',
+    intent: { kind: 'settings-panel', route: '/settings', panel: 'privacy-storage', label: "Privacy & Storage Settings" },
+  },
+  {
+    id: 'nav:settings:advanced-diagnostics',
+    title: "Advanced Diagnostics",
+    subtitle: "Inspect sanitized operational metadata",
+    keywords: ["diagnostics","backend","runtime status"],
+    badgeLabel: 'Settings',
+    recordKind: 'settings-panel',
+    intent: { kind: 'settings-panel', route: '/settings', panel: 'advanced-diagnostics', label: "Advanced Diagnostics" },
   },
 ]);
 
@@ -916,7 +962,7 @@ export function validateNavigationIntentTarget(
       return { valid: true };
     case 'settings-panel':
       return intent.route === '/settings' &&
-        (intent.panel === 'local-model-settings' || intent.panel === 'ai-connection-settings')
+        (SETTINGS_PANEL_KEYS as readonly string[]).includes(intent.panel)
         ? { valid: true }
         : { valid: false, reason: 'Settings destination is not allowlisted.' };
 

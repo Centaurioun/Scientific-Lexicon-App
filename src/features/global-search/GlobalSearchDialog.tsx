@@ -367,7 +367,7 @@ export function GlobalSearchDialog() {
                 onChange={(event) => ctx.setSemanticOptIn(event.target.checked)}
               />
               <span>
-                Local semantic RRF
+                Combined search (local semantic RRF)
                 {ctx.semanticStatus.embeddingInFlight ? ' (embedding...)' : ''}
               </span>
             </label>
@@ -383,6 +383,18 @@ export function GlobalSearchDialog() {
                 ? `Hybrid RRF (${ctx.response.spaceIdentity?.backend?.toUpperCase() ?? 'LOCAL'} · advisory)`
                 : 'Exact & lexical search (offline local)'}
           </span>
+          {!ctx.response.isEmptyQuery && (
+            <span className="muted" data-testid="global-search-requested-method">
+              Requested: {ctx.semanticStatus.enabled ? 'Combined search' : 'Exact + lexical'}
+            </span>
+          )}
+          {!ctx.response.isEmptyQuery && ctx.semanticStatus.enabled && ctx.response.mode !== 'hybrid-rrf' && (
+            <span className="muted" data-testid="global-search-fallback-reason">
+              {ctx.semanticStatus.embeddingInFlight ? 'Local query embedding in progress; current results are lexical.'
+                : ctx.semanticStatus.error ? 'Local embedding failed; showing lexical results.'
+                : 'No compatible query/vector contribution yet; current results are lexical.'}
+            </span>
+          )}
           {!ctx.response.isEmptyQuery && coverage && ctx.semanticStatus.enabled && (
             <span className="muted">
               Dense coverage: {coverage.denseIndexedCount}/{coverage.denseEligibleCount}
@@ -395,7 +407,7 @@ export function GlobalSearchDialog() {
             </span>
           )}
           {!ctx.semanticStatus.available && ctx.semanticStatus.reason && (
-            <span className="muted">{ctx.semanticStatus.reason}</span>
+            <span className="muted">{ctx.semanticStatus.reason} <button type="button" className="btn btn-sm" onClick={() => void ctx.selectIntent({ kind: 'settings-panel', route: '/settings', panel: 'search-preferences', label: 'Search Preferences' })}>Search setup</button></span>
           )}
         </div>
 
