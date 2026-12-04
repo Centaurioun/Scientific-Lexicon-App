@@ -58,7 +58,7 @@ describe('UXP-00 direct Settings navigation contract', () => {
 
   it('rejects a forged Settings panel key even on an allowlisted route', () => {
     const intent = {
-      kind: 'settings-panel', route: '/writing-qa',
+      kind: 'settings-panel', route: '/settings',
       panel: 'unrecognized-panel', label: 'Settings',
     } as unknown as GlobalNavigationIntent;
     expect(validateNavigationIntentTarget(intent, unavailableSources).valid).toBe(false);
