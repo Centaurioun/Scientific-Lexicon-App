@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 
 import { useEffect, useState } from 'react';
 import {
@@ -15,14 +16,14 @@ import {
 interface ProcessingLimitsPanelProps {
   limits: ProcessingLimits;
   disabled: boolean;
-  notice: string | null;
+  notice: UiMessageKey | null;
   onSave: (limits: ProcessingLimits) => void;
 }
 
 export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: ProcessingLimitsPanelProps) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   const [draft, setDraft] = useState<ProcessingLimits>(limits);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<UiMessageKey | null>(null);
 
   useEffect(() => setDraft(limits), [limits]);
 
@@ -35,8 +36,8 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
     setError(null);
     try {
       onSave(parseProcessingLimits(draft));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Processing limits are invalid.');
+    } catch {
+      setError('limits.invalid');
     }
   };
 
@@ -44,7 +45,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
     <section className="panel stack-sm" aria-labelledby="processing-limits-heading">
       <div className="panel-header" style={{ marginBottom: 0 }}>
         <div>
-          <p className="status-label">BROWSER-LOCAL OPERATIONAL PREFERENCES</p>
+          <p className="status-label">{t('limits.label')}</p>
           <h2 id="processing-limits-heading">{t('discover.b03.processingLimits')}</h2>
         </div>
       </div>
@@ -52,9 +53,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
         {t('discover.b03.thesePreferencesAreStoredInThis')}
       </p>
       <p className="muted small" style={{ margin: 0 }}>
-        Occurrences count distinct spans across known matches and new candidates. Same-span ambiguity
-        groups count once; nested spans count separately. The candidate values are provisional
-        engineering controls, not scientific accuracy or production-capacity claims.
+        {t('limits.countBody')}
       </p>
       <form className="stack-sm" onSubmit={handleSubmit}>
         <div className="form-grid">
@@ -71,7 +70,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
               disabled={disabled}
               onChange={(event) => update('maxTxtInputBytes', event.target.value)}
             />
-            <span className="muted small">1–{MAX_TXT_INPUT_BYTES.toLocaleString('en-US')} bytes; lower values only.</span>
+            <span className="muted small">1–{MAX_TXT_INPUT_BYTES.toLocaleString(locale)} {t('limits.bytesLower')}</span>
           </div>
           <div className="field">
             <label htmlFor="processing-max-text-units">{t('discover.b03.maximumTextUtf16CodeUnits')}</label>
@@ -86,7 +85,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
               disabled={disabled}
               onChange={(event) => update('maxTextUtf16CodeUnits', event.target.value)}
             />
-            <span className="muted small">1–{MAX_TEXT_UTF16_CODE_UNITS.toLocaleString('en-US')} code units; lower values only.</span>
+            <span className="muted small">1–{MAX_TEXT_UTF16_CODE_UNITS.toLocaleString(locale)} {t('limits.unitsLower')}</span>
           </div>
           <div className="field">
             <label htmlFor="processing-max-occurrences">{t('discover.b03.maximumCandidateOccurrences')}</label>
@@ -102,21 +101,21 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
               onChange={(event) => update('maxCandidateOccurrences', event.target.value)}
             />
             <span className="muted small">
-              {MIN_CANDIDATE_OCCURRENCES.toLocaleString('en-US')}–{MAX_CANDIDATE_OCCURRENCES.toLocaleString('en-US')} distinct spans; provisional default 5,000.
+              {MIN_CANDIDATE_OCCURRENCES.toLocaleString(locale)}–{MAX_CANDIDATE_OCCURRENCES.toLocaleString(locale)} {t('limits.occDefault')}
             </span>
           </div>
         </div>
         <div className="row-inline">
           <button type="submit" className="btn" disabled={disabled}>{t('discover.b03.saveProcessingLimits')}</button>
           <span className="muted small" aria-live="polite">
-            Effective: {limits.maxTxtInputBytes.toLocaleString('en-US')} TXT bytes ·{' '}
-            {limits.maxTextUtf16CodeUnits.toLocaleString('en-US')} UTF-16 units ·{' '}
-            {limits.maxCandidateOccurrences.toLocaleString('en-US')} occurrence spans
+            {t('limits.effective')} {limits.maxTxtInputBytes.toLocaleString(locale)} {t('limits.txtBytes')} ·{' '}
+            {limits.maxTextUtf16CodeUnits.toLocaleString(locale)} {t('limits.utf16Units')} ·{' '}
+            {limits.maxCandidateOccurrences.toLocaleString(locale)} {t('limits.spans')}
           </span>
         </div>
       </form>
-      {error && <div className="banner banner-error" role="alert">{error}</div>}
-      {!error && notice && <div className="banner banner-info" role="status">{notice}</div>}
+      {error && <div className="banner banner-error" role="alert">{t(error)}</div>}
+      {!error && notice && <div className="banner banner-info" role="status">{t(notice)}</div>}
     </section>
   );
 }

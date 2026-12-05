@@ -169,7 +169,7 @@ export function ExtractionWorkspace() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [processingLimits, setProcessingLimits] = useState<ProcessingLimits>(DEFAULT_PROCESSING_LIMITS);
   const [processingLimitsReady, setProcessingLimitsReady] = useState(false);
-  const [processingLimitsNotice, setProcessingLimitsNotice] = useState<string | null>(null);
+  const [processingLimitsNotice, setProcessingLimitsNotice] = useState<import('@/features/ui-locale/locale-catalog').UiMessageKey | null>(null);
 
   // UXP-04: advanced analysis controls are explicit and initially collapsed.
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
@@ -355,9 +355,9 @@ export function ExtractionWorkspace() {
     setProcessingLimits(result.limits);
     setProcessingLimitsNotice(
       result.status === 'invalid'
-        ? 'Saved processing preferences were invalid; authorized defaults are active.'
+        ? 'limits.savedInvalid'
         : result.status === 'unavailable'
-          ? 'Browser preference storage is unavailable; authorized defaults are active for this page.'
+          ? 'limits.storageUnavailable'
           : null,
     );
     setProcessingLimitsReady(true);
@@ -427,7 +427,7 @@ export function ExtractionWorkspace() {
     clearActiveRunForPolicyChange();
     setProcessingLimits(saved);
     setStatusNotice(null);
-    setProcessingLimitsNotice('Processing limits saved for this browser only.');
+    setProcessingLimitsNotice('limits.saved');
   };
 
   const handleGrammarModeChange = (nextMode: CandidateGrammarMode) => {

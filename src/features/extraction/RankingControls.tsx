@@ -114,9 +114,7 @@ export function RankingControls({
           onChange={(event) => onGroupedViewChange(event.target.checked)}
         />
         <span>
-          Compact unique review groups (default; collapses identical &amp; ordinary EN case-variant
-          surfaces into expandable entries while preserving exact spans, mixed-state subgroups, and
-          per-occurrence actions — uncheck for raw occurrences)
+          {t('ranking.group')}
         </span>
       </label>
 
@@ -131,9 +129,7 @@ export function RankingControls({
             onChange={(event) => onEnableEnglishAdvisoryMorphologyChange(event.target.checked)}
           />
           <span>
-            Opt-in advisory English plural &amp; sentence-initial capitalization recognition
-            (en-morph-v1; surfaces regular -s/-es/-ies→-y and sentence-initial forms as{' '}
-            <code>possible-new-form</code>; never folds p53/P53, CD4+/CD4++, or symbols)
+            {t('ranking.morph')}
           </span>
         </label>
       )}
@@ -149,10 +145,7 @@ export function RankingControls({
             onChange={(event) => onEnableAcademicMarkupExclusionChange(event.target.checked)}
           />
           <span>
-            Opt-in academic Markdown exclusion (md-academic-v1; excludes inline/display math{' '}
-            <code>$...$</code> / <code>$$...$$</code>, Pandoc citations <code>[@key]</code>, and
-            bounded LaTeX <code>\cite&#123;...&#125;</code> / <code>\ref&#123;...&#125;</code> while
-            preserving currency and exact UTF-16 offsets)
+            {t('ranking.markdown')}
           </span>
         </label>
       )}
@@ -167,8 +160,7 @@ export function RankingControls({
         <div className="toolbar" style={{ marginBottom: 0 }}>
           <div className="field field-grow">
             <label htmlFor="dictionary-pack-input">
-              Optional local dictionary pack (.json, approved synthetic fixtures only, session-only,
-              read-only)
+              {t('ranking.pack')}
             </label>
             <input
               id="dictionary-pack-input"
@@ -183,9 +175,7 @@ export function RankingControls({
               }}
             />
             <span className="muted small">
-              Bounded synthetic qualification policy: activation requires exact SHA-256 digest match
-              against the immutable project-owned synthetic fixture manifest (not general rights
-              clearance for external dictionaries).
+              {t('ranking.packBody')}
             </span>
           </div>
           {dictionaryPack && (
@@ -195,7 +185,7 @@ export function RankingControls({
               disabled={disabled}
               onClick={onClearDictionaryPack}
             >
-              Clear pack
+              {t('ranking.clearPack')}
             </button>
           )}
         </div>
@@ -204,13 +194,13 @@ export function RankingControls({
           <div className="banner banner-info" style={{ marginBottom: 0 }}>
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
               <div>
-                <strong>Active session pack:</strong> {dictionaryPack.name}{' '}
-                <span className="tag tag-mono">{dictionaryPack.entries.length} entries</span>{' '}
-                <span className="tag tag-amber">Unverified / read-only</span>
+                <strong>{t('ranking.activePack')}</strong> {dictionaryPack.name}{' '}
+                <span className="tag tag-mono">{dictionaryPack.entries.length} {t('ranking.entries')}</span>{' '}
+                <span className="tag tag-amber">{t('ranking.unverified')}</span>
               </div>
               <div className="small muted">
-                Authority: {dictionaryPack.source.authority} · Release:{' '}
-                {dictionaryPack.source.release} · License: {dictionaryPack.source.license}
+                {t('ranking.authority')} {dictionaryPack.source.authority} · {t('ranking.release')}{' '}
+                {dictionaryPack.source.release} · {t('ranking.license')} {dictionaryPack.source.license}
               </div>
             </div>
             <label className="checkbox-row" style={{ marginTop: '0.5rem' }}>
@@ -222,8 +212,7 @@ export function RankingControls({
                 onChange={(event) => onUsePackAsHintsChange(event.target.checked)}
               />
               <span>
-                Also surface unmatched pack hits as bounded new-candidate discovery hints (counts
-                toward occurrence cap; never marked known-form)
+                {t('ranking.packHints')}
               </span>
             </label>
           </div>

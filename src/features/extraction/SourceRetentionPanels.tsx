@@ -42,7 +42,7 @@ export function SourceRetentionOptInPanel({
             className="input"
             value={retentionTitle}
             onChange={(event) => onRetentionTitleChange(event.target.value)}
-            placeholder="e.g., Synthetic Periodontology Excerpt 1"
+            placeholder={t('retention.placeholder')}
             disabled={runIsStale}
           />
         </div>
@@ -85,7 +85,7 @@ export function PersistedRetainedSourcesPanel({
   highlightedDocumentId = null,
   onProposeDeleteRetained,
 }: PersistedRetainedSourcesPanelProps) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <section
       className="panel stack-md"
@@ -134,12 +134,12 @@ export function PersistedRetainedSourcesPanel({
                       <strong data-testid="retained-source-title">{doc.title}</strong>
                       {isHighlighted && (
                         <span className="tag tag-accent" style={{ marginLeft: '0.4rem' }}>
-                          Focused metadata
+                          {t('retention.focus')}
                         </span>
                       )}
                       <div className="mono muted small">{doc.id.slice(0, 8)}</div>
                     </td>
-                    <td className="mono">{doc.text.length.toLocaleString('en-US')} chars</td>
+                    <td className="mono">{doc.text.length.toLocaleString(locale)} {t('retention.chars')}</td>
                     <td className="mono" data-testid="retained-source-run-count">
                       {docRuns.length}
                     </td>
