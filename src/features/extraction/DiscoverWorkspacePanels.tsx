@@ -225,6 +225,7 @@ export function DiscoverSessionStrip({
   sourceLanguage, researchField, documentScope, excludedSectionLabels,
   topN, topNRecommendationResult, blockCoverage, sourceRetained,
   primaryLayout, aiAssistanceOpen, onChangeLayoutMode,
+  visibleGroupsCount, selectedCount, onOpenAnalysisSettings, analysisSettingsOpen,
 }: {
   sourceLanguage: DiscoverSourceLanguageMode;
   researchField: string;
@@ -237,6 +238,10 @@ export function DiscoverSessionStrip({
   primaryLayout: 'research' | 'reading';
   aiAssistanceOpen: boolean;
   onChangeLayoutMode: (mode: DiscoverWorkspaceLayoutMode) => void;
+  visibleGroupsCount: number;
+  selectedCount: number;
+  onOpenAnalysisSettings: () => void;
+  analysisSettingsOpen: boolean;
 }) {
   return (
     <div className="d-session-strip" data-testid="discover-session-strip">
@@ -280,6 +285,8 @@ export function DiscoverSessionStrip({
         )}
       </div>
       <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
+        <span className="small muted" data-testid="discover-review-scope">{visibleGroupsCount} groups in current filter · {selectedCount} selected across the run</span>
+        <button type="button" className="btn btn-sm" aria-expanded={analysisSettingsOpen} onClick={onOpenAnalysisSettings}>Analysis settings</button>
         <span className={sourceRetained ? 'tag tag-green' : 'tag tag-amber'}>
           {sourceRetained ? 'Retained locally' : 'Temporary — source not saved'}
         </span>
@@ -381,13 +388,14 @@ export function DiscoverSelectionBar({
           <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
             <strong>{selectedCount} selected</strong>
             <span className="small muted">
-              Preview {selectedCount} new term(s) · Lexicon · source not retained
+              Review selected groups before saving · Lexicon · no additional source retention in this action
             </span>
           </div>
           <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
             <button
               type="button"
               className="btn btn-sm"
+              disabled={applying}
               onClick={onClearSelection}
             >
               Clear selection

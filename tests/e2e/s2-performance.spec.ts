@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 test.describe('WP02 D7: Browser performance, occurrence limits, and cancellation', () => {
   test('enforces processing limits cleanly and rejects stale runs on source change', async ({ page }) => {
     await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
 
     await page.locator('#grammar-mode-select').selectOption('s2-grammar-2');
     await page.locator('#source-text-area').fill(

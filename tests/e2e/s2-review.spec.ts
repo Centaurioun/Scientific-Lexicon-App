@@ -5,6 +5,7 @@ test.describe('WP02 D8: Scientific review, Markdown input, grammar switcher, C-v
     page,
   }) => {
     await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
 
     // Switch to Markdown + S2 experimental grammar
     await page.locator('#input-format-select').selectOption('markdown');

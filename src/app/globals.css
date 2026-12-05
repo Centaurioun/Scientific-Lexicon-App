@@ -1701,3 +1701,12 @@ footer {
   .lexicon-workspace .lexicon-split-grid > *, .lexicon-lookup-panel { min-width: 0; }
   .lexicon-lookup-panel .field { min-width: 0; flex-basis: 100%; }
 }
+
+/* UXP-04: keep one run and a wider source in Reading mode. */
+.discover-workspace .d-session-strip { flex-wrap: wrap; }
+.discover-workspace .d-session-strip > * { min-width: 0; }
+.discover-workspace .discover-three-pane-grid > * { min-width: 0; }
+@media (min-width: 1100px) {
+  .discover-workspace .discover-three-pane-grid[data-layout="reading"] { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .discover-workspace .discover-three-pane-grid[data-layout="reading"] > .discover-inspector-col { grid-column: 1 / -1; }
+}

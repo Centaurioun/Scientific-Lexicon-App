@@ -3,6 +3,7 @@ import { PROCESSING_LIMITS_STORAGE_KEY } from '../../src/features/extraction/pro
 
 test('processing preferences bound the unified run and rejected analyses expose no partial results', async ({ page }) => {
   await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
   await expect(page.getByRole('heading', { name: 'Processing limits' })).toBeVisible();
   await expect(page.getByLabel('Maximum candidate occurrences')).toHaveValue('5000');
 
@@ -54,6 +55,7 @@ test('the default 5,000 occurrence ceiling renders a complete bounded synthetic 
 test('the provisional 10,000 hard ceiling is configurable and renders without truncation', async ({ page }) => {
   test.setTimeout(120_000);
   await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
   await page.getByLabel('Maximum candidate occurrences').fill('10000');
   await page.getByRole('button', { name: 'Save processing limits' }).click();
   await expect(page.getByRole('status')).toContainText(/processing limits saved/i);

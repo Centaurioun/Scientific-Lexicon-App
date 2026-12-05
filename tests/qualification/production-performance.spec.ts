@@ -43,6 +43,7 @@ for (const count of [5_000, 10_000]) {
   test(`production: ${count} repeated synthetic spans, complete output and responsiveness`, async ({ page }, testInfo) => {
     test.setTimeout(180_000);
     await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
     await expect(page.getByLabel('Maximum candidate occurrences')).toHaveValue('5000');
     if (count === 10_000) {
       await page.getByLabel('Maximum candidate occurrences').fill('10000');

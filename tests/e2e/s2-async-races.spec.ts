@@ -56,6 +56,7 @@ test('clearing an active dictionary pack invalidates an overlapping delayed uplo
   });
 
   await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
   const input = page.locator('#dictionary-pack-input');
   await input.setInputFiles({
     name: 'first-pack.json',
@@ -80,6 +81,7 @@ test('rejects arbitrary schema-valid and tampered dictionary packs in UI without
   page,
 }) => {
   await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
   const input = page.locator('#dictionary-pack-input');
 
   const arbitrary = JSON.stringify({
@@ -131,6 +133,7 @@ test('supports keyboard-only tablist navigation, Escape modal dismissal with foc
   page,
 }) => {
   await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
   await page.locator('#source-text-area').fill(
     'Periodontal ligament-derived stem cells express TNF-α and Na+/K+-ATPase. Periodontal ligament-derived stem cells respond to TNF-α.',
   );
