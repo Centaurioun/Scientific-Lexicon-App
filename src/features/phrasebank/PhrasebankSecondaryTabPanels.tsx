@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import Link from 'next/link';
 import type { RefObject } from 'react';
 import type { PhrasebankPresentationFormat } from '@/application/phrasebank-export';
@@ -90,26 +92,25 @@ export function PhrasebankEditorialTabPanel({
   onChangeNewProfileDescription,
   onCreateProfileSubmit,
 }: PhrasebankEditorialTabPanelProps) {
+  const { t } = useUiLocale();
   return (
     <div className="workbench-grid">
       <section className="panel stack-md" aria-labelledby="editorial-rules-heading">
         <div className="panel-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="status-label">DECLARATIVE LITERAL PROFILES (P5 — ZERO REGEX)</p>
-            <h2 id="editorial-rules-heading">Editorial Profiles &amp; Conflict Inspector</h2>
+            <p className="status-label">{t('pb.secondary.profilesLabel')}</p>
+            <h2 id="editorial-rules-heading">{t('pb.secondary.profilesHeading')}</h2>
           </div>
-          <span className="tag tag-amber">Advisory Only — Preferred != Verified</span>
+          <span className="tag tag-amber">{t('pb.secondary.advisoryOnly')}</span>
         </div>
 
         <div className="banner banner-info" style={{ marginBottom: 0 }}>
-          Editorial rules are strictly declarative literal preferences (zero regex, zero automatic
-          text rewriting). A preferred style form never implies scientific verification or overrides
-          protected canonical terminology.
+          {t('pb.secondary.profilesBody')}
         </div>
 
         {workspace.profiles.length > 0 ? (
           <div className="field">
-            <label htmlFor="profile-selector">Active Editorial Profile for Inspection</label>
+            <label htmlFor="profile-selector">{t('pb.secondary.profileInspection')}</label>
             <select
               id="profile-selector"
               data-testid="editorial-profile-selector"
@@ -119,17 +120,16 @@ export function PhrasebankEditorialTabPanel({
             >
               {workspace.profiles.map((prof) => (
                 <option key={prof.id} value={prof.id}>
-                  {prof.name} ({prof.locale}, {prof.ruleIds.length} rules)
+                  {prof.name} ({prof.locale}, {prof.ruleIds.length} {t('pb.secondary.rules')})
                 </option>
               ))}
             </select>
           </div>
         ) : (
           <div className="empty-state">
-            <h3>No editorial profiles in session</h3>
+            <h3>{t('pb.secondary.emptyProfiles')}</h3>
             <p>
-              Load the synthetic EN/TR IMRaD sample or create a declarative editorial profile on
-              the right.
+              {t('pb.secondary.emptyProfilesBody')}
             </p>
           </div>
         )}
@@ -140,19 +140,18 @@ export function PhrasebankEditorialTabPanel({
           data-testid="editorial-conflict-panel"
         >
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-            <h3 style={{ margin: 0 }}>Advisory Conflict Inspector</h3>
+            <h3 style={{ margin: 0 }}>{t('pb.secondary.conflictHeading')}</h3>
             <span
               className={`tag ${workspaceRuleConflicts.length > 0 ? 'tag-danger' : 'tag-accent'}`}
             >
               {workspaceRuleConflicts.length === 0
-                ? '0 conflicts detected'
-                : `${workspaceRuleConflicts.length} contradiction(s) flagged`}
+                ? t('pb.secondary.noConflicts')
+                : `${workspaceRuleConflicts.length} ${t('pb.secondary.conflictsFlagged')}`}
             </span>
           </div>
           {workspaceRuleConflicts.length === 0 ? (
             <p className="small muted" style={{ margin: 0 }}>
-              No overlapping contradictions detected among active literal editorial rules.
-              Conflicts are surfaced explicitly and never silently auto-resolved.
+              {t('pb.secondary.noConflictsBody')}
             </p>
           ) : (
             <ul className="preview-list" style={{ margin: 0 }}>
@@ -171,22 +170,22 @@ export function PhrasebankEditorialTabPanel({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Kind</th>
-                  <th>Lang / Scope</th>
-                  <th>Literal Target &rarr; Replacement</th>
-                  <th>Case</th>
-                  <th>Status</th>
-                  <th>Action</th>
+                  <th>{t('pb.secondary.kind')}</th>
+                  <th>{t('pb.secondary.languageScope')}</th>
+                  <th>{t('pb.secondary.targetReplacement')}</th>
+                  <th>{t('pb.secondary.case')}</th>
+                  <th>{t('pb.secondary.status')}</th>
+                  <th>{t('pb.secondary.action')}</th>
                 </tr>
               </thead>
               <tbody>
                 {workspace.rules.map((rule) => (
                   <tr key={rule.id}>
                     <td>
-                      <span className="tag">{rule.kind}</span>
+                      <span className="tag">{t(`pb.ruleKind.${rule.kind}`)}</span>
                     </td>
                     <td className="mono">
-                      {formatLanguageUse(rule.language)} / {rule.scopeSection}
+                      {formatLanguageUse(rule.language)} / {t(`pb.section.${rule.scopeSection}`)}
                     </td>
                     <td>
                       <strong>{rule.literalTarget}</strong>
@@ -198,10 +197,10 @@ export function PhrasebankEditorialTabPanel({
                       )}
                       <div className="small muted">{rule.rationale}</div>
                     </td>
-                    <td className="small">{rule.caseSensitive ? 'Exact' : 'Folded'}</td>
+                    <td className="small">{rule.caseSensitive ? t('pb.secondary.exact') : t('pb.secondary.folded')}</td>
                     <td>
                       <span className={`tag ${rule.active ? 'tag-accent' : ''}`}>
-                        {rule.active ? 'active' : 'inactive'}
+                        {rule.active ? t('pb.secondary.active') : t('pb.secondary.inactive')}
                       </span>
                     </td>
                     <td>
@@ -212,7 +211,7 @@ export function PhrasebankEditorialTabPanel({
                           void controller.proposeToggleRuleActive(rule.id, !rule.active)
                         }
                       >
-                        {rule.active ? 'Disable' : 'Enable'}
+                        {rule.active ? t('pb.secondary.disable') : t('pb.secondary.enable')}
                       </button>
                     </td>
                   </tr>
@@ -225,7 +224,7 @@ export function PhrasebankEditorialTabPanel({
         {wp06PolicyPreview && profileInspection && (
           <div className="stack-sm" data-testid="wp06-policy-projection">
             <h3>
-              Typed WP06 QA Policy Projection (Read-Only Boundary — WP06 Audit NOT Executed)
+              {t('pb.secondary.policyProjection')}
             </h3>
             <pre className="code-preview">
               {JSON.stringify(
@@ -252,12 +251,12 @@ export function PhrasebankEditorialTabPanel({
 
       <aside className="stack-md sticky-panel">
         <section className="panel stack-sm" aria-labelledby="create-rule-heading">
-          <p className="status-label">DECLARATIVE LITERAL RULE (P5)</p>
-          <h2 id="create-rule-heading">Propose Advisory Rule</h2>
+          <p className="status-label">{t('pb.secondary.ruleLabel')}</p>
+          <h2 id="create-rule-heading">{t('pb.secondary.proposeRule')}</h2>
           <form className="stack-sm" onSubmit={onCreateRuleSubmit}>
             <div className="form-grid">
               <div className="field">
-                <label htmlFor="new-rule-kind">Rule Kind</label>
+                <label htmlFor="new-rule-kind">{t('pb.secondary.ruleKind')}</label>
                 <select
                   id="new-rule-kind"
                   data-testid="new-rule-kind-select"
@@ -267,15 +266,15 @@ export function PhrasebankEditorialTabPanel({
                     onChangeNewRuleKind(event.target.value as EditorialRuleKind)
                   }
                 >
-                  {Object.entries(EDITORIAL_RULE_KIND_LABELS).map(([k, label]) => (
+                  {(Object.keys(EDITORIAL_RULE_KIND_LABELS) as EditorialRuleKind[]).map((k) => (
                     <option key={k} value={k}>
-                      {label}
+                      {t(`pb.ruleOption.${k}`)}
                     </option>
                   ))}
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="new-rule-lang">Language</label>
+                <label htmlFor="new-rule-lang">{t('pb.secondary.language')}</label>
                 <select
                   id="new-rule-lang"
                   className="select"
@@ -289,7 +288,7 @@ export function PhrasebankEditorialTabPanel({
                 </select>
               </div>
               <div className="field">
-                <label htmlFor="new-rule-scope">Scope Section</label>
+                <label htmlFor="new-rule-scope">{t('pb.secondary.scope')}</label>
                 <select
                   id="new-rule-scope"
                   data-testid="new-rule-scope-select"
@@ -299,49 +298,49 @@ export function PhrasebankEditorialTabPanel({
                     onChangeNewRuleScope(event.target.value as EditorialRuleScope)
                   }
                 >
-                  <option value="all">All sections</option>
-                  {Object.entries(IMRAD_SECTION_LABELS).map(([k, label]) => (
+                  <option value="all">{t('pb.secondary.allSections')}</option>
+                  {(Object.keys(IMRAD_SECTION_LABELS) as (keyof typeof IMRAD_SECTION_LABELS)[]).map((k) => (
                     <option key={k} value={k}>
-                      {label}
+                      {t(`pb.section.${k}`)}
                     </option>
                   ))}
                 </select>
               </div>
             </div>
             <div className="field">
-              <label htmlFor="new-rule-target">Literal target text * (no regex)</label>
+              <label htmlFor="new-rule-target">{t('pb.secondary.literalTarget')}</label>
               <input
                 id="new-rule-target"
                 data-testid="new-rule-target-input"
                 className="input"
                 required
-                placeholder="e.g., utilize"
+                placeholder={t('pb.secondary.targetPlaceholder')}
                 value={newRuleTarget}
                 onChange={(event) => onChangeNewRuleTarget(event.target.value)}
               />
             </div>
             <div className="field">
               <label htmlFor="new-rule-replacement">
-                Preferred replacement {newRuleKind === 'preferred-form' ? '*' : '(optional)'}
+                {t('pb.secondary.replacement')} {newRuleKind === 'preferred-form' ? '*' : t('pb.secondary.optional')}
               </label>
               <input
                 id="new-rule-replacement"
                 data-testid="new-rule-replacement-input"
                 className="input"
                 required={newRuleKind === 'preferred-form'}
-                placeholder="e.g., use"
+                placeholder={t('pb.secondary.replacementPlaceholder')}
                 value={newRuleReplacement}
                 onChange={(event) => onChangeNewRuleReplacement(event.target.value)}
               />
             </div>
             <div className="field">
-              <label htmlFor="new-rule-rationale">Editorial rationale *</label>
+              <label htmlFor="new-rule-rationale">{t('pb.secondary.rationale')}</label>
               <input
                 id="new-rule-rationale"
                 data-testid="new-rule-rationale-input"
                 className="input"
                 required
-                placeholder="House style rationale (advisory only)"
+                placeholder={t('pb.secondary.rationalePlaceholder')}
                 value={newRuleRationale}
                 onChange={(event) => onChangeNewRuleRationale(event.target.value)}
               />
@@ -352,7 +351,7 @@ export function PhrasebankEditorialTabPanel({
                 checked={newRuleCaseSensitive}
                 onChange={(event) => onChangeNewRuleCaseSensitive(event.target.checked)}
               />
-              <span>Case-sensitive exact literal match</span>
+              <span>{t('pb.secondary.caseSensitive')}</span>
             </label>
             {effectiveProfileId && (
               <label className="checkbox-row small">
@@ -361,7 +360,7 @@ export function PhrasebankEditorialTabPanel({
                   checked={attachRuleToProfile}
                   onChange={(event) => onChangeAttachRuleToProfile(event.target.checked)}
                 />
-                <span>Attach rule to currently selected editorial profile</span>
+                <span>{t('pb.secondary.attachRule')}</span>
               </label>
             )}
             <button
@@ -369,28 +368,28 @@ export function PhrasebankEditorialTabPanel({
               className="btn btn-primary"
               data-testid="propose-create-rule-btn"
             >
-              Preview new literal rule
+              {t('pb.secondary.previewRule')}
             </button>
           </form>
         </section>
 
         <section className="panel stack-sm" aria-labelledby="create-profile-heading">
-          <p className="status-label">NEW EDITORIAL PROFILE</p>
-          <h3 id="create-profile-heading">Propose Editorial Profile</h3>
+          <p className="status-label">{t('pb.secondary.newProfileLabel')}</p>
+          <h3 id="create-profile-heading">{t('pb.secondary.proposeProfile')}</h3>
           <form className="stack-sm" onSubmit={onCreateProfileSubmit}>
             <div className="field">
-              <label htmlFor="new-profile-name">Profile Name *</label>
+              <label htmlFor="new-profile-name">{t('pb.secondary.profileName')}</label>
               <input
                 id="new-profile-name"
                 className="input"
                 required
-                placeholder="e.g., EN-GB Clinical Style (Synthetic)"
+                placeholder={t('pb.secondary.profilePlaceholder')}
                 value={newProfileName}
                 onChange={(event) => onChangeNewProfileName(event.target.value)}
               />
             </div>
             <div className="field">
-              <label htmlFor="new-profile-locale">Locale</label>
+              <label htmlFor="new-profile-locale">{t('pb.secondary.locale')}</label>
               <select
                 id="new-profile-locale"
                 className="select"
@@ -407,18 +406,18 @@ export function PhrasebankEditorialTabPanel({
               </select>
             </div>
             <div className="field">
-              <label htmlFor="new-profile-desc">Description *</label>
+              <label htmlFor="new-profile-desc">{t('pb.secondary.description')}</label>
               <input
                 id="new-profile-desc"
                 className="input"
                 required
-                placeholder="Advisory scope description"
+                placeholder={t('pb.secondary.descriptionPlaceholder')}
                 value={newProfileDescription}
                 onChange={(event) => onChangeNewProfileDescription(event.target.value)}
               />
             </div>
             <button type="submit" className="btn">
-              Preview new profile
+              {t('pb.secondary.previewProfile')}
             </button>
           </form>
         </section>
@@ -446,12 +445,13 @@ export function PhrasebankNgramDemoTabPanel({
   readonly state: PhrasebankControllerState;
   readonly controller: PhrasebankSessionController;
 }) {
+  const { t } = useUiLocale();
   return (
     <section className="panel stack-md" aria-labelledby="ngram-demo-heading">
       <div className="panel-header" style={{ marginBottom: 0 }}>
         <div>
-          <p className="status-label">BOUNDED LOCAL N-GRAM CANDIDATE DEMO (P4)</p>
-          <h2 id="ngram-demo-heading">Local 2–5 Token Phrase Discovery (Synthetic Text)</h2>
+          <p className="status-label">{t('pb.secondary.ngramLabel')}</p>
+          <h2 id="ngram-demo-heading">{t('pb.secondary.ngramHeading')}</h2>
         </div>
         <div className="row-inline">
           <button
@@ -460,7 +460,7 @@ export function PhrasebankNgramDemoTabPanel({
             data-testid="load-ngram-demo-text-btn"
             onClick={() => onChangeNgramText(SYNTHETIC_IMRAD_DEMO_TEXT)}
           >
-            Load synthetic IMRaD demo text
+            {t('pb.secondary.loadNgram')}
           </button>
           <button
             type="button"
@@ -469,24 +469,18 @@ export function PhrasebankNgramDemoTabPanel({
             disabled={ngramText.trim().length === 0}
             onClick={() => controller.runBoundedNgramDemo(ngramText, ngramMinN, ngramMaxN)}
           >
-            Run local n-gram demo
+            {t('pb.secondary.runNgram')}
           </button>
         </div>
       </div>
 
       <div className="banner banner-info" style={{ marginBottom: 0 }}>
-        <strong>Descriptive frequency only:</strong> Counts n-grams locally within sentence and
-        IMRaD section boundaries (max 50,000 chars, max 200 candidates). Preserves exact UTF-16
-        spans, nested spans, abbreviations (e.g., <span className="mono">et al.</span>), and exact
-        case/Unicode (<span className="mono">p53</span> vs <span className="mono">P53</span>,{' '}
-        <span className="mono">İ</span> vs <span className="mono">I</span> vs{' '}
-        <span className="mono">ı</span>). Never auto-promotes to phrasebank or canonical
-        terminology.
+        {t('pb.secondary.ngramBody')}
       </div>
 
       <div className="form-grid">
         <div className="field">
-          <label htmlFor="ngram-min-n">Minimum tokens (2–5)</label>
+          <label htmlFor="ngram-min-n">{t('pb.secondary.minTokens')}</label>
           <select
             id="ngram-min-n"
             className="select"
@@ -497,14 +491,14 @@ export function PhrasebankNgramDemoTabPanel({
               if (ngramMaxN < val) onChangeNgramMaxN(val);
             }}
           >
-            <option value={2}>2 tokens</option>
-            <option value={3}>3 tokens</option>
-            <option value={4}>4 tokens</option>
-            <option value={5}>5 tokens</option>
+            <option value={2}>2 {t('pb.secondary.tokens')}</option>
+            <option value={3}>3 {t('pb.secondary.tokens')}</option>
+            <option value={4}>4 {t('pb.secondary.tokens')}</option>
+            <option value={5}>5 {t('pb.secondary.tokens')}</option>
           </select>
         </div>
         <div className="field">
-          <label htmlFor="ngram-max-n">Maximum tokens (2–5)</label>
+          <label htmlFor="ngram-max-n">{t('pb.secondary.maxTokens')}</label>
           <select
             id="ngram-max-n"
             className="select"
@@ -515,23 +509,23 @@ export function PhrasebankNgramDemoTabPanel({
               if (ngramMinN > val) onChangeNgramMinN(val);
             }}
           >
-            <option value={2}>2 tokens</option>
-            <option value={3}>3 tokens</option>
-            <option value={4}>4 tokens</option>
-            <option value={5}>5 tokens</option>
+            <option value={2}>2 {t('pb.secondary.tokens')}</option>
+            <option value={3}>3 {t('pb.secondary.tokens')}</option>
+            <option value={4}>4 {t('pb.secondary.tokens')}</option>
+            <option value={5}>5 {t('pb.secondary.tokens')}</option>
           </select>
         </div>
       </div>
 
       <div className="field">
         <label htmlFor="ngram-source-textarea">
-          Synthetic IMRaD input text ({ngramText.length} / 50,000 UTF-16 chars)
+          {t('pb.secondary.ngramInput')} ({ngramText.length} / 50,000 {t('pb.secondary.utf16')})
         </label>
         <textarea
           id="ngram-source-textarea"
           data-testid="ngram-source-textarea"
           className="textarea"
-          placeholder="Click 'Load synthetic IMRaD demo text' or enter synthetic academic sentences..."
+          placeholder={t('pb.secondary.ngramPlaceholder')}
           value={ngramText}
           onChange={(event) => onChangeNgramText(event.target.value)}
         />
@@ -546,12 +540,12 @@ export function PhrasebankNgramDemoTabPanel({
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Surface (Exact UTF-16)</th>
-                  <th>Tokens</th>
-                  <th>Local Count</th>
-                  <th>Sections</th>
-                  <th>Exact UTF-16 Spans</th>
-                  <th>Nested</th>
+                  <th>{t('pb.secondary.surface')}</th>
+                  <th>{t('pb.secondary.tokens')}</th>
+                  <th>{t('pb.secondary.localCount')}</th>
+                  <th>{t('pb.secondary.sections')}</th>
+                  <th>{t('pb.secondary.spans')}</th>
+                  <th>{t('pb.secondary.nested')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -569,7 +563,7 @@ export function PhrasebankNgramDemoTabPanel({
                         .map((s) => `[${s.start}..${s.end}]`)
                         .join(', ')}
                     </td>
-                    <td className="small">{cand.nestedInsideLonger ? 'Nested' : 'Maximal'}</td>
+                    <td className="small">{cand.nestedInsideLonger ? t('pb.secondary.nestedValue') : t('pb.secondary.maximal')}</td>
                   </tr>
                 ))}
               </tbody>
@@ -606,20 +600,17 @@ export function PhrasebankPortableExportTabPanel({
   readonly onSavePortable: () => void;
   readonly onExportPresentation: (format: PhrasebankPresentationFormat) => void;
 }) {
+  const { t } = useUiLocale();
   return (
     <div className="workbench-grid-equal">
       <section className="panel stack-md" aria-labelledby="portable-workspace-heading">
         <div>
-          <p className="status-label">SEPARATE PORTABLE WORKSPACE (P6 — NOT CANONICAL BACKUP)</p>
+          <p className="status-label">{t('pb.secondary.portableLabel')}</p>
           <h2 id="portable-workspace-heading">
-            Save &amp; Reopen Phrase/Editorial Workspace JSON
+            {t('pb.secondary.savePortableHeading')}
           </h2>
           <p className="muted small">
-            Uses the separate{' '}
-            <span className="mono">termforge-phrase-editorial-workspace</span> v1 envelope with
-            SHA-256 tamper/corruption integrity verification (max 2 MiB, synthetic-only). Canonical{' '}
-            <span className="mono">termforge-backup</span> v1 files are rejected here and must be
-            restored via <Link href="/exchange">/exchange</Link>.
+            {t('pb.secondary.portableBody')}{' '}<Link href="/exchange">/exchange</Link>.
           </p>
         </div>
 
@@ -630,11 +621,11 @@ export function PhrasebankPortableExportTabPanel({
             disabled={!state.portableBudget.portableSaveable}
             onClick={onSavePortable}
           >
-            Save portable workspace JSON
+            {t('pb.secondary.savePortable')}
           </button>
           {state.lastSavedPortable && (
             <span className="small muted mono">
-              Last saved: {state.lastSavedPortable.filename} ({state.lastSavedPortable.byteLength} B)
+              {t('pb.secondary.lastSaved')} {state.lastSavedPortable.filename} ({state.lastSavedPortable.byteLength} B)
             </span>
           )}
         </div>
@@ -642,10 +633,10 @@ export function PhrasebankPortableExportTabPanel({
         <hr className="divider" />
 
         <div className="stack-sm">
-          <h3>Reopen Verified Portable Workspace</h3>
+          <h3>{t('pb.secondary.reopen')}</h3>
           <div className="field">
             <label htmlFor="open-portable-file-input">
-              Select portable workspace JSON (max 2 MiB)
+              {t('pb.secondary.choosePortable')}
             </label>
             <input
               ref={portableFileInputRef}
@@ -671,14 +662,14 @@ export function PhrasebankPortableExportTabPanel({
             >
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <strong>{state.stagedPortable.filename}</strong>
-                <span className="tag tag-accent">SHA-256 Verified</span>
+                <span className="tag tag-accent">{t('pb.secondary.verified')}</span>
               </div>
               <p className="small muted" style={{ margin: 0 }}>
-                Workspace Rev {state.stagedPortable.envelope.snapshot.workspaceRevision} |{' '}
-                {state.stagedPortable.envelope.snapshot.phrases.length} phrases |{' '}
-                {state.stagedPortable.envelope.snapshot.variants.length} variants |{' '}
-                {state.stagedPortable.envelope.snapshot.rules.length} literal rules |{' '}
-                {state.stagedPortable.envelope.snapshot.profiles.length} profiles
+                {t('pb.secondary.workspaceRev')} {state.stagedPortable.envelope.snapshot.workspaceRevision} |{' '}
+                {state.stagedPortable.envelope.snapshot.phrases.length} {t('pb.secondary.phrasesCount')} |{' '}
+                {state.stagedPortable.envelope.snapshot.variants.length} {t('pb.secondary.variantsCount')} |{' '}
+                {state.stagedPortable.envelope.snapshot.rules.length} {t('pb.secondary.literalRulesCount')} |{' '}
+                {state.stagedPortable.envelope.snapshot.profiles.length} {t('pb.secondary.profilesCount')}
               </p>
               <p className="small muted" style={{ margin: 0 }}>
                 {state.stagedPortable.envelope.integrityDisclosure}
@@ -692,8 +683,7 @@ export function PhrasebankPortableExportTabPanel({
                   onChange={(event) => onChangePortableSyntheticConsent(event.target.checked)}
                 />
                 <span>
-                  I confirm this file contains synthetic/non-confidential fixtures only (G4 NOT
-                  READY) and will load into this session-only Phrasebank &amp; Editorial workspace.
+                  {t('pb.secondary.openConsent')}
                 </span>
               </label>
 
@@ -706,8 +696,7 @@ export function PhrasebankPortableExportTabPanel({
                     onChange={(event) => onChangePortableDiscardConfirm(event.target.checked)}
                   />
                   <span>
-                    Current session workspace is non-empty (Rev {workspace.workspaceRevision}). I
-                    have exported what I need and confirm discarding current session edits.
+                    {t('pb.secondary.discardConsent').replace('{revision}', String(workspace.workspaceRevision))}
                   </span>
                 </label>
               )}
@@ -731,7 +720,7 @@ export function PhrasebankPortableExportTabPanel({
                     }
                   }}
                 >
-                  Open verified workspace
+                  {t('pb.secondary.openPortable')}
                 </button>
                 <button
                   type="button"
@@ -743,7 +732,7 @@ export function PhrasebankPortableExportTabPanel({
                     }
                   }}
                 >
-                  Cancel file
+                  {t('pb.secondary.cancelFile')}
                 </button>
               </div>
             </div>
@@ -753,12 +742,10 @@ export function PhrasebankPortableExportTabPanel({
 
       <section className="panel stack-md" aria-labelledby="presentation-export-heading">
         <div>
-          <p className="status-label">PRESENTATION EXPORTS WITH EXPLICIT LOSS REPORT (P6)</p>
-          <h2 id="presentation-export-heading">CSV / Markdown / TXT Presentation Exports</h2>
+          <p className="status-label">{t('pb.secondary.presentationLabel')}</p>
+          <h2 id="presentation-export-heading">{t('pb.secondary.presentationHeading')}</h2>
           <p className="muted small">
-            Read-only flat projections of matching phrasebank variants (CSV applies formula
-            injection neutralization without mutating stored text). Explicitly <strong>NOT</strong>{' '}
-            a recoverable backup and <strong>NOT</strong> TBX/TMX interchange.
+            {t('pb.secondary.presentationBody')}
           </p>
         </div>
 
@@ -769,7 +756,7 @@ export function PhrasebankPortableExportTabPanel({
             data-testid="export-presentation-csv-btn"
             onClick={() => onExportPresentation('csv')}
           >
-            Download CSV
+            {t('pb.secondary.downloadCsv')}
           </button>
           <button
             type="button"
@@ -777,7 +764,7 @@ export function PhrasebankPortableExportTabPanel({
             data-testid="export-presentation-md-btn"
             onClick={() => onExportPresentation('md')}
           >
-            Download Markdown
+            {t('pb.secondary.downloadMarkdown')}
           </button>
           <button
             type="button"
@@ -785,23 +772,23 @@ export function PhrasebankPortableExportTabPanel({
             data-testid="export-presentation-txt-btn"
             onClick={() => onExportPresentation('txt')}
           >
-            Download TXT
+            {t('pb.secondary.downloadTxt')}
           </button>
         </div>
 
         {state.lastExportResult && (
           <div className="stack-sm" data-testid="export-loss-report">
             <div className="banner banner-warning" style={{ marginBottom: 0 }}>
-              <strong>Explicit Export Loss Report:</strong>{' '}
+              <strong>{t('pb.secondary.lossReport')}</strong>{' '}
               {state.lastExportResult.lossReport.disclosure}
             </div>
             <div className="small">
-              <strong>Exported rows:</strong>{' '}
+              <strong>{t('pb.secondary.exportedRows')}</strong>{' '}
               {state.lastExportResult.lossReport.exportedVariantRows} |{' '}
-              <strong>Omitted rules:</strong> {state.lastExportResult.lossReport.omittedRuleCount} |{' '}
-              <strong>Omitted profiles:</strong>{' '}
+              <strong>{t('pb.secondary.omittedRules')}</strong> {state.lastExportResult.lossReport.omittedRuleCount} |{' '}
+              <strong>{t('pb.secondary.omittedProfiles')}</strong>{' '}
               {state.lastExportResult.lossReport.omittedProfileCount} |{' '}
-              <strong>Omitted batch audit IDs:</strong>{' '}
+              <strong>{t('pb.secondary.omittedAudits')}</strong>{' '}
               {state.lastExportResult.lossReport.omittedBatchAuditCount}
             </div>
             <ul className="preview-list" style={{ margin: 0 }}>
@@ -812,7 +799,7 @@ export function PhrasebankPortableExportTabPanel({
               ))}
             </ul>
             <pre className="code-preview">
-              {state.lastExportResult.content || '(0 rows in presentation export)'}
+              {state.lastExportResult.content || t('pb.secondary.noRows')}
             </pre>
           </div>
         )}

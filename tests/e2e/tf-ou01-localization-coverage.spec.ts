@@ -94,3 +94,31 @@ test('manuscript QA finding labels follow locale without rerunning or modifying 
   await expect(finding).toContainText('PROTECTED');
   await expect(page.getByTestId('qa-single-textarea')).toHaveValue(draft);
 });
+
+test('editorial rule draft and n-gram evidence remain unchanged across interface locale switches', async ({ page }) => {
+  await page.goto('/phrasebank');
+  await page.getByTestId('load-synthetic-sample-btn').click();
+  await page.getByTestId('tab-editorial').click();
+  const kind = page.getByTestId('new-rule-kind-select');
+  const scope = page.getByTestId('new-rule-scope-select');
+  await kind.selectOption('avoid-form');
+  await scope.selectOption('methods');
+  await page.getByTestId('new-rule-target-input').fill('p53');
+  await page.getByTestId('new-rule-rationale-input').fill('Synthetic literal rule');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(kind).toHaveValue('avoid-form');
+  await expect(kind.locator('option[value="avoid-form"]')).toHaveText('Kaçınılacak biçim (öneri)');
+  await expect(scope).toHaveValue('methods');
+  await expect(page.getByTestId('new-rule-target-input')).toHaveValue('p53');
+  await expect(page.getByTestId('new-rule-rationale-input')).toHaveValue('Synthetic literal rule');
+  await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 1');
+  await page.getByTestId('ui-locale-en').click();
+  await page.getByTestId('tab-ngram').click();
+  await page.getByTestId('load-ngram-demo-text-btn').click();
+  await page.getByTestId('run-ngram-demo-btn').click();
+  await expect(page.getByTestId('ngram-results-section')).toContainText('Demir et al.');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(page.getByTestId('ngram-results-section')).toContainText('Demir et al.');
+  await expect(page.getByRole('columnheader', { name: 'Tam UTF-16 aralıkları' })).toBeVisible();
+  await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 1');
+});
