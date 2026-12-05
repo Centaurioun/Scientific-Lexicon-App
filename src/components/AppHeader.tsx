@@ -100,7 +100,7 @@ export function AppHeader({
                 <Link href={item.href}
                   className={active ? 'nav-link active' : 'nav-link'}
                   aria-current={active ? 'page' : undefined}
-                  data-testid={item.href === '/settings' ? 'settings-nav-trigger' : undefined}
+                  data-testid={item.href === '/settings' ? 'settings-nav-trigger' : item.href==='/enrichment'?'nav-enrichment-link':item.href==='/phrasebank'?'nav-phrasebank-link':item.href==='/writing-qa'?'nav-writing-qa-link':item.href==='/turkish'?'nav-turkish-link':undefined}
                   onClick={event => followWorkspace(event, item.href, label)}>
                   {label}
                 </Link>

@@ -15,7 +15,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
     await page.goto('/exchange');
     await expect(page.getByTestId('data-operations-panel')).toBeVisible();
     await expect(page.getByTestId('wp03-synthetic-only-banner')).toContainText(/G4 NOT READY/i);
-    await expect(page.getByTestId('quality-inspector-panel')).toBeVisible();
+    await expect(page.getByTestId('quality-inspector-panel')).toBeHidden();
 
     // 1. Reject unapproved arbitrary CSV upload fail-closed before staging
     await expect(page.getByTestId('synthetic-delimited-file-input')).toBeEnabled();
@@ -115,6 +115,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
     await expect(page.getByTestId('import-commit-notice')).toContainText(/library revision 2/i);
 
     // 6. Verify Read-Only Quality & Maintenance Inspector (E7)
+    await page.getByTestId('data-task-quality').click();
     await expect(page.getByTestId('quality-integrity-badge')).toContainText(/VALID/i);
     await expect(page.getByTestId('quality-count-homonyms')).toContainText('1'); // 'PD' shared across GRP-PD-1 and GRP-PD-2
 
@@ -126,6 +127,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
 
     // 7. Reload page & verify privacy exclusion across IndexedDB, localStorage, sessionStorage, backup, and exports
     await page.reload();
+    await page.getByTestId('data-task-export').click();
     await expect(page.getByTestId('export-preview')).toContainText('SYNTH_APPROVED_IMPORT_TERM_E8');
     await expect(page.getByTestId('export-preview')).not.toContainText(
       'SYNTH_SKIPPED_STAGED_TERM_E8_DO_NOT_PERSIST'
@@ -145,6 +147,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
 
     // Download post-commit portable backup and restore into independent empty browser context
     const postBackupPromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-backup').click();
     await page.getByRole('button', { name: /Download complete backup/i }).click();
     const postBackupDownload = await postBackupPromise;
     const postBackupPath = await postBackupDownload.path();
@@ -157,6 +160,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
     const emptyContext = await context.browser()!.newContext();
     const emptyPage = await emptyContext.newPage();
     await emptyPage.goto('/exchange');
+    await emptyPage.getByTestId('data-task-restore').click();
     await expect(emptyPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
     await emptyPage.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'wp03-post-import-backup.json',
@@ -166,6 +170,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
     await expect(emptyPage.getByTestId('restore-preview')).toBeVisible();
     await emptyPage.getByTestId('confirm-empty-restore').click();
     await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
+    await emptyPage.getByTestId('data-task-export').click();
     await expect(emptyPage.getByTestId('export-preview')).toContainText(
       'SYNTH_APPROVED_IMPORT_TERM_E8'
     );

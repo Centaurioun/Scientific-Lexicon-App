@@ -106,6 +106,7 @@ test('reviewed concept metadata, lexical policy, evidence and Decision Memory pe
 
   await page.getByRole('link', { name: 'Data Management', exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('data-task-backup').click();
   await page.getByRole('button', { name: /Download complete backup/i }).click();
   const downloadPath = await (await downloadPromise).path();
   const backup = JSON.parse(downloadPath ? await readFile(downloadPath, 'utf8') : '{}');

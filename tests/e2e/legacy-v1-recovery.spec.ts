@@ -7,6 +7,7 @@ import { serializeBackupV1File } from '../../src/domain/schema-v1';
 
 async function downloadCanonicalBackup(page: import('@playwright/test').Page) {
   const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('data-task-backup').click();
   await page.getByRole('button', { name: /Download complete backup/i }).click();
   const download = await downloadPromise;
   const filePath = await download.path();
@@ -25,6 +26,7 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
   const v1Text = serializeBackupV1File(v1Backup);
 
   await page.goto('/exchange');
+  await page.getByTestId('data-task-restore').click();
   await expect(page.getByLabel(/Select portable backup file/i)).toBeEnabled();
   await page.getByLabel(/Select portable backup file/i).setInputFiles({
     name: 'frozen-v1.json',
@@ -95,6 +97,7 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
   ).toBeVisible();
   const currentBefore = await downloadCanonicalBackupOnExchange(replacementPage);
 
+  await replacementPage.getByTestId('data-task-restore').click();
   await replacementPage.getByLabel(/Select portable backup file/i).setInputFiles({
     name: 'frozen-v1-replacement.json',
     mimeType: 'application/json',
@@ -149,7 +152,7 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
 async function downloadCanonicalBackupOnExchange(page: import('@playwright/test').Page) {
   if (
     !(await page
-      .getByRole('heading', { name: 'Import, export and protect your workspace' })
+      .getByRole('heading', { name: 'Data Management', exact: true })
       .count())
   ) {
     await page.getByRole('link', { name: 'Data Management', exact: true }).click();

@@ -145,6 +145,7 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     // 7. Export final portable backup on /exchange and restore cleanly into empty browser context
     await page.goto('/exchange');
     const finalBackupPromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-backup').click();
     await page.getByRole('button', { name: /Download complete backup/i }).click();
     const finalBackupDownload = await finalBackupPromise;
     const backupPath = await finalBackupDownload.path();
@@ -158,6 +159,7 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     try {
       const emptyPage = await emptyContext.newPage();
       await emptyPage.goto('/exchange');
+      await emptyPage.getByTestId('data-task-restore').click();
       await expect(emptyPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
       await emptyPage.getByLabel(/Select portable backup file/i).setInputFiles({
         name: 'wp04-post-enrichment-backup.json',
@@ -168,6 +170,7 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
       await emptyPage.getByTestId('confirm-empty-restore').click();
       await expect(emptyPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
       await expect(emptyPage.getByTestId('header-revision')).toHaveText('Rev 3');
+      await emptyPage.getByTestId('data-task-export').click();
       await expect(emptyPage.getByTestId('export-preview')).toContainText('tümör baskılayıcı p53');
     } finally {
       await emptyContext.close();

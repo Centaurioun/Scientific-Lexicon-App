@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import {
@@ -21,6 +23,7 @@ interface QualityInspectorPanelProps {
 }
 
 export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) {
+  const {t}=useUiLocale();
   const [activeTab, setActiveTab] = useState<InspectorTab>('duplicates');
   const [searchFilter, setSearchFilter] = useState('');
   const [pageByTab, setPageByTab] = useState<Record<InspectorTab, number>>({
@@ -106,9 +109,9 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
     return (
       <section className="panel stack-md" aria-labelledby="quality-inspector-heading" data-testid="quality-inspector-panel">
         <div>
-          <p className="status-label">READ-ONLY QUALITY &amp; MAINTENANCE INSPECTOR (E7)</p>
-          <h2 id="quality-inspector-heading">Library quality &amp; integrity diagnostics</h2>
-          <p className="muted small">Loading library snapshot for read-only inspection…</p>
+          <p className="status-label">{t('quality.label')}</p>
+          <h2 id="quality-inspector-heading">{t('quality.title')}</h2>
+          <p className="muted small">{t('quality.loading')}</p>
         </div>
       </section>
     );
@@ -140,12 +143,10 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
     >
       <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <div>
-          <p className="status-label">READ-ONLY QUALITY &amp; MAINTENANCE INSPECTOR (E7)</p>
-          <h2 id="quality-inspector-heading">Library quality &amp; integrity diagnostics</h2>
+          <p className="status-label">{t('quality.label')}</p>
+          <h2 id="quality-inspector-heading">{t('quality.title')}</h2>
           <p className="muted small">
-            Read-only diagnostic inspector over persisted snapshot Rev {report.libraryRevision}. No
-            automatic merge, deletion, or silent normalization is performed. Shared surface forms
-            across distinct concepts are reported as valid scientific homonym groups (not errors).
+            {t('quality.body')}
           </p>
         </div>
         <span
@@ -160,30 +161,30 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
 
       {report.referentialIntegrity.status === 'invalid-fail-closed' && (
         <div className="banner banner-error" role="alert">
-          <strong>Referential integrity failure (fail-closed, no automatic repair):</strong>{' '}
+          <strong>{t('quality.invalid')}</strong>{' '}
           {report.referentialIntegrity.errorMessage}
         </div>
       )}
 
       <div className="metrics-strip">
         <div className="metric-chip" data-testid="quality-count-duplicates">
-          <span>Same-concept duplicates</span>
+          <span>{t('quality.duplicates')}</span>
           <strong>{report.exactSameConceptDuplicates.length}</strong>
         </div>
         <div className="metric-chip" data-testid="quality-count-homonyms">
-          <span>Homonym groups (non-error)</span>
+          <span>{t('quality.homonyms')}</span>
           <strong>{report.homonymGroups.length}</strong>
         </div>
         <div className="metric-chip" data-testid="quality-count-coverage">
-          <span>Concept coverage gaps</span>
+          <span>{t('quality.coverage')}</span>
           <strong>{report.conceptCoverageItems.length}</strong>
         </div>
         <div className="metric-chip" data-testid="quality-count-advisories">
-          <span>Expression advisories</span>
+          <span>{t('quality.advisory')}</span>
           <strong>{report.expressionAdvisoryItems.length}</strong>
         </div>
         <div className="metric-chip" data-testid="quality-count-protected">
-          <span>User-confirmed protected</span>
+          <span>{t('quality.protected')}</span>
           <strong>{report.protectedExpressionItems.length}</strong>
         </div>
       </div>
@@ -198,7 +199,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             onClick={() => handleSelectTab('duplicates')}
             data-testid="quality-tab-duplicates"
           >
-            Same-Concept Duplicates ({filteredDuplicates.length})
+            {t('quality.duplicates')} ({filteredDuplicates.length})
           </button>
           <button
             type="button"
@@ -208,7 +209,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             onClick={() => handleSelectTab('homonyms')}
             data-testid="quality-tab-homonyms"
           >
-            Homonyms ({filteredHomonyms.length})
+            {t('quality.homonyms')} ({filteredHomonyms.length})
           </button>
           <button
             type="button"
@@ -218,7 +219,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             onClick={() => handleSelectTab('coverage')}
             data-testid="quality-tab-coverage"
           >
-            Concept Coverage ({filteredCoverage.length})
+            {t('quality.coverage')} ({filteredCoverage.length})
           </button>
           <button
             type="button"
@@ -228,7 +229,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             onClick={() => handleSelectTab('advisories')}
             data-testid="quality-tab-advisories"
           >
-            Expression Advisories ({filteredAdvisories.length})
+            {t('quality.advisory')} ({filteredAdvisories.length})
           </button>
           <button
             type="button"
@@ -238,12 +239,12 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             onClick={() => handleSelectTab('protected')}
             data-testid="quality-tab-protected"
           >
-            Protected Inventory ({filteredProtected.length})
+            {t('quality.protected')} ({filteredProtected.length})
           </button>
         </div>
 
         <div className="field" style={{ minWidth: '240px' }}>
-          <label htmlFor="quality-inspector-search">Filter findings</label>
+          <label htmlFor="quality-inspector-search">{t('quality.filter')}</label>
           <input
             id="quality-inspector-search"
             type="search"
@@ -520,7 +521,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               disabled={activePageMeta.currentPage <= 1}
               onClick={() => setCurrentTabPage(activePageMeta.currentPage - 1)}
             >
-              Previous page
+              {t('quality.prev')}
             </button>
             <button
               type="button"
@@ -528,7 +529,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               disabled={activePageMeta.currentPage >= activePageMeta.totalPages}
               onClick={() => setCurrentTabPage(activePageMeta.currentPage + 1)}
             >
-              Next page
+              {t('quality.next')}
             </button>
           </div>
         </div>

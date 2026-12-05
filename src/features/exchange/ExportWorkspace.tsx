@@ -1,6 +1,6 @@
 'use client';
 
-import Link from 'next/link';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
@@ -41,7 +41,12 @@ function downloadExportFile(content: string, format: ExportFormat, scope: Export
   return filename;
 }
 
+const DATA_TASKS = ['import','export','backup','restore','quality'] as const;
+export type DataManagementTask = typeof DATA_TASKS[number];
+
 export function ExportWorkspace() {
+  const {t,locale}=useUiLocale();
+  const [task,setTask]=useState<DataManagementTask>('import');
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -168,173 +173,112 @@ export function ExportWorkspace() {
       <main className="workspace-container stack-md data-management-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">DATA MANAGEMENT</p>
-            <h1>Data Management</h1>
+            <p className="eyebrow">{t('data.eyebrow')}</p>
+            <h1>{t('nav.data')}</h1>
             <p className="muted small">
-              Review approved synthetic imports, export readable tables, and create or recover verified local backups.
+              {t('data.intro')}
             </p>
           </div>
           <div className="row-inline">
-            <Link href="/enrichment" className="btn" data-testid="nav-enrichment-link">
-              Source Enrichment
-            </Link>
-            <Link href="/phrasebank" className="btn" data-testid="nav-phrasebank-link">
-              Phrasebank &amp; Editorial
-            </Link>
-            <Link href="/writing-qa" className="btn" data-testid="nav-writing-qa-link">
-              Scientific Writing QA
-            </Link>
-            <Link href="/turkish" className="btn" data-testid="nav-turkish-link">
-              Türkçe Analiz (TR)
-            </Link>
             <button
               type="button"
               className="btn"
               onClick={() => void loadSnapshot()}
               disabled={loading}
             >
-              Refresh library
+              {t('data.refresh')}
             </button>
           </div>
         </div>
 
-        {/* Five navigation tasks; sections stay mounted so staged and validated state is not lost. */}
-        <section
-          aria-label="Data Management tasks"
-          data-testid="data-management-task-cards"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
-            gap: '0.75rem',
-          }}
-        >
-          <a
-            href="#data-operations-heading"
-            className="panel stack-xs"
-            style={{ textDecoration: 'none', padding: '0.9rem 1rem', color: 'var(--d-text)' }}
-          >
-            <span className="status-label">01 / IMPORT</span>
-            <strong>Import terminology</strong>
-            <span className="small muted">
-              Synthetic qualification only. Bounded staging, mapping and reviewed additive commit.
-            </span>
-          </a>
-          <a
-            href="#presentation-export-heading"
-            className="panel stack-xs"
-            style={{ textDecoration: 'none', padding: '0.9rem 1rem', color: 'var(--d-text)' }}
-          >
-            <span className="status-label">02 / EXPORT TABLES</span>
-            <strong>Export readable tables</strong>
-            <span className="small muted">
-              Formula-safe CSV, Markdown, TXT, and JSON views for sharing (not restorable backups).
-            </span>
-          </a>
-          <a
-            href="#backup-recovery-heading"
-            className="panel stack-xs"
-            style={{ textDecoration: 'none', padding: '0.9rem 1rem', color: 'var(--d-text)' }}
-          >
-            <span className="status-label">03 / BACK UP</span>
-            <strong>Back up workspace</strong>
-            <span className="small muted">
-              SHA-256 verified Lexicon backup and versioned workspace bundle with clear coverage.
-            </span>
-          </a>
-          <a
-            href="#restore-section-heading"
-            className="panel stack-xs"
-            style={{ textDecoration: 'none', padding: '0.9rem 1rem', color: 'var(--d-text)' }}
-          >
-            <span className="status-label">04 / RESTORE</span>
-            <strong>Restore from backup</strong>
-            <span className="small muted">
-              Validate digest before restoring into an empty or pre-backed-up Lexicon.
-            </span>
-          </a>
-          <a href="#quality-inspector-heading" className="panel stack-xs" style={{textDecoration:'none',padding:'0.9rem 1rem',color:'var(--d-text)'}}>
-            <span className="status-label">05 / INSPECT DATA</span>
-            <strong>Inspect data quality</strong>
-            <span className="small muted">Read-only integrity, coverage, homonym and protected-form diagnostics.</span>
-          </a>
-        </section>
+        <div role="tablist" aria-label={t('data.tasks')} data-testid="data-management-task-cards" className="tabs" style={{flexWrap:'wrap'}}
+          onKeyDown={event=>{
+            const index=DATA_TASKS.indexOf(task);
+            const next=event.key==='ArrowRight'?(index+1)%DATA_TASKS.length:event.key==='ArrowLeft'?(index+DATA_TASKS.length-1)%DATA_TASKS.length:event.key==='Home'?0:event.key==='End'?DATA_TASKS.length-1:-1;
+            if(next<0)return;
+            event.preventDefault();const selected=DATA_TASKS[next];setTask(selected);
+            document.getElementById('data-task-'+selected)?.focus();
+          }}>
+          {DATA_TASKS.map(item=><button key={item} id={'data-task-'+item} data-testid={'data-task-'+item} type="button" role="tab" className="tab-btn" aria-selected={task===item} aria-controls={'data-panel-'+item} tabIndex={task===item?0:-1} onClick={()=>setTask(item)}>{t(`data.task.${item}`)}</button>)}
+        </div>
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>Local storage unavailable:</strong> {storageError}
+            <strong>{t('data.unavailable')}</strong> {storageError}
           </div>
         )}
 
-        <div className="stack-md">
+        <div role="tabpanel" id="data-panel-import" aria-labelledby="data-task-import" hidden={task!=='import'} inert={task!=='import'} style={task!=='import'?{display:'none'}:undefined}>
+          <DataOperationsPanel snapshot={snapshot} disabled={loading || Boolean(storageError)} onSnapshotChanged={loadSnapshot}/>
+        </div>
+        <div role="tabpanel" id="data-panel-export" aria-labelledby="data-task-export" hidden={task!=='export'} inert={task!=='export'} style={task!=='export'?{display:'none'}:undefined}>
           {/* C1 Presentation Exports */}
           <section className="panel stack-md" aria-labelledby="presentation-export-heading">
             <div>
-              <p className="status-label">HUMAN-READABLE TABLE EXPORTS (NOT RESTORABLE BACKUPS)</p>
-              <h2 id="presentation-export-heading">Deterministic table &amp; list exports</h2>
+              <p className="status-label">{t('data.exportLabel')}</p>
+              <h2 id="presentation-export-heading">{t('data.exportTitle')}</h2>
               <p className="muted small">
-                Presentation exports are deterministic read-only projections (CSV cells apply
-                spreadsheet formula-injection protection without modifying stored terminology).
-                Presentation exports are <strong>not</strong> complete recoverable backups.
+                {t('data.exportBody')}
               </p>
             </div>
 
             <div className="form-grid">
               <div className="field">
-                <label htmlFor="export-scope">Export scope</label>
+                <label htmlFor="export-scope">{t('data.scope')}</label>
                 <select
                   id="export-scope"
                   className="select"
                   value={scope}
                   onChange={(event) => setScope(event.target.value as ExportScope)}
                 >
-                  <option value="library-expressions">Library expressions</option>
-                  <option value="library-concepts">Library concepts (one display form)</option>
+                  <option value="library-expressions">{t('data.expressions')}</option>
+                  <option value="library-concepts">{t('data.concepts')}</option>
                   <option value="current-run">
-                    Current extraction run ({sessionRun ? `${sessionRun.occurrences.length} occ.` : 'none in session'})
+                    {t('data.run')} ({sessionRun ? `${sessionRun.occurrences.length} ${locale==='tr'?'kullanım':'occ.'}` : t('data.noRun')})
                   </option>
                 </select>
               </div>
 
               <div className="field">
-                <label htmlFor="export-format">Output format</label>
+                <label htmlFor="export-format">{t('data.format')}</label>
                 <select
                   id="export-format"
                   className="select"
                   value={format}
                   onChange={(event) => setFormat(event.target.value as ExportFormat)}
                 >
-                  <option value="csv">CSV (formula-safe RFC 4180)</option>
-                  <option value="md">Markdown table (.md)</option>
-                  <option value="txt">Plain text tab-delimited (.txt)</option>
-                  <option value="json">Structured presentation JSON (.json)</option>
+                  <option value="csv">{t('data.csv')}</option>
+                  <option value="md">{t('data.md')}</option>
+                  <option value="txt">{t('data.txt')}</option>
+                  <option value="json">{t('data.json')}</option>
                 </select>
               </div>
 
               <div className="field">
-                <label htmlFor="export-sort">Deterministic sort</label>
+                <label htmlFor="export-sort">{t('data.sort')}</label>
                 <select
                   id="export-sort"
                   className="select"
                   value={sort}
                   onChange={(event) => setSort(event.target.value as ExportSort)}
                 >
-                  <option value="alphabetical">Alphabetical (UTF-16 binary order)</option>
-                  <option value="frequency">Frequency (descending, missing last)</option>
+                  <option value="alphabetical">{t('data.alpha')}</option>
+                  <option value="frequency">{t('data.frequency')}</option>
                 </select>
               </div>
 
               <div className="field">
-                <label htmlFor="export-language">Language filter</label>
+                <label htmlFor="export-language">{t('data.language')}</label>
                 <select
                   id="export-language"
                   className="select"
                   value={language}
                   onChange={(event) => setLanguage(event.target.value as ExportLanguageFilter)}
                 >
-                  <option value="all">All languages</option>
-                  <option value="en">English (en / US / GB)</option>
-                  <option value="tr">Turkish (tr)</option>
-                  <option value="shared">Shared</option>
+                  <option value="all">{t('data.all')}</option>
+                  <option value="en">{t('data.en')}</option>
+                  <option value="tr">{t('data.tr')}</option>
+                  <option value="shared">{t('data.shared')}</option>
                 </select>
               </div>
             </div>
@@ -346,7 +290,7 @@ export function ExportWorkspace() {
                   checked={includeKnown}
                   onChange={(event) => setIncludeKnown(event.target.checked)}
                 />
-                <span>Include known-form occurrences from current session run</span>
+                <span>{t('data.includeKnown')}</span>
               </label>
             )}
 
@@ -363,38 +307,26 @@ export function ExportWorkspace() {
                 disabled={loading || !snapshot}
                 onClick={handleDownloadExport}
               >
-                Download {format.toUpperCase()} export
+                {locale==='tr'?`${format.toUpperCase()} dışa aktarımını indir`:`Download ${format.toUpperCase()} export`}
               </button>
               <span className="muted small">
-                {rows.length} {rows.length === 1 ? 'row' : 'rows'} in projection
+                {rows.length} {locale==='tr'?'satır':rows.length===1?'row in projection':'rows in projection'}
               </span>
             </div>
 
             <div>
-              <h3>Export preview</h3>
+              <h3>{t('data.preview')}</h3>
               <pre className="code-preview" data-testid="export-preview">
-                {formattedPreview || '(No rows match the current export selection)'}
+                {formattedPreview || t('data.emptyExport')}
               </pre>
             </div>
           </section>
 
-          {/* C2 / C3 Backup & Restore */}
-          <BackupPanel
-            snapshot={snapshot}
-            disabled={loading || Boolean(storageError)}
-            onRestored={loadSnapshot}
-          />
         </div>
-
-        {/* WP03 E6: Reviewed Synthetic Data Operations */}
-        <DataOperationsPanel
-          snapshot={snapshot}
-          disabled={loading || Boolean(storageError)}
-          onSnapshotChanged={loadSnapshot}
-        />
-
-        {/* WP03 E7: Read-Only Quality & Maintenance Inspector */}
-        <QualityInspectorPanel snapshot={snapshot} />
+        <BackupPanel snapshot={snapshot} disabled={loading || Boolean(storageError)} onRestored={loadSnapshot} task={task}/>
+        <div role="tabpanel" id="data-panel-quality" aria-labelledby="data-task-quality" hidden={task!=='quality'} inert={task!=='quality'} style={task!=='quality'?{display:'none'}:undefined}>
+          <QualityInspectorPanel snapshot={snapshot}/>
+        </div>
       </main>
     </>
   );

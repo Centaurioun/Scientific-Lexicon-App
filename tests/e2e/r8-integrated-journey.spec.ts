@@ -107,6 +107,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     // 3. /exchange canonical CSV export + S3 staged additive import with fresh pre-commit backup -> Rev 3
     await page.getByRole('link', { name: 'Data Management', exact: true }).click();
     const csvPromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-export').click();
     await page.getByRole('button', { name: /Download CSV export/i }).click();
     const csvPath = await (await csvPromise).path();
     const csvText = csvPath ? await readFile(csvPath, 'utf8') : '';
@@ -116,6 +117,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     const bilingualFixture = APPROVED_SYNTHETIC_IMPORT_FIXTURES.find(
       (f) => f.id === 'synth-bilingual-dirty-csv-v1',
     )!;
+    await page.getByTestId('data-task-import').click();
     await page.getByTestId('synthetic-delimited-file-input').setInputFiles({
       name: bilingualFixture.filename,
       mimeType: 'text/csv',
@@ -151,6 +153,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
     await page.goto('/exchange');
     await expect(page.getByTestId('header-revision')).toContainText('Rev 4');
     const canonicalBackupPromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-backup').click();
     await page.getByRole('button', { name: /Download complete backup/i }).click();
     const canonicalBackupPath = await (await canonicalBackupPromise).path();
     const canonicalBackupJson = canonicalBackupPath ? await readFile(canonicalBackupPath, 'utf8') : '';
@@ -218,6 +221,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
       const freshPage = await freshContext.newPage();
       monitorRequests(freshPage);
       await freshPage.goto(`${appOrigin}/exchange`);
+      await freshPage.getByTestId('data-task-restore').click();
       await expect(freshPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
       await freshPage.getByLabel(/Select portable backup file/i).setInputFiles({
         name: 'r8-canonical-rev4.json',
@@ -229,6 +233,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
       await expect(freshPage.getByTestId('header-revision')).toContainText('Rev 5');
 
       const reBackupPromise = freshPage.waitForEvent('download');
+      await freshPage.getByTestId('data-task-backup').click();
       await freshPage.getByRole('button', { name: /Download complete backup/i }).click();
       const reBackupPath = await (await reBackupPromise).path();
       const reBackupJson = reBackupPath ? await readFile(reBackupPath, 'utf8') : '{}';

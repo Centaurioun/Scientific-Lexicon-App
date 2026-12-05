@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { applyChange, listLibrary } from '@/application/library';
@@ -102,6 +104,7 @@ export function DataOperationsPanel({
   disabled,
   onSnapshotChanged,
 }: DataOperationsPanelProps) {
+  const {t}=useUiLocale();
   const [selectedFixtureId, setSelectedFixtureId] = useState<string>(
     APPROVED_SYNTHETIC_IMPORT_FIXTURES[0].id
   );
@@ -439,32 +442,25 @@ export function DataOperationsPanel({
     >
       <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <div>
-          <p className="status-label">REVIEWED SYNTHETIC DATA OPERATIONS (WP03 E2–E6)</p>
-          <h2 id="data-operations-heading">Bounded CSV/TSV Staging, Mapping &amp; Additive Import</h2>
+          <p className="status-label">{t('import.label')}</p>
+          <h2 id="data-operations-heading">{t('import.title')}</h2>
           <p className="muted small">
-            Session-only delimited staging with positional column mapping, explicit before/after
-            transformation preview, indexed homonym &amp; duplicate detection, and atomic{' '}
-            <span className="mono">&lt;= {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations}</span>
-            -operation additive change commits via the master write gateway.
+            {t('import.body')}
           </p>
         </div>
         <span className="tag tag-amber" data-testid="g4-synthetic-gate-badge">
-          G4 NOT READY · Synthetic Allowlist Enforced
+          {t('import.gate')}
         </span>
       </div>
 
       {/* Prominent G4 Synthetic-Only Gate & Bounded Safety Limits Banner (OP07a / F09) */}
       <div className="banner banner-warning" data-testid="wp03-synthetic-only-banner">
-        <strong>Synthetic-only data boundary (G4 NOT READY — General untrusted import gated):</strong>{' '}
-        Only SHA-256 allowlisted synthetic CSV/TSV fixtures (maximum 2 MiB,{' '}
-        {DELIMITED_INTAKE_LIMITS.maxDataRows} rows, {DELIMITED_INTAKE_LIMITS.maxColumns} columns,{' '}
-        {DELIMITED_INTAKE_LIMITS.maxCellUtf16CodeUnits} UTF-16 chars/cell, and{' '}
-        {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} atomic operations per commit) may be
-        staged or imported. Arbitrary or real user spreadsheets remain safely gated and are rejected
-        fail-closed before staging. Spreadsheet formula prefixes (<code>=</code>, <code>+</code>,{' '}
-        <code>-</code>, <code>@</code>, tab/CR) are neutralized on export and inspected during
-        staging. Staged tables, unmapped columns, and skipped rows remain strictly in memory and are
-        never persisted to IndexedDB, Web Storage, logs, or network requests.
+        <strong>{t('import.boundary')}</strong>{' '}
+        {t('import.boundaryBody')}
+        <details><summary>{t('shell.details')}</summary>
+          G4 NOT READY · SHA-256 · 2 MiB · {DELIMITED_INTAKE_LIMITS.maxDataRows} {t('import.rows')} · {DELIMITED_INTAKE_LIMITS.maxColumns} {t('import.columns')} · {DELIMITED_INTAKE_LIMITS.maxCellUtf16CodeUnits} UTF-16 · {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} {t('import.atomic')}
+          <p>{t('import.formula')}</p>
+        </details>
       </div>
 
       {!freshnessConfirmed && (
@@ -480,7 +476,7 @@ export function DataOperationsPanel({
               className="btn btn-sm"
               onClick={() => void handleConfirmFreshnessManual()}
             >
-              Confirm latest revision
+              {t('import.freshness')}
             </button>
           </div>
         </div>
@@ -488,10 +484,10 @@ export function DataOperationsPanel({
 
       {/* Step 1: Synthetic Fixture / File Intake */}
       <div className="setup-card stack-sm" style={{ padding: '1rem' }}>
-        <h3>1. Select or upload SHA-256 verified synthetic CSV/TSV fixture</h3>
+        <h3>{t('import.select')}</h3>
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="synthetic-fixture-select">Approved synthetic fixture</label>
+            <label htmlFor="synthetic-fixture-select">{t('import.example')}</label>
             <select
               id="synthetic-fixture-select"
               className="select"
@@ -515,7 +511,7 @@ export function DataOperationsPanel({
           </div>
 
           <div className="field">
-            <label htmlFor="delimited-delimiter-select">Explicit delimiter (no auto-sniffing)</label>
+            <label htmlFor="delimited-delimiter-select">{t('import.delimiter')}</label>
             <select
               id="delimited-delimiter-select"
               className="select"
@@ -532,7 +528,7 @@ export function DataOperationsPanel({
           </div>
 
           <div className="field">
-            <label htmlFor="blank-line-policy-select">Blank line policy</label>
+            <label htmlFor="blank-line-policy-select">{t('import.blank')}</label>
             <select
               id="blank-line-policy-select"
               className="select"
@@ -550,7 +546,7 @@ export function DataOperationsPanel({
 
           <div className="field">
             <label htmlFor="synthetic-delimited-file-input">
-              Upload allowlisted synthetic file (.csv / .tsv, &lt;= 2 MiB)
+              {t('import.upload')}
             </label>
             <input
               id="synthetic-delimited-file-input"
@@ -572,7 +568,7 @@ export function DataOperationsPanel({
             onClick={() => void handleStageBuiltInFixture()}
             data-testid="stage-builtin-fixture-btn"
           >
-            Stage selected synthetic fixture
+            {t('import.stage')}
           </button>
           <button
             type="button"
@@ -581,7 +577,7 @@ export function DataOperationsPanel({
             onClick={handleDownloadSelectedFixture}
             data-testid="download-synthetic-fixture-btn"
           >
-            Download synthetic fixture file
+            {t('import.download')}
           </button>
           {rawStage && (
             <button
@@ -591,7 +587,7 @@ export function DataOperationsPanel({
               onClick={() => controllerRef.current?.clearStagingSession()}
               data-testid="clear-staging-session-btn"
             >
-              Discard in-memory staging session
+              {t('import.discard')}
             </button>
           )}
         </div>
@@ -604,7 +600,7 @@ export function DataOperationsPanel({
         >
           <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <div>
-              <p className="status-label">CONTROLLED GENERATED SYNTHETIC QUALIFICATION (FC-B09)</p>
+              <p className="status-label">{t('import.generated')}</p>
               <p className="muted small" style={{ margin: 0 }}>
                 Application-generated deterministic synthetic CSV/TSV tables for multi-batch
                 (&gt;250 ops) and formula-prefix qualification. Public file uploads remain strictly
@@ -614,7 +610,7 @@ export function DataOperationsPanel({
             </div>
             {intakeMode === 'bounded-general-synthetic-qualification' && (
               <span className="tag tag-teal mono" data-testid="controlled-synthetic-active-badge">
-                Generated synthetic qualification active
+                {t('import.generatedActive')}
               </span>
             )}
           </div>
@@ -622,7 +618,7 @@ export function DataOperationsPanel({
           <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem', alignItems: 'flex-end' }}>
             <div className="field" style={{ flex: '1 1 320px', marginBottom: 0 }}>
               <label htmlFor="controlled-synthetic-preset-select">
-                Application-generated synthetic qualification table
+                {t('import.generatedSelect')}
               </label>
               <select
                 id="controlled-synthetic-preset-select"
@@ -655,7 +651,7 @@ export function DataOperationsPanel({
               onClick={() => void handleStageControlledQualificationPreset()}
               data-testid="stage-controlled-synthetic-preset-btn"
             >
-              Stage generated synthetic table
+              {t('import.stageGenerated')}
             </button>
           </div>
         </div>
@@ -722,7 +718,7 @@ export function DataOperationsPanel({
           {/* Step 3: Row-by-Row Review & Duplicate/Homonym Resolution */}
           <div className="setup-card stack-sm" style={{ padding: '1rem' }} data-testid="staging-review-card">
             <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <h3>3. Review staged rows &amp; resolve duplicates, homonyms, and concept grouping</h3>
+              <h3>{t('import.review')}</h3>
               <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
                 <button
                   type="button"
@@ -731,7 +727,7 @@ export function DataOperationsPanel({
                   onClick={handleApplySuggestedDecisions}
                   data-testid="apply-suggested-decisions-btn"
                 >
-                  Apply suggested non-ambiguous decisions
+                  {t('import.suggest')}
                 </button>
                 <button
                   type="button"
@@ -740,7 +736,7 @@ export function DataOperationsPanel({
                   onClick={handleSkipUnresolvedAndInvalid}
                   data-testid="skip-unresolved-rows-btn"
                 >
-                  Skip all unresolved &amp; invalid rows
+                  {t('import.skip')}
                 </button>
                 <button
                   type="button"
@@ -748,7 +744,7 @@ export function DataOperationsPanel({
                   disabled={applyingImport}
                   onClick={handleResetDecisions}
                 >
-                  Reset all to unresolved
+                  {t('import.reset')}
                 </button>
               </div>
             </div>
@@ -805,7 +801,7 @@ export function DataOperationsPanel({
             )}
 
             <div className="field" style={{ maxWidth: '380px' }}>
-              <label htmlFor="staging-row-search">Filter staged rows</label>
+              <label htmlFor="staging-row-search">{t('import.filter')}</label>
               <input
                 id="staging-row-search"
                 type="search"
@@ -823,12 +819,12 @@ export function DataOperationsPanel({
               <table className="data-table" data-testid="staging-review-table">
                 <thead>
                   <tr>
-                    <th>Row</th>
-                    <th>Raw → Staged Term Text</th>
-                    <th>Language &amp; Role</th>
-                    <th>Group Key</th>
-                    <th>Classification &amp; Flags</th>
-                    <th>Explicit Row Decision</th>
+                    <th>{t('import.row')}</th>
+                    <th>{t('import.raw')}</th>
+                    <th>{t('import.langRole')}</th>
+                    <th>{t('import.group')}</th>
+                    <th>{t('import.flags')}</th>
+                    <th>{t('import.decision')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1030,7 +1026,7 @@ export function DataOperationsPanel({
                     disabled={safePage <= 1}
                     onClick={() => setCurrentPage(safePage - 1)}
                   >
-                    Previous page
+                    {t('import.prev')}
                   </button>
                   <button
                     type="button"
@@ -1038,7 +1034,7 @@ export function DataOperationsPanel({
                     disabled={safePage >= totalPages}
                     onClick={() => setCurrentPage(safePage + 1)}
                   >
-                    Next page
+                    {t('import.next')}
                   </button>
                 </div>
               </div>

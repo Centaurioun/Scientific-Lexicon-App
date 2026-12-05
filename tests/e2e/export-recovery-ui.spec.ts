@@ -49,12 +49,15 @@ test.describe('C4: Export and recovery workspace', () => {
     await expect(
       page.getByRole('heading', { name: 'Data Management', exact: true }),
     ).toBeVisible();
+    await page.getByTestId('data-task-backup').click();
     await expect(page.getByText(/Browser storage is not a permanent backup/i)).toBeVisible();
     await expect(page.getByText(/recoverable backups are limited to 16 MiB/i)).toBeVisible();
+    await page.getByTestId('data-task-restore').click();
     await expect(page.getByText(/selected backup file must be 16 MiB or smaller/i)).toBeVisible();
 
     // CSV download check (formula safety + comma quoting)
     const csvDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-export').click();
     await page.getByRole('button', { name: /Download CSV export/i }).click();
     const csvDownload = await csvDownloadPromise;
     const csvPath = await csvDownload.path();
@@ -93,6 +96,7 @@ test.describe('C4: Export and recovery workspace', () => {
 
     // Download complete portable backup
     const backupDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-backup').click();
     await page.getByRole('button', { name: /Download complete backup/i }).click();
     const backupDownload = await backupDownloadPromise;
     const backupPath = await backupDownload.path();
@@ -102,6 +106,7 @@ test.describe('C4: Export and recovery workspace', () => {
     expect(backupObj.snapshot.concepts).toHaveLength(2);
 
     // Invalid file (presentation export) must be rejected without mutating library
+    await page.getByTestId('data-task-restore').click();
     await page.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'presentation-export.json',
       mimeType: 'application/json',
@@ -114,6 +119,7 @@ test.describe('C4: Export and recovery workspace', () => {
     const fileReadsBeforeOversized = await page.evaluate(
       () => (window as unknown as { __backupFileTextReads: number }).__backupFileTextReads,
     );
+    await page.getByTestId('data-task-restore').click();
     await page.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'oversized-backup.json',
       mimeType: 'application/json',
@@ -127,6 +133,7 @@ test.describe('C4: Export and recovery workspace', () => {
     )).toBe(fileReadsBeforeOversized);
 
     // Valid backup file into a NON-EMPTY target requires a fresh exact backup and typed confirmation.
+    await page.getByTestId('data-task-restore').click();
     await page.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'valid-backup.json',
       mimeType: 'application/json',
@@ -170,6 +177,7 @@ test.describe('C4: Export and recovery workspace', () => {
     const emptyContext = await context.browser()!.newContext();
     const emptyPage = await emptyContext.newPage();
     await emptyPage.goto('/exchange');
+    await emptyPage.getByTestId('data-task-restore').click();
     await expect(emptyPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
     await emptyPage.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'valid-backup.json',

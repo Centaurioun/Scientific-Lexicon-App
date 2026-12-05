@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import { PROVENANCE_LIMITATION_DISCLOSURE } from '@/application/import-planner';
 import type { PlannedAdditiveImport } from '@/application/import-planner';
 import { DELIMITED_INTAKE_LIMITS, type RawDelimitedStage } from '@/domain/delimited-intake';
@@ -51,11 +53,12 @@ export function StagingMappingCard({
   lockedByCommittedBatch = false,
   onUpdateMapping,
 }: StagingMappingCardProps) {
+  const {t}=useUiLocale();
   const controlsDisabled = applyingImport || lockedByCommittedBatch;
   return (
     <div className="setup-card stack-sm" style={{ padding: '1rem' }} data-testid="staging-mapping-card">
       <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-        <h3>2. Positional column mapping &amp; transformation preview</h3>
+        <h3>{t('intake.mapping')}</h3>
         <span className="mono small muted">
           Source SHA-256: {rawStage.rawByteSha256.slice(0, 16)}… · Base Rev{' '}
           {stagedTable.baseLibraryRevision}
@@ -85,7 +88,7 @@ export function StagingMappingCard({
 
       <div className="form-grid">
         <div className="field">
-          <label htmlFor="mapping-term-col">Term text column (required)</label>
+          <label htmlFor="mapping-term-col">{t('intake.termCol')}</label>
           <select
             id="mapping-term-col"
             className="select"
@@ -107,7 +110,7 @@ export function StagingMappingCard({
         </div>
 
         <div className="field">
-          <label htmlFor="mapping-text-transform">Explicit text transformation</label>
+          <label htmlFor="mapping-text-transform">{t('intake.transform')}</label>
           <select
             id="mapping-text-transform"
             className="select"
@@ -129,7 +132,7 @@ export function StagingMappingCard({
         </div>
 
         <div className="field">
-          <label htmlFor="mapping-lang-mode">Language designation source</label>
+          <label htmlFor="mapping-lang-mode">{t('intake.langMode')}</label>
           <select
             id="mapping-lang-mode"
             className="select"
@@ -180,7 +183,7 @@ export function StagingMappingCard({
 
         {mappingSpec.languageSource.kind === 'column' && (
           <div className="field">
-            <label htmlFor="mapping-lang-missing-policy">Empty language cell policy</label>
+            <label htmlFor="mapping-lang-missing-policy">{t('intake.missingLang')}</label>
             <select
               id="mapping-lang-missing-policy"
               className="select"
@@ -210,7 +213,7 @@ export function StagingMappingCard({
         )}
 
         <div className="field">
-          <label htmlFor="mapping-role-mode">Expression role source</label>
+          <label htmlFor="mapping-role-mode">{t('intake.roleMode')}</label>
           <select
             id="mapping-role-mode"
             className="select"
@@ -262,7 +265,7 @@ export function StagingMappingCard({
 
         {mappingSpec.roleSource.kind === 'column' && (
           <div className="field">
-            <label htmlFor="mapping-role-missing-policy">Empty role cell policy</label>
+            <label htmlFor="mapping-role-missing-policy">{t('intake.missingRole')}</label>
             <select
               id="mapping-role-missing-policy"
               className="select"
@@ -398,6 +401,7 @@ export function ImportProposalCard({
   onApproveAndApply,
   onCancelProposal,
 }: ImportProposalCardProps) {
+  const {t,locale}=useUiLocale();
   const remainingActionableOps =
     reviewEvaluation.counts.createConceptCount +
     reviewEvaluation.counts.addExpressionToExistingCount +
@@ -409,12 +413,10 @@ export function ImportProposalCard({
 
   return (
     <div className="setup-card stack-sm" style={{ padding: '1rem' }} data-testid="import-proposal-card">
-      <h3>4. Build immutable proposal, offer pre-commit backup &amp; commit atomically</h3>
+      <h3>{t('intake.proposal')}</h3>
       <p className="muted small">
-        Proposals are bound to the exact staging session fingerprint, library generation{' '}
-        <span className="mono">{snapshot.libraryGeneration.slice(0, 12)}…</span>, and library
-        revision <strong>Rev {snapshot.libraryRevision}</strong>. Maximum{' '}
-        {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} additive operations per atomic commit.
+        {t('intake.proposalBody')}
+        <details><summary>{t('shell.details')}</summary>{snapshot.libraryGeneration.slice(0,12)}… · Rev {snapshot.libraryRevision} · {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} {t('import.atomic')}</details>
       </p>
 
       {isMultiBatch && (
@@ -537,8 +539,8 @@ export function ImportProposalCard({
           data-testid="build-import-proposal-btn"
         >
           {isMultiBatch
-            ? `Build immutable proposal for Batch ${nextBatchNumber} of ${totalBatchesCount}`
-            : 'Build immutable import proposal'}
+            ? (locale==='tr'?`Öneriyi önizle (${nextBatchNumber}/${totalBatchesCount})`:`Build immutable proposal for Batch ${nextBatchNumber} of ${totalBatchesCount}`)
+            : t('intake.build')}
         </button>
       </div>
 
@@ -555,29 +557,29 @@ export function ImportProposalCard({
           </p>
           <div className="metrics-strip">
             <div className="metric-chip">
-              <span>Base Revision</span>
+              <span>{t('intake.base')}</span>
               <strong>Rev {plannedImport.summary.baseLibraryRevision}</strong>
             </div>
             <div className="metric-chip">
-              <span>Total Atomic Ops</span>
+              <span>{t('intake.ops')}</span>
               <strong data-testid="proposal-total-ops">
                 {plannedImport.summary.totalOperations}
               </strong>
             </div>
             <div className="metric-chip">
-              <span>createConcept</span>
+              <span>{t('intake.create')}</span>
               <strong>{plannedImport.summary.createConceptCount}</strong>
             </div>
             <div className="metric-chip">
-              <span>addExpression</span>
+              <span>{t('intake.expression')}</span>
               <strong>{plannedImport.summary.addExpressionCount}</strong>
             </div>
             <div className="metric-chip">
-              <span>Skipped Rows</span>
+              <span>{t('intake.skipped')}</span>
               <strong>{plannedImport.summary.skippedRowCount}</strong>
             </div>
             <div className="metric-chip">
-              <span>Unmapped Cells Excluded</span>
+              <span>{t('intake.unmapped')}</span>
               <strong>{plannedImport.summary.unmappedNonEmptyCellCount}</strong>
             </div>
           </div>
@@ -591,11 +593,11 @@ export function ImportProposalCard({
             <button
               type="button"
               className="btn"
-              disabled={applyingImport || !isProposalCurrent}
+              disabled={disabled || applyingImport || !isProposalCurrent}
               onClick={() => void onOfferPreCommitBackup()}
               data-testid="offer-precommit-backup-btn"
             >
-              Offer &amp; download pre-commit backup (.json)
+              {t('intake.offer')}
             </button>
           </div>
 
@@ -605,7 +607,7 @@ export function ImportProposalCard({
               role="status"
               data-testid="precommit-backup-required-banner"
             >
-              <strong>Pre-commit backup required first:</strong> Offer and validate a
+              <strong>{t('intake.required')}</strong> Offer and validate a
               current-snapshot portable backup bound to this exact proposal and library revision{' '}
               <span className="mono">Rev {snapshot.libraryRevision}</span> before acknowledgment
               and commit become enabled.
@@ -627,6 +629,7 @@ export function ImportProposalCard({
               type="checkbox"
               checked={isBackupProofCurrent ? preCommitAckChecked : false}
               disabled={
+                disabled ||
                 applyingImport ||
                 !isProposalCurrent ||
                 !isBackupProofCurrent ||
@@ -636,10 +639,7 @@ export function ImportProposalCard({
               data-testid="precommit-ack-checkbox"
             />
             <span className="small">
-              I have downloaded or verified my proposal-bound pre-commit backup (knowing browser
-              download initiation cannot prove external disk storage) and acknowledge the unmapped
-              column loss summary and v1 manual provenance (
-              <span className="mono">kind: &quot;manual&quot;, source: null</span>).
+              {t('intake.ack')} (<code>kind: "manual", source: null</code>).
             </span>
           </label>
 
@@ -648,6 +648,7 @@ export function ImportProposalCard({
               type="button"
               className="btn btn-primary"
               disabled={
+                disabled ||
                 !isProposalCurrent ||
                 !isBackupProofCurrent ||
                 !preCommitAckChecked ||
@@ -658,10 +659,10 @@ export function ImportProposalCard({
               data-testid="approve-apply-import-btn"
             >
               {applyingImport
-                ? 'Committing atomic batch…'
+                ? t('intake.committing')
                 : plannedImport.summary.totalBatches > 1
-                  ? `Approve and apply Batch ${plannedImport.summary.batchIndex + 1} of ${plannedImport.summary.totalBatches}`
-                  : 'Approve and apply import batch'}
+                  ? (locale==='tr'?`Grubu onayla ve uygula (${plannedImport.summary.batchIndex+1}/${plannedImport.summary.totalBatches})`:`Approve and apply Batch ${plannedImport.summary.batchIndex + 1} of ${plannedImport.summary.totalBatches}`)
+                  : t('intake.approve')}
             </button>
             <button
               type="button"
@@ -670,7 +671,7 @@ export function ImportProposalCard({
               onClick={onCancelProposal}
               data-testid="cancel-import-proposal-btn"
             >
-              Cancel proposal
+              {t('intake.cancel')}
             </button>
           </div>
         </div>
