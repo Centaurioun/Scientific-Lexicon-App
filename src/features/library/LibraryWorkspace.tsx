@@ -1,6 +1,7 @@
 'use client';
 
-import Link from 'next/link';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
@@ -53,6 +54,7 @@ import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticInde
 type LanguageFilter = LibraryLanguageFilter;
 
 export function LibraryWorkspace() {
+  const { t } = useUiLocale();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -567,26 +569,19 @@ export function LibraryWorkspace() {
         <div className="workspace-header">
           <div>
             <p className="eyebrow">LEXICON</p>
-            <h1>Terminology library</h1>
+            <h1>{t('nav.lexicon')}</h1>
             <p className="muted small">
-              A concept is a scientific meaning. Add translations, abbreviations and variants to the
-              same meaning.
+              {t('lexicon.b03.aConceptIsAScientificMeaning')}
             </p>
           </div>
           <div className="row-inline">
-            <Link href="/exchange" className="btn" data-testid="nav-import-terms-link">
-              Import terms
-            </Link>
-            <Link href="/enrichment" className="btn" data-testid="nav-enrichment-link">
-              Source Enrichment
-            </Link>
             <button
               type="button"
               className="btn"
               onClick={() => void loadSnapshot()}
               disabled={loading}
             >
-              Refresh snapshot
+              {t('lexicon.b03.refreshSavedTerminology')}
             </button>
             <button
               type="button"
@@ -599,7 +594,7 @@ export function LibraryWorkspace() {
                 setEditorKey((k) => k + 1);
               }}
             >
-              New concept
+              {t('lexicon.b03.newConcept')}
             </button>
           </div>
         </div>
@@ -663,12 +658,12 @@ export function LibraryWorkspace() {
 
               {loading ? (
                 <div className="empty-state">
-                  <p>Loading local IndexedDB snapshot…</p>
+                  <p>{t('lexicon.b03.loadingSavedTerminology')}</p>
                 </div>
               ) : !snapshot ? (
                 <div className="empty-state">
-                  <h3>Library inaccessible</h3>
-                  <p>Local IndexedDB could not be opened.</p>
+                  <h3>{t('lexicon.b03.libraryInaccessible')}</h3>
+                  <p>{t('lexicon.b03.localIndexeddbCouldNotBeOpened')}</p>
                 </div>
               ) : viewMode === 'duplicates' ? (
                 <DuplicateReviewPanel
@@ -683,6 +678,11 @@ export function LibraryWorkspace() {
                   onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
                   onPropose={handlePropose}
                 />
+              ) : viewMode === 'graph' && snapshot.concepts.length === 0 ? (
+                <div className="empty-state" data-testid="lexicon-empty-graph">
+                  <h3>{t('lexicon.b03.noActiveConceptsToConnect')}</h3>
+                  <p>{t('lexicon.b03.addOrRestoreActiveConceptsBefore')}</p>
+                </div>
               ) : viewMode === 'graph' ? (
                 <div className="stack-md">
                   <div className="collapsible-drawer stack-sm">
@@ -710,7 +710,7 @@ export function LibraryWorkspace() {
                           disabled={
                             !localRuntimeReady ||
                             semanticIdx.state.stsSummary.runningCount > 0 ||
-                            snapshot.concepts.length === 0
+                            !snapshot.concepts.some(c=>c.lifecycleStatus==='active')
                           }
                           onClick={() =>
                             void semanticIdx.buildBoundedStsVectors({ maxConcepts: 80 })
@@ -741,10 +741,9 @@ export function LibraryWorkspace() {
                 </div>
               ) : snapshot.concepts.length === 0 ? (
                 <div className="empty-state">
-                  <h3>Your terminology library is empty</h3>
+                  <h3>{t('lexicon.b03.yourTerminologyLibraryIsEmpty')}</h3>
                   <p>
-                    No concepts or expressions are stored in this browser origin yet. Create your
-                    first concept manually or review candidates from local scientific text.
+                    {t('lexicon.b03.noConceptsOrExpressionsAreSaved')}
                   </p>
                   <button
                     type="button"
@@ -756,17 +755,17 @@ export function LibraryWorkspace() {
                       setEditorKey((k) => k + 1);
                     }}
                   >
-                    Create first concept
+                    {t('lexicon.b03.createFirstConcept')}
                   </button>
                 </div>
               ) : (
                 <div className="stack-md">
                   <div className="row-inline lexicon-view-heading">
-                    <div><h2>Direct matches</h2><p className="small muted">Only expressions matching the selected lookup and filters are counted.</p></div>
+                    <div><h2>{t('lexicon.b03.directMatches')}</h2><p className="small muted">{t('lexicon.b03.onlyExpressionsMatchingTheSelectedLookup')}</p></div>
                     {viewMode === 'concepts' && <button type="button" className="btn btn-sm"
                       data-testid="lexicon-detailed-view" aria-pressed={detailedCards}
                       onClick={() => setDetailedCards(value => !value)}>
-                      {detailedCards ? 'Compact register' : 'Detailed cards'}
+                      {detailedCards ? (t('lexicon.b03.compactRegister')) : (t('lexicon.b03.detailedCards'))}
                     </button>}
                   </div>
                   {viewMode === 'concepts' && !detailedCards ? (

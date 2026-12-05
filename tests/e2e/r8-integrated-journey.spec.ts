@@ -54,7 +54,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
 
     await page.getByRole('link', { name: 'Discover', exact: true }).click();
     await page
-      .getByLabel('English scientific source text')
+      .getByLabel('Scientific source text')
       .fill(`Periodontal ligament stem cells express TNF-α and CD4+ markers during ${EXT_SENTINEL}.`);
     await page.getByRole('button', { name: 'Analyze locally' }).click();
 
@@ -74,7 +74,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
 
     // Reload clears session-only source text cleanly
     await page.reload();
-    await expect(page.getByLabel('English scientific source text')).toHaveValue('');
+    await expect(page.getByLabel('Scientific source text')).toHaveValue('');
 
     // 2. Canonical /library lookup + add Turkish expression -> Rev 2
     await page.getByRole('link', { name: 'Lexicon', exact: true }).click();

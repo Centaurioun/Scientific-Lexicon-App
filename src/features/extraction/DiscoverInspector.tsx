@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItem } from '@/application/curation-cart';
@@ -80,6 +82,7 @@ export function DiscoverInspector({
   onOpenFullSource,
   onRouteToPhrasebank,
 }: DiscoverInspectorProps) {
+  const { t } = useUiLocale();
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
   const [phraseSection, setPhraseSection] = useState<ImradSection | ''>('');
   const [includeContextInDenseQuery, setIncludeContextInDenseQuery] = useState(false);
@@ -346,11 +349,10 @@ export function DiscoverInspector({
         className="panel stack-sm"
         data-testid="discover-contextual-inspector"
       >
-        <p className="status-label">SELECTED TERM</p>
-        <h3 style={{ margin: 0 }}>Candidate &amp; Occurrence Inspector</h3>
+        <p className="status-label">{t('discover.b03.selectedTerm')}</p>
+        <h3 style={{ margin: 0 }}>{t('discover.b03.candidateOccurrenceInspector')}</h3>
         <p className="muted small" style={{ margin: 0 }}>
-          Select a review group or occurrence to inspect its passage in context, surface variants,
-          why it was suggested, and existing Lexicon matches.
+          {t('discover.b03.selectAReviewGroupOrOccurrence')}
         </p>
       </aside>
     );
@@ -364,7 +366,7 @@ export function DiscoverInspector({
     >
       <div style={{ borderBottom: '1px solid var(--d-border)', paddingBottom: '0.65rem' }}>
         <p className="status-label" style={{ marginBottom: '0.2rem' }}>
-          SELECTED TERM
+          {t('discover.b03.selectedTerm')}
         </p>
         <div
           className="row-inline"
@@ -385,7 +387,7 @@ export function DiscoverInspector({
                 data-testid="inspector-badge-in-lexicon"
                 style={{ backgroundColor: '#dcfce7', color: '#166534', fontWeight: 600 }}
               >
-                Already in Lexicon ({activeMatchingConcepts.length})
+                {t('discover.b03.alreadyInLexicon')} ({activeMatchingConcepts.length})
               </span>
             )}
             {isStagedInCart && (
@@ -394,7 +396,7 @@ export function DiscoverInspector({
                 data-testid="inspector-badge-staged"
                 style={{ backgroundColor: '#eff6ff', color: '#1e40af', fontWeight: 600 }}
               >
-                Staged in Cart
+                {t('discover.b03.stagedInCart')}
               </span>
             )}
             {isRejected && (
@@ -402,7 +404,7 @@ export function DiscoverInspector({
                 className="tag"
                 style={{ backgroundColor: '#fef2f2', color: '#991b1b', fontWeight: 600 }}
               >
-                Rejected in Session
+                {t('discover.b03.rejectedInSession')}
               </span>
             )}
           </div>

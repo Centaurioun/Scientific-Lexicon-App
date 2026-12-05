@@ -1,22 +1,25 @@
 'use client';
 
-import Link from 'next/link';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { ContextualHelp } from '@/components/ContextualHelp';
 import type { ChangeEvent } from 'react';
 import type { TopNRecommendationLimit, selectTopNRecommendedReviewGroups } from '@/application/candidate-quality';
 import type { DiscoverWorkspaceLayoutMode } from '@/application/document-session-context';
 import type { BlockExtractionCoverage } from '@/application/extraction-chunked';
-import type { DocumentScopePreset } from '@/domain/document-input';
+import type { DocumentFormat, DocumentScopePreset } from '@/domain/document-input';
 import { resolveChunkedDocumentCapacityBounds, type ProcessingLimits } from '@/domain/processing-limits';
 import type { DiscoverSourceLanguageMode } from './bulk-approval-coordinator';
 
 /** Controlled setup: policy invalidation, cancellation and analysis stay parent-owned. */
 export function DiscoverDocumentSetup({
-  processingLimits, sourceLanguage, researchField, documentScope, topN, sourceText,
+  processingLimits, inputFormat, onInputFormatChange, sourceLanguage, researchField, documentScope, topN, sourceText,
   applying, analyzing, loadingLibrary, processingLimitsReady, hasSnapshot,
   onLanguageChange, onResearchFieldChange, onDocumentScopeChange, onChangeTopN,
   onSourceTextChange, onFileChange, onAnalyze, onCancelAnalysis, onClearSession,
 }: {
   processingLimits: ProcessingLimits;
+  inputFormat: Exclude<DocumentFormat,'docx'>;
+  onInputFormatChange: (value: Exclude<DocumentFormat,'docx'>)=>void;
   sourceLanguage: DiscoverSourceLanguageMode;
   researchField: string;
   documentScope: DocumentScopePreset;
@@ -37,56 +40,79 @@ export function DiscoverDocumentSetup({
   onCancelAnalysis: () => void;
   onClearSession: () => void;
 }) {
+  const { t, locale } = useUiLocale();
+  const busy = applying || analyzing;
+  const sample = sourceLanguage==='tr'
+    ? 'Periodontitis diş destek dokularını etkiler. Periodontal ligament hücreleri TNF-α eksprese eder.'
+    : sourceLanguage==='mixed'
+      ? 'Periodontal ligament cells express TNF-α. Periodontitis diş destek dokularını etkiler.'
+      : 'Periodontal ligament cells express TNF-α and CD4+. Periodontitis affects tooth-supporting tissues.';
+  const bounds = resolveChunkedDocumentCapacityBounds(processingLimits);
   return (
-    <section className="panel stack-md" aria-labelledby="source-input-heading">
-      <div className="panel-header" style={{ marginBottom: 0 }}>
-        <div>
-          <p className="status-label">DISCOVER · DOCUMENT SETUP (BROWSER-LOCAL)</p>
-          <h2 id="source-input-heading">Find scientific terms in a manuscript</h2>
-          <p className="muted small" style={{ marginTop: '0.2rem' }}>
-            Paste or upload a scientific text. Your document is analyzed in temporary browser
-            memory and is not saved unless you explicitly retain it.
-          </p>
-        </div>
-        {(() => {
-          const bounds = resolveChunkedDocumentCapacityBounds(processingLimits);
-          return (
-            <div className="small muted">
-              Bounded limits: {bounds.maxTxtInputBytes.toLocaleString('en-US')} TXT/MD bytes ·{' '}
-              {bounds.maxWholeDocumentUtf16CodeUnits.toLocaleString('en-US')} whole-doc UTF-16 chars ({bounds.maxPerBlockUtf16CodeUnits.toLocaleString('en-US')}/block) ·{' '}
-              {bounds.maxWholeRunCandidateOccurrences.toLocaleString('en-US')} whole-run / {bounds.maxPerBlockCandidateOccurrences.toLocaleString('en-US')} per-block occurrence spans (strict reject, no partial results)
-            </div>
-          );
-        })()}
+    <section className="panel stack-md" aria-labelledby="source-input-heading" data-testid="discover-document-entry">
+      <div>
+        <h2 id="source-input-heading">{t('discover.b03.findScientificTermsInAManuscript')}</h2>
+        <p className="small muted">{t('discover.b03.pasteTextOrSelectALocal')}</p>
+        <p className="small" data-testid="discover-test-boundary">{t('discover.b03.testExamplesOnlyRealDocumentsNot')}</p>
       </div>
-    
-      <div
-        className="form-grid"
-        data-testid="discover-setup-options"
-        style={{
-          padding: '0.75rem 0.9rem',
-          background: 'var(--d-bg)',
-          border: '1px solid var(--d-border)',
-          borderRadius: '0.5rem',
-        }}
-      >
+      <div className="field">
+        <label htmlFor="source-text-area">{t('discover.b03.scientificSourceText')}</label>
+        <textarea id="source-text-area" className="textarea" value={sourceText}
+          onChange={event=>onSourceTextChange(event.target.value)} disabled={applying}
+          placeholder={t('discover.b03.pasteEnglishTurkishOrMixedScientific')} />
+      </div>
+      <div className="toolbar" style={{marginBottom:0}}>
         <div className="field">
-          <label htmlFor="discover-language-select">Language</label>
-          <select
-            id="discover-language-select"
-            className="select"
-            value={sourceLanguage}
-            onChange={onLanguageChange}
-            disabled={applying}
-          >
-            <option value="en">English</option>
-            <option value="tr">Turkish</option>
-            <option value="mixed">Mixed (EN / TR)</option>
+          <label htmlFor="txt-file-input">{t('discover.b03.orLoadLocalUtf8Txt')}</label>
+          <input id="txt-file-input" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown"
+            className="input" disabled={applying} onChange={event=>void onFileChange(event)}/>
+        </div>
+        <button type="button" className="btn" data-testid="discover-example-text"
+          disabled={busy||sourceText.length>0}
+          onClick={()=>{if(!busy&&!sourceText.length)onSourceTextChange(sample);}}>
+          {t('discover.b03.loadExampleText')}
+        </button>
+        <span className="small muted">{t('discover.b03.exampleLoadingIsAvailableWhenThe')}</span>
+      </div>
+      <div className="form-grid" data-testid="discover-setup-options">
+        <div className="field">
+          <div className="row-inline">
+            <label htmlFor="discover-language-select">{t('discover.b03.language')}</label>
+            <ContextualHelp label={t('home.documentHelp')}
+              description={t('discover.b03.chooseTheDocumentLanguageIndependentlyOf')}
+              example={t('discover.b03.chooseMixedForAnEnglishAbstract')}/>
+          </div>
+          <select id="discover-language-select" className="select" value={sourceLanguage} onChange={onLanguageChange} disabled={applying}>
+            <option value="en">{t('discover.b03.english')}</option>
+            <option value="tr">{t('discover.b03.turkish')}</option>
+            <option value="mixed">{t('discover.b03.mixedEnTr')}</option>
           </select>
         </div>
-    
         <div className="field">
-          <label htmlFor="discover-field-select">Research field</label>
+          <label htmlFor="input-format-select">{t('discover.b03.sourceDocumentFormat')}</label>
+          <select id="input-format-select" className="select" value={inputFormat} disabled={applying||analyzing||!processingLimitsReady}
+            onChange={event=>onInputFormatChange(event.target.value as Exclude<DocumentFormat,'docx'>)}>
+            <option value="txt">{t('discover.b03.plainTextTxt')}</option>
+            <option value="markdown">{t('discover.b03.structuredMarkdownMd')}</option>
+          </select>
+          <ContextualHelp label={t('discover.b03.aboutSourceFormat')}
+            description={t('discover.b03.markdownExcludesCodeFencesInlineCode')}/>
+        </div>
+      </div>
+      {sourceLanguage!=='en'&&<div className="banner banner-warning small" data-testid="discover-turkish-language-notice">
+        {t('discover.b03.turkishAndMixedCandidatesUseLanguage')}
+      </div>}
+      <div className="row-inline">
+        <button type="button" className="btn btn-primary" disabled={analyzing||applying||loadingLibrary||!processingLimitsReady||!hasSnapshot||!sourceText.trim()}
+          onClick={()=>void onAnalyze()}>{analyzing?(t('discover.b03.analyzingLocally')):(t('discover.b03.analyzeLocally'))}</button>
+        {analyzing&&<button type="button" className="btn btn-danger" onClick={onCancelAnalysis}>{t('discover.b03.cancelAnalysis')}</button>}
+        <button type="button" className="btn" onClick={onClearSession} disabled={applying||(analyzing&&!sourceText)}>{t('discover.b03.clearSession')}</button>
+      </div>
+      <details data-testid="discover-document-options">
+        <summary>{t('discover.b03.documentScopeAndRecommendations')}</summary>
+        <div className="form-grid" style={{marginTop:'0.75rem'}}>
+        <div className="field">
+          <label htmlFor="discover-field-select">{t('discover.b03.researchField')}</label>
           <select
             id="discover-field-select"
             className="select"
@@ -94,14 +120,14 @@ export function DiscoverDocumentSetup({
             onChange={onResearchFieldChange}
             disabled={applying}
           >
-            <option value="Periodontology / dentistry">Periodontology / dentistry</option>
-            <option value="Biomedical / clinical">Biomedical / clinical</option>
-            <option value="General scientific">General scientific</option>
+            <option value="Periodontology / dentistry">{t('discover.b03.periodontologyDentistry')}</option>
+            <option value="Biomedical / clinical">{t('discover.b03.biomedicalClinical')}</option>
+            <option value="General scientific">{t('discover.b03.generalScientific')}</option>
           </select>
         </div>
     
         <div className="field">
-          <label htmlFor="discover-scope-select">Document scope</label>
+          <label htmlFor="discover-scope-select">{t('discover.b03.documentScope')}</label>
           <select
             id="discover-scope-select"
             data-testid="discover-scope-select"
@@ -111,17 +137,17 @@ export function DiscoverDocumentSetup({
             disabled={applying}
           >
             <option value="main-text-and-methods">
-              Main text and methods (exclude references, declarations &amp; tables)
+              {t('discover.b03.mainTextAndMethodsExcludeReferences')}
             </option>
             <option value="main-text-tables-and-legends">
-              Main text, tables and legends (exclude references &amp; declarations)
+              {t('discover.b03.mainTextTablesAndLegendsExclude')}
             </option>
-            <option value="all-eligible-sections">All eligible sections</option>
+            <option value="all-eligible-sections">{t('discover.b03.allEligibleSections')}</option>
           </select>
         </div>
     
         <div className="field">
-          <label htmlFor="discover-top-n-select">Recommended terms to highlight (Top-N)</label>
+          <label htmlFor="discover-top-n-select">{t('discover.b03.recommendedTermsToHighlightTopN')}</label>
           <select
             id="discover-top-n-select"
             data-testid="discover-top-n-select"
@@ -135,88 +161,22 @@ export function DiscoverDocumentSetup({
             }}
             disabled={applying}
           >
-            <option value="50">Top 50 recommended</option>
-            <option value="100">Top 100 recommended (default)</option>
-            <option value="250">Top 250 recommended</option>
-            <option value="500">Top 500 recommended</option>
-            <option value="all">All eligible scientific terms</option>
+            <option value="50">{t('discover.b03.top50Recommended')}</option>
+            <option value="100">{t('discover.b03.top100RecommendedDefault')}</option>
+            <option value="250">{t('discover.b03.top250Recommended')}</option>
+            <option value="500">{t('discover.b03.top500Recommended')}</option>
+            <option value="all">{t('discover.b03.allEligibleScientificTerms')}</option>
           </select>
           <span className="small muted">
-            This is a recommendation count after full scope analysis, not an analysis capacity
-            limit.
+            {t('discover.b03.thisIsARecommendationCountAfter')}
           </span>
         </div>
-      </div>
-    
-      {sourceLanguage !== 'en' && (
-        <div
-          className="banner banner-warning row-between"
-          data-testid="discover-turkish-language-notice"
-          style={{ flexWrap: 'wrap', gap: '0.6rem' }}
-        >
-          <div className="small">
-            <strong>
-              {sourceLanguage === 'tr' ? 'Turkish' : 'Mixed (EN / TR)'} language policy active:
-            </strong>{' '}
-            Discovered candidates are tagged using language-aware rules (<code>tr</code> for
-            Turkish surfaces). Because Wink POS tagging is English-calibrated, use the dedicated
-            Turkish suffix-aware morphology workbench for inflectional stem matching.
-          </div>
-          <Link className="btn btn-sm" href="/turkish">
-            Open Turkish morphology workbench
-          </Link>
+
         </div>
-      )}
-    
-      <div className="field">
-        <label htmlFor="source-text-area">English scientific source text</label>
-        <textarea
-          id="source-text-area"
-          className="textarea"
-          value={sourceText}
-          onChange={(event) => onSourceTextChange(event.target.value)}
-          disabled={applying}
-          placeholder="Paste synthetic English scientific text or Markdown (e.g., Periodontal ligament-derived stem cells express TNF-α and Na+/K+-ATPase.)"
-        />
-      </div>
-    
-      <div className="toolbar" style={{ marginBottom: 0 }}>
-        <div className="field">
-          <label htmlFor="txt-file-input">Or load local UTF-8 .txt or .md file</label>
-          <input
-            id="txt-file-input"
-            type="file"
-            accept=".txt,.md,.markdown,text/plain,text/markdown"
-            className="input"
-            disabled={applying}
-            onChange={(event) => void onFileChange(event)}
-          />
-        </div>
-    
-        <div className="row-inline">
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={analyzing || loadingLibrary || !processingLimitsReady || !hasSnapshot || sourceText.trim().length === 0}
-            onClick={() => void onAnalyze()}
-          >
-            {analyzing ? 'Analyzing locally…' : 'Analyze locally'}
-          </button>
-          {analyzing && (
-            <button type="button" className="btn btn-danger" onClick={onCancelAnalysis}>
-              Cancel analysis
-            </button>
-          )}
-          <button
-            type="button"
-            className="btn"
-            onClick={onClearSession}
-            disabled={analyzing && !sourceText}
-          >
-            Clear session
-          </button>
-        </div>
-      </div>
+        <details className="small muted"><summary>{t('discover.b03.inputLimits')}</summary>
+          {bounds.maxTxtInputBytes.toLocaleString(locale)} bytes · {bounds.maxWholeDocumentUtf16CodeUnits.toLocaleString(locale)} UTF-16 ({bounds.maxPerBlockUtf16CodeUnits}/block) · {bounds.maxWholeRunCandidateOccurrences.toLocaleString(locale)} / {bounds.maxPerBlockCandidateOccurrences.toLocaleString(locale)} {t('discover.b03.occurrencesNoPartialResults')}
+        </details>
+      </details>
     </section>
   );
 }
@@ -243,18 +203,15 @@ export function DiscoverSessionStrip({
   onOpenAnalysisSettings: () => void;
   analysisSettingsOpen: boolean;
 }) {
+  const { t } = useUiLocale();
   return (
     <div className="d-session-strip" data-testid="discover-session-strip">
       <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
         <strong>
-          Document: Temporary manuscript session
+          {t('discover.b03.documentTemporaryManuscriptSession')}
         </strong>
         <span className="tag">
-          {sourceLanguage === 'en'
-            ? 'English'
-            : sourceLanguage === 'tr'
-              ? 'Turkish'
-              : 'Mixed (EN / TR)'}
+          {sourceLanguage==='en'?(t('discover.b03.english')):sourceLanguage==='tr'?(t('discover.b03.turkish')):(t('discover.b03.mixedEnTr'))}
         </span>
         <span className="tag">{researchField}</span>
         <span className="tag">
@@ -285,12 +242,12 @@ export function DiscoverSessionStrip({
         )}
       </div>
       <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
-        <span className="small muted" data-testid="discover-review-scope">{visibleGroupsCount} groups in current filter · {selectedCount} selected across the run</span>
-        <button type="button" className="btn btn-sm" aria-expanded={analysisSettingsOpen} onClick={onOpenAnalysisSettings}>Analysis settings</button>
+        <span className="small muted" data-testid="discover-review-scope">{visibleGroupsCount} {t('discover.b03.groupsInCurrentFilter')} · {selectedCount} {t('discover.b03.selectedAcrossTheRun')}</span>
+        <button type="button" className="btn btn-sm" aria-expanded={analysisSettingsOpen} onClick={onOpenAnalysisSettings}>{t('discover.b03.analysisSettings')}</button>
         <span className={sourceRetained ? 'tag tag-green' : 'tag tag-amber'}>
-          {sourceRetained ? 'Retained locally' : 'Temporary — source not saved'}
+          {sourceRetained ? (t('discover.b03.retainedLocally')) : (t('discover.b03.temporarySourceNotSaved'))}
         </span>
-        <div className="tabs" role="group" aria-label="Unified Discover view switcher">
+        <div className="tabs" role="group" aria-label={t('discover.b03.unifiedDiscoverViewSwitcher')}>
           <button
             type="button"
             className="tab-btn"
@@ -298,7 +255,7 @@ export function DiscoverSessionStrip({
             aria-pressed={primaryLayout === 'research'}
             onClick={() => onChangeLayoutMode('research')}
           >
-            Research
+            {t('discover.b03.research')}
           </button>
           <button
             type="button"
@@ -307,7 +264,7 @@ export function DiscoverSessionStrip({
             aria-pressed={primaryLayout === 'reading'}
             onClick={() => onChangeLayoutMode('reading')}
           >
-            Reading
+            {t('discover.b03.reading')}
           </button>
           <button
             type="button"
@@ -316,7 +273,7 @@ export function DiscoverSessionStrip({
             aria-pressed={aiAssistanceOpen}
             onClick={() => onChangeLayoutMode('ai-assistance')}
           >
-            AI assistance
+            {t('discover.b03.aiAssistance')}
           </button>
         </div>
       </div>
@@ -331,39 +288,40 @@ export function DiscoverRunMetrics({
   totalReviewGroupsCount: number;
   queuedBatchCount: number;
 }) {
+  const { t } = useUiLocale();
   return (
     <div className="metrics-strip" style={{ marginBottom: 0 }}>
       <div className="metric-chip">
-        <span>Review groups</span>
+        <span>{t('discover.b03.reviewGroups')}</span>
         <strong data-testid="review-group-total">{totalReviewGroupsCount}</strong>
       </div>
       <div className="metric-chip">
-        <span>Occurrences</span>
+        <span>{t('discover.b03.occurrences')}</span>
         <strong data-testid="occurrence-total">{counts.total}</strong>
       </div>
       <div className="metric-chip">
-        <span>Unique concepts matched</span>
+        <span>{t('discover.b03.uniqueConceptsMatched')}</span>
         <strong>{counts.uniqueConcepts}</strong>
       </div>
       <div className="metric-chip">
-        <span>Unique expressions matched</span>
+        <span>{t('discover.b03.uniqueExpressionsMatched')}</span>
         <strong>{counts.uniqueExpressions}</strong>
       </div>
       <div className="metric-chip">
-        <span>Known forms</span>
+        <span>{t('discover.b03.knownForms')}</span>
         <strong>{counts.known}</strong>
       </div>
       <div className="metric-chip">
-        <span>New candidates</span>
+        <span>{t('discover.b03.newCandidates')}</span>
         <strong>{counts.newCand}</strong>
       </div>
       <div className="metric-chip">
-        <span>Ambiguous / possible</span>
+        <span>{t('discover.b03.ambiguousPossible')}</span>
         <strong>{counts.ambiguous}</strong>
       </div>
       {queuedBatchCount > 0 && (
         <div className="metric-chip">
-          <span>Queued bulk batches</span>
+          <span>{t('discover.b03.queuedBulkBatches')}</span>
           <strong data-testid="queued-bulk-batches-count">{queuedBatchCount}</strong>
         </div>
       )}
@@ -380,13 +338,14 @@ export function DiscoverSelectionBar({
   onClearSelection: () => void;
   onPreviewChanges: () => void;
 }) {
+  const { t } = useUiLocale();
   return (
     <>
       {/* OP03: Sticky bottom approval bar when items are selected */}
       {selectedCount > 0 && (
         <div className="d-action-bar" data-testid="discover-sticky-approval-bar">
           <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
-            <strong>{selectedCount} selected</strong>
+            <strong>{selectedCount} {t('discover.b03.selected')}</strong>
             <span className="small muted">
               Review selected groups before saving · Lexicon · no additional source retention in this action
             </span>
@@ -398,7 +357,7 @@ export function DiscoverSelectionBar({
               disabled={applying}
               onClick={onClearSelection}
             >
-              Clear selection
+              {t('discover.b03.clearSelection')}
             </button>
             <button
               type="button"
@@ -407,7 +366,7 @@ export function DiscoverSelectionBar({
               disabled={runIsStale || applying}
               onClick={() => void onPreviewChanges()}
             >
-              Preview changes ({selectedCount})
+              {t('discover.b03.previewChanges')} ({selectedCount})
             </button>
           </div>
         </div>

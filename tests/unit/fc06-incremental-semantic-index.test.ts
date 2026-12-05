@@ -1,5 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_DERIVED_SEMANTIC_DB_NAME,
@@ -1339,7 +1340,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
 
     const selectedGroup = discoverGroups[0]!;
     const inspectorHtml = renderToStaticMarkup(
-      React.createElement(DiscoverInspector, {
+      React.createElement(UiLocaleProvider,null,React.createElement(DiscoverInspector, {
         selectedGroup,
         selectedOccurrence: selectedGroup.occurrences[0]!,
         selectedRanked: null,
@@ -1358,7 +1359,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
         onLinkToExistingConcept: () => undefined,
         onStageCandidate: () => undefined,
         onRejectOccurrence: () => undefined,
-      }),
+      })),
     );
     expect(inspectorHtml).toContain('data-testid="inspector-run-hybrid-btn"');
     expect(inspectorHtml).toContain('data-testid="inspector-semantic-coverage"');

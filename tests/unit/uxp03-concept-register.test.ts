@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { lookupExpressions } from '@/application/library';
 import { ConceptRegister, projectConceptRegister } from '@/features/library/ConceptRegister';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { conceptFixture, expressionFixture, snapshotFixture, assertionFixture } from '../fixtures/canonical-v2';
 
 describe('UXP-03 compact concept register uses only direct lookup results', () => {
@@ -24,7 +25,7 @@ describe('UXP-03 compact concept register uses only direct lookup results', () =
     const concepts = Array.from({length:30}, (_,i) => conceptFixture('c-'+i));
     const expressions = concepts.map((c,i) => expressionFixture('e-'+i,c.id,'Synthetic '+i));
     const s = snapshotFixture({concepts,expressions});
-    const html = renderToStaticMarkup(React.createElement(ConceptRegister,{snapshot:s,matchedExpressions:expressions,selectedConceptId:null,onSelectConcept:()=>{}}));
+    const html = renderToStaticMarkup(React.createElement(UiLocaleProvider,null,React.createElement(ConceptRegister,{snapshot:s,matchedExpressions:expressions,selectedConceptId:null,onSelectConcept:()=>{}})));
     expect(html.match(/data-testid="lexicon-concept-row"/g)).toHaveLength(25);
     expect(html).toContain('of 30 matching concepts');
     expect(html).toContain('Next');

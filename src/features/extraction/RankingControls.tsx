@@ -1,5 +1,8 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { ContextualHelp } from '@/components/ContextualHelp';
+
 import type { CandidateGrammarMode } from '@/domain/candidate-evidence';
 import type { DictionaryPack } from '@/domain/dictionary-pack';
 import type { DocumentFormat } from '@/domain/document-input';
@@ -17,7 +20,6 @@ export interface RankingControlsProps {
   packError: string | null;
   disabled: boolean;
   onGrammarModeChange: (mode: CandidateGrammarMode) => void;
-  onInputFormatChange: (format: Exclude<DocumentFormat, 'docx'>) => void;
   onRankModeChange: (mode: RankMode) => void;
   onGroupedViewChange: (grouped: boolean) => void;
   onEnableEnglishAdvisoryMorphologyChange?: (enabled: boolean) => void;
@@ -39,7 +41,6 @@ export function RankingControls({
   packError,
   disabled,
   onGrammarModeChange,
-  onInputFormatChange,
   onRankModeChange,
   onGroupedViewChange,
   onEnableEnglishAdvisoryMorphologyChange,
@@ -48,24 +49,25 @@ export function RankingControls({
   onClearDictionaryPack,
   onUsePackAsHintsChange,
 }: RankingControlsProps) {
+  const { t } = useUiLocale();
   return (
     <section className="panel stack-sm" aria-labelledby="scientific-controls-heading">
       <div className="panel-header" style={{ marginBottom: 0 }}>
         <div>
-          <p className="status-label">SCIENTIFIC EXTRACTION &amp; RANKING CONTROLS (WP02)</p>
-          <h2 id="scientific-controls-heading">Grammar, input format, ranking &amp; local pack</h2>
+          <p className="status-label">{t('discover.b03.scientificExtractionAndRanking')}</p>
+          <h2 id="scientific-controls-heading">{t('discover.b03.grammarRankingAndLocalDictionary')}</h2>
         </div>
         <div className="row-inline">
           <span className="tag">
-            {grammarMode === 's1-grammar-1' ? 'S1 baseline active' : 'S2 experimental active'}
+            {grammarMode === 's1-grammar-1' ? (t('discover.b03.baselineGrammarActive')) : (t('discover.b03.experimentalGrammarActive'))}
           </span>
-          <span className="tag tag-amber">DOCX blocked (awaiting G1)</span>
+          <span className="tag tag-amber">{t('discover.b03.docxNotSupported')}</span>
         </div>
       </div>
 
       <div className="form-grid">
         <div className="field">
-          <label htmlFor="grammar-mode-select">Candidate grammar mode</label>
+          <label htmlFor="grammar-mode-select">{t('discover.b03.candidateGrammarMode')}</label>
           <select
             id="grammar-mode-select"
             className="select"
@@ -73,36 +75,16 @@ export function RankingControls({
             disabled={disabled}
             onChange={(event) => onGrammarModeChange(event.target.value as CandidateGrammarMode)}
           >
-            <option value="s1-grammar-1">S1 Baseline (s1-grammar-1)</option>
-            <option value="s2-grammar-2">S2 Scientific Experimental (s2-grammar-2)</option>
+            <option value="s1-grammar-1">{t('discover.b03.s1BaselineS1Grammar1')}</option>
+            <option value="s2-grammar-2">{t('discover.b03.s2ScientificExperimentalS2Grammar2')}</option>
           </select>
           <span className="muted small">
-            Switching grammar clears any prior run so S1 and S2 outputs never mix.
+            {t('discover.b03.switchingGrammarClearsAnyPriorRun')}
           </span>
         </div>
 
         <div className="field">
-          <label htmlFor="input-format-select">Source document format</label>
-          <select
-            id="input-format-select"
-            className="select"
-            value={inputFormat}
-            disabled={disabled}
-            onChange={(event) =>
-              onInputFormatChange(event.target.value as Exclude<DocumentFormat, 'docx'>)
-            }
-          >
-            <option value="txt">Plain text (.txt)</option>
-            <option value="markdown">Structured Markdown (.md)</option>
-          </select>
-          <span className="muted small">
-            Markdown excludes code fences, inline code, and link URLs without fabricating offsets.
-            DOCX is disabled pending separate G1 dependency qualification.
-          </span>
-        </div>
-
-        <div className="field">
-          <label htmlFor="rank-mode-select">Candidate ordering / ranking</label>
+          <label htmlFor="rank-mode-select">{t('discover.b03.candidateOrderingRanking')}</label>
           <select
             id="rank-mode-select"
             className="select"
@@ -110,14 +92,16 @@ export function RankingControls({
             disabled={disabled}
             onChange={(event) => onRankModeChange(event.target.value as RankMode)}
           >
-            <option value="source-order">Source order (document offset)</option>
-            <option value="frequency">Raw frequency f(a)</option>
-            <option value="c-value">Canonical multiword C-value (unigrams separate)</option>
+            <option value="source-order">{t('discover.b03.sourceOrderDocumentOffset')}</option>
+            <option value="frequency">{t('discover.b03.rawFrequencyFA')}</option>
+            <option value="c-value">{t('discover.b03.canonicalMultiwordCValueUnigramsSeparate')}</option>
           </select>
           <span className="muted small">
-            Display-only session ranking; shows raw features only (never calibrated confidence) and
-            never modifies the library.
+            {t('discover.b03.displayOnlySessionRankingShowsRaw')}
           </span>
+          <ContextualHelp label={t('discover.b03.aboutCandidateRanking')}
+            description={t('discover.b03.frequencyCountsOccurrencesCValueRanks')}
+            example={t('discover.b03.examplePeriodontalLigamentAndPeriodontalLigament')}/>
         </div>
       </div>
 

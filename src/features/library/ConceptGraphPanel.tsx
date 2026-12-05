@@ -229,7 +229,9 @@ export function ConceptGraphPanel({
     e.preventDefault();
     const fromId = newFromId || selectedConceptId || '';
     const toId = newToId;
-    if (!fromId || !toId || fromId === toId) return;
+    if (disabled || !fromId || !toId || fromId === toId ||
+        !snapshot.concepts.some(c=>c.id===fromId&&c.lifecycleStatus==='active') ||
+        !snapshot.concepts.some(c=>c.id===toId&&c.lifecycleStatus==='active')) return;
     void handleProposeRelation(fromId, toId, newRelationKind);
   };
 
@@ -601,7 +603,10 @@ export function ConceptGraphPanel({
           type="submit"
           className="btn btn-sm btn-primary"
           data-testid="propose-graph-relation-btn"
-          disabled={disabled}
+          disabled={disabled || !(newFromId || selectedConceptId) || !newToId ||
+            (newFromId || selectedConceptId) === newToId ||
+            !snapshot.concepts.some(c=>c.id===(newFromId||selectedConceptId)&&c.lifecycleStatus==='active') ||
+            !snapshot.concepts.some(c=>c.id===newToId&&c.lifecycleStatus==='active')}
         >
           Preview Relation Change
         </button>

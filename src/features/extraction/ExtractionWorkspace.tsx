@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-matcher';
 import { BrowserLocalNlpEngine } from '@/adapters/nlp/wink-engine';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -153,6 +153,7 @@ const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
 ];
 
 export function ExtractionWorkspace() {
+  const { t } = useUiLocale();
   const documentContext = useDocumentContext();
   const globalSearch = useOptionalGlobalSearch();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
@@ -1901,27 +1902,11 @@ export function ExtractionWorkspace() {
       <main className="workspace-container-wide stack-md discover-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">LOCAL SCIENTIFIC TERMINOLOGY DISCOVERY</p>
-            <h1>Discover terminology</h1>
+            <p className="eyebrow">{t('discover.b03.localScientificTerminologyDiscovery')}</p>
+            <h1>{t('nav.discover')}</h1>
             <p className="muted small">
-              Analyze locally, inspect occurrences in context, and review terminology before saving.
-              Temporary source by default; no external transfer without explicit opt-in consent.
+              {t('discover.b03.analyzeLocallyInspectOccurrencesInContext')}
             </p>
-          </div>
-          <div className="row-inline">
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="toggle-advanced-settings-btn"
-              aria-expanded={showAdvancedSettings}
-              onClick={() => setShowAdvancedSettings((v) => !v)}
-            >
-              {showAdvancedSettings
-                ? 'Hide Processing Limits & Grammar Settings'
-                : 'Show Processing Limits & Grammar Settings'}
-            </button>
-            <span className="tag">Session-only default</span>
-            <span className="tag tag-amber">Unvalidated ATE (pre-G5)</span>
           </div>
         </div>
 
@@ -1951,48 +1936,18 @@ export function ExtractionWorkspace() {
           </div>
         )}
 
-        {run && <div className="banner banner-warning small" role="note" data-testid="discover-invalidation-warning">Editing the source or analysis policy invalidates this run and can discard unsaved selections and staged review. Finish reviewing changes first. Switching Research / Reading or changing display filters does not clear the run.</div>}
+        {run && <div className="banner banner-warning small" role="note" data-testid="discover-invalidation-warning">{t('discover.b03.editingTheSourceOrAnalysisPolicy')}</div>}
 
-        {showAdvancedSettings && (
-          <>
-            <ProcessingLimitsPanel
-              limits={processingLimits}
-              disabled={!processingLimitsReady || analyzing || applying}
-              notice={processingLimitsNotice}
-              onSave={handleSaveProcessingLimits}
-            />
-
-            <RankingControls
-              grammarMode={grammarMode}
-              inputFormat={inputFormat}
-              rankMode={rankMode}
-              groupedView={groupedView}
-              enableEnglishAdvisoryMorphology={enableEnglishAdvisoryMorphology}
-              enableAcademicMarkupExclusion={enableAcademicMarkupExclusion}
-              dictionaryPack={dictionaryPack}
-              usePackAsHints={usePackAsHints}
-              packError={packError}
-              disabled={!processingLimitsReady || analyzing || applying}
-              onGrammarModeChange={handleGrammarModeChange}
-              onInputFormatChange={handleInputFormatChange}
-              onRankModeChange={(nextRank) => setRankMode(nextRank)}
-              onGroupedViewChange={(grouped) => setGroupedView(grouped)}
-              onEnableEnglishAdvisoryMorphologyChange={handleEnableEnglishAdvisoryMorphologyChange}
-              onEnableAcademicMarkupExclusionChange={handleEnableAcademicMarkupExclusionChange}
-              onDictionaryPackUpload={(file) => void handleDictionaryPackUpload(file)}
-              onClearDictionaryPack={handleClearDictionaryPack}
-              onUsePackAsHintsChange={handleUsePackAsHintsChange}
-            />
-          </>
-        )}
 
         {run && <div className="row-inline" style={{justifyContent:'space-between'}}>
-          <button type="button" className="btn btn-sm" data-testid="discover-toggle-source-setup" aria-expanded={!sourceSetupCollapsed} aria-controls="discover-source-setup" onClick={() => setSourceSetupCollapsed(value => !value)}>{sourceSetupCollapsed ? 'Show source setup' : 'Collapse source setup'}</button>
+          <button type="button" className="btn btn-sm" data-testid="discover-toggle-source-setup" aria-expanded={!sourceSetupCollapsed} aria-controls="discover-source-setup" onClick={() => setSourceSetupCollapsed(value => !value)}>{sourceSetupCollapsed ? (t('discover.b03.showSourceSetup')) : (t('discover.b03.collapseSourceSetup'))}</button>
           <span className="small muted">{run.text.length.toLocaleString('en-US')} UTF-16 chars · existing analysis</span>
         </div>}
         <div id="discover-source-setup" hidden={Boolean(run && sourceSetupCollapsed)}>
         <DiscoverDocumentSetup
           processingLimits={processingLimits}
+          inputFormat={inputFormat}
+          onInputFormatChange={handleInputFormatChange}
           sourceLanguage={sourceLanguage}
           researchField={researchField}
           documentScope={documentScope}
@@ -2043,6 +1998,44 @@ export function ExtractionWorkspace() {
           onClearSession={handleClearSession}
         />
         </div>
+        <div className="row-inline" style={{flexWrap:'wrap'}}>
+          <button type="button" className="btn btn-sm" data-testid="toggle-advanced-settings-btn"
+            aria-expanded={showAdvancedSettings} onClick={()=>setShowAdvancedSettings(v=>!v)}>
+            {showAdvancedSettings ? (t('discover.b03.hideAdvancedAnalysisSettings')) : (t('discover.b03.advancedAnalysisSettings'))}
+          </button>
+          <span className="small muted">{t('discover.b03.termSuggestionsRequireScientificReviewAccuracy')}</span>
+        </div>
+        {showAdvancedSettings && (
+          <>
+            <ProcessingLimitsPanel
+              limits={processingLimits}
+              disabled={!processingLimitsReady || analyzing || applying}
+              notice={processingLimitsNotice}
+              onSave={handleSaveProcessingLimits}
+            />
+
+            <RankingControls
+              grammarMode={grammarMode}
+              inputFormat={inputFormat}
+              rankMode={rankMode}
+              groupedView={groupedView}
+              enableEnglishAdvisoryMorphology={enableEnglishAdvisoryMorphology}
+              enableAcademicMarkupExclusion={enableAcademicMarkupExclusion}
+              dictionaryPack={dictionaryPack}
+              usePackAsHints={usePackAsHints}
+              packError={packError}
+              disabled={!processingLimitsReady || analyzing || applying}
+              onGrammarModeChange={handleGrammarModeChange}
+              onRankModeChange={(nextRank) => setRankMode(nextRank)}
+              onGroupedViewChange={(grouped) => setGroupedView(grouped)}
+              onEnableEnglishAdvisoryMorphologyChange={handleEnableEnglishAdvisoryMorphologyChange}
+              onEnableAcademicMarkupExclusionChange={handleEnableAcademicMarkupExclusionChange}
+              onDictionaryPackUpload={(file) => void handleDictionaryPackUpload(file)}
+              onClearDictionaryPack={handleClearDictionaryPack}
+              onUsePackAsHintsChange={handleUsePackAsHintsChange}
+            />
+          </>
+        )}
 
         {/* Results full-width 3-pane scientific workspace */}
         {run && snapshot && (
@@ -2203,7 +2196,7 @@ export function ExtractionWorkspace() {
                         AI Review
                       </button>
                     </div>
-                    <span className="tag tag-mono">{run.algorithmVersion}</span>
+                    <details className="small"><summary>{t('shell.details')}</summary><span className="mono">{run.algorithmVersion}</span></details>
                   </div>
                 </div>
 
@@ -2239,12 +2232,6 @@ export function ExtractionWorkspace() {
                     >
                       Select as target document for Academic Studio
                     </button>
-                    <Link className="button button-ghost" href="/turkish">
-                      Open Turkish analysis
-                    </Link>
-                    <Link className="button button-ghost" href="/writing-qa">
-                      Open Writing QA &amp; alignment
-                    </Link>
                   </div>
                 )}
 

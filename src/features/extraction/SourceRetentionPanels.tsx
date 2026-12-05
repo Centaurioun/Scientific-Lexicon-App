@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import React from 'react';
 import type { LibrarySnapshot } from '@/domain/schema';
 
@@ -20,21 +22,20 @@ export function SourceRetentionOptInPanel({
   onRetentionConsentChange,
   onProposeRetainSource,
 }: SourceRetentionOptInPanelProps) {
+  const { t } = useUiLocale();
   return (
     <section className="panel stack-md" aria-labelledby="retention-opt-in-heading">
       <div>
-        <p className="status-label">OPTIONAL LOCAL SOURCE RETENTION (B5)</p>
-        <h2 id="retention-opt-in-heading">Explicit consent to retain current source text</h2>
+        <p className="status-label">{t('discover.b03.optionalLocalSourceRetention')}</p>
+        <h2 id="retention-opt-in-heading">{t('discover.b03.explicitConsentToRetainCurrentSource')}</h2>
         <p className="muted small">
-          By default, source text stays only in session RAM and disappears on reload. Saving
-          a concept does <strong>not</strong> save the source document. Retain a source only
-          if you want durable span provenance and cross-document retained evidence counts.
+          {t('discover.b03.byDefaultSourceTextStaysOnly')}
         </p>
       </div>
 
       <div className="form-grid">
         <div className="field">
-          <label htmlFor="retention-title-input">Source title for local retention</label>
+          <label htmlFor="retention-title-input">{t('discover.b03.sourceTitleForLocalRetention')}</label>
           <input
             id="retention-title-input"
             type="text"
@@ -55,9 +56,7 @@ export function SourceRetentionOptInPanel({
           disabled={runIsStale}
         />
         <span>
-          I explicitly consent to retain this source text locally in browser IndexedDB for
-          provenance spans. I understand that previously downloaded backup files cannot be
-          revoked if I delete this source later.
+          {t('discover.b03.iExplicitlyConsentToRetainThis')}
         </span>
       </label>
 
@@ -68,7 +67,7 @@ export function SourceRetentionOptInPanel({
           disabled={runIsStale || !retentionConsent || retentionTitle.trim().length === 0}
           onClick={onProposeRetainSource}
         >
-          Retain source locally
+          {t('discover.b03.retainSourceLocally')}
         </button>
       </div>
     </section>
@@ -86,6 +85,7 @@ export function PersistedRetainedSourcesPanel({
   highlightedDocumentId = null,
   onProposeDeleteRetained,
 }: PersistedRetainedSourcesPanelProps) {
+  const { t } = useUiLocale();
   return (
     <section
       className="panel stack-md"
@@ -93,32 +93,29 @@ export function PersistedRetainedSourcesPanel({
       data-testid="persisted-retained-sources-panel"
     >
       <div>
-        <p className="status-label">RETAINED LOCAL SOURCES</p>
+        <p className="status-label">{t('discover.b03.retainedLocalSources')}</p>
         <h2 id="retained-sources-heading">
-          Persisted source documents ({snapshot.documents.length})
+          {t('discover.b03.persistedSourceDocuments')} ({snapshot.documents.length})
         </h2>
         <p className="muted small">
-          Deleting a retained source atomically removes the document, its retained runs, and
-          linked provenance source pointers while preserving your concepts and expressions.
-          Any previously downloaded backup files remain under your local file control and
-          cannot be remotely revoked.
+          {t('discover.b03.deletingARetainedSourceAtomicallyRemoves')}
         </p>
       </div>
 
       {snapshot.documents.length === 0 ? (
         <p className="muted small" style={{ margin: 0 }}>
-          No source documents are persisted in IndexedDB.
+          {t('discover.b03.noSourceDocumentsArePersistedIn')}
         </p>
       ) : (
         <div className="table-wrap">
           <table className="data-table">
             <thead>
               <tr>
-                <th>Title</th>
-                <th>Length</th>
-                <th>Retained Runs</th>
-                <th>Created</th>
-                <th>Action</th>
+                <th>{t('discover.b03.title')}</th>
+                <th>{t('discover.b03.length')}</th>
+                <th>{t('discover.b03.retainedRuns')}</th>
+                <th>{t('discover.b03.created')}</th>
+                <th>{t('discover.b03.action')}</th>
               </tr>
             </thead>
             <tbody>
@@ -151,10 +148,10 @@ export function PersistedRetainedSourcesPanel({
                       <button
                         type="button"
                         className="btn btn-sm btn-danger"
-                        aria-label={`Delete retained source ${doc.title}`}
+                        aria-label={(t('discover.b03.deleteRetainedSource')) + doc.title}
                         onClick={() => onProposeDeleteRetained(doc.id)}
                       >
-                        Delete source
+                        {t('discover.b03.deleteSource')}
                       </button>
                     </td>
                   </tr>

@@ -9,6 +9,11 @@ test('UXP-06 review objectives and data task destinations are read-only until ex
   await page.getByRole('group',{name:'Find missing information'}).getByRole('button',{name:'Missing Turkish',exact:true}).click();
   await expect(page.getByTestId('f2-task-filter-select')).toHaveValue('missing-tr');
   await expect(page.getByTestId('selected-targets-count')).toHaveText('0 selected');
+  await expect(page.getByTestId('f2-active-kind-select')).toHaveValue('missing-tr');
+  await page.getByRole('group',{name:'Find missing information'}).getByRole('button',{name:'Missing English',exact:true}).click();
+  await expect(page.getByTestId('f2-active-kind-select')).toHaveValue('missing-en');
+  await expect(page.getByTestId('review-current-objective')).toContainText('Missing English');
+  await expect(page.getByTestId('selected-targets-count')).toHaveText('0 selected');
   await page.goto('/exchange');
   const tasks = page.getByTestId('data-management-task-cards');
   await expect(tasks.getByRole('link')).toHaveCount(5);

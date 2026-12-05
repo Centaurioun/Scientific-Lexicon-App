@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import { useEffect, useState } from 'react';
 import {
   MAX_CANDIDATE_OCCURRENCES,
@@ -18,6 +20,7 @@ interface ProcessingLimitsPanelProps {
 }
 
 export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: ProcessingLimitsPanelProps) {
+  const { t } = useUiLocale();
   const [draft, setDraft] = useState<ProcessingLimits>(limits);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,13 +45,11 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
       <div className="panel-header" style={{ marginBottom: 0 }}>
         <div>
           <p className="status-label">BROWSER-LOCAL OPERATIONAL PREFERENCES</p>
-          <h2 id="processing-limits-heading">Processing limits</h2>
+          <h2 id="processing-limits-heading">{t('discover.b03.processingLimits')}</h2>
         </div>
       </div>
       <p className="muted small" style={{ margin: 0 }}>
-        These preferences are stored in this browser only. They do not change terminology records,
-        approved changes, or saved backups. Analysis rejects excess input or occurrences; it never
-        returns a partial run.
+        {t('discover.b03.thesePreferencesAreStoredInThis')}
       </p>
       <p className="muted small" style={{ margin: 0 }}>
         Occurrences count distinct spans across known matches and new candidates. Same-span ambiguity
@@ -58,7 +59,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
       <form className="stack-sm" onSubmit={handleSubmit}>
         <div className="form-grid">
           <div className="field">
-            <label htmlFor="processing-max-txt-bytes">Maximum TXT input bytes</label>
+            <label htmlFor="processing-max-txt-bytes">{t('discover.b03.maximumTxtInputBytes')}</label>
             <input
               id="processing-max-txt-bytes"
               type="number"
@@ -73,7 +74,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
             <span className="muted small">1–{MAX_TXT_INPUT_BYTES.toLocaleString('en-US')} bytes; lower values only.</span>
           </div>
           <div className="field">
-            <label htmlFor="processing-max-text-units">Maximum text UTF-16 code units</label>
+            <label htmlFor="processing-max-text-units">{t('discover.b03.maximumTextUtf16CodeUnits')}</label>
             <input
               id="processing-max-text-units"
               type="number"
@@ -88,7 +89,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
             <span className="muted small">1–{MAX_TEXT_UTF16_CODE_UNITS.toLocaleString('en-US')} code units; lower values only.</span>
           </div>
           <div className="field">
-            <label htmlFor="processing-max-occurrences">Maximum candidate occurrences</label>
+            <label htmlFor="processing-max-occurrences">{t('discover.b03.maximumCandidateOccurrences')}</label>
             <input
               id="processing-max-occurrences"
               type="number"
@@ -106,7 +107,7 @@ export function ProcessingLimitsPanel({ limits, disabled, notice, onSave }: Proc
           </div>
         </div>
         <div className="row-inline">
-          <button type="submit" className="btn" disabled={disabled}>Save processing limits</button>
+          <button type="submit" className="btn" disabled={disabled}>{t('discover.b03.saveProcessingLimits')}</button>
           <span className="muted small" aria-live="polite">
             Effective: {limits.maxTxtInputBytes.toLocaleString('en-US')} TXT bytes ·{' '}
             {limits.maxTextUtf16CodeUnits.toLocaleString('en-US')} UTF-16 units ·{' '}

@@ -54,7 +54,7 @@ for (const count of [5_000, 10_000]) {
     await expect(groupedToggle).toBeEnabled();
     await groupedToggle.uncheck();
     await expect(groupedToggle).not.toBeChecked();
-    await page.getByLabel('English scientific source text').fill('CD4+. '.repeat(count));
+    await page.getByLabel('Scientific source text').fill('CD4+. '.repeat(count));
     const rows = page.getByTestId('candidate-row');
     const expectedPages = Math.ceil(count / 100);
     await startProbe(page);

@@ -19,7 +19,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     // 2. Navigate to Extraction and paste synthetic English text (session-only default)
     await page.getByRole('link', { name: 'Discover', exact: true }).click();
     await page
-      .getByLabel('English scientific source text')
+      .getByLabel('Scientific source text')
       .fill(
         `Periodontal ligament stem cells express TNF-α and CD4+ markers in ${SYNTHETIC_MARKER}.`,
       );
@@ -41,7 +41,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
 
     // 4. Reload extraction and confirm session-only source text is not persisted
     await page.reload();
-    await expect(page.getByLabel('English scientific source text')).toHaveValue('');
+    await expect(page.getByLabel('Scientific source text')).toHaveValue('');
 
     // 5. Open Library, verify TNF-α persisted, add Turkish expression
     await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
