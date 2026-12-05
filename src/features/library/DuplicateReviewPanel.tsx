@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   createHomonymOverrideDecisionOp,
@@ -73,6 +75,7 @@ export function DuplicateReviewPanel({
   onPropose,
   onSelectConcept,
 }: DuplicateReviewPanelProps) {
+  const {t}=useUiLocale();
   const [filterKind, setFilterKind] = useState<'all' | LexiconDuplicateClusterKind>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [homonymNoteByCluster, setHomonymNoteByCluster] = useState<Record<string, string>>({});
@@ -478,7 +481,7 @@ export function DuplicateReviewPanel({
   return (
     <section
       className="panel stack-md"
-      aria-label="Lexicon Duplicate Review"
+      aria-label={t('duplicate.aria')}
       data-testid="lexicon-duplicate-review-panel"
     >
       <div
@@ -491,29 +494,28 @@ export function DuplicateReviewPanel({
         }}
       >
         <div>
-          <p className="status-label">LEXICON / MEANING &amp; DUPLICATE REVIEW</p>
-          <h2 style={{ margin: '0.15rem 0' }}>Compare meanings &amp; resolve duplicate forms</h2>
+          <p className="status-label">{t('duplicate.label')}</p>
+          <h2 style={{ margin: '0.15rem 0' }}>{t('duplicate.title')}</h2>
           <p className="muted small" style={{ margin: 0 }}>
-            Same spelling does not mean the same concept. Compare meanings side by side before
-            deciding. No merge is ever proposed by default.
+            {t('duplicate.body')}
           </p>
         </div>
 
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
           <span className="tag" data-testid="duplicate-count-total">
-            Total Clusters: <strong>{review.counts.totalClusters}</strong>
+            {t('duplicate.total')} <strong>{review.counts.totalClusters}</strong>
           </span>
           <span className="tag" style={{ backgroundColor: '#fef2f2', color: '#991b1b' }}>
-            Same-Concept: <strong>{review.counts.sameConceptDuplicateClusters}</strong>
+            {t('duplicate.same')} <strong>{review.counts.sameConceptDuplicateClusters}</strong>
           </span>
           <span className="tag" style={{ backgroundColor: '#fffbeb', color: '#92400e' }}>
-            Cross-Concept: <strong>{review.counts.crossConceptExactClusters}</strong>
+            {t('duplicate.cross')} <strong>{review.counts.crossConceptExactClusters}</strong>
           </span>
           <span className="tag" style={{ backgroundColor: '#eff6ff', color: '#1e40af' }}>
-            Safe-Case Variants: <strong>{review.counts.safeCaseVariantClusters}</strong>
+            {t('duplicate.safe')} <strong>{review.counts.safeCaseVariantClusters}</strong>
           </span>
           <span className="tag">
-            Reviewed Homonyms: <strong>{review.counts.reviewedHomonymClusters}</strong>
+            {t('duplicate.reviewed')} <strong>{review.counts.reviewedHomonymClusters}</strong>
           </span>
         </div>
       </div>
@@ -534,13 +536,10 @@ export function DuplicateReviewPanel({
           >
             <div>
               <strong className="small">
-                Advisory Related Concepts &amp; Meaning Comparison (Read-Only Retrieval Neighbor
-                Check)
+                {t('duplicate.advisory')}
               </strong>
               <p className="muted small" style={{ margin: 0 }}>
-                Advisory neighbors are ranked via shared hybrid RRF or deterministic lexical
-                comparison. They never create a duplicate cluster, never auto-select a merge
-                target, and never assert scientific equivalence.
+                {t('duplicate.advisoryBody')}
               </p>
             </div>
             <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
@@ -581,10 +580,10 @@ export function DuplicateReviewPanel({
                   }
                 >
                   {advisoryQueryLoading
-                    ? 'Embedding query…'
+                    ? t('duplicate.embedding')
                     : ephemeralAdvisoryQueryRecord
-                      ? 'Re-run local semantic RRF'
-                      : 'Run local semantic RRF'}
+                      ? t('duplicate.rerun')
+                      : t('duplicate.run')}
                 </button>
               )}
             </div>
@@ -628,7 +627,7 @@ export function DuplicateReviewPanel({
               </span>
             </div>
             <div className="small muted" style={{ marginTop: '0.2rem' }}>
-              <strong>Approved definition:</strong>{' '}
+              <strong>{t('lexicon.storedDefinition')}:</strong>{' '}
               {(activeDefinitionsByConcept.get(focusedAdvisoryConcept.id) ?? [])[0] ??
                 'No active definition recorded.'}
             </div>
@@ -676,7 +675,7 @@ export function DuplicateReviewPanel({
                       {sug.matchedField ? ` · Matched field: ${sug.matchedField}` : ''}
                     </div>
                     <div className="small muted">
-                      <strong>Approved definition:</strong>{' '}
+                      <strong>{t('lexicon.storedDefinition')}:</strong>{' '}
                       {peerDefs[0]
                         ? peerDefs[0].length > 140
                           ? `${peerDefs[0].slice(0, 140)}…`
@@ -699,7 +698,7 @@ export function DuplicateReviewPanel({
                         className="btn btn-sm"
                         onClick={() => onSelectConcept(sug.conceptId)}
                       >
-                        Inspect concept
+                        {t('duplicate.inspect')}
                       </button>
                     </div>
                   </div>
@@ -712,7 +711,7 @@ export function DuplicateReviewPanel({
 
       <div className="toolbar" style={{ alignItems: 'flex-end' }}>
         <div className="field field-grow">
-          <label htmlFor="dup-review-search">Filter duplicate clusters</label>
+          <label htmlFor="dup-review-search">{t('duplicate.search')}</label>
           <input
             id="dup-review-search"
             type="search"
@@ -724,7 +723,7 @@ export function DuplicateReviewPanel({
           />
         </div>
         <div className="field">
-          <label htmlFor="dup-review-kind-select">Cluster kind</label>
+          <label htmlFor="dup-review-kind-select">{t('duplicate.kind')}</label>
           <select
             id="dup-review-kind-select"
             className="select"
@@ -753,8 +752,8 @@ export function DuplicateReviewPanel({
         <div className="empty-state" data-testid="duplicate-review-empty">
           <p>
             {review.counts.totalClusters === 0
-              ? 'No duplicate expressions or unresolved surface collisions detected in the active Lexicon.'
-              : 'No duplicate clusters match the current filter.'}
+              ? t('duplicate.noClusters')
+              : t('duplicate.noMatches')}
           </p>
         </div>
       ) : (
@@ -858,7 +857,7 @@ export function DuplicateReviewPanel({
                               className="btn btn-sm"
                               onClick={() => onSelectConcept(entry.concept.id)}
                             >
-                              Inspect all forms
+                              {t('duplicate.inspectForms')}
                             </button>
                           </div>
                         </div>
@@ -874,7 +873,7 @@ export function DuplicateReviewPanel({
                       }}
                       className="stack-xs"
                     >
-                      <strong>Do these records represent the same scientific meaning?</strong>
+                      <strong>{t('duplicate.decision')}</strong>
                       <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
                         <button
                           type="button"
@@ -882,7 +881,7 @@ export function DuplicateReviewPanel({
                           disabled={disabled}
                           onClick={() => void handleRecordHomonymReview(cluster)}
                         >
-                          Different meanings · keep separate
+                          {t('duplicate.keep')}
                         </button>
                         <button
                           type="button"
@@ -892,7 +891,7 @@ export function DuplicateReviewPanel({
                             void handleMergeConcepts(cluster, selectedSurvivingConceptId)
                           }
                         >
-                          Same meaning · compare merge impact
+                          {t('duplicate.mergeCompare')}
                         </button>
                         <button
                           type="button"
@@ -900,12 +899,11 @@ export function DuplicateReviewPanel({
                           disabled={disabled}
                           onClick={() => handleDeferDecision(cluster)}
                         >
-                          Not sure · defer
+                          {t('duplicate.defer')}
                         </button>
                       </div>
                       <p className="muted small" style={{ margin: 0 }}>
-                        Keeping both meanings does not delete or merge any record. A merge requires
-                        its own preview and approval.
+                        {t('duplicate.keepBody')}
                       </p>
                       {deferredNoticeByCluster[cluster.clusterId] && (
                         <div className="banner banner-info small">
@@ -983,7 +981,7 @@ export function DuplicateReviewPanel({
                                         })
                                       }
                                     >
-                                      Archive expression
+                                      {t('duplicate.archive')}
                                     </button>
                                   )}
                                 {cluster.concepts.length > 1 &&
@@ -1008,7 +1006,7 @@ export function DuplicateReviewPanel({
                                         })
                                       }
                                     >
-                                      Move to target
+                                      {t('duplicate.move')}
                                     </button>
                                   )}
                               </div>
@@ -1061,7 +1059,7 @@ export function DuplicateReviewPanel({
                           void handleMergeConcepts(cluster, selectedSurvivingConceptId)
                         }
                       >
-                        Preview Concept Merge
+                        {t('duplicate.merge')}
                       </button>
                     </div>
 
@@ -1087,7 +1085,7 @@ export function DuplicateReviewPanel({
                         disabled={disabled}
                         onClick={() => void handleRecordHomonymReview(cluster)}
                       >
-                        Record Distinct Homonym Decision
+                        {t('duplicate.record')}
                       </button>
                     </div>
                   </div>

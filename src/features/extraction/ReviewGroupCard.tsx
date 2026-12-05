@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   REVIEW_GROUP_CASE_POLICY_VERSION,
@@ -129,6 +131,7 @@ export function PaginationBar({
   endIndex: number;
   onPageChange: (nextPage: number) => void;
 }) {
+  const {t}=useUiLocale();
   if (totalPages <= 1) return null;
   return (
     <nav
@@ -157,7 +160,7 @@ export function PaginationBar({
           disabled={page <= 1}
           onClick={() => onPageChange(1)}
         >
-          First
+          {t('groups.first')}
         </button>
         <button
           type="button"
@@ -165,7 +168,7 @@ export function PaginationBar({
           disabled={page <= 1}
           onClick={() => onPageChange(Math.max(1, page - 1))}
         >
-          Previous
+          {t('groups.previous')}
         </button>
         <button
           type="button"
@@ -173,7 +176,7 @@ export function PaginationBar({
           disabled={page >= totalPages}
           onClick={() => onPageChange(Math.min(totalPages, page + 1))}
         >
-          Next
+          {t('groups.next')}
         </button>
         <button
           type="button"
@@ -181,7 +184,7 @@ export function PaginationBar({
           disabled={page >= totalPages}
           onClick={() => onPageChange(totalPages)}
         >
-          Last
+          {t('groups.last')}
         </button>
       </div>
     </nav>
@@ -203,6 +206,7 @@ export function ReviewSubgroupTable({
   onPageChange: (nextPage: number) => void;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
+  const {t}=useUiLocale();
   const occSlice = paginateItems(
     subgroup.occurrences,
     page,
@@ -261,10 +265,10 @@ export function ReviewSubgroupTable({
         <table className="data-table" style={{ tableLayout: 'auto', width: '100%' }}>
           <thead>
             <tr>
-              <th style={{ width: '34%' }}>Span &amp; Evidence</th>
-              <th style={{ width: '18%' }}>State</th>
-              <th style={{ width: '22%' }}>Links</th>
-              <th style={{ width: '26%' }}>Actions</th>
+              <th style={{ width: '34%' }}>{t('groups.span')}</th>
+              <th style={{ width: '18%' }}>{t('groups.state')}</th>
+              <th style={{ width: '22%' }}>{t('groups.links')}</th>
+              <th style={{ width: '26%' }}>{t('groups.actions')}</th>
             </tr>
           </thead>
           <tbody>{occSlice.items.map(renderOccurrenceRow)}</tbody>
@@ -323,6 +327,7 @@ export function ReviewGroupCard({
   evidenceBySpan?: ReadonlyMap<string, CandidateEvidence>;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
+  const {t}=useUiLocale();
   const [subgroupPageByKey, setSubgroupPageByKey] = useState<Record<string, number>>({});
   const prevSubgroupsRef = useRef<PreviousSubgroupPaginationState[]>([]);
   const lastRevealRef = useRef<number>(revealOccurrenceSeq);
@@ -474,7 +479,7 @@ export function ReviewGroupCard({
             {group.hasMixedState ? (
               <>
                 <span className="tag tag-amber" data-testid="review-group-mixed-state">
-                  Mixed state
+                  {t('groups.mixed')}
                 </span>
                 {group.states.map((st) => (
                   <span key={st} className={stateBadgeClass(st)}>
@@ -509,7 +514,7 @@ export function ReviewGroupCard({
             {primaryRank &&
               rankMode === 'c-value' &&
               (primaryRank.unigramGroup ? (
-                <span className="tag tag-amber">Unigram (raw frequency only)</span>
+                <span className="tag tag-amber">{t('groups.unigram')}</span>
               ) : (
                 <span className="tag tag-indigo">
                   C-value
@@ -557,7 +562,7 @@ export function ReviewGroupCard({
           aria-label={`${isExpanded ? 'Collapse' : 'Expand'} review group ${group.displaySurface} (${group.occurrenceCount} ${group.occurrenceCount === 1 ? 'occurrence' : 'occurrences'})`}
           onClick={onToggleExpand}
         >
-          {isExpanded ? 'Hide occurrences' : 'Inspect occurrences'}
+          {isExpanded ? t('groups.hide') : t('groups.inspect')}
         </button>
       </div>
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import {
   PINNED_EMBEDDING_GEMMA2_MANIFEST,
   PINNED_EMBEDDING_REPO_ID,
@@ -667,12 +668,12 @@ describe('FC-B03 (FC04 Part A) — Browser local model manifest, cache, installe
 
     await ctrl.initializeCheck();
     const beforeHtml = renderToStaticMarkup(
-      React.createElement(AiSessionProvider, {
+      React.createElement(UiLocaleProvider,null,React.createElement(AiSessionProvider, {
         children: React.createElement(LocalModelProvider, {
           controller: ctrl,
           children: React.createElement(AiConnectionSettingsPanel, null),
         }),
-      }),
+      })),
     );
     expect(beforeHtml).toContain('local-model-install-card');
     expect(beforeHtml).toContain('local-model-install-btn');
@@ -682,12 +683,12 @@ describe('FC-B03 (FC04 Part A) — Browser local model manifest, cache, installe
 
     await ctrl.installOrRepair();
     const afterHtml = renderToStaticMarkup(
-      React.createElement(AiSessionProvider, {
+      React.createElement(UiLocaleProvider,null,React.createElement(AiSessionProvider, {
         children: React.createElement(LocalModelProvider, {
           controller: ctrl,
           children: React.createElement(AiConnectionSettingsPanel, null),
         }),
-      }),
+      })),
     );
     expect(afterHtml).toContain('Files installed');
     expect(afterHtml).toContain('Not loaded');

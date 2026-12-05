@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItemDraft } from '@/application/curation-cart';
@@ -101,6 +103,7 @@ export function AiReviewPanel({
   onRouteToPhrasebank,
   onProposedRelationsChange,
 }: AiReviewPanelProps) {
+  const {t,locale}=useUiLocale();
   const {
     callerAccessToken,
     chatgptOauthToken,
@@ -1042,13 +1045,12 @@ export function AiReviewPanel({
         }}
       >
         <div>
-          <p className="status-label">DISCOVER / AI ASSISTANCE</p>
+          <p className="status-label">{t('aiReview.label')}</p>
           <h3 style={{ margin: '0.15rem 0', fontSize: '1.35rem' }}>
-            Review with AI assistance
+            {t('aiReview.title')}
           </h3>
           <p className="muted small" style={{ margin: 0 }}>
-            AI suggestions never save automatically. Coverage and source text remain visible before
-            approval.
+            {t('aiReview.body')}
           </p>
         </div>
 
@@ -1109,7 +1111,7 @@ export function AiReviewPanel({
             className="btn btn-sm"
             onClick={() => setShowConnectionSettings((v) => !v)}
           >
-            {showConnectionSettings ? 'Hide AI connections' : 'Manage AI connections'}
+            {showConnectionSettings ? t('aiReview.hideConnections') : t('aiReview.manageConnections')}
           </button>
         </div>
       </div>
@@ -1290,9 +1292,9 @@ export function AiReviewPanel({
           }}
         >
           <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <h4 style={{ margin: 0 }}>Review mode</h4>
+            <h4 style={{ margin: 0 }}>{t('aiReview.mode')}</h4>
             <label className="small row-inline" style={{ gap: '0.35rem' }}>
-              <span>Scope:</span>
+              <span>{t('aiReview.scope')}</span>
               <select
                 className="select"
                 data-testid="ai-review-scope-mode-select"
@@ -1319,8 +1321,8 @@ export function AiReviewPanel({
             }}
           >
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-              <strong className="small">Local rule review</strong>
-              <span className="tag tag-green">Available offline</span>
+              <strong className="small">{t('aiReview.local')}</strong>
+              <span className="tag tag-green">{t('aiReview.offline')}</span>
             </div>
             <p className="small muted" style={{ margin: '0.25rem 0 0.6rem' }}>
               No external transfer. Rules do not interpret free-text instructions. Evaluates all{' '}
@@ -1347,7 +1349,7 @@ export function AiReviewPanel({
             className="stack-sm"
           >
             <label className="small">
-              <strong>External model or offline packet exchange:</strong>
+              <strong>{t('aiReview.external')}</strong>
               <select
                 className="select"
                 data-testid="ai-review-provider-select"
@@ -1416,7 +1418,7 @@ export function AiReviewPanel({
             )}
 
             <label className="small">
-              <strong>External Provider Focus Instruction (External / Prompt export only):</strong>
+              <strong>{t('aiReview.instruction')}</strong>
               <input
                 type="text"
                 className="input"
@@ -1440,10 +1442,9 @@ export function AiReviewPanel({
             border: '1px solid var(--d-border)',
           }}
         >
-          <h4 style={{ margin: 0 }}>Before external review</h4>
+          <h4 style={{ margin: 0 }}>{t('aiReview.before')}</h4>
           <p className="small muted" style={{ margin: 0 }}>
-            Inspect exactly which candidate groups, bounded snippets, and relevant Lexicon entries
-            will be included. Full manuscript text is never transmitted automatically.
+            {t('aiReview.beforeBody')}
           </p>
 
           <div
@@ -1468,7 +1469,7 @@ export function AiReviewPanel({
                 <strong>Candidate groups</strong> ({packetPlan?.totalEligibleGroups ?? 0}{' '}
                 groups across {packetPlan?.packets.length ?? 1} packet(s))
               </span>
-              <span className="tag tag-green">Included</span>
+              <span className="tag tag-green">{t('aiReview.included')}</span>
             </div>
             <div
               className="row-inline"
@@ -1484,7 +1485,7 @@ export function AiReviewPanel({
                 <strong>Relevant Lexicon entries</strong> (full active library searched; top{' '}
                 {activePacket?.lexiconConcepts.length ?? 0} attached)
               </span>
-              <span className="tag tag-green">Included</span>
+              <span className="tag tag-green">{t('aiReview.included')}</span>
             </div>
             <div
               className="row-inline"
@@ -1499,7 +1500,7 @@ export function AiReviewPanel({
               <span>
                 <strong>Full manuscript source text</strong> (kept in temporary browser session)
               </span>
-              <span className="tag">Excluded</span>
+              <span className="tag">{t('aiReview.excluded')}</span>
             </div>
           </div>
 
@@ -1523,12 +1524,8 @@ export function AiReviewPanel({
                 onChange={(e) => setUserConsented(e.target.checked)}
               />
               <span>
-                <strong>Per-Run Transmission Consent:</strong> I consent to sending{' '}
-                {packetPlan?.totalEligibleGroups ?? 0} candidate groups in{' '}
-                {packetPlan?.packets.length ?? 1} bounded packet(s) (
-                {(packetByteLength / 1024).toFixed(1)} KiB total) to{' '}
-                {activeProviderMeta?.displayName ?? selectedProvider}. Changing scope, instructions,
-                or Lexicon state requires re-consent.
+                <strong>{t('aiReview.consentTitle')}</strong>{' '}
+                {locale==='tr'?`${packetPlan?.totalEligibleGroups??0} aday grubunun ${packetPlan?.packets.length??1} sınırlı paket halinde (toplam ${(packetByteLength/1024).toFixed(1)} KiB) ${activeProviderMeta?.displayName??selectedProvider} hedefine gönderilmesine onay veriyorum. Kapsam, talimatlar veya terim sözlüğü değişirse yeniden onay gerekir.`:`I consent to sending ${packetPlan?.totalEligibleGroups??0} candidate groups in ${packetPlan?.packets.length??1} bounded packet(s) (${(packetByteLength/1024).toFixed(1)} KiB total) to ${activeProviderMeta?.displayName??selectedProvider}. Changing scope, instructions, or Lexicon state requires re-consent.`}
               </span>
             </label>
           )}
@@ -1543,8 +1540,8 @@ export function AiReviewPanel({
                 onClick={() => void handleInvokeExternalProvider()}
               >
                 {isRunningProvider
-                  ? 'Requesting Provider Review...'
-                  : `Send ${packetPlan?.packets.length ?? 1} packet(s) for review`}
+                  ? t('aiReview.request')
+                  : (locale==='tr'?`${packetPlan?.packets.length??1} paketi incelemeye gönder`:`Send ${packetPlan?.packets.length??1} packet(s) for review`)}
               </button>
             )}
 
@@ -1556,7 +1553,7 @@ export function AiReviewPanel({
                 disabled={isRunningProvider}
                 onClick={() => void handleRetryFailedPacketsOnly()}
               >
-                Retry failed packet only
+                {t('aiReview.retry')}
               </button>
             )}
 
@@ -1569,7 +1566,7 @@ export function AiReviewPanel({
                   disabled={isRunningProvider}
                   onClick={() => void handleContinueRemainingPackets()}
                 >
-                  Continue remaining review
+                  {t('aiReview.continue')}
                 </button>
               )}
 
@@ -1581,7 +1578,7 @@ export function AiReviewPanel({
                 data-testid="ai-review-cancel-remaining-btn"
                 onClick={handleCancelRemainingPackets}
               >
-                Cancel remaining review
+                {t('aiReview.cancel')}
               </button>
             )}
 
@@ -1591,7 +1588,7 @@ export function AiReviewPanel({
               data-testid="export-ai-review-packet-btn"
               onClick={() => void handleDownloadPacketJson()}
             >
-              Export Packet JSON
+              {t('aiReview.export')}
             </button>
 
             <button
@@ -1599,7 +1596,7 @@ export function AiReviewPanel({
               className="btn btn-sm"
               onClick={() => void handleCopyProviderPrompt()}
             >
-              Copy Prompt + Packet
+              {t('aiReview.copy')}
             </button>
 
             <button
@@ -1608,8 +1605,8 @@ export function AiReviewPanel({
               onClick={() => setShowPacketInspector((v) => !v)}
             >
               {showPacketInspector
-                ? 'Hide Packet / Import JSON'
-                : 'Inspect Packet / Import Response JSON'}
+                ? t('aiReview.hidePacket')
+                : t('aiReview.inspectPacket')}
             </button>
           </div>
 
@@ -1682,7 +1679,7 @@ export function AiReviewPanel({
         >
           <div>
             <div className="row-inline" style={{ justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <strong className="small">Outbound DiscoverAiReviewPacketV1 Preview:</strong>
+              <strong className="small">{t('aiReview.preview')}</strong>
               {packetPlan && packetPlan.packets.length > 1 && (
                 <label className="small">
                   Packet:{' '}
@@ -1796,14 +1793,14 @@ export function AiReviewPanel({
                 className="btn btn-sm"
                 onClick={handleDeselectAll}
               >
-                Clear selection
+                {t('aiReview.clear')}
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => void handleApproveSelectedRecommendations('stage-cart')}
               >
-                Stage Selected in Cart
+                {t('aiReview.stage')}
               </button>
               <button
                 type="button"
@@ -1828,11 +1825,11 @@ export function AiReviewPanel({
             >
               <thead>
                 <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>Approve</th>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>Candidate Group</th>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>Recommended Action</th>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>Target / Role</th>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>Grounding &amp; Duplicate Check</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.approve')}</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.candidate')}</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.recommend')}</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.target')}</th>
+                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.grounding')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1880,7 +1877,7 @@ export function AiReviewPanel({
                       <td style={{ padding: '0.45rem 0.6rem' }}>
                         {item.hasConflictOrRisk && (
                           <span className="tag tag-amber" style={{ marginRight: '0.35rem' }}>
-                            Needs review
+                            {t('aiReview.needs')}
                           </span>
                         )}
                         {item.validationNote}

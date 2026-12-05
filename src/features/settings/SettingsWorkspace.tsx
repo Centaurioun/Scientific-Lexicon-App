@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { readinessMessage } from '@/features/global-search/terminology-search-copy';
 import { AppHeader } from '@/components/AppHeader';
 import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
 import { LocalModelInstallCard } from '@/components/LocalModelInstallCard';
@@ -14,21 +16,14 @@ import { SettingsInformationPanel, type SettingsSection } from './SettingsInform
 
 type SettingsIntent = Extract<GlobalNavigationIntent, { kind: 'settings-panel' }>;
 
-const SECTIONS: readonly { key: SettingsSection; title: string; description: string }[] = [
-  { key: 'general', title: 'General', description: 'Workspace behavior and supported preferences.' },
-  { key: 'local-model-settings', title: 'Local Models', description: 'Optional local similarity-assisted retrieval.' },
-  { key: 'semantic-index', title: 'Semantic Index', description: 'Rebuildable derived vectors, separate from approved terminology.' },
-  { key: 'ai-connection-settings', title: 'AI Connections', description: 'Optional external assistance, separate from the local model.' },
-  { key: 'search-preferences', title: 'Search Preferences', description: 'Search selection and actual execution are distinct.' },
-  { key: 'privacy-storage', title: 'Privacy & Storage', description: 'Explicit persistence and transfer boundaries.' },
-  { key: 'advanced-diagnostics', title: 'Advanced Diagnostics', description: 'Sanitized local operational status, not scientific qualification.' },
-];
+const SECTIONS = ['general','local-model-settings','semantic-index','ai-connection-settings','search-preferences','privacy-storage','advanced-diagnostics'] as const satisfies readonly SettingsSection[];
 
 export function SettingsWorkspace() {
+  const {t,locale}=useUiLocale();
   const globalSearch = useGlobalSearch();
   const { state, runtimeState } = useLocalModel();
   const semanticIdx = useOptionalSemanticIndex();
-  const [section, setSection] = useState<SettingsSection>('local-model-settings');
+  const [section, setSection] = useState<SettingsSection>('general');
   const heading = useRef<HTMLHeadingElement>(null);
   const [focusRequest, setFocusRequest] = useState<number | null>(null);
   const token = globalSearch.pendingFocusIntent?.token ?? null;
@@ -46,63 +41,58 @@ export function SettingsWorkspace() {
     if (focusRequest !== null) heading.current?.focus();
   }, [focusRequest]);
 
-  const active = SECTIONS.find(item => item.key === section)!;
   return (
     <>
       <AppHeader />
       <main className="workspace-container settings-pilot settings-workspace">
         <header className="masthead">
-          <p className="eyebrow">WORKSPACE PREFERENCES</p>
-          <h1>Settings</h1>
-          <p className="lede">Manage the local research engine, search behavior, optional AI and storage.</p>
+          <p className="eyebrow">{t('settings.eyebrow')}</p>
+          <h1>{t('nav.settings')}</h1>
+          <p className="lede">{t('settings.intro')}</p>
         </header>
         <div className="settings-pilot-layout">
-          <nav className="panel stack-sm settings-pilot-nav settings-category-nav" aria-label="Settings sections">
-            <p className="status-label">Settings</p>
+          <nav className="panel stack-sm settings-pilot-nav settings-category-nav" aria-label={t('settings.sections')}>
+            <p className="status-label">{t('nav.settings')}</p>
             {SECTIONS.map(item => (
-              <button key={item.key} type="button"
-                className={section === item.key ? 'btn btn-primary' : 'btn btn-subtle'}
-                aria-pressed={section === item.key} onClick={() => setSection(item.key)}>
-                {item.title}
+              <button key={item} type="button" data-testid={'settings-section-'+item}
+                className={section === item ? 'btn btn-primary' : 'btn btn-subtle'}
+                aria-pressed={section === item} onClick={() => setSection(item)}>
+                {t(`settings.section.${item}`)}
               </button>
             ))}
-            <p className="small muted">Controls affect this workspace; model operations remain explicit.</p>
+            
           </nav>
           <section className="panel stack-md settings-pilot-content"
             aria-labelledby="settings-pilot-heading"
             data-testid="global-search-settings-panel" data-settings-panel-kind={section}>
             <div className="settings-section-heading">
-              <h2 ref={heading} tabIndex={-1} id="settings-pilot-heading">{active.title}</h2>
-              <p className="small muted">{active.description}</p>
+              <h2 ref={heading} tabIndex={-1} id="settings-pilot-heading">{t(`settings.section.${section}`)}</h2>
+              <p className="small muted">{t(`settings.description.${section}`)}</p>
             </div>
-            <p className="small muted">Opening Settings does not start a model download,
-              runtime load, index build or external AI request.</p>
+
             {section === 'local-model-settings' ? (
               <>
-                <div className="banner banner-info small">Exact and lexical search work without this model.
-                  Install only for optional local similarity assistance. Installation, loading and indexing are separate actions.</div>
+                <div className="banner banner-info small">{t('settings.modelPurpose')}</div>
                 <dl className="settings-status-list" data-testid="settings-model-summary">
-                  <dt>Installation</dt><dd>{state.statusLabel}</dd>
-                  <dt>Runtime</dt><dd>{runtimeState.statusLabel}</dd>
-                  <dt>Active backend</dt><dd>{runtimeState.backend === 'none' ? 'None' : runtimeState.backend.toUpperCase()}</dd>
-                  <dt>Index coverage</dt><dd>{semanticIdx ? getInventoryPresentation(semanticIdx.state).label : 'Unavailable'}</dd>
-                  <dt>Initial search mode</dt><dd>Exact + lexical</dd>
-                  <dt>Storage source</dt><dd>{state.sourceLabel}</dd>
+                  <dt>{t('settings.installation')}</dt><dd>{t(`install.${state.status}`)}</dd>
+                  <dt>{t('settings.runtime')}</dt><dd>{t(`runtime.${runtimeState.status}`)}</dd>
+                  <dt>{t('settings.backend')}</dt><dd>{runtimeState.backend === 'none' ? t('settings.none') : runtimeState.backend.toUpperCase()}</dd>
+                  <dt>{t('settings.coverage')}</dt><dd>{semanticIdx ? getInventoryPresentation(semanticIdx.state,locale).label : t('qa.unavailable')}</dd>
+                  <dt>{t('settings.searchReadiness')}</dt><dd>{readinessMessage(locale,globalSearch.semanticStatus.readiness.reason)}</dd>
+                  <dt>{t('settings.source')}</dt><dd>{t(`model.source.${state.installSourceKind}`)}</dd>
                 </dl>
                 <LocalModelInstallCard includeSemanticIndex={false} />
-                <button type="button" className="btn" onClick={() => setSection('semantic-index')}>Manage Semantic Index</button>
+
               </>
             ) : section === 'semantic-index' ? (
               <>
                 <SemanticIndexSettingsPanel />
-                <p className="small muted">Checking eligible records reconciles the derived cache without running model inference.
-                  Approved records and installed model files are not cleared.</p>
-                <button type="button" className="btn" onClick={() => setSection('local-model-settings')}>Manage Local Models</button>
+
               </>
             ) : section === 'ai-connection-settings' ? (
               <AiConnectionSettingsPanel section="external" />
             ) : (
-              <SettingsInformationPanel section={section} onSelectSection={setSection} />
+              <SettingsInformationPanel section={section} />
             )}
           </section>
         </div>

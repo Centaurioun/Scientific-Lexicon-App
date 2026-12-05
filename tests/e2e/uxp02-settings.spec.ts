@@ -10,6 +10,9 @@ test('UXP-02 seven categories isolate actual controls and never initiate externa
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
   const model = page.getByTestId('local-model-install-card');
   const index = page.getByTestId('semantic-index-panel');
+  await expect(page.getByTestId('global-search-settings-panel')).toHaveAttribute('data-settings-panel-kind','general');
+  await expect(model).toBeHidden();
+  await page.getByTestId('settings-section-local-model-settings').click();
   await expect(model).toBeVisible();
   await expect(index).toBeHidden();
   await expect(nav.getByRole('button')).toHaveCount(7);

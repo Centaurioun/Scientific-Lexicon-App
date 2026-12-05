@@ -1315,7 +1315,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
 
     // (d) Real React consumer wiring via SemanticIndexProvider (LocalModelInstallCard + DiscoverInspector + ConceptGraphPanel)
     const cardHtml = renderToStaticMarkup(
-      React.createElement(
+      React.createElement(UiLocaleProvider,null,React.createElement(
         LocalModelProvider,
         null,
         React.createElement(
@@ -1326,11 +1326,11 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
             children: React.createElement(LocalModelInstallCard),
           }),
         ),
-      ),
+      )),
     );
     expect(cardHtml).toContain('data-testid="semantic-index-panel"');
     expect(cardHtml).toContain('data-testid="semantic-index-status-badge"');
-    expect(cardHtml).toContain('Indexed (28/28)');
+    expect(cardHtml).toContain('28/28 eligible records indexed');
     expect(cardHtml).toContain('data-testid="semantic-index-persist-checkbox"');
     expect(cardHtml).toContain('data-testid="semantic-index-coverage"');
     expect(cardHtml).toContain('data-testid="semantic-index-build-btn"');

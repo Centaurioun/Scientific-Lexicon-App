@@ -12,6 +12,8 @@ test.describe('UXP-00 centralized Settings pilot', () => {
     await page.getByTestId('settings-nav-trigger').click({ timeout: 8_000 });
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(page.getByTestId('global-search-settings-panel')).toHaveAttribute('data-settings-panel-kind','general');
+    await page.getByTestId('settings-section-local-model-settings').click();
     await expect(page.getByTestId('local-model-install-card')).toBeVisible();
     await expect(page.getByTestId('semantic-index-panel')).toBeHidden();
     await page.getByRole('button', { name: 'Semantic Index', exact: true }).click();

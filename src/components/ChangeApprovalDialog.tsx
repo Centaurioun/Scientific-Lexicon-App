@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import { useEffect, useRef, useState } from 'react';
 import type { ProposedChange } from '@/domain/changes';
 
@@ -27,6 +29,7 @@ export function ChangeApprovalDialog({
   partialCoverageWarning = null,
   batchProgress = null,
 }: ChangeApprovalDialogProps) {
+  const {t,locale}=useUiLocale();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const approveButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -64,9 +67,9 @@ export function ChangeApprovalDialog({
       if (event.key === 'Tab' && dialogRef.current) {
         const focusable = Array.from(
           dialogRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
           ),
-        );
+        ).filter(element=>element.getClientRects().length>0 && !element.closest('[inert]'));
         if (focusable.length === 0) return;
         const first = focusable[0];
         const last = focusable[focusable.length - 1];
@@ -103,10 +106,10 @@ export function ChangeApprovalDialog({
         aria-labelledby="approval-dialog-title"
       >
         <div>
-          <p className="status-label">REVIEW AND SAVE</p>
-          <h2 id="approval-dialog-title">Review and approve change</h2>
+          <p className="status-label">{t('approval.label')}</p>
+          <h2 id="approval-dialog-title">{t('approval.title')}</h2>
           <p className="muted small">
-            Review the planned changes before saving to your Lexicon in this browser.
+            {t('approval.body')}
           </p>
         </div>
 
@@ -117,41 +120,39 @@ export function ChangeApprovalDialog({
         >
           <div className="row-between" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
             <span className="small">
-              <strong>Where changes will be saved:</strong> Lexicon · this browser (IndexedDB)
+              <strong>{t('approval.destination')}</strong> {t('approval.location')}
             </span>
             <span className="tag tag-accent">
-              {proposal.payload.ops.length} planned change
-              {proposal.payload.ops.length === 1 ? '' : 's'}
+              {proposal.payload.ops.length} {locale==='tr'?'planlanan değişiklik':proposal.payload.ops.length===1?'planned change':'planned changes'}
             </span>
           </div>
           {(createCount > 0 || addExprCount > 0) && (
             <div className="small muted">
-              Summary: {createCount > 0 ? `${createCount} new concept(s)` : ''}
+              {t('approval.summary')} {createCount > 0 ? createCount+' '+t('approval.newConcepts') : ''}
               {createCount > 0 && addExprCount > 0 ? ' · ' : ''}
-              {addExprCount > 0 ? `${addExprCount} linked expression(s)` : ''}
+              {addExprCount>0?addExprCount+' '+t('approval.linked'):''}
             </div>
           )}
           <div className="small muted">
             {hasRetainOp
-              ? 'Includes explicit opt-in local source retention in this browser.'
-              : 'Source document not retained. No automatic scientific verification.'}
+              ? t('approval.retained')
+              : t('approval.notRetained')}
           </div>
         </div>
 
         {batchProgress && batchProgress.totalBatches > 1 && (
           <div className="banner banner-info" data-testid="approval-batch-progress">
             <strong>
-              Multi-batch approval ({batchProgress.currentBatch} of {batchProgress.totalBatches}):
+              {locale==='tr'?`Çok gruplu onay (${batchProgress.totalBatches} gruptan ${batchProgress.currentBatch}.):`:`Multi-batch approval (${batchProgress.currentBatch} of ${batchProgress.totalBatches}):`}
             </strong>{' '}
-            {batchProgress.committedBatches} batch(es) committed · {batchProgress.remainingBatches}{' '}
-            remaining after this batch (bounded at &le; 250 operations per atomic commit).
+            {locale==='tr'?`${batchProgress.committedBatches} grup kaydedildi · Bu gruptan sonra ${batchProgress.remainingBatches} grup kalır (her atomik kayıt için en fazla 250 işlem).`:`${batchProgress.committedBatches} batch(es) committed · ${batchProgress.remainingBatches} remaining after this batch (bounded at ≤ 250 operations per atomic commit).`}
           </div>
         )}
 
         {partialCoverageWarning && (
           <div className="banner banner-warning stack-sm" role="alert" data-testid="partial-coverage-warning">
             <div>
-              <strong>Partial review coverage warning:</strong> {partialCoverageWarning}
+              <strong>{t('approval.partialWarning')}</strong> {partialCoverageWarning}
             </div>
             <label className="checkbox-row small">
               <input
@@ -161,15 +162,14 @@ export function ChangeApprovalDialog({
                 onChange={(e) => setPartialCoverageConfirmed(e.target.checked)}
               />
               <span>
-                I understand this approval covers only the reviewed subset and does not imply full
-                document coverage.
+                {t('approval.partialConsent')}
               </span>
             </label>
           </div>
         )}
 
         <div>
-          <h3>Proposed operations</h3>
+          <h3>{t('approval.operations')}</h3>
           <ul className="preview-list">
             {proposal.preview.map((line, index) => (
               <li key={index}>{line}</li>
@@ -177,26 +177,26 @@ export function ChangeApprovalDialog({
           </ul>
         </div>
 
-        <details className="panel-subtle" open style={{ padding: '0.75rem 0.9rem' }}>
+        <details className="panel-subtle" style={{ padding: '0.75rem 0.9rem' }}>
           <summary className="small" style={{ cursor: 'pointer', fontWeight: 600 }}>
-            Technical change details
+            {t('approval.details')}
           </summary>
           <div className="metrics-strip" style={{ marginTop: '0.65rem' }}>
             <div className="metric-chip">
-              <span>Batch</span>
+              <span>{t('approval.batch')}</span>
               <strong>{proposal.payload.batchId.slice(0, 14)}</strong>
             </div>
             <div className="metric-chip">
-              <span>Base Rev</span>
+              <span>{t('approval.base')}</span>
               <strong>{proposal.payload.baseLibraryRevision}</strong>
             </div>
             <div className="metric-chip">
-              <span>Operations</span>
+              <span>{t('approval.operationCount')}</span>
               <strong>{proposal.payload.ops.length}</strong>
             </div>
           </div>
           <div className="banner banner-info" style={{ marginTop: '0.5rem', marginBottom: 0 }}>
-            <strong>SHA-256 Digest:</strong>{' '}
+            <strong>{t('approval.digest')}</strong>{' '}
             <span className="mono" style={{ wordBreak: 'break-all' }}>
               {proposal.digest}
             </span>
@@ -211,10 +211,10 @@ export function ChangeApprovalDialog({
             onClick={onApprove}
             disabled={busy || (requiresPartialConfirm && !partialCoverageConfirmed)}
           >
-            {busy ? 'Saving…' : 'Approve and save'}
+            {busy?t('approval.saving'):t('approval.approve')}
           </button>
           <button type="button" className="btn" onClick={onCancel} disabled={busy}>
-            Cancel
+            {t('approval.cancel')}
           </button>
         </div>
       </div>

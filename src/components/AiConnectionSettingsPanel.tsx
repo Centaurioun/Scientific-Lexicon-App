@@ -1,9 +1,13 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import React from 'react';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
 import { describeProviderConnectionBadge } from '@/features/ai-session/ai-session-store';
 import { LocalModelInstallCard } from '@/components/LocalModelInstallCard';
+
+const providerBadgeTr:Record<string,string>={"Status unverified":"Durum doğrulanmadı","Local · Available":"Yerel · Kullanılabilir","Configured · Caller auth closed":"Yapılandırıldı · Sunucu yetkisi kapalı","OAuth client only · Session token needed":"Yalnız OAuth istemcisi · Oturum belirteci gerekli","Credential prerequisite missing":"Kimlik bilgisi önkoşulu eksik","Configured · Session caller token required":"Yapılandırıldı · Oturum erişim belirteci gerekli","Configured · Reachable":"Yapılandırıldı · Erişim gözlemlendi","Unreachable · Gateway intercept":"Erişilemiyor · Ağ geçidi engeli","Configured · Reachability unverified":"Yapılandırıldı · Erişim doğrulanmadı"};
 
 export interface AiConnectionSettingsPanelProps {
   readonly compact?: boolean;
@@ -14,6 +18,7 @@ export function AiConnectionSettingsPanel({
   compact = false,
   section = 'all',
 }: AiConnectionSettingsPanelProps) {
+  const {t,locale}=useUiLocale();
   const {
     callerAccessToken,
     chatgptOauthToken,
@@ -54,10 +59,10 @@ export function AiConnectionSettingsPanel({
       >
         <div>
           <p className="status-label" style={{ margin: 0 }}>
-            {section === 'local' ? 'LOCAL ENGINES' : 'SETTINGS / AI ASSISTANCE & SESSION CREDENTIALS'}
+            {section === 'local' ? t('ai.localLabel') : t('ai.label')}
           </p>
           <h4 style={{ margin: '0.2rem 0 0.2rem' }}>
-            {section === 'local' ? 'Manage local models and index' : section === 'external' ? 'Manage optional external connections' : 'Manage local engines & optional external connections'}
+            {section === 'local' ? t('ai.localTitle') : section === 'external' ? t('ai.externalTitle') : t('ai.allTitle')}
           </h4>
         </div>
         {showExternal && <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
@@ -68,7 +73,7 @@ export function AiConnectionSettingsPanel({
             disabled={statusLoading}
             onClick={() => void refreshProviderStatus()}
           >
-            {statusLoading ? 'Checking status…' : 'Refresh status'}
+            {statusLoading ? t('ai.checking') : t('ai.refresh')}
           </button>
           {(hasCallerToken || hasOauthToken) && (
             <button
@@ -77,16 +82,14 @@ export function AiConnectionSettingsPanel({
               data-testid="ai-clear-session-tokens-btn"
               onClick={clearSessionCredentials}
             >
-              Clear session credentials
+              {t('ai.clear')}
             </button>
           )}
         </div>}
       </div>
 
       {showExternal && <p className="small muted" style={{ margin: 0 }}>
-        Session credentials live only in memory and clear automatically on page reload or credential
-        reset (never stored in browser storage, IndexedDB, logs, or exports). Configuration is not
-        evidence of live reachability.
+        {t('ai.credentialsBody')}
       </p>}
 
       {/* Tier 1 & Tier 2: Local Deterministic Engines & Future Local Embedding Model */}
@@ -110,8 +113,8 @@ export function AiConnectionSettingsPanel({
             className="row-inline"
             style={{ justifyContent: 'space-between', marginBottom: '0.2rem' }}
           >
-            <strong>Local Deterministic Engines</strong>
-            <span className="tag tag-green">Local · Available</span>
+            <strong>{t('ai.deterministic')}</strong>
+            <span className="tag tag-green">{t('ai.available')}</span>
           </div>
           <div className="muted">
             Discover Local Rule Review, Offline Packet Exchange, and Academic Studio Deterministic
@@ -132,7 +135,7 @@ export function AiConnectionSettingsPanel({
         }}
       >
         {externalProviders.length === 0 ? (
-          <div className="small muted" role="status">{statusLoading || !statusChecked ? 'Checking server provider configuration…' : 'Provider configuration unavailable. Refresh status to retry; no live connection verified.'}</div>
+          <div className="small muted" role="status">{statusLoading?t('ai.checkingConfig'):!statusChecked?t('ai.notChecked'):t('ai.unavailable')}</div>
         ) : (
           externalProviders.map((p) => {
             const badge = describeProviderConnectionBadge({
@@ -162,12 +165,18 @@ export function AiConnectionSettingsPanel({
                   }}
                 >
                   <strong>{p.displayName}</strong>
-                  <span className={badge.toneClass}>{badge.label}</span>
+                  <span className={badge.toneClass}>{locale==='tr'?(providerBadgeTr[badge.label]??t('ai.notChecked')):badge.label}</span>
                 </div>
-                <div className="muted">{p.setupRequirementNote}</div>
+                <dl className="settings-status-list">
+                  <dt>{t('ai.configured')}</dt><dd>{p.configured?t('ai.yes'):t('ai.no')}</dd>
+                  <dt>{t('ai.callerPresent')}</dt><dd>{hasCallerToken?t('ai.yes'):t('ai.no')}</dd>
+                  <dt>{t('ai.auth')}</dt><dd>{t('ai.authBody')}</dd>
+                  <dt>{t('ai.reachability')}</dt><dd>{badge.reachability==='reachable'&&p.lastSuccessfulRequestIso?t('ai.observed'):badge.reachability==='unreachable-gateway-intercept'?t('ai.blocked'):t('ai.unverified')}</dd>
+                </dl>
+                <details><summary>{t('shell.details')}</summary>{p.setupRequirementNote}</details>
                 {p.lastSuccessfulRequestIso && (
                   <div className="mono" style={{ marginTop: '0.25rem', fontSize: '0.72rem' }}>
-                    Last verified response: {p.lastSuccessfulRequestIso}
+                    {t('ai.lastResponse')} {p.lastSuccessfulRequestIso}
                   </div>
                 )}
               </div>
@@ -176,7 +185,7 @@ export function AiConnectionSettingsPanel({
         )}
       </div>
 
-      <p className="small muted">External transfer requires a reviewed exact payload and destination, explicit consent and caller authorization at the point of use. No direct Codex connection.</p>
+      <p className="small muted">{t('ai.transfer')}</p>
 
       {!hasCallerToken && (
         <div
@@ -185,9 +194,7 @@ export function AiConnectionSettingsPanel({
           data-testid="ai-missing-caller-token-banner"
           style={{ margin: 0 }}
         >
-          <strong>Session caller access token required for external providers:</strong> Missing
-          caller token blocks outbound requests in both Discover and Academic Studio. Researcher
-          consent never substitutes for server caller authorization.
+          {t('ai.missingCaller')}
         </div>
       )}
 
@@ -199,7 +206,7 @@ export function AiConnectionSettingsPanel({
         }}
       >
         <label className="small" style={{ display: 'block' }}>
-          <strong>Session server caller access token (RAM-only, shared):</strong>
+          <strong>{t('ai.caller')}</strong>
           <input
             type="password"
             autoComplete="off"
@@ -213,7 +220,7 @@ export function AiConnectionSettingsPanel({
         </label>
 
         <label className="small" style={{ display: 'block' }}>
-          <strong>Optional OpenAI SIWC session OAuth token (RAM-only):</strong>
+          <strong>{t('ai.oauth')}</strong>
           <input
             type="password"
             autoComplete="off"
@@ -228,9 +235,7 @@ export function AiConnectionSettingsPanel({
       </div>
 
       <div className="small muted" data-testid="ai-session-epoch-indicator">
-        Credential epoch: <span className="mono">{sessionEpoch}</span> · Editing or clearing
-        tokens immediately cancels active external requests and invalidates prior transmission
-        consent.
+        {t('ai.epochBody')} <details><summary>{t('shell.details')}</summary>Epoch: {sessionEpoch}</details>
       </div>
       </>}
     </div>

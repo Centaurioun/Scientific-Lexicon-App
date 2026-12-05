@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import React, { useState } from 'react';
 import { formatBytesCompact } from '@/domain/local-model-manifest';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
@@ -47,6 +49,7 @@ function resolveRuntimeStatusTagClass(status: LocalModelRuntimeStatus): string {
 }
 
 export function LocalModelInstallCard({ includeSemanticIndex = true }: { includeSemanticIndex?: boolean } = {}) {
+  const {t}=useUiLocale();
   const {
     manifest,
     state,
@@ -153,7 +156,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
           flexWrap: 'wrap',
         }}
       >
-        <strong>Local EmbeddingGemma 2 (ONNX Q4 · Text-only)</strong>
+        <strong>{t('model.title')}</strong>
         <div className="row-inline" style={{ gap: '0.3rem', flexWrap: 'wrap' }}>
           <span
             className={resolveStatusTagClass(state.status)}
@@ -161,7 +164,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             role="status"
             aria-live="polite"
           >
-            {state.statusLabel}
+            {t(`install.${state.status}`)}
           </span>
           {state.status === 'files-installed' && (
             <span
@@ -170,7 +173,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               role="status"
               aria-live="polite"
             >
-              {runtimeState.statusLabel}
+              {t(`runtime.${runtimeState.status}`)}
             </span>
           )}
         </div>
@@ -178,10 +181,10 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
 
       <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
         <span className="tag" data-testid="local-model-source-badge">
-          Source: {state.sourceLabel}
+          {t('settings.source')}: {t(`model.source.${state.installSourceKind}`)}
         </span>
         {state.sourceReadOnly && isLocalDirActive && (
-          <span className="tag">Read-only user directory</span>
+          <span className="tag">{t('model.readOnly')}</span>
         )}
         {state.loopbackHostEnabled && (
           <span className="tag tag-accent">127.0.0.1 loopback mode</span>
@@ -193,6 +196,8 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
         )}
       </div>
 
+      <p className="small">{t('model.size')} {formatBytesCompact(manifest.totalRequiredBytes)} · {manifest.assets.length} {t('model.files')}</p>
+      <details><summary>{t('shell.details')}</summary>
       <div className="muted">
         Pinned repo <span className="mono">{manifest.repoId}</span> @{' '}
         <span className="mono">{manifest.revision.slice(0, 8)}</span> ·{' '}
@@ -217,13 +222,14 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
           )}
       </div>
 
+      </details>
       {(isBusy ||
         state.verifiedFiles.length > 0 ||
         state.status === 'files-installed') && (
         <div className="stack-xs" style={{ marginTop: '0.15rem' }}>
           <div
             role="progressbar"
-            aria-label="Local model installation progress"
+            aria-label={t('model.progress')}
             aria-valuemin={0}
             aria-valuemax={totalRequired}
             aria-valuenow={progressBytes}
@@ -261,7 +267,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               {formatBytesCompact(manifest.totalRequiredBytes)} ({progressPercent}%)
             </span>
             <span>
-              {state.verifiedFiles.length}/{manifest.assets.length} verified
+              {state.verifiedFiles.length}/{manifest.assets.length} {t('model.verified')}
             </span>
           </div>
           {state.currentFilePath && (
@@ -292,15 +298,14 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
           >
             <span className="small" style={{ fontWeight: 600 }}>
-              Local ONNX inference runtime (on-demand ·{' '}
-              <span className="mono">{runtimeState.executionIsolation}</span>)
+              {t('model.runtimeTitle')}
             </span>
             {runtimeState.status === 'unloaded' && (
               <span
                 className="small muted"
                 data-testid="local-model-files-installed-note"
               >
-                Files verified; model not loaded into memory until requested.
+                {t('model.installedNote')}
               </span>
             )}
           </div>
@@ -310,7 +315,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               className="small muted"
               data-testid="local-model-runtime-reason"
             >
-              {runtimeState.backendReason}
+              {runtimeState.backend==='none'?t(`runtime.${runtimeState.status}`):t('settings.backend')+': '+runtimeState.backend.toUpperCase()}
             </div>
           )}
 
@@ -326,7 +331,9 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               }}
             >
               <div>
-                <strong>Synthetic EN/TR diagnostic passed:</strong> shape{' '}
+                <strong>{t('model.testPassed')}</strong>
+                <p>{t('settings.noScience')}</p>
+                <details><summary>{t('shell.details')}</summary> shape{' '}
                 <span className="mono">
                   [{runtimeState.diagnostic.shape[0]}, {runtimeState.diagnostic.shape[1]}]
                 </span>{' '}
@@ -343,13 +350,10 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
                 <span className="mono">
                   {runtimeState.diagnostic.cosineSimilarity.toFixed(4)}
                 </span>
+                </details>
               </div>
               <div className="muted" style={{ fontSize: '0.73rem', marginTop: '0.15rem' }}>
-                Source: {runtimeState.diagnostic.sourceLabel} ·{' '}
-                {runtimeState.diagnostic.reusedLoadedInstance
-                  ? 'Reused single loaded model instance'
-                  : 'Initialized fresh single model instance'}{' '}
-                · Global Search uses optional compatible local retrieval; diagnostic success alone does not establish retrieval quality.
+                {t('settings.backend')}: {runtimeState.diagnostic.backend.toUpperCase()} · {runtimeState.diagnostic.durationMs} ms
               </div>
             </div>
           )}
@@ -367,8 +371,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
                 }}
                 data-testid="local-model-runtime-error"
               >
-                {runtimeState.errorMessage} Deterministic lexical similarity remains
-                available offline.
+                {runtimeState.status==='cancelled'?t('runtime.cancelled'):t('runtime.error')}. {t('model.retryBody')}
               </div>
             )}
 
@@ -381,11 +384,11 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
                 onClick={() => void loadAndTestModel()}
               >
                 {runtimeState.status === 'ready'
-                  ? 'Re-run synthetic diagnostic'
+                  ? t('model.retest')
                   : runtimeState.status === 'error' ||
                       runtimeState.status === 'cancelled'
-                    ? 'Retry load & test'
-                    : 'Load & test local model'}
+                    ? t('model.retryLoad')
+                    : t('model.load')}
               </button>
             )}
 
@@ -396,7 +399,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
                 data-testid="local-model-cancel-load-btn"
                 onClick={() => void cancelModelLoad()}
               >
-                Cancel load
+                {t('model.cancelLoad')}
               </button>
             )}
 
@@ -407,14 +410,13 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
                 data-testid="local-model-unload-btn"
                 onClick={() => void unloadModel()}
               >
-                Unload from memory
+                {t('model.unload')}
               </button>
             )}
           </div>
 
           <div className="muted" style={{ fontSize: '0.72rem' }}>
-            Unloading frees in-memory ONNX sessions only; verified browser cache and
-            local disk folders stay intact.
+            {t('model.unloadBody')}
           </div>
         </div>
       )}
@@ -427,9 +429,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
           style={{ color: 'var(--amber)' }}
           data-testid="local-model-repair-note"
         >
-          {state.missingOrInvalidFiles.length} file(s) missing, evicted, or invalid.
-          Repair reuses {state.verifiedFiles.length} already-verified file(s) and
-          fetches only missing assets.
+          {state.missingOrInvalidFiles.length} {t('model.missing')}
         </div>
       )}
 
@@ -446,7 +446,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             }}
             data-testid="local-model-error-note"
           >
-            {state.errorMessage} Deterministic lexical similarity remains unaffected.
+            {t(`install.${state.status}`)}. {t('model.retryBody')}
           </div>
         )}
 
@@ -466,10 +466,10 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               onClick={() => void installModel()}
             >
               {state.status === 'error' || state.status === 'cancelled'
-                ? 'Retry browser install'
+                ? t('model.retryInstall')
                 : state.loopbackHostEnabled
-                  ? 'Install to browser cache'
-                  : 'Install local model'}
+                  ? t('model.installBrowser')
+                  : t('model.install')}
             </button>
           )}
 
@@ -480,7 +480,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             data-testid="local-model-install-disk-btn"
             onClick={() => void installManagedDisk()}
           >
-            Install to app disk cache
+            {t('model.disk')}
           </button>
         )}
 
@@ -493,7 +493,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               void (isManagedRepair ? repairManagedDisk() : repairModel())
             }
           >
-            Repair / Resume ({state.missingOrInvalidFiles.length})
+            {t('model.repair')} ({state.missingOrInvalidFiles.length})
           </button>
         )}
 
@@ -504,7 +504,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             data-testid="local-model-cancel-btn"
             onClick={() => void cancelInstall()}
           >
-            Cancel download
+            {t('model.cancelDownload')}
           </button>
         )}
 
@@ -517,7 +517,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               data-testid="local-model-refresh-btn"
               onClick={() => void refreshStatus(true)}
             >
-              Re-verify / Refresh
+              {t('model.refresh')}
             </button>
           )}
 
@@ -528,7 +528,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             data-testid="local-model-clear-btn"
             onClick={() => setConfirmClearBrowserOpen(true)}
           >
-            Remove browser cache
+            {t('model.clearBrowser')}
           </button>
         )}
 
@@ -539,7 +539,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             data-testid="local-model-clear-managed-btn"
             onClick={() => setConfirmClearManagedOpen(true)}
           >
-            Remove managed disk cache
+            {t('model.clearDisk')}
           </button>
         )}
 
@@ -550,7 +550,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             data-testid="local-model-clear-confirmation"
           >
             <span className="small" style={{ color: 'var(--danger)' }}>
-              Remove browser cache namespace (local disk untouched)?
+              {t('model.clearBrowserBody')}
             </span>
             <button
               type="button"
@@ -558,7 +558,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               data-testid="local-model-confirm-clear-btn"
               onClick={() => void handleConfirmClearBrowser()}
             >
-              Confirm removal
+              {t('model.confirmRemove')}
             </button>
             <button
               type="button"
@@ -566,7 +566,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               data-testid="local-model-cancel-clear-btn"
               onClick={() => setConfirmClearBrowserOpen(false)}
             >
-              Keep files
+              {t('model.keepFiles')}
             </button>
           </div>
         )}
@@ -578,7 +578,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             data-testid="local-model-clear-managed-confirmation"
           >
             <span className="small" style={{ color: 'var(--danger)' }}>
-              Remove TermForge app disk cache (user folders untouched)?
+              {t('model.clearDiskBody')}
             </span>
             <button
               type="button"
@@ -586,7 +586,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               data-testid="local-model-confirm-clear-managed-btn"
               onClick={() => void handleConfirmClearManaged()}
             >
-              Confirm disk removal
+              {t('model.confirmDisk')}
             </button>
             <button
               type="button"
@@ -594,13 +594,13 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
               data-testid="local-model-cancel-clear-managed-btn"
               onClick={() => setConfirmClearManagedOpen(false)}
             >
-              Keep disk cache
+              {t('model.keepDisk')}
             </button>
           </div>
         )}
       </div>
 
-      <div className="muted" style={{ fontSize: '0.72rem' }}>
+      <details><summary>{t('shell.details')}</summary><div className="muted" style={{ fontSize: '0.72rem' }}>
         To reuse an existing local directory (<span className="mono">~/embeddinggemma-2-onnx</span>{' '}
         or <span className="mono">TERMFORGE_LOCAL_MODEL_DIR</span>), launch locally with{' '}
         <span className="mono">node scripts/local-model-dev.mjs</span> on{' '}
@@ -608,7 +608,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
       </div>
       <div className="muted" style={{ fontSize: '0.72rem' }}>
         {state.memoryBoundNote} {state.crossTabCoordinationNote}
-      </div>
+      </div></details>
     </div>
   );
 }

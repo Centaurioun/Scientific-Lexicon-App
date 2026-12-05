@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import {
   formatLanguageUse,
   isExpressionProtected,
@@ -35,6 +37,7 @@ export function ExpressionList({
   onEditLexicalMetadata,
   onAssertExpression,
 }: ExpressionListProps) {
+  const {t}=useUiLocale();
   const conceptsById = new Map(snapshot.concepts.map((c) => [c.id, c]));
   const docsById = new Map(snapshot.documents.map((d) => [d.id, d]));
 
@@ -55,8 +58,8 @@ export function ExpressionList({
   if (filteredExpressions.length === 0) {
     return (
       <div className="empty-state">
-        <h3>No matching expressions</h3>
-        <p>Adjust your case-sensitive search query or language/role filters to inspect records.</p>
+        <h3>{t('expressionList.empty')}</h3>
+        <p>{t('expressionList.emptyBody')}</p>
       </div>
     );
   }
@@ -67,12 +70,12 @@ export function ExpressionList({
         <table className="data-table">
           <thead>
             <tr>
-              <th>Expression</th>
-              <th>Language</th>
-              <th>Role</th>
-              <th>Concept</th>
-              <th>Status &amp; Provenance</th>
-              <th>Actions</th>
+              <th>{t('expressionList.expression')}</th>
+              <th>{t('expressionList.language')}</th>
+              <th>{t('expressionList.role')}</th>
+              <th>{t('expressionList.concept')}</th>
+              <th>{t('expressionList.status')}</th>
+              <th>{t('expressionList.actions')}</th>
             </tr>
           </thead>
           <tbody>
@@ -93,7 +96,7 @@ export function ExpressionList({
                     <span className="tag tag-mono">{formatLanguageUse(expr.language)}</span>
                   </td>
                   <td>
-                    <span className="tag">{expr.role}</span>
+                    <span className="tag">{t(`termRole.${expr.role}`)}</span>
                   </td>
                   <td>
                     <button
@@ -108,9 +111,9 @@ export function ExpressionList({
                     <div className="stack-sm">
                       <div className="row-inline">
                         {protectedFlag ? (
-                          <span className="tag tag-accent">user-confirmed</span>
+                          <span className="tag tag-accent">{t('expressionList.confirmed')}</span>
                         ) : (
-                          <span className="tag tag-amber">unasserted</span>
+                          <span className="tag tag-amber">{t('expressionList.unasserted')}</span>
                         )}
                       </div>
                       {exprProv.map((prov) => {
@@ -133,18 +136,18 @@ export function ExpressionList({
                         className="btn btn-sm"
                         onClick={() => onEditExpression(expr)}
                         disabled={disabled}
-                        aria-label={`Edit expression ${expr.text}`}
+                        aria-label={t('lexicon.editExpression')+' '+expr.text}
                       >
-                        Edit
+                        {t('expressionList.edit')}
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm"
                         onClick={() => onEditLexicalMetadata(expr)}
                         disabled={disabled}
-                        aria-label={`Edit lexical metadata for ${expr.text}`}
+                        aria-label={t('lexicon.editLexical')+' '+expr.text}
                       >
-                        Lexical policy
+                        {t('expressionList.policy')}
                       </button>
                       {!protectedFlag && (
                         <button
@@ -152,9 +155,9 @@ export function ExpressionList({
                           className="btn btn-sm btn-subtle"
                           onClick={() => onAssertExpression(expr)}
                           disabled={disabled}
-                          aria-label={`Confirm expression ${expr.text}`}
+                          aria-label={t('lexicon.confirmExpression')+' '+expr.text}
                         >
-                          Confirm
+                          {t('expressionList.confirm')}
                         </button>
                       )}
                     </div>
@@ -258,7 +261,7 @@ export function ExpressionList({
                 }}
                 disabled={disabled}
               >
-                Add expression
+                {t('expressionList.add')}
               </button>
               <button
                 type="button"
@@ -267,7 +270,7 @@ export function ExpressionList({
                 disabled={disabled}
                 aria-label={`Edit metadata for concept ${concept.id}`}
               >
-                Concept metadata
+                {t('expressionList.metadata')}
               </button>
             </div>
 
@@ -275,11 +278,11 @@ export function ExpressionList({
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>Form</th>
-                    <th>Language</th>
-                    <th>Role</th>
-                    <th>Verification &amp; Provenance</th>
-                    <th>Actions</th>
+                    <th>{t('expressionList.form')}</th>
+                    <th>{t('expressionList.language')}</th>
+                    <th>{t('expressionList.role')}</th>
+                    <th>{t('expressionList.verification')}</th>
+                    <th>{t('expressionList.actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -298,15 +301,15 @@ export function ExpressionList({
                           <span className="tag tag-mono">{formatLanguageUse(expr.language)}</span>
                         </td>
                         <td>
-                          <span className="tag">{expr.role}</span>
+                          <span className="tag">{t(`termRole.${expr.role}`)}</span>
                         </td>
                         <td>
                           <div className="stack-sm">
                             <div className="row-inline">
                               {protectedFlag ? (
-                                <span className="tag tag-accent">user-confirmed</span>
+                                <span className="tag tag-accent">{t('expressionList.confirmed')}</span>
                               ) : (
-                                <span className="tag tag-amber">unasserted</span>
+                                <span className="tag tag-amber">{t('expressionList.unasserted')}</span>
                               )}
                             </div>
                             {exprProv.map((prov) => {
@@ -331,18 +334,18 @@ export function ExpressionList({
                               className="btn btn-sm"
                               onClick={() => onEditExpression(expr)}
                               disabled={disabled}
-                              aria-label={`Edit expression ${expr.text}`}
+                              aria-label={t('lexicon.editExpression')+' '+expr.text}
                             >
-                              Edit
+                              {t('expressionList.edit')}
                             </button>
                             <button
                               type="button"
                               className="btn btn-sm"
                               onClick={() => onEditLexicalMetadata(expr)}
                               disabled={disabled}
-                              aria-label={`Edit lexical metadata for ${expr.text}`}
+                              aria-label={t('lexicon.editLexical')+' '+expr.text}
                             >
-                              Lexical policy
+                              {t('expressionList.policy')}
                             </button>
                             {!protectedFlag && (
                               <button
@@ -350,9 +353,9 @@ export function ExpressionList({
                                 className="btn btn-sm btn-subtle"
                                 onClick={() => onAssertExpression(expr)}
                                 disabled={disabled}
-                                aria-label={`Confirm expression ${expr.text}`}
+                                aria-label={t('lexicon.confirmExpression')+' '+expr.text}
                               >
-                                Confirm
+                                {t('expressionList.confirm')}
                               </button>
                             )}
                           </div>
@@ -372,7 +375,7 @@ export function ExpressionList({
                         <td>
                           <div className="row-inline">
                             <span>{sib.text}</span>
-                            <span className="tag tag-mono">sibling context</span>
+                            <span className="tag tag-mono">{t('expressionList.sibling')}</span>
                           </div>
                           <div className="mono muted small">r{sib.revision}</div>
                         </td>
@@ -380,14 +383,14 @@ export function ExpressionList({
                           <span className="tag tag-mono">{formatLanguageUse(sib.language)}</span>
                         </td>
                         <td>
-                          <span className="tag">{sib.role}</span>
+                          <span className="tag">{t(`termRole.${sib.role}`)}</span>
                         </td>
                         <td>
                           <div className="row-inline">
                             {protectedFlag ? (
-                              <span className="tag tag-accent">user-confirmed</span>
+                              <span className="tag tag-accent">{t('expressionList.confirmed')}</span>
                             ) : (
-                              <span className="tag tag-amber">unasserted</span>
+                              <span className="tag tag-amber">{t('expressionList.unasserted')}</span>
                             )}
                           </div>
                         </td>
@@ -398,18 +401,18 @@ export function ExpressionList({
                               className="btn btn-sm"
                               onClick={() => onEditExpression(sib)}
                               disabled={disabled}
-                              aria-label={`Edit expression ${sib.text}`}
+                              aria-label={t('lexicon.editExpression')+' '+sib.text}
                             >
-                              Edit
+                              {t('expressionList.edit')}
                             </button>
                             <button
                               type="button"
                               className="btn btn-sm"
                               onClick={() => onEditLexicalMetadata(sib)}
                               disabled={disabled}
-                              aria-label={`Edit lexical metadata for ${sib.text}`}
+                              aria-label={t('lexicon.editLexical')+' '+sib.text}
                             >
-                              Lexical policy
+                              {t('expressionList.policy')}
                             </button>
                           </div>
                         </td>
