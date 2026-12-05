@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import {
   buildConceptGraphProjection,
   type ConceptGraphEdge,
@@ -49,6 +50,7 @@ export function ConceptGraphPanel({
   stsScope = null,
   aiProposedRelations,
 }: ConceptGraphPanelProps) {
+  const { t } = useUiLocale();
   const [domainFilter, setDomainFilter] = useState<string>('all');
   const [relationKindFilter, setRelationKindFilter] = useState<'all' | ConceptRelationKind>('all');
   const [neighborhoodDepth, setNeighborhoodDepth] = useState<'all' | 1 | 2>('all');
@@ -246,7 +248,7 @@ export function ConceptGraphPanel({
   return (
     <section
       className="panel stack-md"
-      aria-label="Scientific Concept Graph"
+      aria-label={t('graph.label')}
       data-testid="lexicon-concept-graph-panel"
     >
       <div
@@ -259,24 +261,22 @@ export function ConceptGraphPanel({
         }}
       >
         <div>
-          <p className="status-label">LEXICON / CONCEPT GRAPH</p>
-          <h2 style={{ margin: '0.15rem 0' }}>Explore concept relationships</h2>
+          <p className="status-label">{t('graph.eyebrow')}</p>
+          <h2 style={{ margin: '0.15rem 0' }}>{t('graph.heading')}</h2>
           <p className="muted small" style={{ margin: 0 }}>
-            Approved relations and separate unapproved proposals. Similarity is a retrieval signal,
-            not a scientific equivalence claim. No similarity score ever auto-merges or creates a
-            synonym.
+            {t('graph.body')}
           </p>
         </div>
 
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
           <select
             className="select"
-            aria-label="Concept graph domain filter"
+            aria-label={t('graph.domainFilter')}
             value={domainFilter}
             onChange={(e) => setDomainFilter(e.target.value)}
             disabled={disabled}
           >
-            <option value="all">All Domains ({projection.domains.length})</option>
+            <option value="all">{t('graph.allDomains')} ({projection.domains.length})</option>
             {projection.domains.map((dom) => (
               <option key={dom} value={dom}>
                 {dom}
@@ -286,21 +286,21 @@ export function ConceptGraphPanel({
 
           <select
             className="select"
-            aria-label="Concept graph relation type filter"
+            aria-label={t('graph.typeFilter')}
             value={relationKindFilter}
             onChange={(e) =>
               setRelationKindFilter(e.target.value as 'all' | ConceptRelationKind)
             }
             disabled={disabled}
           >
-            <option value="all">All Relation Types</option>
-            <option value="broader">Broader Hierarchy Only</option>
-            <option value="related">Related Concepts Only</option>
+            <option value="all">{t('graph.allRelations')}</option>
+            <option value="broader">{t('graph.broaderOnly')}</option>
+            <option value="related">{t('graph.relatedOnly')}</option>
           </select>
 
           <select
             className="select"
-            aria-label="Concept graph neighborhood depth"
+            aria-label={t('graph.depth')}
             value={String(neighborhoodDepth)}
             onChange={(e) => {
               const val = e.target.value;
@@ -308,9 +308,9 @@ export function ConceptGraphPanel({
             }}
             disabled={disabled}
           >
-            <option value="all">Full Visible Graph</option>
-            <option value="1">1-Hop Neighborhood of Selected</option>
-            <option value="2">2-Hop Neighborhood of Selected</option>
+            <option value="all">{t('graph.fullGraph')}</option>
+            <option value="1">{t('graph.oneHop')}</option>
+            <option value="2">{t('graph.twoHop')}</option>
           </select>
 
           <label className="row-inline small" style={{ gap: '0.3rem' }}>
@@ -320,7 +320,7 @@ export function ConceptGraphPanel({
               onChange={(e) => setIncludeProposedEdges(e.target.checked)}
               disabled={disabled}
             />
-            Proposed Semantic / AI Edges
+            {t('graph.proposedEdges')}
           </label>
 
           <label className="row-inline small" style={{ gap: '0.3rem' }}>
@@ -330,7 +330,7 @@ export function ConceptGraphPanel({
               onChange={(e) => setIncludeArchived(e.target.checked)}
               disabled={disabled}
             />
-            Include Archived
+            {t('graph.includeArchived')}
           </label>
         </div>
       </div>
@@ -357,7 +357,7 @@ export function ConceptGraphPanel({
           <button
             type="button"
             className="btn btn-sm"
-            aria-label="Zoom in concept graph"
+            aria-label={t('graph.zoomIn')}
             onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
           >
             +
@@ -365,7 +365,7 @@ export function ConceptGraphPanel({
           <button
             type="button"
             className="btn btn-sm"
-            aria-label="Reset concept graph zoom"
+            aria-label={t('graph.zoomReset')}
             onClick={() => setZoom(1)}
           >
             {Math.round(zoom * 100)}%
@@ -373,7 +373,7 @@ export function ConceptGraphPanel({
           <button
             type="button"
             className="btn btn-sm"
-            aria-label="Zoom out concept graph"
+            aria-label={t('graph.zoomOut')}
             onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
           >
             &minus;
@@ -460,7 +460,7 @@ export function ConceptGraphPanel({
                     fontSize="10"
                     fontWeight="600"
                   >
-                    {isProposed ? `proposed: ${edge.relationKind}` : edge.relationKind}
+                    {isProposed ? t('graph.proposed') + ' ' : ''}{t(`relation.${edge.relationKind}`)}
                   </text>
                 </g>
               );
@@ -521,20 +521,18 @@ export function ConceptGraphPanel({
           }}
         >
           <span>
-            <strong style={{ color: '#1e40af' }}>Solid Blue Arrow:</strong> Approved{' '}
-            <code>broader</code>
+            <strong style={{ color: '#1e40af' }}>{t('graph.blue')}</strong> {t('graph.approved')}{' '}
+            <code>{t('relation.broader')}</code>
           </span>
           <span>
-            <strong style={{ color: '#047857' }}>Solid Green Line:</strong> Approved{' '}
-            <code>related</code>
+            <strong style={{ color: '#047857' }}>{t('graph.green')}</strong> {t('graph.approved')}{' '}
+            <code>{t('relation.related')}</code>
           </span>
           <span>
-            <strong style={{ color: '#d97706' }}>Dashed Amber Line:</strong> Proposed Semantic / AI
-            Relation (Uncommitted)
+            <strong style={{ color: '#d97706' }}>{t('graph.amber')}</strong> {t('graph.uncommitted')}
           </span>
           <span>
-            <strong style={{ color: '#047857' }}>Green Node:</strong> Protected User-Confirmed
-            Concept
+            <strong style={{ color: '#047857' }}>{t('graph.greenNode')}</strong> {t('graph.confirmedNode')}
           </span>
         </div>
       </div>
@@ -551,15 +549,15 @@ export function ConceptGraphPanel({
           borderRadius: '6px',
         }}
       >
-        <strong className="small">Propose Concept Relation:</strong>
+        <strong className="small">{t('graph.propose')}</strong>
         <select
           className="select"
-          aria-label="Relation source concept"
+          aria-label={t('graph.sourceAria')}
           value={newFromId || selectedConceptId || ''}
           onChange={(e) => setNewFromId(e.target.value)}
           disabled={disabled}
         >
-          <option value="">Select Source Concept...</option>
+          <option value="">{t('graph.source')}</option>
           {activeConcepts.map((c) => {
             const label = resolvePreferredConceptLabel(c, exprsByConcept.get(c.id) ?? []);
             return (
@@ -572,23 +570,23 @@ export function ConceptGraphPanel({
 
         <select
           className="select"
-          aria-label="Relation type"
+          aria-label={t('graph.typeAria')}
           value={newRelationKind}
           onChange={(e) => setNewRelationKind(e.target.value as ConceptRelationKind)}
           disabled={disabled}
         >
-          <option value="related">is related to (related)</option>
-          <option value="broader">has broader concept (broader)</option>
+          <option value="related">{t('graph.typeRelated')}</option>
+          <option value="broader">{t('graph.typeBroader')}</option>
         </select>
 
         <select
           className="select"
-          aria-label="Relation target concept"
+          aria-label={t('graph.targetAria')}
           value={newToId}
           onChange={(e) => setNewToId(e.target.value)}
           disabled={disabled}
         >
-          <option value="">Select Target Concept...</option>
+          <option value="">{t('graph.target')}</option>
           {activeConcepts.map((c) => {
             const label = resolvePreferredConceptLabel(c, exprsByConcept.get(c.id) ?? []);
             return (
@@ -608,7 +606,7 @@ export function ConceptGraphPanel({
             !snapshot.concepts.some(c=>c.id===(newFromId||selectedConceptId)&&c.lifecycleStatus==='active') ||
             !snapshot.concepts.some(c=>c.id===newToId&&c.lifecycleStatus==='active')}
         >
-          Preview Relation Change
+          {t('graph.preview')}
         </button>
       </form>
 
@@ -618,8 +616,8 @@ export function ConceptGraphPanel({
           style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
         >
           <h3 style={{ margin: 0, fontSize: '0.95rem' }}>
-            Accessible Structured Relation List ({projection.edges.length} edges across{' '}
-            {projection.nodes.length} concepts)
+            {t('graph.list')} ({projection.edges.length} {t('graph.edgesAcross')}{' '}
+            {projection.nodes.length} {t('graph.concepts')})
           </h3>
           {semanticClusterReport && (
             <span
@@ -627,14 +625,14 @@ export function ConceptGraphPanel({
               data-testid="concept-graph-sts-coverage"
               style={{ fontSize: '0.76rem' }}
             >
-              STS scope:{' '}
+              {t('graph.stsScope')}{' '}
               {semanticClusterReport.scannedConceptCount -
                 semanticClusterReport.missingStsVectorConceptIds.length}
-              /{semanticClusterReport.scannedConceptCount} scanned concepts indexed (
-              {semanticClusterReport.totalActiveConcepts} total active,{' '}
-              {semanticClusterReport.omittedConceptCount} omitted by scan cap;{' '}
-              {semanticClusterReport.densePairsEvaluated} STS pairs,{' '}
-              {semanticClusterReport.lexicalPairsEvaluated} lexical pairs)
+              /{semanticClusterReport.scannedConceptCount} {t('graph.scannedIndexed')} (
+              {semanticClusterReport.totalActiveConcepts} {t('graph.totalActive')}{' '}
+              {semanticClusterReport.omittedConceptCount} {t('graph.omitted')}{' '}
+              {semanticClusterReport.densePairsEvaluated} {t('graph.stsPairs')}{' '}
+              {semanticClusterReport.lexicalPairsEvaluated} {t('graph.lexicalPairs')})
             </span>
           )}
         </div>
@@ -655,7 +653,7 @@ export function ConceptGraphPanel({
 
         {projection.edges.length === 0 ? (
           <div className="empty-state">
-            <p>No approved or proposed concept relations match the active filters.</p>
+            <p>{t('graph.noEdges')}</p>
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
@@ -670,11 +668,11 @@ export function ConceptGraphPanel({
             >
               <thead>
                 <tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>From Concept</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>Relation Kind</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>To Concept</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>Status / Origin</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>Actions</th>
+                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.from')}</th>
+                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.kind')}</th>
+                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.to')}</th>
+                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.status')}</th>
+                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -694,7 +692,7 @@ export function ConceptGraphPanel({
                         </button>
                       </td>
                       <td style={{ padding: '0.45rem 0.6rem' }}>
-                        <code>{edge.relationKind}</code>
+                        <code>{t(`relation.${edge.relationKind}`)}</code>
                       </td>
                       <td style={{ padding: '0.45rem 0.6rem' }}>
                         <button
@@ -716,12 +714,12 @@ export function ConceptGraphPanel({
                           }
                         >
                           {edge.origin === 'approved-lexicon'
-                            ? 'Approved relation'
+                            ? t('graph.approvedStatus')
                             : edge.origin === 'proposed-ai-review'
-                              ? 'Proposed relation (pending review)'
+                              ? t('graph.pendingStatus')
                               : edge.origin === 'proposed-semantic'
-                                ? 'Similarity candidate (never auto-merged)'
-                                : 'Archived relation'}
+                                ? t('graph.similarityStatus')
+                                : t('graph.archivedStatus')}
                         </span>{' '}
                         <span className="muted small mono">({edge.origin})</span>
                         {edge.rationale && (
@@ -744,7 +742,7 @@ export function ConceptGraphPanel({
                               )
                             }
                           >
-                            Approve Relation
+                            {t('graph.approve')}
                           </button>
                         ) : (
                           edge.relationRecord &&
@@ -757,7 +755,7 @@ export function ConceptGraphPanel({
                                 void handleArchiveRelation(edge.relationRecord!)
                               }
                             >
-                              Archive Relation
+                              {t('graph.archive')}
                             </button>
                           )
                         )}

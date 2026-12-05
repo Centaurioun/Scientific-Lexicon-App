@@ -20,3 +20,38 @@ test('Discover advanced copy and saved processing status follow locale without r
   await expect(page.getByLabel('Scientific source text', { exact: true })).toHaveValue('SYNTHETIC_B06B_CD4+ p53');
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 });
+
+test('Lexicon graph retains distinct relation endpoints across locale switches without writing a relation', async ({ page }) => {
+  await page.goto('/library');
+  for (const surface of ['p53', 'TNF-α']) {
+    await page.getByRole('button', { name: 'New concept' }).click();
+    await page.getByLabel('Initial expression text').fill(surface);
+    await page.getByRole('button', { name: 'Preview change' }).click();
+    await page.getByRole('button', { name: 'Approve and save' }).click();
+  }
+  await page.getByTestId('lexicon-tab-graph').click();
+  const graph = page.getByTestId('lexicon-concept-graph-panel');
+  const source = graph.getByLabel('Relation source concept');
+  const target = graph.getByLabel('Relation target concept');
+  const sourceId = await source.locator('option').filter({ hasText: 'p53' }).getAttribute('value');
+  const targetId = await target.locator('option').filter({ hasText: 'TNF-α' }).getAttribute('value');
+  expect(sourceId).toBeTruthy();
+  expect(targetId).toBeTruthy();
+  expect(sourceId).not.toBe(targetId);
+  await source.selectOption(sourceId!);
+  await target.selectOption(targetId!);
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(graph.getByRole('heading', { name: 'Kavram ilişkilerini inceleyin' })).toBeVisible();
+  const trSource = graph.getByLabel('İlişkinin kaynak kavramı');
+  const trTarget = graph.getByLabel('İlişkinin hedef kavramı');
+  await expect(trSource).toHaveValue(sourceId!);
+  await expect(trTarget).toHaveValue(targetId!);
+  const preview = graph.getByTestId('propose-graph-relation-btn');
+  await expect(preview).toBeEnabled();
+  await trTarget.selectOption(sourceId!);
+  await expect(preview).toBeDisabled();
+  await page.getByTestId('ui-locale-en').click();
+  await expect(graph.getByLabel('Relation target concept')).toHaveValue(sourceId!);
+  await expect(preview).toBeDisabled();
+  await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
+});

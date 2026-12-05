@@ -68,9 +68,9 @@ export function ConceptRegister({ snapshot, matchedExpressions, selectedConceptI
                     onClick={() => onSelectConcept(row.concept.id)}>{row.representative.text}</button>
                   {row.matches.length > 1 && <div className="small muted">{row.matches.length} {t('lexicon.b03.matchingExpressions')}</div>}
                 </td>
-                <td>{row.languages.join(' / ')}</td><td>{row.roles.join(' / ')}</td>
+                <td>{row.languages.join(' / ')}</td><td>{row.roles.map(role => t(`termRole.${role}`)).join(' / ')}</td>
                 <td>{row.protectedCount === row.matches.length ? (t('lexicon.b03.userConfirmed')) : row.protectedCount > 0 ? (t('lexicon.b03.partlyUserConfirmed')) : (t('lexicon.b03.unasserted'))}
-                  {row.concept.lifecycleStatus !== 'active' && <div className="small muted">{row.concept.lifecycleStatus}</div>}</td>
+                  {row.concept.lifecycleStatus !== 'active' && <div className="small muted">{t(`lifecycle.${row.concept.lifecycleStatus}`)}</div>}</td>
               </tr>
             ))}
           </tbody>
