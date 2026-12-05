@@ -467,9 +467,7 @@ export function DataOperationsPanel({
         <div className="banner banner-error" role="alert" data-testid="freshness-unconfirmed-banner">
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
             <span>
-              <strong>Revision freshness unconfirmed:</strong> Concurrent library updates exceeded
-              automatic drain bounds. Proposal creation and approval are disabled fail-closed until
-              you confirm the latest library snapshot.
+              <strong>{t('intake.audit.freshness')}</strong> {t('intake.audit.freshnessBody')}
             </span>
             <button
               type="button"
@@ -522,8 +520,8 @@ export function DataOperationsPanel({
                 controllerRef.current?.invalidateReviewAndProposal();
               }}
             >
-              <option value=",">Comma (&quot;,&quot; — CSV)</option>
-              <option value={'\t'}>Tab (&quot;\t&quot; — TSV)</option>
+              <option value=",">{t('intake.audit.comma')}</option>
+              <option value={'\t'}>{t('intake.audit.tab')}</option>
             </select>
           </div>
 
@@ -539,8 +537,8 @@ export function DataOperationsPanel({
                 controllerRef.current?.invalidateReviewAndProposal();
               }}
             >
-              <option value="skip">Skip physical blank lines (record line numbers)</option>
-              <option value="error-row">Flag blank lines as blocking row errors</option>
+              <option value="skip">{t('intake.audit.skipBlank')}</option>
+              <option value="error-row">{t('intake.audit.errorBlank')}</option>
             </select>
           </div>
 
@@ -658,7 +656,7 @@ export function DataOperationsPanel({
 
         {intakeError && (
           <div className="banner banner-error" role="alert" data-testid="delimited-intake-error">
-            <strong>Intake rejected:</strong> {intakeError}
+            <strong>{t('intake.audit.rejected')}</strong> {intakeError}
           </div>
         )}
 
@@ -686,12 +684,9 @@ export function DataOperationsPanel({
             >
               <div>
                 <strong>
-                  Spreadsheet formula-trigger inspection ({formulaFindings.length}{' '}
-                  {formulaFindings.length === 1 ? 'cell' : 'cells'} flagged):
+                  {t('intake.audit.formulaTitle').replace('{count}', String(formulaFindings.length))}
                 </strong>{' '}
-                Cells starting with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>,
-                tab, or CR are stored as inert literal text in canonical terminology (preserving
-                scientific notation) and neutralized with a leading apostrophe on CSV/TSV export.
+                {t('intake.audit.formulaBody')}
               </div>
               <div className="mono small">
                 {formulaFindings
@@ -751,35 +746,35 @@ export function DataOperationsPanel({
 
             <div className="metrics-strip">
               <div className="metric-chip">
-                <span>Total rows</span>
+                <span>{t('intake.audit.total')}</span>
                 <strong data-testid="staged-total-rows">{reviewEvaluation.counts.totalRows}</strong>
               </div>
               <div className="metric-chip">
-                <span>New concepts</span>
+                <span>{t('intake.audit.new')}</span>
                 <strong data-testid="staged-create-concepts">
                   {reviewEvaluation.counts.createConceptCount}
                 </strong>
               </div>
               <div className="metric-chip">
-                <span>Link existing</span>
+                <span>{t('intake.audit.existing')}</span>
                 <strong data-testid="staged-link-existing">
                   {reviewEvaluation.counts.addExpressionToExistingCount}
                 </strong>
               </div>
               <div className="metric-chip">
-                <span>Link staged group</span>
+                <span>{t('intake.audit.group')}</span>
                 <strong data-testid="staged-link-group">
                   {reviewEvaluation.counts.addExpressionToStagedGroupCount}
                 </strong>
               </div>
               <div className="metric-chip">
-                <span>Skipped</span>
+                <span>{t('intake.audit.skipped')}</span>
                 <strong data-testid="staged-skipped-rows">
                   {reviewEvaluation.counts.skippedRowCount}
                 </strong>
               </div>
               <div className="metric-chip">
-                <span>Unresolved / Conflicts</span>
+                <span>{t('intake.audit.conflicts')}</span>
                 <strong data-testid="staged-unresolved-conflicts">
                   {reviewEvaluation.counts.unresolvedRowCount} /{' '}
                   {reviewEvaluation.counts.blockingConflictRowCount}
@@ -789,7 +784,7 @@ export function DataOperationsPanel({
 
             {reviewEvaluation.blockingReasons.length > 0 && (
               <div className="banner banner-warning" data-testid="staging-blocking-reasons">
-                <strong>Review items requiring explicit action before building proposal:</strong>
+                <strong>{t('intake.audit.review')}</strong>
                 <ul style={{ margin: '0.35rem 0 0 1.2rem', padding: 0 }}>
                   {reviewEvaluation.blockingReasons.map((reason) => (
                     <li key={reason} className="small">
@@ -806,7 +801,7 @@ export function DataOperationsPanel({
                 id="staging-row-search"
                 type="search"
                 className="input"
-                placeholder="Filter by term, group key, classification, or flag…"
+                placeholder={t('intake.audit.filter')}
                 value={searchFilter}
                 onChange={(e) => {
                   setSearchFilter(e.target.value);
@@ -952,19 +947,19 @@ export function DataOperationsPanel({
                                 }
                               }}
                             >
-                              <option value="unresolved">Unresolved (must choose)</option>
-                              <option value="skip">Skip row (do not import)</option>
+                              <option value="unresolved">{t('intake.audit.unresolved')}</option>
+                              <option value="skip">{t('intake.audit.skip')}</option>
                               {row.isValidForPlanning && (
                                 <>
-                                  <option value="create-new-concept">Create new concept</option>
+                                  <option value="create-new-concept">{t('intake.audit.create')}</option>
                                   {snapshot.concepts.length > 0 && (
                                     <option value="link-existing-concept">
-                                      Add expression to existing concept
+                                      {t('intake.audit.linkExisting')}
                                     </option>
                                   )}
                                   {row.groupKey && (
                                     <option value="link-staged-group">
-                                      Link to staged group ({row.groupKey})
+                                      {t('intake.audit.linkGroup')} ({row.groupKey})
                                     </option>
                                   )}
                                 </>

@@ -547,7 +547,7 @@ export function DuplicateReviewPanel({
                 Focus concept:{' '}
                 <select
                   className="select"
-                  aria-label="Focused concept for advisory meaning comparison"
+                  aria-label={t('duplicate.audit.focus')}
                   data-testid="duplicate-advisory-focus-select"
                   value={focusedAdvisoryConcept.id}
                   onChange={(e) => setAdvisoryFocusConceptId(e.target.value)}
@@ -635,8 +635,7 @@ export function DuplicateReviewPanel({
 
           {!advisoryRetrievalReport || advisoryRetrievalReport.suggestions.length === 0 ? (
             <p className="muted small" style={{ margin: 0 }}>
-              No advisory related concepts above similarity threshold outside existing duplicate
-              clusters.
+              {t('duplicate.audit.noRelated')}
             </p>
           ) : (
             <div className="d-meaning-compare-grid">
@@ -683,7 +682,7 @@ export function DuplicateReviewPanel({
                         : 'No active definition recorded.'}
                     </div>
                     <div className="small muted">
-                      <strong>Active forms:</strong>{' '}
+                      <strong>{t('duplicate.audit.active')}</strong>{' '}
                       {peerExprs
                         .slice(0, 5)
                         .map((e) => `${e.text} (${formatLanguageUse(e.language)} · ${e.role})`)
@@ -691,7 +690,7 @@ export function DuplicateReviewPanel({
                     </div>
                     <div className="row-inline" style={{ justifyContent: 'space-between', marginTop: '0.2rem' }}>
                       <span className="muted small">
-                        <em>Advisory only — not a duplicate cluster</em>
+                        <em>{t('duplicate.audit.advisory')}</em>
                       </span>
                       <button
                         type="button"
@@ -716,7 +715,7 @@ export function DuplicateReviewPanel({
             id="dup-review-search"
             type="search"
             className="input"
-            placeholder="Filter by surface, preferred label, or concept ID..."
+            placeholder={t('duplicate.audit.filter')}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             disabled={disabled}
@@ -807,7 +806,7 @@ export function DuplicateReviewPanel({
                       </span>
                     )}
                     {cluster.hasProtectedExpressions && (
-                      <span className="tag tag-amber">Contains User-Confirmed Record</span>
+                      <span className="tag tag-amber">{t('duplicate.audit.protected')}</span>
                     )}
                   </div>
                   <span className="muted small mono">Key: {cluster.canonicalKey}</span>
@@ -926,11 +925,11 @@ export function DuplicateReviewPanel({
                   >
                     <thead>
                       <tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>Expression Surface</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>Language &amp; Role</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>Concept</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>Lifecycle &amp; Protection</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>Reviewed Actions</th>
+                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.surface')}</th>
+                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.languageRole')}</th>
+                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.concept')}</th>
+                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.lifecycle')}</th>
+                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.actions')}</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1067,8 +1066,8 @@ export function DuplicateReviewPanel({
                       <input
                         type="text"
                         className="input"
-                        aria-label={`Homonym review rationale for ${cluster.displaySurface}`}
-                        placeholder="Distinct homonym rationale (e.g. distinct scientific meaning)..."
+                        aria-label={t('duplicate.audit.homonymAria').replace('{surface}', () => cluster.displaySurface)}
+                        placeholder={t('duplicate.audit.homonymPlaceholder')}
                         value={homonymNoteByCluster[cluster.clusterId] ?? ''}
                         onChange={(e) =>
                           setHomonymNoteByCluster((prev) => ({

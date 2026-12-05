@@ -161,3 +161,24 @@ test('alignment review and draft remain stable across UI locale changes', async 
   await page.getByTestId('ui-locale-en').click();
   await expect(coverage).toContainText('Reviewed pairs: 1');
 });
+
+test('Phrasebank filter labels switch without changing selected enum or literal query', async ({ page }) => {
+  await page.goto('/phrasebank');
+  await page.getByTestId('ui-locale-en').click();
+  const section = page.locator('#filter-section');
+  const register = page.locator('#filter-register');
+  await section.selectOption('methods');
+  await register.selectOption('technical-methods');
+  await page.getByTestId('phrase-search-input').fill('p53 P53 İ');
+  await expect(section.locator('option[value="methods"]')).toHaveText('Methods');
+  await expect(register.locator('option[value="technical-methods"]')).toHaveText('Technical Methods');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(section.locator('option[value="methods"]')).toHaveText("Yöntem");
+  await expect(register.locator('option[value="technical-methods"]')).toHaveText('Teknik yöntem');
+  await expect(section).toHaveValue('methods');
+  await expect(register).toHaveValue('technical-methods');
+  await expect(page.getByTestId('phrase-search-input')).toHaveValue('p53 P53 İ');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(register).toHaveValue('technical-methods');
+  await expect(page.getByTestId('phrase-search-input')).toHaveValue('p53 P53 İ');
+});

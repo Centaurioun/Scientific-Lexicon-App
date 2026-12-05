@@ -830,7 +830,7 @@ export function PhrasebankWorkspace() {
 
         {state.error && (
           <div className="banner banner-error" role="alert" data-testid="phrasebank-error">
-            <strong>Action blocked:</strong> {state.error}
+            <strong>{t('pb.audit.blocked')}</strong> {state.error}
           </div>
         )}
 
@@ -890,7 +890,7 @@ export function PhrasebankWorkspace() {
         {/* Accessible Tabs */}
         <div
           role="tablist"
-          aria-label="Phrasebank and Editorial Sections"
+          aria-label={t('pb.audit.tabs')}
           className="tabs"
           style={{ alignSelf: 'flex-start' }}
         >
@@ -942,14 +942,14 @@ export function PhrasebankWorkspace() {
             <section className="panel stack-md" aria-labelledby="phrase-list-heading">
               <div className="panel-header" style={{ marginBottom: 0 }}>
                 <div>
-                  <p className="status-label">EXACT &amp; MULTI-FACET DISCOVERY (P4)</p>
+                  <p className="status-label">{t('pb.audit.discovery')}</p>
                   <h2 id="phrase-list-heading">
-                    Phrasebank Entries ({searchResult.totalMatches})
+                    {t('pb.audit.entries')} ({searchResult.totalMatches})
                   </h2>
-                  <p className="small muted">Choose Inspect for an entry summary, or propose an explicit change.</p>
+                  <p className="small muted">{t('pb.audit.inspectBody')}</p>
                 </div>
                 <span className="tag">
-                  Mode: {searchResult.matchMode === 'exact' ? 'Exact UTF-16' : 'Advisory Folded'}
+                  {t('pb.audit.mode')} {searchResult.matchMode === 'exact' ? t('pb.audit.exactMode') : t('pb.audit.foldedMode')}
                 </span>
               </div>
 
@@ -957,7 +957,7 @@ export function PhrasebankWorkspace() {
               <div
                 className="row-inline"
                 role="group"
-                aria-label="Filter phrases by manuscript section"
+                aria-label={t('pb.audit.sectionFilter')}
                 data-testid="phrasebank-section-quick-filters"
                 style={{ flexWrap: 'wrap', gap: '0.4rem' }}
               >
@@ -969,10 +969,10 @@ export function PhrasebankWorkspace() {
                     setPageIndex(0);
                   }}
                 >
-                  All sections
+                  {t('pb.secondary.allSections')}
                 </button>
-                {(Object.entries(IMRAD_SECTION_LABELS) as Array<[ImradSection, string]>).map(
-                  ([secKey, label]) => (
+                {(Object.keys(IMRAD_SECTION_LABELS) as ImradSection[]).map(
+                  secKey => (
                     <button
                       key={secKey}
                       type="button"
@@ -984,7 +984,7 @@ export function PhrasebankWorkspace() {
                         setPageIndex(0);
                       }}
                     >
-                      {label}
+                      {t(`pb.section.${secKey}`)}
                     </button>
                   ),
                 )}
@@ -996,14 +996,14 @@ export function PhrasebankWorkspace() {
               >
                 <div className="field" style={{ gridColumn: '1 / -1' }}>
                   <label htmlFor="phrase-search-input">
-                    Search phrases &amp; variants (exact case &amp; Unicode by default)
+                    {t('pb.audit.searchLabel')}
                   </label>
                   <input
                     id="phrase-search-input"
                     data-testid="phrase-search-input"
                     type="text"
                     className="input"
-                    placeholder="Try p53, P53, İstatistiksel, et al., kısıtlılığı..."
+                    placeholder={t('pb.audit.searchPlaceholder')}
                     value={searchQuery}
                     onChange={(event) => {
                       setSearchQuery(event.target.value);
@@ -1023,10 +1023,10 @@ export function PhrasebankWorkspace() {
                       setPageIndex(0);
                     }}
                   >
-                    <option value="all">All languages</option>
-                    <option value="en">English (en)</option>
-                    <option value="tr">Turkish (tr)</option>
-                    <option value="shared">Shared</option>
+                    <option value="all">{t('pb.audit.allLanguages')}</option>
+                    <option value="en">{t('pb.audit.en')}</option>
+                    <option value="tr">{t('pb.audit.tr')}</option>
+                    <option value="shared">{t('pb.audit.shared')}</option>
                   </select>
                 </div>
 
@@ -1041,10 +1041,10 @@ export function PhrasebankWorkspace() {
                       setPageIndex(0);
                     }}
                   >
-                    <option value="all">All sections</option>
-                    {Object.entries(IMRAD_SECTION_LABELS).map(([k, label]) => (
+                    <option value="all">{t('pb.secondary.allSections')}</option>
+                    {(Object.keys(IMRAD_SECTION_LABELS) as ImradSection[]).map(k => (
                       <option key={k} value={k}>
-                        {label}
+                        {t(`pb.section.${k}`)}
                       </option>
                     ))}
                   </select>
@@ -1061,10 +1061,10 @@ export function PhrasebankWorkspace() {
                       setPageIndex(0);
                     }}
                   >
-                    <option value="all">All functions</option>
-                    {Object.entries(RHETORICAL_FUNCTION_LABELS).map(([k, label]) => (
+                    <option value="all">{t('pb.audit.allFunctions')}</option>
+                    {(Object.keys(RHETORICAL_FUNCTION_LABELS) as RhetoricalFunction[]).map(k => (
                       <option key={k} value={k}>
-                        {label}
+                        {t(`studio.rhetorical.${k}`)}
                       </option>
                     ))}
                   </select>
@@ -1081,10 +1081,10 @@ export function PhrasebankWorkspace() {
                       setPageIndex(0);
                     }}
                   >
-                    <option value="all">All registers</option>
-                    {Object.entries(ACADEMIC_REGISTER_LABELS).map(([k, label]) => (
+                    <option value="all">{t('pb.audit.allRegisters')}</option>
+                    {(Object.keys(ACADEMIC_REGISTER_LABELS) as AcademicRegister[]).map(k => (
                       <option key={k} value={k}>
-                        {label}
+                        {t(`pb.registerLabel.${k}`)}
                       </option>
                     ))}
                   </select>
@@ -1101,7 +1101,7 @@ export function PhrasebankWorkspace() {
                       setPageIndex(0);
                     }}
                   >
-                    <option value="all">Phrases &amp; Collocations</option>
+                    <option value="all">{t('pb.audit.allKinds')}</option>
                     <option value="phrase">{t('pb.phrase')}</option>
                     <option value="collocation">{t('pb.collocation')}</option>
                   </select>
@@ -1118,10 +1118,10 @@ export function PhrasebankWorkspace() {
                       setPageIndex(0);
                     }}
                   >
-                    <option value="all">All roles</option>
-                    <option value="preferred">Preferred</option>
-                    <option value="alternative">Alternative</option>
-                    <option value="unspecified">Unspecified</option>
+                    <option value="all">{t('pb.audit.allRoles')}</option>
+                    <option value="preferred">{t('pb.audit.preferred')}</option>
+                    <option value="alternative">{t('pb.audit.alternative')}</option>
+                    <option value="unspecified">{t('pb.audit.unspecified')}</option>
                   </select>
                 </div>
 
@@ -1133,9 +1133,9 @@ export function PhrasebankWorkspace() {
                     value={sortMode}
                     onChange={(event) => setSortMode(event.target.value as PhraseSearchSortMode)}
                   >
-                    <option value="alphabetical">Alphabetical (UTF-16)</option>
-                    <option value="section">By IMRaD Section</option>
-                    <option value="function">By Rhetorical Function</option>
+                    <option value="alphabetical">{t('pb.audit.alphabetical')}</option>
+                    <option value="section">{t('pb.audit.bySection')}</option>
+                    <option value="function">{t('pb.audit.byFunction')}</option>
                   </select>
                 </div>
               </div>
@@ -1152,8 +1152,7 @@ export function PhrasebankWorkspace() {
                     }}
                   />
                   <span>
-                    Advisory case-folded lookup (display filter only; never merges or alters exact
-                    variants)
+                    {t('pb.audit.folded')}
                   </span>
                 </label>
                 <label className="checkbox-row small">
@@ -1165,7 +1164,7 @@ export function PhrasebankWorkspace() {
                       setPageIndex(0);
                     }}
                   />
-                  <span>Include archived</span>
+                  <span>{t('pb.audit.includeArchived')}</span>
                 </label>
               </div>
 
@@ -1241,8 +1240,7 @@ export function PhrasebankWorkspace() {
                         onChange={(e) => setIncludeContextInDenseQuery(e.target.checked)}
                       />
                       <span>
-                        Include active section, function &amp; register facets in local dense query
-                        (exact tier always uses raw query)
+                        {t('pb.audit.denseFacets')}
                       </span>
                     </label>
                     {workspace.profiles.length > 0 && (
@@ -1253,7 +1251,7 @@ export function PhrasebankWorkspace() {
                           checked={onlyActiveProfileRules}
                           onChange={(e) => setOnlyActiveProfileRules(e.target.checked)}
                         />
-                        <span>Restrict editorial rules to active profile</span>
+                        <span>{t('pb.audit.restrictRules')}</span>
                       </label>
                     )}
                   </div>
@@ -1306,10 +1304,10 @@ export function PhrasebankWorkspace() {
                               <span className="tag tag-mono">#{item.hit.fusedRank}</span>
                               <strong>{item.hit.primarySurface}</strong>
                               <span className="tag tag-indigo">
-                                {IMRAD_SECTION_LABELS[item.phrase.section]}
+                                {t(`pb.section.${item.phrase.section}`)}
                               </span>
                               <span className="tag">
-                                {RHETORICAL_FUNCTION_LABELS[item.phrase.rhetoricalFunction]}
+                                {t(`studio.rhetorical.${item.phrase.rhetoricalFunction}`)}
                               </span>
                               <span className="tag">{item.hit.advisoryStatusLabel}</span>
                               {item.hit.matchedField && item.hit.matchedField !== 'surface' && (
@@ -1360,7 +1358,7 @@ export function PhrasebankWorkspace() {
                             style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
                           >
                             <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
-                              <span className="tag tag-amber">Declarative Rule</span>
+                              <span className="tag tag-amber">{t('studio.declarative')}</span>
                               <strong className="mono">{item.rule.literalTarget}</strong>
                               {item.rule.preferredReplacement && (
                                 <span className="tag tag-accent">
@@ -1372,7 +1370,7 @@ export function PhrasebankWorkspace() {
                                 {formatLanguageUse(item.rule.language)}
                               </span>
                               {item.attachedToActiveProfile && (
-                                <span className="tag tag-indigo">in active profile</span>
+                                <span className="tag tag-indigo">{t('pb.audit.activeProfile')}</span>
                               )}
                             </div>
                             <button
@@ -1388,7 +1386,7 @@ export function PhrasebankWorkspace() {
                                 });
                               }}
                             >
-                              Inspect rule in Editorial tab
+                              {t('pb.audit.inspectRule')}
                             </button>
                           </div>
                           <p className="small muted" style={{ margin: 0 }}>
@@ -1405,13 +1403,13 @@ export function PhrasebankWorkspace() {
                 <div className="empty-state" data-testid="phrasebank-empty-state">
                   <h3>
                     {workspace.phrases.length === 0
-                      ? 'Phrasebank session is empty (Rev 0)'
-                      : 'No phrases match the active filters'}
+                      ? t('pb.audit.empty')
+                      : t('pb.audit.noMatches')}
                   </h3>
                   <p>
                     {workspace.phrases.length === 0
-                      ? 'Load the project-authored synthetic EN/TR IMRaD sample, open a saved portable workspace file, or propose a new phrase on the right.'
-                      : 'Adjust your search query or facet filters to view entries.'}
+                      ? t('pb.audit.emptyBody')
+                      : t('pb.audit.filterBody')}
                   </p>
                 </div>
               ) : (
@@ -1425,24 +1423,24 @@ export function PhrasebankWorkspace() {
                     >
                       <div className="concept-card-header" style={{ marginBottom: 0 }}>
                         <div className="row-inline">
-                          <span className="tag tag-accent">{entry.phrase.kind}</span>
+                          <span className="tag tag-accent">{entry.phrase.kind === 'phrase' ? t('pb.phrase') : t('pb.collocation')}</span>
                           <span className="tag tag-indigo">
-                            {IMRAD_SECTION_LABELS[entry.phrase.section]}
+                            {t(`pb.section.${entry.phrase.section}`)}
                           </span>
                           <span className="tag">
-                            {RHETORICAL_FUNCTION_LABELS[entry.phrase.rhetoricalFunction]}
+                            {t(`studio.rhetorical.${entry.phrase.rhetoricalFunction}`)}
                           </span>
-                          <span className="tag">{entry.phrase.equivalenceKind}</span>
+                          <span className="tag">{t(`pb.equivalenceLabel.${entry.phrase.equivalenceKind}`)}</span>
                           {entry.phrase.sourceMarker === 'synthetic-sample' && (
-                            <span className="tag tag-amber">synthetic-sample</span>
+                            <span className="tag tag-amber">{t('pb.audit.sample')}</span>
                           )}
                           {entry.phrase.archived && (
-                            <span className="tag tag-danger">archived</span>
+                            <span className="tag tag-danger">{t('pb.audit.archived')}</span>
                           )}
                         </div>
                         <div className="actions-nowrap">
                           <button type="button" className="btn btn-sm btn-subtle" aria-pressed={inspectedPhraseId === entry.phrase.id}
-                            aria-label={'Inspect phrase ' + entry.primaryText} onClick={() => setInspectedPhraseId(entry.phrase.id)}>Inspect</button>
+                            aria-label={t('pb.audit.inspectAria').replace('{surface}', () => entry.primaryText)} onClick={() => setInspectedPhraseId(entry.phrase.id)}>{t('pb.audit.inspect')}</button>
                           <button
                             type="button"
                             className="btn btn-sm"
@@ -1471,7 +1469,7 @@ export function PhrasebankWorkspace() {
 
                       {entry.phrase.relatedCanonicalConceptIds.length > 0 && (
                         <p className="muted small" data-testid={`unresolved-canonical-refs-${entry.phrase.id}`}>
-                          Unresolved canonical concept IDs (never auto-linked across library generations):{' '}
+                          {t('pb.audit.unresolvedRefs')}{' '}
                           <span className="mono">{entry.phrase.relatedCanonicalConceptIds.join(', ')}</span>
                         </p>
                       )}
@@ -1487,7 +1485,7 @@ export function PhrasebankWorkspace() {
                               <span className="tag tag-mono">
                                 {formatLanguageUse(variant.language)}
                               </span>{' '}
-                              <span className="tag">{variant.role}</span>{' '}
+                              <span className="tag">{t(`termRole.${variant.role}`)}</span>{' '}
                               <strong>{variant.text}</strong>
                             </div>
                           </div>
@@ -1500,17 +1498,17 @@ export function PhrasebankWorkspace() {
                         <div className="small muted">
                           {entry.phrase.grammaticalPattern && (
                             <div>
-                              <strong>Pattern:</strong> {entry.phrase.grammaticalPattern}
+                              <strong>{t('pb.audit.pattern')}</strong> {entry.phrase.grammaticalPattern}
                             </div>
                           )}
                           {entry.phrase.usageRestrictions && (
                             <div>
-                              <strong>Usage:</strong> {entry.phrase.usageRestrictions}
+                              <strong>{t('pb.audit.usage')}</strong> {entry.phrase.usageRestrictions}
                             </div>
                           )}
                           {entry.phrase.equivalenceNote && (
                             <div>
-                              <strong>Equivalence note:</strong> {entry.phrase.equivalenceNote}
+                              <strong>{t('pb.audit.equivalence')}</strong> {entry.phrase.equivalenceNote}
                             </div>
                           )}
                         </div>
@@ -1525,7 +1523,7 @@ export function PhrasebankWorkspace() {
                           <div className="form-grid">
                             <div className="field" style={{ gridColumn: '1 / -1' }}>
                               <label htmlFor={`extra-var-text-${entry.phrase.id}`}>
-                                New variant text (exact Unicode/case preserved)
+                                {t('pb.audit.newVariant')}
                               </label>
                               <input
                                 id={`extra-var-text-${entry.phrase.id}`}
@@ -1568,7 +1566,7 @@ export function PhrasebankWorkspace() {
                           </div>
                           <div className="row-inline">
                             <button type="submit" className="btn btn-primary btn-sm">
-                              Preview add variant
+                              {t('pb.audit.previewVariant')}
                             </button>
                             <button
                               type="button"
@@ -1614,7 +1612,7 @@ export function PhrasebankWorkspace() {
             <aside className="stack-md sticky-panel phrasebank-inspector-column">
               <PhrasebankEntryInspector entry={inspectedEntry} onClear={() => setInspectedPhraseId(null)} />
               <section className="panel stack-sm" aria-labelledby="create-phrase-heading">
-                <p className="status-label">REVIEWED SESSION AUTHORING (P3)</p>
+                <p className="status-label">{t('pb.audit.authoring')}</p>
                 <h2 id="create-phrase-heading">{t('pb.newTitle')}</h2>
                 <p className="muted small" style={{ margin: 0 }}>
                   {t('pb.previewBody')}
@@ -1628,7 +1626,7 @@ export function PhrasebankWorkspace() {
                       data-testid="new-phrase-text-input"
                       className="input"
                       required
-                      placeholder="e.g., Further longitudinal validation is required."
+                      placeholder={t('pb.audit.newPlaceholder')}
                       value={newVariantText}
                       onChange={(event) => setNewVariantText(event.target.value)}
                     />
@@ -1671,9 +1669,9 @@ export function PhrasebankWorkspace() {
                           setNewPhraseSection(event.target.value as ImradSection)
                         }
                       >
-                        {Object.entries(IMRAD_SECTION_LABELS).map(([k, label]) => (
-                          <option key={k} value={k}>
-                            {label}
+                        {(Object.keys(IMRAD_SECTION_LABELS) as ImradSection[]).map(k => (
+                      <option key={k} value={k}>
+                        {t(`pb.section.${k}`)}
                           </option>
                         ))}
                       </select>
@@ -1688,9 +1686,9 @@ export function PhrasebankWorkspace() {
                           setNewPhraseFn(event.target.value as RhetoricalFunction)
                         }
                       >
-                        {Object.entries(RHETORICAL_FUNCTION_LABELS).map(([k, label]) => (
-                          <option key={k} value={k}>
-                            {label}
+                        {(Object.keys(RHETORICAL_FUNCTION_LABELS) as RhetoricalFunction[]).map(k => (
+                      <option key={k} value={k}>
+                        {t(`studio.rhetorical.${k}`)}
                           </option>
                         ))}
                       </select>
@@ -1705,9 +1703,9 @@ export function PhrasebankWorkspace() {
                           setNewPhraseRegister(event.target.value as AcademicRegister)
                         }
                       >
-                        {Object.entries(ACADEMIC_REGISTER_LABELS).map(([k, label]) => (
-                          <option key={k} value={k}>
-                            {label}
+                        {(Object.keys(ACADEMIC_REGISTER_LABELS) as AcademicRegister[]).map(k => (
+                      <option key={k} value={k}>
+                        {t(`pb.registerLabel.${k}`)}
                           </option>
                         ))}
                       </select>
@@ -1720,9 +1718,9 @@ export function PhrasebankWorkspace() {
                         value={newVariantRole}
                         onChange={(event) => setNewVariantRole(event.target.value as VariantRole)}
                       >
-                        <option value="preferred">Preferred</option>
-                        <option value="alternative">Alternative</option>
-                        <option value="unspecified">Unspecified</option>
+                        <option value="preferred">{t('pb.audit.preferred')}</option>
+                        <option value="alternative">{t('pb.audit.alternative')}</option>
+                        <option value="unspecified">{t('pb.audit.unspecified')}</option>
                       </select>
                     </div>
                     <div className="field">
@@ -1735,9 +1733,9 @@ export function PhrasebankWorkspace() {
                           setNewPhraseEquiv(event.target.value as PhraseEquivalenceKind)
                         }
                       >
-                        <option value="unpaired">Unpaired</option>
-                        <option value="functional-equivalent">Functional equivalent</option>
-                        <option value="approximate-related">Approximate / related</option>
+                        <option value="unpaired">{t('pb.audit.unpaired')}</option>
+                        <option value="functional-equivalent">{t('pb.audit.functional')}</option>
+                        <option value="approximate-related">{t('pb.audit.approximate')}</option>
                       </select>
                     </div>
                   </div>
@@ -1746,7 +1744,7 @@ export function PhrasebankWorkspace() {
                     <input
                       id="new-phrase-pattern"
                       className="input"
-                      placeholder="e.g., Further [noun] evaluation is warranted."
+                      placeholder={t('pb.audit.patternPlaceholder')}
                       value={newPhrasePattern}
                       onChange={(event) => setNewPhrasePattern(event.target.value)}
                     />
@@ -1756,7 +1754,7 @@ export function PhrasebankWorkspace() {
                     <input
                       id="new-phrase-restrictions"
                       className="input"
-                      placeholder="Editorial scope note (advisory only)"
+                      placeholder={t('pb.audit.restrictionPlaceholder')}
                       value={newPhraseRestrictions}
                       onChange={(event) => setNewPhraseRestrictions(event.target.value)}
                     />
@@ -1863,16 +1861,16 @@ function PhrasebankEntryInspector({ entry, onClear }: { entry: PhraseSearchEntry
         <h2>{entry.primaryText}</h2>
         <button className="btn btn-sm" type="button" onClick={onClear}>{t('pb.clearInspection')}</button>
       </div>
-      <p className="small muted">{entry.phrase.archived ? 'Archived' : 'Active'} · {entry.phrase.kind} · {entry.phrase.sourceMarker}</p>
+      <p className="small muted">{entry.phrase.archived ? 'Archived' : 'Active'} · {entry.phrase.kind === 'phrase' ? t('pb.phrase') : t('pb.collocation')} · {entry.phrase.sourceMarker}</p>
       <dl className="settings-status-list">
-        <dt>{t('pb.inspectorSection')}</dt><dd>{IMRAD_SECTION_LABELS[entry.phrase.section]}</dd>
-        <dt>{t('pb.inspectorFunction')}</dt><dd>{RHETORICAL_FUNCTION_LABELS[entry.phrase.rhetoricalFunction]}</dd>
-        <dt>{t('pb.register')}</dt><dd>{ACADEMIC_REGISTER_LABELS[entry.phrase.register]}</dd>
+        <dt>{t('pb.inspectorSection')}</dt><dd>{t(`pb.section.${entry.phrase.section}`)}</dd>
+        <dt>{t('pb.inspectorFunction')}</dt><dd>{t(`studio.rhetorical.${entry.phrase.rhetoricalFunction}`)}</dd>
+        <dt>{t('pb.register')}</dt><dd>{t(`pb.registerLabel.${entry.phrase.register}`)}</dd>
         <dt>{t('pb.inspectorUsage')}</dt><dd>{entry.phrase.usageRestrictions || 'No stored usage note'}</dd>
-        <dt>{t('pb.inspectorEquivalence')}</dt><dd>{entry.phrase.equivalenceKind} · {entry.phrase.equivalenceNote || 'No stored equivalence note'}</dd>
+        <dt>{t('pb.inspectorEquivalence')}</dt><dd>{t(`pb.equivalenceLabel.${entry.phrase.equivalenceKind}`)} · {entry.phrase.equivalenceNote || t('pb.audit.noNote')}</dd>
       </dl>
       <h3>{t('pb.inspectorVariants')}</h3>
-      {entry.variants.map(v => <p className="small" key={v.id}>{v.text} · {formatLanguageUse(v.language)} · {v.role}</p>)}
+      {entry.variants.map(v => <p className="small" key={v.id}>{v.text} · {formatLanguageUse(v.language)} · {t(`termRole.${v.role}`)}</p>)}
       <p className="small muted">{t('pb.inspectorScope')}</p>
     </section>
   );

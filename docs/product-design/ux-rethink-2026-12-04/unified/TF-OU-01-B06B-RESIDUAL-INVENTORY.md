@@ -1,0 +1,33 @@
+# TF-OU-01 B06B — Residual localization inventory (partial)
+
+Audited baseline: `e0e0b9b4e5769a21e7764c903b23e787da6fbdf5`. All 65 src/**/*.tsx files fetched at this revision in four batches (17/16/16/16). One initial all-in-one scan exceeded connector call limits. Heuristic: literal aria-label/placeholder/title/alt attributes, capitalized JSX text and standalone English-like prose lines; excludes imports, declarations and comments. Candidate detector only, not AST or runtime translation coverage. Direct t/ui string literal references: zero missing keys in this scan. Dynamic references require union validation; previous 16-family check not exhaustive. Baseline: 134 matching lines across 20 files; 45 files had no hits. Includes technical literals, native language labels and false positives. No coverage claim for .ts producers or unknown dynamic messages.
+
+| File (under src/) | Baseline hits | Disposition / residual evidence |
+|---|---:|---|
+| app/page.tsx | 1 | Product name TermForge, preserve |
+| components/AppHeader.tsx | 2 | Brand and native English locale label, preserve |
+| components/LocalModelInstallCard.tsx | 3 | Quota label and local install guidance pending |
+| features/enrichment/EnrichmentWorkspace.tsx | 10 | Storage/action errors, related concept instructions, task metadata pending |
+| features/exchange/BackupPanel.tsx | 7 | Migration and backup disclosure pending; exact contract tags preserve |
+| features/exchange/DataOperationsPanel.tsx | 23 | This slice: freshness, delimiter, blank lines, formula disclosure, review counts and row decisions; synthetic fixture and dynamic reasons/raw errors pending |
+| features/extraction/AiReviewPanel.tsx | 3 | Outbound scope and approval summary pending |
+| features/extraction/CandidateTable.tsx | 2 | Link target and accessible display group pending |
+| features/extraction/ExtractionWorkspace.tsx | 3 | Storage and revision-stale notices pending |
+| features/extraction/SourceContext.tsx | 1 | Section jump label pending |
+| features/extraction/StagedCurationCartPanel.tsx | 1 | Retained source link text pending; IDs preserve |
+| features/library/ConceptEditor.tsx | 5 | Metadata classification disclosure, link target, example placeholders pending |
+| features/library/CurationPanel.tsx | 2 | Source metadata guidance and false-positive markup pending |
+| features/library/DuplicateReviewPanel.tsx | 12 | This slice: filter/focus, table headings, protected status and homonym rationale accessibility |
+| features/library/LibraryWorkspace.tsx | 2 | Storage and rejected write notices pending |
+| features/phrasebank/PhrasebankWorkspace.tsx | 44 | This slice: list/search/filter/authoring controls, typed section/function/register labels, record labels and empty state; contextual search, controller notices, actions and navigation detail strings pending |
+| features/phrasebank/PhrasebankWorkspacePanels.tsx | 7 | Portable size limits, proposal preview and canonical lookup pending |
+| features/settings/SettingsInformationPanel.tsx | 1 | Native English locale label, preserve |
+| features/turkish/TurkishResultsPanels.tsx | 1 | UTF-16 technical notation, preserve |
+| features/turkish/TurkishWorkspace.tsx | 4 | IndexedDB error, shared document controls and example placeholder pending |
+
+## Current slice
+- src/features/phrasebank/PhrasebankWorkspace.tsx: 44 → 0 candidate lines under same heuristic.
+- src/features/exchange/DataOperationsPanel.tsx: 23 → 2 candidate lines under same heuristic.
+- src/features/library/DuplicateReviewPanel.tsx: 12 → 0 candidate lines under same heuristic.
+
+All other 45 TSX files had zero candidates under this limited heuristic, not proof of complete translation. Preserve exact IDs, raw user/source/scientific text, provider output, immutable export/backup tags and digests. Known residuals also include QA morphology/abbreviation/cross-segment rationale variants, unrecognized engine messages, controller error paths, and positive browser semantic opt-in/invalidation checks. Native verification and independent review NOT RUN. This inventory is a working audit, not a closure receipt.

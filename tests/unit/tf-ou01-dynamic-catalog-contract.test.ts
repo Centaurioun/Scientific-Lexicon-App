@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { UI_MESSAGES } from '@/features/ui-locale/locale-catalog';
 import { QaFindingKindSchema, QaFindingSeveritySchema, QaFindingCategorySchema, QaSectionScopeSchema, QaLanguageSchema, QaCheckCoverageStatusSchema, QaProtectedCoverageStatusSchema } from '@/domain/writing-qa';
-import { ImradSectionSchema, EditorialRuleKindSchema, RhetoricalFunctionSchema } from '@/domain/phrasebank';
+import { ImradSectionSchema, EditorialRuleKindSchema, RhetoricalFunctionSchema, AcademicRegisterSchema, PhraseEquivalenceKindSchema } from '@/domain/phrasebank';
 import { TurkishUnsupportedReasonSchema, TurkishCheckCoverageSchema, TurkishMorphologyAnalysisOptionSchema } from '@/domain/turkish-analysis';
 import { EXPRESSION_ROLES } from '@/domain/schema';
 
@@ -18,6 +18,8 @@ describe('B06B schema-derived dynamic message key contracts', () => {
     ['pb.ruleKind.', EditorialRuleKindSchema.options],
     ['pb.ruleOption.', EditorialRuleKindSchema.options],
     ['studio.rhetorical.', RhetoricalFunctionSchema.options],
+    ['pb.registerLabel.', AcademicRegisterSchema.options],
+    ['pb.equivalenceLabel.', PhraseEquivalenceKindSchema.options],
     ['trResult.notice.', TurkishUnsupportedReasonSchema.options],
     ['trResult.stage.', TurkishCheckCoverageSchema.shape.stage.options],
     ['trResult.status.', TurkishCheckCoverageSchema.shape.status.options],
