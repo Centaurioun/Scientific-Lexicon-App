@@ -57,6 +57,11 @@ import {
   validateNavigationIntentTarget,
 } from '@/features/global-search/global-search-engine';
 import { GlobalSearchProvider } from '@/features/global-search/GlobalSearchProvider';
+import { SettingsInformationPanel } from '@/features/settings/SettingsInformationPanel';
+import { LocalModelInstallationController } from '@/features/local-model/local-model-installer';
+import { LocalModelInferenceController } from '@/features/local-model/transformers-embeddinggemma2';
+import { SemanticIndexCoordinator } from '@/features/semantic-index/semantic-index-coordinator';
+import { InMemoryDerivedSemanticIndexStore } from '@/adapters/storage/derived-semantic-index';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
 import { SemanticIndexProvider } from '@/features/semantic-index/SemanticIndexProvider';
@@ -772,6 +777,64 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
       },
     };
     expect(deriveTerminologySearchReadiness(collectTerminologyReadinessEvidence(evidenceParams).evidence)).toMatchObject({available:true,reason:'partial',indexed:1});
+    // Positive readiness through the real shared provider and both actual consumer components.
+    // Only the controller boundary is mocked; actual index membership/digest/scope checks stay active.
+    // SSR cannot exercise browser click/effect transitions; this proves initial positive presentation.
+    const installer = new LocalModelInstallationController({ localHostBridge: null });
+    const inference = new LocalModelInferenceController(installer);
+    const installState = {
+      ...installer.getInstallState(),
+      ...evidenceParams.install,
+    };
+    const runtimeState = {
+      ...inference.getRuntimeState(),
+      ...evidenceParams.runtime,
+    };
+    vi.spyOn(installer, 'getInstallState').mockReturnValue(installState);
+    vi.spyOn(inference, 'getRuntimeState').mockReturnValue(runtimeState);
+    const embed = vi.fn(async () => { throw new Error('SSR must not invoke inference'); });
+    const coordinator = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => snapshot,
+      readCanonicalPhrasebank: async () => null,
+      getRuntimeState: () => runtimeState,
+      getInstallState: () => installState,
+      embedTextBatch: embed,
+      derivedStore: new InMemoryDerivedSemanticIndexStore(),
+    });
+    const initialState = coordinator.getState();
+    vi.spyOn(coordinator, 'getState').mockReturnValue({
+      ...initialState, ...evidenceParams.indexState,
+    });
+    vi.spyOn(coordinator, 'getIndex').mockReturnValue(index);
+    const positiveHtml = renderToStaticMarkup(
+      React.createElement(UiLocaleProvider, null,
+        React.createElement(LocalModelProvider, { controller: installer, inferenceController: inference,
+          children: React.createElement(DocumentContextProvider, null,
+            React.createElement(SemanticIndexProvider, { coordinator,
+              children: React.createElement(GlobalSearchProvider, {
+                initialOpen: true, sourcesOverride: sources,
+                children: React.createElement(SettingsInformationPanel, { section: 'search-preferences' }),
+              }),
+            }),
+          ),
+        }),
+      ),
+    );
+    const toggle = (id: string) => positiveHtml.match(
+      new RegExp('<input[^>]*data-testid="' + id + '"[^>]*>'),
+    )?.[0];
+    for (const id of ['settings-semantic-toggle', 'global-search-semantic-toggle']) {
+      expect(toggle(id), id).toBeDefined();
+      expect(toggle(id), id).not.toMatch(/\\bdisabled(?:=|\\s|>)/);
+      expect(toggle(id), id).not.toMatch(/\\bchecked(?:=|\\s|>)/);
+    }
+    for (const id of ['settings-search-readiness', 'global-search-readiness']) {
+      expect(positiveHtml.match(new RegExp('<[^>]*data-testid="' + id + '"[^>]*>'))?.[0], id)
+        .toContain('data-readiness="partial"');
+    }
+    expect(embed).not.toHaveBeenCalled();
+    coordinator.dispose();
+
     const unrelatedIndex = new ScopedSemanticEmbeddingIndex({pinnedSpace:space});
     unrelatedIndex.upsert({
       recordKey:formatEmbeddingRecordKey('phrasebank-entry','unrelated-phrase'),
