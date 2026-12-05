@@ -146,10 +146,10 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
       {extracted && (
         <div className="stack-xs" data-testid="workspace-bundle-verified-preview">
           <p className="mono small" style={{ margin: 0 }}>
-            Verified <strong>{bundleFileName}</strong> · Bundle SHA-256:{' '}
-            {extracted.bundleDigest.slice(0, 16)}… · Lexicon Rev {extracted.lexiconRevision} (
-            {extracted.lexiconConceptCount} concepts) · Phrasebank:{' '}
-            {extracted.phrasebankPresent ? 'included & verified' : 'none in bundle'}
+            {t('bundle.verified')} <strong>{bundleFileName}</strong> · {t('bundle.sha')}{' '}
+            {extracted.bundleDigest.slice(0, 16)}… · {t('bundle.lexRev')} {extracted.lexiconRevision} (
+            {extracted.lexiconConceptCount} {t('bundle.concepts')}) · {t('bundle.phrasebankLabel')}{' '}
+            {extracted.phrasebankPresent ? t('bundle.included') : t('bundle.none')}
           </p>
           <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
             <button

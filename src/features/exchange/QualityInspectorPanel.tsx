@@ -155,7 +155,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
           }
           data-testid="quality-integrity-badge"
         >
-          Integrity: {report.referentialIntegrity.status.toUpperCase()}
+          {t('quality.integrity')} {report.referentialIntegrity.status === 'valid' ? t('quality.valid') : t('quality.invalidClosed')}
         </span>
       </div>
 
@@ -190,7 +190,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
       </div>
 
       <div className="toolbar" style={{ alignItems: 'flex-end', justifyContent: 'space-between' }}>
-        <div className="tabs" role="tablist" aria-label="Quality inspector categories">
+        <div className="tabs" role="tablist" aria-label={t('quality.categories')}>
           <button
             type="button"
             role="tab"
@@ -249,7 +249,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             id="quality-inspector-search"
             type="search"
             className="input"
-            placeholder="Filter by term, concept ID, or flag…"
+            placeholder={t('quality.placeholder')}
             value={searchFilter}
             onChange={(event) => {
               setSearchFilter(event.target.value);
@@ -269,18 +269,18 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
         <div className="table-wrap">
           {duplicatesPage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-duplicates">
-              <p>No exact same-concept duplicate tuples detected in the current library snapshot.</p>
+              <p>{t('quality.emptyDuplicates')}</p>
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-duplicates">
               <thead>
                 <tr>
-                  <th>Concept ID</th>
-                  <th>Exact Surface</th>
-                  <th>Language</th>
-                  <th>Role</th>
-                  <th>Duplicate Expression IDs</th>
-                  <th>Action</th>
+                  <th>{t('quality.conceptId')}</th>
+                  <th>{t('quality.exactSurface')}</th>
+                  <th>{t('quality.language')}</th>
+                  <th>{t('quality.role')}</th>
+                  <th>{t('quality.dupIds')}</th>
+                  <th>{t('quality.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -291,14 +291,14 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                       <strong>{item.text}</strong>
                     </td>
                     <td>{item.language}</td>
-                    <td>{item.role}</td>
+                    <td>{t(`termRole.${item.role}`)}</td>
                     <td className="mono small">{item.expressionIds.map((id) => id.slice(0, 8)).join(', ')}</td>
                     <td>
                       <Link
                         href={`/library?concept=${encodeURIComponent(item.conceptId)}`}
                         className="btn btn-sm"
                       >
-                        Inspect in Library →
+                        {t('quality.inspectLibrary')}
                       </Link>
                     </td>
                   </tr>
@@ -313,16 +313,16 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
         <div className="table-wrap">
           {homonymsPage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-homonyms">
-              <p>No shared surface homonyms across distinct concepts in the current library snapshot.</p>
+              <p>{t('quality.emptyHomonyms')}</p>
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-homonyms">
               <thead>
                 <tr>
-                  <th>Shared Surface</th>
-                  <th>Distinct Concepts</th>
-                  <th>Classification</th>
-                  <th>Inspect Concepts</th>
+                  <th>{t('quality.sharedSurface')}</th>
+                  <th>{t('quality.distinctConcepts')}</th>
+                  <th>{t('quality.classification')}</th>
+                  <th>{t('quality.inspectConcepts')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -332,10 +332,10 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                       <strong>{item.surface}</strong>
                     </td>
                     <td>
-                      {item.conceptIds.length} concepts ({item.expressionCount} expressions)
+                      {item.conceptIds.length} {t('bundle.concepts')} ({item.expressionCount} {t('qa.expressions')})
                     </td>
                     <td>
-                      <span className="tag tag-teal">Non-error scientific homonym</span>
+                      <span className="tag tag-teal">{t('quality.nonErrorHomonym')}</span>
                     </td>
                     <td>
                       <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
@@ -362,18 +362,18 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
         <div className="table-wrap">
           {coveragePage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-coverage">
-              <p>All concepts have EN, TR, and preferred expression coverage.</p>
+              <p>{t('quality.emptyCoverage')}</p>
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-coverage">
               <thead>
                 <tr>
-                  <th>Concept ID</th>
-                  <th>Expressions</th>
-                  <th>EN / TR / Undetermined</th>
-                  <th>Preferred Count</th>
-                  <th>Coverage Flags</th>
-                  <th>Action</th>
+                  <th>{t('quality.conceptId')}</th>
+                  <th>{t('quality.expressions')}</th>
+                  <th>{t('quality.langCoverage')}</th>
+                  <th>{t('quality.preferred')}</th>
+                  <th>{t('quality.coverageFlags')}</th>
+                  <th>{t('quality.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -389,7 +389,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                       <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.25rem' }}>
                         {item.flags.map((flag) => (
                           <span key={flag} className="tag tag-amber mono">
-                            {flag}
+                            {t(`quality.flag.${flag}`)}
                           </span>
                         ))}
                       </div>
@@ -399,7 +399,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                         href={`/library?concept=${encodeURIComponent(item.conceptId)}`}
                         className="btn btn-sm"
                       >
-                        Inspect in Library →
+                        {t('quality.inspectLibrary')}
                       </Link>
                     </td>
                   </tr>
@@ -414,18 +414,18 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
         <div className="table-wrap">
           {advisoriesPage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-advisories">
-              <p>No expression advisory flags detected.</p>
+              <p>{t('quality.emptyAdvisories')}</p>
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-advisories">
               <thead>
                 <tr>
-                  <th>Expression ID</th>
-                  <th>Concept ID</th>
-                  <th>Literal Text</th>
-                  <th>Lang / Role</th>
-                  <th>Advisory Flags</th>
-                  <th>Action</th>
+                  <th>{t('quality.expressionId')}</th>
+                  <th>{t('quality.conceptId')}</th>
+                  <th>{t('quality.literalText')}</th>
+                  <th>{t('quality.langRole')}</th>
+                  <th>{t('quality.advisoryFlags')}</th>
+                  <th>{t('quality.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -437,13 +437,13 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                       <strong>{item.text}</strong>
                     </td>
                     <td>
-                      {item.language} · {item.role}
+                      {item.language} · {t(`termRole.${item.role}`)}
                     </td>
                     <td>
                       <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.25rem' }}>
                         {item.flags.map((flag) => (
                           <span key={flag} className="tag tag-amber mono">
-                            {flag}
+                            {t(`quality.flag.${flag}`)}
                           </span>
                         ))}
                       </div>
@@ -453,7 +453,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                         href={`/library?concept=${encodeURIComponent(item.conceptId)}`}
                         className="btn btn-sm"
                       >
-                        Inspect in Library →
+                        {t('quality.inspectLibrary')}
                       </Link>
                     </td>
                   </tr>
@@ -468,18 +468,18 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
         <div className="table-wrap">
           {protectedPage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-protected">
-              <p>No user-confirmed protected expressions in the current library snapshot.</p>
+              <p>{t('quality.emptyProtected')}</p>
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-protected">
               <thead>
                 <tr>
-                  <th>Expression ID</th>
-                  <th>Concept ID</th>
-                  <th>Protected Literal Text</th>
-                  <th>Assertion ID</th>
-                  <th>Asserted At</th>
-                  <th>Action</th>
+                  <th>{t('quality.expressionId')}</th>
+                  <th>{t('quality.conceptId')}</th>
+                  <th>{t('quality.protectedText')}</th>
+                  <th>{t('quality.assertionId')}</th>
+                  <th>{t('quality.assertedAt')}</th>
+                  <th>{t('quality.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -497,7 +497,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                         href={`/library?concept=${encodeURIComponent(item.conceptId)}`}
                         className="btn btn-sm"
                       >
-                        Inspect in Library →
+                        {t('quality.inspectLibrary')}
                       </Link>
                     </td>
                   </tr>
@@ -511,8 +511,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
       {activePageMeta.totalPages > 1 && (
         <div className="row-inline" style={{ justifyContent: 'space-between' }} data-testid="quality-pagination">
           <span className="muted small">
-            Page {activePageMeta.currentPage} of {activePageMeta.totalPages} ({activePageMeta.totalItems}{' '}
-            items, {QUALITY_INSPECTOR_PAGE_SIZE} per page)
+            {t('quality.page').replace('{page}', String(activePageMeta.currentPage)).replace('{pages}', String(activePageMeta.totalPages)).replace('{count}', String(activePageMeta.totalItems)).replace('{size}', String(QUALITY_INSPECTOR_PAGE_SIZE))}
           </span>
           <div className="row-inline">
             <button

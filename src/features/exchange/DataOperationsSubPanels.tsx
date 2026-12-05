@@ -69,20 +69,18 @@ export function StagingMappingCard({
       </div>
       {lockedByCommittedBatch && (
         <div className="banner banner-info" data-testid="mapping-locked-multibatch-notice">
-          Column mapping is locked while a sequential multi-batch import is in progress so remaining
-          batches stay aligned with already-committed rows.
+          {t('intake.mappingLocked')}
         </div>
       )}
 
       {stagedTable.duplicateHeaderColumns.length > 0 && (
         <div className="banner banner-info" data-testid="duplicate-headers-warning">
-          <strong>Duplicate header names detected:</strong> Columns{' '}
+          <strong>{t('intake.duplicateHeaders')}</strong> {t('intake.columns')}{' '}
           {stagedTable.duplicateHeaderColumns
             .map((c) => `#${c.columnIndex} ("${c.rawName}")`)
             .join(', ')}{' '}
-          share identical header names. Mapping is strictly bound by positional column index (
-          <span className="mono">0..{stagedTable.headers.length - 1}</span>) so duplicate names
-          never collide or overwrite one another.
+          {t('intake.duplicateExplanation')}
+          <span className="mono">0..{stagedTable.headers.length - 1}</span>) {t('intake.duplicateEnd')}
         </div>
       )}
 
@@ -103,7 +101,7 @@ export function StagingMappingCard({
           >
             {rawStage.headers.map((col) => (
               <option key={col.columnIndex} value={col.columnIndex}>
-                Col #{col.columnIndex}: {col.rawName || '(empty header)'}
+                {t('intake.col')} #{col.columnIndex}: {col.rawName || t('intake.emptyHeader')}
               </option>
             ))}
           </select>
@@ -123,10 +121,10 @@ export function StagingMappingCard({
               }))
             }
           >
-            <option value="none">None (preserve exact raw exterior whitespace)</option>
-            <option value="trim-exterior">Trim exterior whitespace only</option>
+            <option value="none">{t('intake.transformNone')}</option>
+            <option value="trim-exterior">{t('intake.transformTrim')}</option>
             <option value="trim-collapse-spaces">
-              Trim exterior &amp; collapse repeated ASCII spaces
+              {t('intake.transformCollapse')}
             </option>
           </select>
         </div>
@@ -171,13 +169,13 @@ export function StagingMappingCard({
           >
             {rawStage.headers.map((col) => (
               <option key={`col:${col.columnIndex}`} value={`col:${col.columnIndex}`}>
-                From Col #{col.columnIndex} ({col.rawName || 'unnamed'})
+                {t('intake.fromCol')} #{col.columnIndex} ({col.rawName || t('intake.unnamed')})
               </option>
             ))}
-            <option value="fixed:en">Fixed for all rows: en (English)</option>
-            <option value="fixed:tr">Fixed for all rows: tr (Turkish)</option>
-            <option value="fixed:shared">Fixed for all rows: shared</option>
-            <option value="fixed:undetermined">Fixed for all rows: undetermined</option>
+            <option value="fixed:en">{t('intake.fixedEn')}</option>
+            <option value="fixed:tr">{t('intake.fixedTr')}</option>
+            <option value="fixed:shared">{t('intake.fixedShared')}</option>
+            <option value="fixed:undetermined">{t('intake.fixedUnknown')}</option>
           </select>
         </div>
 
@@ -204,9 +202,9 @@ export function StagingMappingCard({
                 );
               }}
             >
-              <option value="error">Flag row as blocking error (MISSING_LANGUAGE)</option>
+              <option value="error">{t('intake.missingLangError')}</option>
               <option value="undetermined">
-                Map empty cell to explicit &quot;undetermined&quot;
+                {t('intake.missingLangUnknown')}
               </option>
             </select>
           </div>
@@ -252,12 +250,12 @@ export function StagingMappingCard({
           >
             {rawStage.headers.map((col) => (
               <option key={`col:${col.columnIndex}`} value={`col:${col.columnIndex}`}>
-                From Col #{col.columnIndex} ({col.rawName || 'unnamed'})
+                {t('intake.fromCol')} #{col.columnIndex} ({col.rawName || t('intake.unnamed')})
               </option>
             ))}
             {EXPRESSION_ROLES.map((role) => (
               <option key={`fixed:${role}`} value={`fixed:${role}`}>
-                Fixed for all rows: {role}
+                {t('intake.fixedRole')} {t(`termRole.${role}`)}
               </option>
             ))}
           </select>
@@ -287,16 +285,16 @@ export function StagingMappingCard({
               }}
             >
               <option value="unspecified">
-                Map empty cell to explicit &quot;unspecified&quot;
+                {t('intake.missingRoleUnknown')}
               </option>
-              <option value="error">Flag row as blocking error (MISSING_ROLE)</option>
+              <option value="error">{t('intake.missingRoleError')}</option>
             </select>
           </div>
         )}
 
         <div className="field">
           <label htmlFor="mapping-group-col">
-            Optional concept group key column (explicit bilingual / synonym grouping)
+            {t('intake.groupKey')}
           </label>
           <select
             id="mapping-group-col"
@@ -315,10 +313,10 @@ export function StagingMappingCard({
               }));
             }}
           >
-            <option value="none">None — treat each row independently</option>
+            <option value="none">{t('intake.noGroup')}</option>
             {rawStage.headers.map((col) => (
               <option key={col.columnIndex} value={col.columnIndex}>
-                Col #{col.columnIndex}: {col.rawName || '(empty header)'}
+                {t('intake.col')} #{col.columnIndex}: {col.rawName || t('intake.emptyHeader')}
               </option>
             ))}
           </select>
@@ -328,19 +326,19 @@ export function StagingMappingCard({
       <div className="banner banner-info stack-sm" data-testid="unmapped-loss-summary">
         <div>
           <strong>
-            Unmapped column loss summary ({stagedTable.unmappedColumns.length} unmapped columns):
+            {t('intake.lossSummary').replace('{count}', String(stagedTable.unmappedColumns.length))}
           </strong>{' '}
           {stagedTable.unmappedColumns.length === 0 ? (
-            <span>All columns in the staged table are mapped.</span>
+            <span>{t('intake.allMapped')}</span>
           ) : (
             <span>
               {stagedTable.unmappedColumns
                 .map(
                   (col) =>
-                    `Col #${col.columnIndex} ("${col.rawName}", ${col.nonEmptyRowCount} non-empty cells)`,
+                    `${t('intake.col')} #${col.columnIndex} ("${col.rawName}", ${col.nonEmptyRowCount} ${t('intake.nonempty')})`,
                 )
                 .join(' · ')}{' '}
-              will be discarded on commit and never written to IndexedDB.
+              {t('intake.discardColumns')}
             </span>
           )}
         </div>
@@ -426,39 +424,33 @@ export function ImportProposalCard({
         >
           <div>
             <strong>
-              Reviewed Sequential Multi-Batch Plan ({totalBatchesCount} atomic batches — not
-              globally atomic across batches):
+              {t('intake.batchPlan').replace('{count}', String(totalBatchesCount))}
             </strong>{' '}
-            This reviewed table exceeds{' '}
-            {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} operations. Each batch is
-            individually previewed, backed up, acknowledged, and committed atomically (&lt;={' '}
-            {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} actual ChangeOps) without splitting
-            any concept group. If a later batch fails or is cancelled, already-committed batches
-            remain preserved.
+            {t('intake.batchBody').replaceAll('{limit}', String(DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations))}
           </div>
 
           <div className="metrics-strip">
             <div className="metric-chip">
-              <span>Committed Batches</span>
+              <span>{t('intake.committedBatches')}</span>
               <strong data-testid="multibatch-committed-batches">
                 {committedBatchCount} / {totalBatchesCount}
               </strong>
             </div>
             <div className="metric-chip">
-              <span>Committed Rows / Ops</span>
+              <span>{t('intake.committedRows')}</span>
               <strong data-testid="multibatch-committed-rows">
-                {committedRowIds.length} rows ({committedOperationCount} ops)
+                {committedRowIds.length} {t('intake.rows')} ({committedOperationCount} {t('intake.operations')})
               </strong>
             </div>
             <div className="metric-chip">
-              <span>Remaining Actionable Rows</span>
+              <span>{t('intake.remaining')}</span>
               <strong data-testid="multibatch-remaining-rows">{remainingActionableOps}</strong>
             </div>
             {pendingSlot && (
               <div className="metric-chip">
-                <span>Next Batch Size</span>
+                <span>{t('intake.nextSize')}</span>
                 <strong data-testid="multibatch-next-batch-ops">
-                  Batch {pendingSlot.batchIndex + 1}: {pendingSlot.actualOperationCount} ops
+                  {t('intake.batch')} {pendingSlot.batchIndex + 1}: {pendingSlot.actualOperationCount} {t('intake.operations')}
                 </strong>
               </div>
             )}
@@ -483,8 +475,8 @@ export function ImportProposalCard({
                   data-testid={`multibatch-slot-${slot.batchIndex + 1}`}
                   title={slot.error ?? undefined}
                 >
-                  Batch {slot.batchIndex + 1}/{slot.totalBatches}: {slot.status} (
-                  {slot.actualOperationCount} ops
+                  {t('intake.batch')} {slot.batchIndex + 1}/{slot.totalBatches}: {slot.status === 'committed' ? t('intake.statusCommitted') : slot.status === 'failed' ? t('intake.statusFailed') : slot.status} (
+                  {slot.actualOperationCount} {t('intake.operations')}
                   {slot.appliedRevision !== null ? ` · Rev ${slot.appliedRevision}` : ''})
                 </span>
               );
@@ -500,7 +492,7 @@ export function ImportProposalCard({
           data-testid="multibatch-rereview-required-banner"
         >
           <div>
-            <strong>Re-review required for remaining rows:</strong>{' '}
+            <strong>{t('intake.rereview')}</strong>{' '}
             {multiBatchReReviewRequiredReason}
           </div>
           {onConfirmRemainingMultiBatchDecisions && (
@@ -512,7 +504,7 @@ export function ImportProposalCard({
                 onClick={onConfirmRemainingMultiBatchDecisions}
                 data-testid="confirm-remaining-multibatch-btn"
               >
-                Confirm remaining row decisions for Rev {snapshot.libraryRevision}
+                {t('intake.confirmRemaining')} {snapshot.libraryRevision}
               </button>
             </div>
           )}
@@ -521,7 +513,7 @@ export function ImportProposalCard({
 
       {planningError && (
         <div className="banner banner-error" role="alert" data-testid="import-planning-error">
-          <strong>Import proposal / commit error:</strong> {planningError}
+          <strong>{t('intake.proposalError')}</strong> {planningError}
         </div>
       )}
 
@@ -552,8 +544,8 @@ export function ImportProposalCard({
         >
           <p className="status-label">
             {plannedImport.summary.totalBatches > 1
-              ? `IMMUTABLE ADDITIVE CHANGE PROPOSAL — BATCH ${plannedImport.summary.batchIndex + 1} OF ${plannedImport.summary.totalBatches}`
-              : 'IMMUTABLE ADDITIVE CHANGE PROPOSAL'}
+              ? `${t('intake.immutableBatch')} ${plannedImport.summary.batchIndex + 1} ${locale === 'tr' ? '/' : 'OF'} ${plannedImport.summary.totalBatches}`
+              : t('intake.immutable')}
           </p>
           <div className="metrics-strip">
             <div className="metric-chip">
@@ -607,10 +599,8 @@ export function ImportProposalCard({
               role="status"
               data-testid="precommit-backup-required-banner"
             >
-              <strong>{t('intake.required')}</strong> Offer and validate a
-              current-snapshot portable backup bound to this exact proposal and library revision{' '}
-              <span className="mono">Rev {snapshot.libraryRevision}</span> before acknowledgment
-              and commit become enabled.
+              <strong>{t('intake.required')}</strong> {t('intake.backupBody')}{' '}
+              <span className="mono">Rev {snapshot.libraryRevision}</span> {t('intake.backupEnd')}
             </div>
           )}
 
