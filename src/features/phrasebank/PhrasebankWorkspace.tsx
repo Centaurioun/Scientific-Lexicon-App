@@ -1,6 +1,7 @@
 'use client';
 
-import Link from 'next/link';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { ContextualHelp } from '@/components/ContextualHelp';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
@@ -85,6 +86,7 @@ function triggerBrowserDownload(content: string, filename: string, mimeType: str
 }
 
 export function PhrasebankWorkspace() {
+  const {t}=useUiLocale();
   const controllerRef = useRef<PhrasebankSessionController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new PhrasebankSessionController();
@@ -745,21 +747,13 @@ export function PhrasebankWorkspace() {
       <main className="workspace-container stack-md phrasebank-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">ACADEMIC STUDIO / PHRASEBANK</p>
-            <h1>Academic Phrasebank</h1>
+            <p className="eyebrow">{t('pb.label')}</p>
+            <h1>{t('nav.phrasebank')}</h1>
             <p className="muted small">
-              Reusable academic phrasing organized by manuscript section and rhetorical function,
-              plus declarative house-style rules. Saved separately from your Lexicon — phrases never
-              enter your terminology concepts or canonical library backups.
+              {t('pb.intro')}
             </p>
           </div>
           <div className="row-inline">
-            <Link href="/writing-qa" className="btn">
-              Back to Academic Studio
-            </Link>
-            <Link href="/exchange" className="btn">
-              Data Management
-            </Link>
             <button
               type="button"
               className="btn"
@@ -771,7 +765,7 @@ export function PhrasebankWorkspace() {
                 if (ok) setSampleDiscardConfirm(false);
               }}
             >
-              Load synthetic EN/TR IMRaD sample
+              {t('pb.example')}
             </button>
             <button
               type="button"
@@ -785,7 +779,7 @@ export function PhrasebankWorkspace() {
               }
               onClick={() => void handleSavePortable()}
             >
-              Save portable workspace JSON
+              {t('pb.saveFile')}
             </button>
             <button
               type="button"
@@ -797,7 +791,7 @@ export function PhrasebankWorkspace() {
                 setSampleDiscardConfirm(false);
               }}
             >
-              Clear session
+              {t('pb.clear')}
             </button>
           </div>
         </div>
@@ -823,8 +817,7 @@ export function PhrasebankWorkspace() {
               onChange={(event) => setSampleDiscardConfirm(event.target.checked)}
             />
             <span>
-              Confirm discarding current session workspace edits if reloading the built-in synthetic
-              sample
+              {t('pb.discard')}
             </span>
           </label>
         )}
@@ -909,7 +902,7 @@ export function PhrasebankWorkspace() {
             data-testid="tab-phrases"
             onClick={() => setActiveTab('phrases')}
           >
-            Phrases &amp; Collocations ({workspace.phrases.length})
+            {t('pb.phrases')} ({workspace.phrases.length})
           </button>
           <button
             type="button"
@@ -919,7 +912,7 @@ export function PhrasebankWorkspace() {
             data-testid="tab-editorial"
             onClick={() => setActiveTab('editorial')}
           >
-            Editorial Profiles &amp; Rules ({workspace.rules.length})
+            {t('pb.rules')} ({workspace.rules.length})
           </button>
           <button
             type="button"
@@ -929,7 +922,7 @@ export function PhrasebankWorkspace() {
             data-testid="tab-ngram"
             onClick={() => setActiveTab('ngram')}
           >
-            Bounded N-Gram Demo
+            {t('pb.ngram')}
           </button>
           <button
             type="button"
@@ -939,7 +932,7 @@ export function PhrasebankWorkspace() {
             data-testid="tab-portable"
             onClick={() => setActiveTab('portable')}
           >
-            Portable Save / Open &amp; Export
+            {t('pb.portable')}
           </button>
         </div>
 
@@ -1020,7 +1013,7 @@ export function PhrasebankWorkspace() {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="filter-language">Language</label>
+                  <label htmlFor="filter-language">{t('pb.language')}</label>
                   <select
                     id="filter-language"
                     className="select"
@@ -1038,7 +1031,7 @@ export function PhrasebankWorkspace() {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="filter-section">IMRaD Section</label>
+                  <label htmlFor="filter-section">{t('pb.section')}</label>
                   <select
                     id="filter-section"
                     className="select"
@@ -1058,7 +1051,7 @@ export function PhrasebankWorkspace() {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="filter-function">Rhetorical Function</label>
+                  <label htmlFor="filter-function">{t('pb.function')}</label>
                   <select
                     id="filter-function"
                     className="select"
@@ -1078,7 +1071,7 @@ export function PhrasebankWorkspace() {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="filter-register">Register</label>
+                  <label htmlFor="filter-register">{t('pb.register')}</label>
                   <select
                     id="filter-register"
                     className="select"
@@ -1098,7 +1091,7 @@ export function PhrasebankWorkspace() {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="filter-kind">Kind</label>
+                  <label htmlFor="filter-kind">{t('pb.kind')}</label>
                   <select
                     id="filter-kind"
                     className="select"
@@ -1109,13 +1102,13 @@ export function PhrasebankWorkspace() {
                     }}
                   >
                     <option value="all">Phrases &amp; Collocations</option>
-                    <option value="phrase">Phrase</option>
-                    <option value="collocation">Collocation</option>
+                    <option value="phrase">{t('pb.phrase')}</option>
+                    <option value="collocation">{t('pb.collocation')}</option>
                   </select>
                 </div>
 
                 <div className="field">
-                  <label htmlFor="filter-role">Variant Role</label>
+                  <label htmlFor="filter-role">{t('pb.variantRole')}</label>
                   <select
                     id="filter-role"
                     className="select"
@@ -1133,7 +1126,7 @@ export function PhrasebankWorkspace() {
                 </div>
 
                 <div className="field">
-                  <label htmlFor="filter-sort">Deterministic Sort</label>
+                  <label htmlFor="filter-sort">{t('pb.sort')}</label>
                   <select
                     id="filter-sort"
                     className="select"
@@ -1543,7 +1536,7 @@ export function PhrasebankWorkspace() {
                               />
                             </div>
                             <div className="field">
-                              <label htmlFor={`extra-var-lang-${entry.phrase.id}`}>Language</label>
+                              <label htmlFor={`extra-var-lang-${entry.phrase.id}`}>{t('pb.language')}</label>
                               <select
                                 id={`extra-var-lang-${entry.phrase.id}`}
                                 className="select"
@@ -1558,7 +1551,7 @@ export function PhrasebankWorkspace() {
                               </select>
                             </div>
                             <div className="field">
-                              <label htmlFor={`extra-var-role-${entry.phrase.id}`}>Role</label>
+                              <label htmlFor={`extra-var-role-${entry.phrase.id}`}>{t('pb.role')}</label>
                               <select
                                 id={`extra-var-role-${entry.phrase.id}`}
                                 className="select"
@@ -1622,14 +1615,14 @@ export function PhrasebankWorkspace() {
               <PhrasebankEntryInspector entry={inspectedEntry} onClear={() => setInspectedPhraseId(null)} />
               <section className="panel stack-sm" aria-labelledby="create-phrase-heading">
                 <p className="status-label">REVIEWED SESSION AUTHORING (P3)</p>
-                <h2 id="create-phrase-heading">Propose New Phrase / Collocation</h2>
+                <h2 id="create-phrase-heading">{t('pb.newTitle')}</h2>
                 <p className="muted small" style={{ margin: 0 }}>
-                  Submitting builds an immutable preview first. Nothing mutates until you explicitly
-                  approve.
+                  {t('pb.previewBody')}
                 </p>
+                <ContextualHelp label={t('pb.kindHelp')} description={t('pb.kindBody')} example={t('pb.kindExample')}/>
                 <form className="stack-sm" onSubmit={(event) => void handleCreatePhraseSubmit(event)}>
                   <div className="field">
-                    <label htmlFor="new-variant-text">Primary variant text *</label>
+                    <label htmlFor="new-variant-text">{t('pb.text')}</label>
                     <input
                       id="new-variant-text"
                       data-testid="new-phrase-text-input"
@@ -1642,19 +1635,19 @@ export function PhrasebankWorkspace() {
                   </div>
                   <div className="form-grid">
                     <div className="field">
-                      <label htmlFor="new-phrase-kind">Kind</label>
+                      <label htmlFor="new-phrase-kind">{t('pb.kind')}</label>
                       <select
                         id="new-phrase-kind"
                         className="select"
                         value={newPhraseKind}
                         onChange={(event) => setNewPhraseKind(event.target.value as PhraseKind)}
                       >
-                        <option value="phrase">Phrase</option>
-                        <option value="collocation">Collocation</option>
+                        <option value="phrase">{t('pb.phrase')}</option>
+                        <option value="collocation">{t('pb.collocation')}</option>
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="new-variant-lang">Language</label>
+                      <label htmlFor="new-variant-lang">{t('pb.language')}</label>
                       <select
                         id="new-variant-lang"
                         className="select"
@@ -1669,7 +1662,7 @@ export function PhrasebankWorkspace() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="new-phrase-section">IMRaD Section</label>
+                      <label htmlFor="new-phrase-section">{t('pb.section')}</label>
                       <select
                         id="new-phrase-section"
                         className="select"
@@ -1686,7 +1679,7 @@ export function PhrasebankWorkspace() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="new-phrase-fn">Rhetorical Function</label>
+                      <label htmlFor="new-phrase-fn">{t('pb.function')}</label>
                       <select
                         id="new-phrase-fn"
                         className="select"
@@ -1703,7 +1696,7 @@ export function PhrasebankWorkspace() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="new-phrase-register">Register</label>
+                      <label htmlFor="new-phrase-register">{t('pb.register')}</label>
                       <select
                         id="new-phrase-register"
                         className="select"
@@ -1720,7 +1713,7 @@ export function PhrasebankWorkspace() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="new-variant-role">Role</label>
+                      <label htmlFor="new-variant-role">{t('pb.role')}</label>
                       <select
                         id="new-variant-role"
                         className="select"
@@ -1733,7 +1726,7 @@ export function PhrasebankWorkspace() {
                       </select>
                     </div>
                     <div className="field">
-                      <label htmlFor="new-phrase-equiv">Equivalence Kind</label>
+                      <label htmlFor="new-phrase-equiv">{t('pb.equivalence')}</label>
                       <select
                         id="new-phrase-equiv"
                         className="select"
@@ -1749,7 +1742,7 @@ export function PhrasebankWorkspace() {
                     </div>
                   </div>
                   <div className="field">
-                    <label htmlFor="new-phrase-pattern">Grammatical pattern (optional)</label>
+                    <label htmlFor="new-phrase-pattern">{t('pb.pattern')}</label>
                     <input
                       id="new-phrase-pattern"
                       className="input"
@@ -1759,7 +1752,7 @@ export function PhrasebankWorkspace() {
                     />
                   </div>
                   <div className="field">
-                    <label htmlFor="new-phrase-restrictions">Usage restrictions (optional)</label>
+                    <label htmlFor="new-phrase-restrictions">{t('pb.restrictions')}</label>
                     <input
                       id="new-phrase-restrictions"
                       className="input"
@@ -1774,7 +1767,7 @@ export function PhrasebankWorkspace() {
                     data-testid="propose-create-phrase-btn"
                     disabled={state.proposingBusy}
                   >
-                    Preview new phrase proposal
+                    {t('pb.preview')}
                   </button>
                 </form>
               </section>
@@ -1862,24 +1855,25 @@ export function PhrasebankWorkspace() {
 }
 
 function PhrasebankEntryInspector({ entry, onClear }: { entry: PhraseSearchEntry | null; onClear: () => void }) {
-  if (!entry) return <section className="panel stack-xs" aria-label="Phrase inspector"><h2>Phrase details</h2><p className="small muted">Inspect an entry on the current page. Entries outside the active filters are not shown here.</p></section>;
+  const {t}=useUiLocale();
+  if (!entry) return <section className="panel stack-xs" aria-label={t('pb.inspectorTitle')}><h2>{t('pb.inspectorTitle')}</h2><p className="small muted">{t('pb.inspectorEmpty')}</p></section>;
   return (
-    <section className="panel stack-sm" aria-label="Phrase inspector" data-testid="phrasebank-entry-inspector">
+    <section className="panel stack-sm" aria-label={t('pb.inspectorTitle')} data-testid="phrasebank-entry-inspector">
       <div className="row-inline" style={{justifyContent:'space-between',flexWrap:'wrap'}}>
         <h2>{entry.primaryText}</h2>
-        <button className="btn btn-sm" type="button" onClick={onClear}>Clear inspection</button>
+        <button className="btn btn-sm" type="button" onClick={onClear}>{t('pb.clearInspection')}</button>
       </div>
       <p className="small muted">{entry.phrase.archived ? 'Archived' : 'Active'} · {entry.phrase.kind} · {entry.phrase.sourceMarker}</p>
       <dl className="settings-status-list">
-        <dt>Section</dt><dd>{IMRAD_SECTION_LABELS[entry.phrase.section]}</dd>
-        <dt>Function</dt><dd>{RHETORICAL_FUNCTION_LABELS[entry.phrase.rhetoricalFunction]}</dd>
-        <dt>Register</dt><dd>{ACADEMIC_REGISTER_LABELS[entry.phrase.register]}</dd>
-        <dt>Usage</dt><dd>{entry.phrase.usageRestrictions || 'No stored usage note'}</dd>
-        <dt>Equivalence</dt><dd>{entry.phrase.equivalenceKind} · {entry.phrase.equivalenceNote || 'No stored equivalence note'}</dd>
+        <dt>{t('pb.inspectorSection')}</dt><dd>{IMRAD_SECTION_LABELS[entry.phrase.section]}</dd>
+        <dt>{t('pb.inspectorFunction')}</dt><dd>{RHETORICAL_FUNCTION_LABELS[entry.phrase.rhetoricalFunction]}</dd>
+        <dt>{t('pb.register')}</dt><dd>{ACADEMIC_REGISTER_LABELS[entry.phrase.register]}</dd>
+        <dt>{t('pb.inspectorUsage')}</dt><dd>{entry.phrase.usageRestrictions || 'No stored usage note'}</dd>
+        <dt>{t('pb.inspectorEquivalence')}</dt><dd>{entry.phrase.equivalenceKind} · {entry.phrase.equivalenceNote || 'No stored equivalence note'}</dd>
       </dl>
-      <h3>Matching variants</h3>
+      <h3>{t('pb.inspectorVariants')}</h3>
       {entry.variants.map(v => <p className="small" key={v.id}>{v.text} · {formatLanguageUse(v.language)} · {v.role}</p>)}
-      <p className="small muted">Separate Phrasebank workspace. Canonical references are unresolved until reviewed; no automatic links.</p>
+      <p className="small muted">{t('pb.inspectorScope')}</p>
     </section>
   );
 }

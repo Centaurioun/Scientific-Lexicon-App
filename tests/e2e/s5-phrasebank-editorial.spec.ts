@@ -168,6 +168,7 @@ test('WP05 end-to-end: /exchange link, session-only /phrasebank, exact vs folded
 
     // The saved user-authored profile is consumed by Writing QA as local read-only policy.
     await page.goto('/writing-qa');
+    await page.getByTestId('qa-advanced-options').locator('summary').click();
     await page.getByTestId('load-saved-phrasebank-policy').click();
     await expect(page.getByTestId('policy-status-notice')).toContainText('Loaded saved local editorial workspace');
     await page.getByTestId('policy-profile-select').selectOption({ label: 'Synthetic User Custom Style (bilingual-en-tr)' });

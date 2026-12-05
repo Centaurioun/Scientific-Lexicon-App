@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import { PHRASEBANK_LIMITS } from '@/domain/phrasebank';
 import { formatLanguageUse, type LibrarySnapshot, type Expression } from '@/domain/schema';
 import type { PhrasebankControllerState } from './phrasebank-controller';
@@ -20,12 +22,13 @@ export function PhrasebankPersistencePanel({
   onStop: () => void;
   onDelete: () => void;
 }) {
+  const {t}=useUiLocale();
   return (
     <>
       <section className="panel stack-sm" aria-labelledby="phrasebank-persistence-heading" data-testid="phrasebank-local-persistence">
-        <h2 id="phrasebank-persistence-heading">Optional local Phrasebank persistence</h2>
+        <h2 id="phrasebank-persistence-heading">{t('pb.persistTitle')}</h2>
         <p className="muted small" style={{ margin: 0 }}>
-          Session memory remains the default. Saving here writes only the separate Phrasebank record in this browser; it never enters canonical library backups or leaves this device. Opening a saved workspace is always explicit.
+          {t('pb.persistBody')}
         </p>
         {!state.persistenceIdentity && (
           <label className="checkbox-row small">
@@ -35,13 +38,13 @@ export function PhrasebankPersistencePanel({
               checked={durablePersistenceConsent}
               onChange={(event) => setDurablePersistenceConsent(event.target.checked)}
             />
-            I explicitly consent to save this Phrasebank session in this browser’s local IndexedDB.
+            {t('pb.localConsent')}
           </label>
         )}
         {state.durableWorkspaceExists && !workspaceIsEmpty && !state.persistenceIdentity && (
           <label className="checkbox-row small">
             <input type="checkbox" checked={durableDiscardConfirm} onChange={(event) => setDurableDiscardConfirm(event.target.checked)} />
-            I reviewed that opening the saved workspace will replace this in-memory session.
+            {t('pb.openConsent')}
           </label>
         )}
         <div className="row-inline">
@@ -53,7 +56,7 @@ export function PhrasebankPersistencePanel({
               disabled={!durablePersistenceConsent || state.persistenceBusy || !state.portableBudget.portableSaveable}
               onClick={() => void onSave()}
             >
-              Save current session locally
+              {t('pb.saveLocal')}
             </button>
           )}
           {state.durableWorkspaceExists && !state.persistenceIdentity && (
@@ -64,16 +67,16 @@ export function PhrasebankPersistencePanel({
               disabled={state.persistenceBusy || (!workspaceIsEmpty && !durableDiscardConfirm)}
               onClick={() => void onOpen()}
             >
-              Open saved local workspace
+              {t('pb.openLocal')}
             </button>
           )}
           {state.persistenceIdentity && (
             <>
               <span className="muted small" data-testid="phrasebank-persistence-revision">
-                Saving locally · generation {state.persistenceIdentity.workspaceGeneration} · Rev {state.persistenceIdentity.workspaceRevision}
+                {t('pb.localStatus')} · Rev {state.persistenceIdentity.workspaceRevision}
               </span>
               <button type="button" className="btn" data-testid="stop-phrasebank-local-saving" disabled={state.applyingProposal || state.persistenceBusy} onClick={() => onStop()}>
-                Stop saving future edits
+                {t('pb.stop')}
               </button>
               <button
                 type="button"
@@ -81,12 +84,12 @@ export function PhrasebankPersistencePanel({
                 data-testid="delete-saved-phrasebank"
                 disabled={state.persistenceBusy}
                 onClick={() => {
-                  if (window.confirm('Permanently delete the saved local Phrasebank workspace from this browser?')) {
+                  if (window.confirm(t('pb.deleteConfirm'))) {
                     void onDelete();
                   }
                 }}
               >
-                Delete saved local workspace
+                {t('pb.deleteLocal')}
               </button>
             </>
           )}
@@ -102,15 +105,11 @@ export function PhrasebankPersistencePanel({
       >
         {state.persistenceIdentity ? (
           <>
-            <strong>Explicit local persistence enabled (G4 NOT READY — synthetic fixtures only):</strong>{' '}
-            Reviewed changes are saved to this browser’s independent Phrasebank workspace using revision checks. This record is{' '}
-            <strong>NOT included</strong> in canonical <span className="mono">termforge-backup</span> v1 files.
+            {t('pb.savedWarning')}
           </>
         ) : (
           <>
-            <strong>Session-only by default (G4 NOT READY — synthetic fixtures only):</strong>{' '}
-            Unsaved Phrasebank &amp; Editorial changes are kept in browser memory only and are{' '}
-            <strong>lost on page reload</strong>. Use <strong>Save portable workspace JSON</strong> or explicitly enable the separate local persistence option above to keep them across reloads. Neither option writes to the canonical terminology library.
+            {t('pb.sessionWarning')}
           </>
         )}
       </div>
@@ -125,6 +124,7 @@ export function PhrasebankMetricsPanel({
   workspaceRuleConflictCount: number;
   canonicalSnapshot: LibrarySnapshot | null;
 }) {
+  const {t}=useUiLocale();
   const { workspace } = state;
   return (
     <>
@@ -132,41 +132,41 @@ export function PhrasebankMetricsPanel({
       <div className="metrics-strip" style={{ marginBottom: 0 }}>
         <div className="metric-chip" data-testid="phrasebank-revision">
           <strong>Rev {workspace.workspaceRevision}</strong>
-          <span>session workspace</span>
+          <span>{t('pb.metricsWorkspace')}</span>
         </div>
         <div className="metric-chip">
           <strong>
             {workspace.phrases.length} / {PHRASEBANK_LIMITS.maxPhrases}
           </strong>
-          <span>phrases</span>
+          <span>{t('pb.metricsPhrases')}</span>
         </div>
         <div className="metric-chip">
           <strong>
             {workspace.variants.length} / {PHRASEBANK_LIMITS.maxVariants}
           </strong>
-          <span>variants</span>
+          <span>{t('pb.metricsVariants')}</span>
         </div>
         <div className="metric-chip">
           <strong>
             {workspace.rules.length} / {PHRASEBANK_LIMITS.maxRules}
           </strong>
-          <span>literal rules</span>
+          <span>{t('pb.metricsRules')}</span>
         </div>
         <div className="metric-chip">
           <strong>
             {workspace.profiles.length} / {PHRASEBANK_LIMITS.maxProfiles}
           </strong>
-          <span>profiles</span>
+          <span>{t('pb.metricsProfiles')}</span>
         </div>
         <div className="metric-chip">
           <strong>{workspaceRuleConflictCount}</strong>
-          <span>advisory conflicts</span>
+          <span>{t('pb.metricsConflicts')}</span>
         </div>
         <div className="metric-chip">
           <strong>
             {canonicalSnapshot ? `Rev ${canonicalSnapshot.libraryRevision}` : 'Read-only'}
           </strong>
-          <span>canonical library (isolated)</span>
+          <span>{t('pb.metricsLibrary')}</span>
         </div>
         <div className="metric-chip" data-testid="phrasebank-portable-budget">
           <strong>
@@ -214,6 +214,7 @@ export function PhrasebankProposalPreview({
   onApprove: () => void;
   onCancel: () => void;
 }) {
+  const {t}=useUiLocale();
   const { workspace } = state;
   return (
     <>
@@ -227,7 +228,7 @@ export function PhrasebankProposalPreview({
         >
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <div>
-              <p className="status-label">REVIEWED SESSION CHANGE PREVIEW</p>
+              <p className="status-label">{t('pb.previewLabel')}</p>
               <h2 id="proposal-preview-heading">
                 Confirm before applying to session workspace (Rev {workspace.workspaceRevision}{' '}
                 &rarr; Rev {workspace.workspaceRevision + 1})
@@ -244,8 +245,8 @@ export function PhrasebankProposalPreview({
             {state.pendingProposal.previews.map((item) => (
               <li key={item.opId}>
                 <span className="tag tag-accent">{item.kind}</span>{' '}
-                <span className="muted">Before:</span> {item.beforeSummary} &rarr;{' '}
-                <strong>After:</strong> {item.afterSummary}
+                <span className="muted">{t('pb.before')}</span> {item.beforeSummary} &rarr;{' '}
+                <strong>{t('pb.after')}</strong> {item.afterSummary}
               </li>
             ))}
           </ul>
@@ -257,7 +258,7 @@ export function PhrasebankProposalPreview({
               disabled={state.applyingProposal}
               onClick={() => void onApprove()}
             >
-              {state.applyingProposal ? 'Applying...' : 'Approve & apply to session'}
+              {state.applyingProposal?t('pb.applying'):t('pb.approve')}
             </button>
             <button
               type="button"
@@ -266,7 +267,7 @@ export function PhrasebankProposalPreview({
               disabled={state.applyingProposal}
               onClick={() => onCancel()}
             >
-              Cancel proposal
+              {t('pb.cancelProposal')}
             </button>
           </div>
         </section>
@@ -283,12 +284,13 @@ export function PhrasebankCanonicalLookup({
   setCanonicalLookupQuery: (value: string) => void;
   canonicalLookupMatches: readonly Expression[];
 }) {
+  const {t}=useUiLocale();
   return (
     <>
       {/* Read-only Canonical Library Lookup */}
       <section className="panel stack-sm" aria-labelledby="canonical-lookup-heading">
         <p className="status-label">READ-ONLY CANONICAL CROSS-REFERENCE</p>
-        <h3 id="canonical-lookup-heading">Canonical Terminology Lookup</h3>
+        <h3 id="canonical-lookup-heading">{t('pb.lookup')}</h3>
         <p className="muted small" style={{ margin: 0 }}>
           Inspect existing canonical library expressions read-only (
           {canonicalSnapshot

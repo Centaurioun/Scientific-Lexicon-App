@@ -1,6 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { QaTestFileInput } from './QaTestFileInput';
+import type { QaLanguage } from '@/domain/writing-qa';
 import {
   ambiguousAlignmentSegmentIds,
   computeSemanticAlignmentSuggestions,
@@ -36,14 +39,20 @@ import type { QaPairedSegment } from '@/domain/writing-qa';
 export function BilingualAlignmentPanel({
   onApply,
   onInvalidateAppliedAlignment,
+  active=true,getParentState,onDraftChange,sourceLanguage='en',targetLanguage='tr',
 }: {
   onApply(segments: QaPairedSegment[]): void;
   onInvalidateAppliedAlignment?: () => void;
+  active?:boolean;getParentState?:()=>unknown;onDraftChange?:(value:boolean)=>void;sourceLanguage?:QaLanguage;targetLanguage?:QaLanguage;
 }) {
+  const {t}=useUiLocale();
+  const inputEpoch=useRef(0);
+  const captureGuard=()=>{const epoch=inputEpoch.current;const parent=getParentState?.();return ()=>active&&inputEpoch.current===epoch&&getParentState?.()===parent;};
   const context = useDocumentContext();
   const localModel = useLocalModel();
   const [sourceText, setSourceText] = useState('');
   const [targetText, setTargetText] = useState('');
+  useEffect(()=>{onDraftChange?.(Boolean(sourceText.trim()||targetText.trim()));},[sourceText,targetText,onDraftChange]);
   const [proposals, setProposals] = useState<AlignmentProposal[] | null>(null);
   const [sourceParsedDocument, setSourceParsedDocument] = useState<ParsedDocument | null>(null);
   const [targetParsedDocument, setTargetParsedDocument] = useState<ParsedDocument | null>(null);
@@ -63,6 +72,7 @@ export function BilingualAlignmentPanel({
   const [stagingNotice, setStagingNotice] = useState<string | null>(null);
   const semanticRequestSeqRef = useRef(0);
   const semanticAbortRef = useRef<AbortController | null>(null);
+  useEffect(()=>{if(!active){inputEpoch.current++;semanticAbortRef.current?.abort();semanticAbortRef.current=null;semanticRequestSeqRef.current++;setSemanticRunning(false);}},[active]);
 
   const source = useMemo(
     () => segmentDocument(sourceText, 'source', sourceParsedDocument ?? undefined),
@@ -158,13 +168,19 @@ export function BilingualAlignmentPanel({
     };
   }, []);
 
+  const invalidateAppliedReview=useCallback(()=>{
+    inputEpoch.current++;
+    if(hasAppliedPairs){setHasAppliedPairs(false);onInvalidateAppliedAlignment?.();setStaleAlignmentNotice(t('alignment.edited'));}
+  },[hasAppliedPairs,onInvalidateAppliedAlignment,t]);
   const propose = () => {
+    invalidateAppliedReview();
     setProposals(proposeAlignment(source, target));
-    setStaleAlignmentNotice(null);
+    if(!hasAppliedPairs)setStaleAlignmentNotice(null);
     setStagingNotice(null);
   };
 
   const update = (id: string, patch: Partial<AlignmentProposal>) => {
+    invalidateAppliedReview();
     setStagingNotice(null);
     setProposals((items) =>
       (items ?? []).map((item) => {
@@ -391,8 +407,9 @@ export function BilingualAlignmentPanel({
     (suggestion: SemanticAlignmentSuggestion) => {
       const baseProposals = proposals ?? proposeAlignment(source, target);
       const outcome = stageSemanticSuggestionIntoProposals(baseProposals, suggestion);
-      setProposals(outcome.nextProposals);
       if (outcome.staged) {
+        invalidateAppliedReview();
+        setProposals(outcome.nextProposals);
         setStagingNotice(
           `Staged ${suggestion.sourceId} ↔ ${suggestion.targetId} as heuristic proposal. Inspect and click "Review pair" to confirm before bilingual QA.`,
         );
@@ -400,7 +417,7 @@ export function BilingualAlignmentPanel({
         setStagingNotice(outcome.blockedReason);
       }
     },
-    [proposals, source, target],
+    [proposals, source, target, invalidateAppliedReview],
   );
 
   const reviewStats = useMemo(() => {
@@ -441,13 +458,10 @@ export function BilingualAlignmentPanel({
       data-testid="bilingual-alignment"
     >
       <div>
-        <p className="status-label">ACADEMIC STUDIO / EN–TR ALIGNMENT · SESSION ONLY</p>
-        <h3 id="alignment-heading">English–Turkish document alignment</h3>
+        <p className="status-label">{t('alignment.label')}</p>
+        <h3 id="alignment-heading">{t('alignment.title')}</h3>
         <p className="small muted">
-          Paragraph order and optional local semantic similarity produce heuristic proposals only.
-          Review and confirm valid pairs or reject mismatches before running bilingual QA. Only
-          reviewed, non-ambiguous pairs are passed into bilingual checks; alignment never certifies
-          translation equivalence.
+          {t('alignment.body')}
         </p>
       </div>
 
@@ -468,6 +482,7 @@ export function BilingualAlignmentPanel({
               type="button"
               className="button button-secondary btn btn-sm"
               onClick={() => {
+                inputEpoch.current++;
                 setSourceText(context.source!.parsedDocument.text);
                 setSourceParsedDocument(context.source!.parsedDocument);
                 setSelectedSession((current) => ({
@@ -480,7 +495,7 @@ export function BilingualAlignmentPanel({
                 );
               }}
             >
-              Use shared source document
+              {t('alignment.sharedSource')}
             </button>
           )}
           {context.target && (
@@ -488,6 +503,7 @@ export function BilingualAlignmentPanel({
               type="button"
               className="button button-secondary btn btn-sm"
               onClick={() => {
+                inputEpoch.current++;
                 setTargetText(context.target!.parsedDocument.text);
                 setTargetParsedDocument(context.target!.parsedDocument);
                 setSelectedSession((current) => ({
@@ -500,21 +516,22 @@ export function BilingualAlignmentPanel({
                 );
               }}
             >
-              Use shared target document
+              {t('alignment.sharedTarget')}
             </button>
           )}
         </div>
       )}
 
       <div className="form-grid">
-        <label className="field">
-          Source document
+        <div className="field">
+          <label htmlFor="alignment-source-input">{t('alignment.source')} ({sourceLanguage})</label>
           <textarea
-            data-testid="alignment-source"
+            id="alignment-source-input" data-testid="alignment-source"
             className="textarea mono"
             rows={5}
             value={sourceText}
             onChange={(event) => {
+              inputEpoch.current++;
               setSourceText(event.target.value);
               setSourceParsedDocument(null);
               setSelectedSession((current) => ({ ...current, source: null }));
@@ -524,15 +541,17 @@ export function BilingualAlignmentPanel({
               );
             }}
           />
-        </label>
-        <label className="field">
-          Target document
+          <QaTestFileInput side="source" active={active} captureGuard={captureGuard} onAccept={text=>{inputEpoch.current++;setSourceText(text);setSourceParsedDocument(null);setSelectedSession(current=>({...current,source:null}));setProposals(null);resetSemanticAndInvalidateIfNeeded(t('alignment.edited'));}}/>
+        </div>
+        <div className="field">
+          <label htmlFor="alignment-target-input">{t('alignment.target')} ({targetLanguage})</label>
           <textarea
-            data-testid="alignment-target"
+            id="alignment-target-input" data-testid="alignment-target"
             className="textarea mono"
             rows={5}
             value={targetText}
             onChange={(event) => {
+              inputEpoch.current++;
               setTargetText(event.target.value);
               setTargetParsedDocument(null);
               setSelectedSession((current) => ({ ...current, target: null }));
@@ -542,7 +561,8 @@ export function BilingualAlignmentPanel({
               );
             }}
           />
-        </label>
+          <QaTestFileInput side="target" active={active} captureGuard={captureGuard} onAccept={text=>{inputEpoch.current++;setTargetText(text);setTargetParsedDocument(null);setSelectedSession(current=>({...current,target:null}));setProposals(null);resetSemanticAndInvalidateIfNeeded(t('alignment.edited'));}}/>
+        </div>
       </div>
 
       <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -552,7 +572,7 @@ export function BilingualAlignmentPanel({
           disabled={!source.length && !target.length}
           onClick={propose}
         >
-          Propose paragraph alignment
+          {t('alignment.propose')}
         </button>
 
         <button
@@ -584,7 +604,7 @@ export function BilingualAlignmentPanel({
             data-testid="alignment-cancel-semantic-sts-btn"
             onClick={handleCancelSemanticSuggestions}
           >
-            Cancel
+            {t('alignment.cancel')}
           </button>
         )}
 
@@ -641,7 +661,7 @@ export function BilingualAlignmentPanel({
               data-testid="alignment-clear-semantic-suggestions-btn"
               onClick={() => setSemanticReport(null)}
             >
-              Clear suggestions
+              {t('alignment.clearSuggestions')}
             </button>
           </div>
 
@@ -756,23 +776,23 @@ export function BilingualAlignmentPanel({
                             : 'tag'
                       }
                     >
-                      {statusLabel}
+                      {t(`alignment.status.${statusLabel}`)}
                     </span>
                   </div>
                   <span className="small muted">
                     {statusLabel === 'reviewed'
-                      ? 'Confirmed for bilingual QA'
+                      ? t('alignment.confirmed-for-bilingual-qa')
                       : statusLabel === 'rejected'
-                        ? 'Excluded from bilingual QA'
+                        ? t('alignment.excluded-from-bilingual-qa')
                         : statusLabel === 'ambiguous'
-                          ? 'Resolve duplicate segment assignment first'
-                          : 'Inspect pair before confirming'}
+                          ? t('alignment.resolve-duplicate-segment-assignment-first')
+                          : t('alignment.inspect-pair-before-confirming')}
                   </span>
                 </div>
 
                 <div className="form-grid">
                   <label className="field small">
-                    Source segments
+                    {t('alignment.source-segments')}
                     <select
                       className="select"
                       multiple
@@ -796,7 +816,7 @@ export function BilingualAlignmentPanel({
                     </select>
                   </label>
                   <label className="field small">
-                    Target segments
+                    {t('alignment.target-segments')}
                     <select
                       className="select"
                       multiple
@@ -823,21 +843,21 @@ export function BilingualAlignmentPanel({
 
                 <div className="form-grid">
                   <div className="alignment-passage stack-xs">
-                    <strong className="small">Source passage</strong>
+                    <strong className="small">{t('alignment.sourcePassage')}</strong>
                     <div className="source-context-box reading-passage">
                     {item.sourceIds
                       .map((id) => source.find((part) => part.id === id)?.text)
                       .filter(Boolean)
-                      .join('\n\n') || 'Unmatched source segment'}
+                      .join('\n\n') || t('alignment.unmatched-source-segment')}
                     </div>
                   </div>
                   <div className="alignment-passage stack-xs">
-                    <strong className="small">Target passage</strong>
+                    <strong className="small">{t('alignment.targetPassage')}</strong>
                     <div className="source-context-box reading-passage">
                     {item.targetIds
                       .map((id) => target.find((part) => part.id === id)?.text)
                       .filter(Boolean)
-                      .join('\n\n') || 'Unmatched target segment'}
+                      .join('\n\n') || t('alignment.unmatched-target-segment')}
                     </div>
                   </div>
                 </div>
@@ -849,14 +869,14 @@ export function BilingualAlignmentPanel({
                     disabled={!item.sourceIds.length || !item.targetIds.length || isAmbiguous}
                     onClick={() => update(item.id, { status: 'reviewed' })}
                   >
-                    Review pair
+                    {t('alignment.review')}
                   </button>
                   <button
                     type="button"
                     className="button button-ghost btn btn-sm"
                     onClick={() => update(item.id, { status: 'rejected' })}
                   >
-                    Reject proposal
+                    {t('alignment.reject')}
                   </button>
                 </div>
               </article>
@@ -880,7 +900,7 @@ export function BilingualAlignmentPanel({
               onApply(usableQaSegments);
             }}
           >
-            Use reviewed pairs in bilingual QA ({usableQaSegments.length})
+            {t('alignment.apply')} ({usableQaSegments.length})
           </button>
         </div>
       )}

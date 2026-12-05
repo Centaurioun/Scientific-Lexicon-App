@@ -177,6 +177,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
 
     // 7. /writing-qa uses browser library + loaded WP05 policy, invalidates on edit, exports without raw sentinel
     await page.goto('/writing-qa');
+    await page.getByTestId('qa-advanced-options').locator('summary').click();
     await page.getByTestId('load-wp05-sample-btn').click();
     await page
       .getByTestId('qa-single-textarea')

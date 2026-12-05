@@ -1,6 +1,7 @@
 'use client';
 
-import Link from 'next/link';
+import { ContextualHelp } from '@/components/ContextualHelp';
+import { QaTestFileInput } from './QaTestFileInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
@@ -119,7 +120,7 @@ function HighlightedTextBox({
 }
 
 export function WritingQaWorkspace() {
-  const { t } = useUiLocale();
+  const { t,locale } = useUiLocale();
   const documentContext = useDocumentContext();
   const globalSearch = useOptionalGlobalSearch();
   const controllerRef = useRef<WritingQaSessionController | null>(null);
@@ -129,6 +130,8 @@ export function WritingQaWorkspace() {
   const controller = controllerRef.current;
 
   const [state, setState] = useState<WritingQaControllerState>(() => controller.getState());
+  const alignmentDraftRef=useRef(false);
+  const [alignmentReset,setAlignmentReset]=useState(0);
   const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
   const [libraryLoadError, setLibraryLoadError] = useState<string | null>(null);
   const [focusedSessionDocBanner, setFocusedSessionDocBanner] = useState<string | null>(null);
@@ -186,7 +189,7 @@ export function WritingQaWorkspace() {
     return globalSearch.registerUnsavedGuard({
       id: 'writing-qa-workspace',
       route: '/writing-qa',
-      hasUnsavedChanges: () => draftRef.current.hasDraft,
+      hasUnsavedChanges: () => draftRef.current.hasDraft || alignmentDraftRef.current,
       summary: () =>
         'Academic Studio has active session manuscript text in memory.',
     });
@@ -221,6 +224,17 @@ export function WritingQaWorkspace() {
       }
     }
   }, [controller, globalSearch, pendingFocusToken]);
+
+  const resetAlignment=()=>{alignmentDraftRef.current=false;setAlignmentReset(v=>v+1);};
+  const captureSingleGuard=()=>{const before=controller.getState();return ()=>controller.getState()===before&&before.mode==='single-document';};
+  const loadSingleExample=()=>{
+    if(controller.getState().singleText.trim()&&!window.confirm(t('qa.replaceSingle')))return;
+    controller.loadSyntheticSingleMarkdownFixture();
+  };
+  const loadPairExample=()=>{
+    if((alignmentDraftRef.current||controller.getState().pairedSegments.length>0)&&!window.confirm(t('qa.replacePair')))return;
+    resetAlignment();controller.loadSyntheticBilingualPairFixture();
+  };
 
   // Read-only canonical snapshot load from browser IndexedDB (ZERO writes!)
   useEffect(() => {
@@ -369,23 +383,11 @@ export function WritingQaWorkspace() {
         {/* Workspace Header (Unified Design D Frame 10: Academic Studio) */}
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">ACADEMIC STUDIO</p>
+            <p className="eyebrow">{t('qa.eyebrow')}</p>
             <h1>{t('nav.writing')}</h1>
             <p className="muted small">
-              Check terminology consistency in manuscripts, compare English and Turkish sections,
-              and save reusable phrasing without mixing it into your Lexicon.
+              {t('qa.intro')}
             </p>
-          </div>
-          <div className="row-inline">
-            <Link href="/phrasebank" className="btn">
-              Phrasebank &amp; Editorial
-            </Link>
-            <Link href="/turkish" className="btn">
-              Turkish Morphology
-            </Link>
-            <Link href="/exchange" className="btn">
-              Data Management
-            </Link>
           </div>
         </div>
 
@@ -400,7 +402,7 @@ export function WritingQaWorkspace() {
                 data-testid="qa-mode-single"
                 onClick={() => controller.setMode('single-document')}
               >
-                Single Document QA
+                {t('qa.singleTab')}
               </button>
               <button
                 type="button"
@@ -410,12 +412,11 @@ export function WritingQaWorkspace() {
                 data-testid="qa-mode-bilingual"
                 onClick={() => controller.setMode('bilingual-pair')}
               >
-                Paired EN/TR Consistency
+                {t('qa.pairTab')}
               </button>
             </div>
-            <Link className="btn btn-subtle" href="/phrasebank">Phrasebank</Link>
           </div>
-          <p className="small muted">Session-only manuscript and paired-segment review. No automatic rewriting or external transfer.</p>
+          <p className="small muted">{t('qa.taskBody')}</p>
         </section>
 
         {/* Shared Temporary Document Session Strip (OP01b / Frame 10 & Frame 18) */}
@@ -437,6 +438,7 @@ export function WritingQaWorkspace() {
                 type="button"
                 className="btn btn-sm btn-primary"
                 onClick={() => {
+                  if(controller.getState().singleText.trim()&&!window.confirm(t('qa.replaceSingle')))return;
                   controller.setMode('single-document');
                   controller.setFormat(
                     documentContext.source!.parsedDocument.format as QaDocumentFormat,
@@ -446,9 +448,6 @@ export function WritingQaWorkspace() {
               >
                 Use in Manuscript QA
               </button>
-              <Link href="/extraction" className="btn btn-sm">
-                Return to Discover
-              </Link>
               <button
                 type="button"
                 className="btn btn-sm"
@@ -468,11 +467,9 @@ export function WritingQaWorkspace() {
           data-testid="writing-qa-session-warning"
           style={{ marginBottom: 0 }}
         >
-          <strong>Session-only advisory QA (G4 NOT READY, G5 NOT ESTABLISHED):</strong> Synthetic
-          test texts only — do not paste confidential or real unpublished manuscripts. No automatic
-          rewrites are applied, no scientific/translation quality score is produced, zero writes are
-          made to your canonical IndexedDB library, and all session text and findings clear on page
-          reload.
+          <strong>{t('qa.boundary')}</strong>{' '}
+          {t('qa.boundaryBody')}
+          <details><summary>{t('shell.details')}</summary>G4 NOT READY · G5 NOT ESTABLISHED</details>
         </div>
 
         {libraryLoadError && (
@@ -500,19 +497,214 @@ export function WritingQaWorkspace() {
         <section className="panel stack-md" aria-labelledby="qa-setup-heading">
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <div>
-              <p className="status-label">1. AUDIT SCOPE &amp; SYNTHETIC INPUT</p>
-              <h2 id="qa-setup-heading">{state.mode === 'single-document' ? 'Manuscript QA' : 'Bilingual alignment and QA'}</h2>
+              <p className="status-label">{t('qa.entry')}</p>
+              <h2 id="qa-setup-heading">{state.mode === 'single-document' ? t('qa.singleTitle') : t('qa.pairTitle')}</h2>
             </div>
 
           </div>
 
+          {/* Scope Selectors */}
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="qa-format">{t('qa.format')}</label>
+              <select
+                id="qa-format"
+                className="select"
+                value={state.format}
+                onChange={(e) => controller.setFormat(e.target.value as QaDocumentFormat)}
+              >
+                <option value="markdown">{t('qa.option.markdown')}</option>
+                <option value="txt">{t('qa.option.txt')}</option>
+              </select>
+            </div>
+
+            <div className="field">
+              <label htmlFor="qa-source-lang">
+                {state.mode === 'single-document' ? t('qa.declaredLanguage') : t('qa.sourceLanguage')}
+              </label>
+              <select
+                id="qa-source-lang"
+                className="select"
+                value={state.sourceLanguage}
+                onChange={(e) => controller.setSourceLanguage(e.target.value as QaLanguage)}
+              >
+                <option value="en">{t('qa.option.en')}</option>
+                <option value="tr">{t('qa.option.tr')}</option>
+                <option value="undetermined">{t('qa.option.unknown')}</option>
+              </select>
+            </div>
+
+            {state.mode === 'bilingual-pair' && (
+              <div className="field">
+                <label htmlFor="qa-target-lang">{t('qa.targetLanguage')}</label>
+                <select
+                  id="qa-target-lang"
+                  className="select"
+                  value={state.targetLanguage}
+                  onChange={(e) => controller.setTargetLanguage(e.target.value as QaLanguage)}
+                >
+                  <option value="tr">{t('qa.option.targetTr')}</option>
+                  <option value="en">{t('qa.option.en')}</option>
+                  <option value="undetermined">{t('qa.option.targetUnknown')}</option>
+                </select>
+              </div>
+            )}
+
+          </div>
+          {/* Input Text Editor */}
+          {state.mode === 'single-document' ? (
+            <div className="field">
+              {documentContext.source && (
+                <div className="row-inline">
+                  <button type="button" className="button button-secondary" onClick={() => { if(controller.getState().singleText.trim()&&!window.confirm(t('qa.replaceSingle')))return; controller.setFormat(documentContext.source!.parsedDocument.format as QaDocumentFormat); controller.setSingleText(documentContext.source!.parsedDocument.text); }}>
+                    {t('qa.useShared')} ({documentContext.source.parsedDocument.text.length.toLocaleString(locale)} UTF-16)
+                  </button>
+                </div>
+              )}
+              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                <label htmlFor="qa-single-textarea">{t('qa.textLabel')}</label>
+                <span className="mono muted">
+                  {totalInputChars.toLocaleString('en-US')} /{' '}
+                  {WRITING_QA_LIMITS.maxInputUtf16Chars.toLocaleString('en-US')} UTF-16 chars
+                </span>
+              </div>
+              <textarea
+                id="qa-single-textarea"
+                className="textarea mono"
+                rows={8}
+                data-testid="qa-single-textarea"
+                placeholder={t('qa.placeholder')}
+                value={state.singleText}
+                onChange={(e) => controller.setSingleText(e.target.value)}
+              />
+              <div className="row-inline">
+                <button type="button" className="btn btn-sm" data-testid="load-synthetic-single-btn" onClick={loadSingleExample}>{t('qa.loadSingle')}</button>
+              </div>
+              <QaTestFileInput side="single" captureGuard={captureSingleGuard} onAccept={(text,format)=>{controller.setFormat(format);controller.setSingleText(text);}}/>
+            </div>
+          ) : null}
+          <div hidden={state.mode!=='bilingual-pair'} style={state.mode==='bilingual-pair'?undefined:{display:'none'}}>
+            <div className="stack-sm">
+              <button type="button" className="btn btn-sm" data-testid="load-synthetic-bilingual-btn" onClick={loadPairExample}>{t('qa.loadPair')}</button>
+              <BilingualAlignmentPanel
+                key={alignmentReset}
+                active={state.mode==='bilingual-pair'}
+                getParentState={()=>controller.getState()}
+                onDraftChange={value=>{alignmentDraftRef.current=value;}}
+                sourceLanguage={state.sourceLanguage}
+                targetLanguage={state.targetLanguage}
+                onApply={(segments) => controller.setPairedSegments(segments)}
+                onInvalidateAppliedAlignment={() => controller.setPairedSegments([])}
+              />
+              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                <span className="small">
+                  <strong>
+                    {t('qa.manualPairs')} ({state.pairedSegments.length} /{' '}
+                    {WRITING_QA_LIMITS.maxPairedSegments})
+                  </strong>{' '}
+                  — each segment is checked independently with exact per-side UTF-16 spans.
+                </span>
+                <div className="row-inline">
+                  <span className="mono muted">
+                    {totalInputChars.toLocaleString('en-US')} /{' '}
+                    {WRITING_QA_LIMITS.maxInputUtf16Chars.toLocaleString('en-US')} UTF-16 chars
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => controller.addPairedSegment()}
+                    disabled={state.pairedSegments.length >= WRITING_QA_LIMITS.maxPairedSegments}
+                  >
+                    {t('qa.addPair')}
+                  </button>
+                </div>
+              </div>
+
+              {state.pairedSegments.length === 0 ? (
+                <div className="empty-state">
+                  <h3>{t('qa.noPairs')}</h3>
+                  <p>
+                    {t('qa.emptyPairs')}
+                  </p>
+                </div>
+              ) : (
+                <div className="stack-sm">
+                  {state.pairedSegments.map((seg) => (
+                    <div key={seg.id} className="concept-card stack-sm">
+                      <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                        <div className="row-inline">
+                          <span className="tag tag-mono">{seg.id}</span>
+                          <select
+                            aria-label={`Section for ${seg.id}`}
+                            className="select"
+                            style={{ width: 'auto' }}
+                            value={seg.section}
+                            onChange={(e) =>
+                              controller.updatePairedSegment(seg.id, {
+                                section: e.target.value as QaSectionScope,
+                              })
+                            }
+                          >
+                            {SECTION_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-sm"
+                          onClick={() => controller.removePairedSegment(seg.id)}
+                        >
+                          {t('qa.remove')}
+                        </button>
+                      </div>
+                      <div className="workbench-grid-equal">
+                        <div className="field">
+                          <label htmlFor={`src-${seg.id}`}>
+                            {t('qa.sourceLanguage')} ({state.sourceLanguage})
+                          </label>
+                          <textarea
+                            id={`src-${seg.id}`}
+                            className="textarea"
+                            rows={3}
+                            value={seg.sourceText}
+                            onChange={(e) =>
+                              controller.updatePairedSegment(seg.id, {
+                                sourceText: e.target.value,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="field">
+                          <label htmlFor={`tgt-${seg.id}`}>
+                            {t('qa.targetLanguage')} ({state.targetLanguage})
+                          </label>
+                          <textarea
+                            id={`tgt-${seg.id}`}
+                            className="textarea"
+                            rows={3}
+                            value={seg.targetText}
+                            onChange={(e) =>
+                              controller.updatePairedSegment(seg.id, {
+                                targetText: e.target.value,
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
           {/* Termbase Source & Explicit Synthetic Fixtures Bar */}
           <div className="row-inline">
             <span className="tag tag-indigo" data-testid="qa-termbase-badge">
-              Termbase:{' '}
-              {state.usingSyntheticDemoSnapshot
-                ? `Read-only Synthetic Demo (${state.canonicalSnapshot?.expressions.length ?? 0} expr.)`
-                : `Browser IndexedDB Rev ${browserSnapshot?.libraryRevision ?? 0} (${browserSnapshot?.expressions.length ?? 0} expr.)`}
+              {state.usingSyntheticDemoSnapshot?t('qa.exampleTerms'):t('qa.savedTerms')}{' '}
+              {state.canonicalSnapshot? `(${state.canonicalSnapshot.expressions.length} ${t('qa.expressions')})`:`(${t('qa.unavailable')})`}
             </span>
             <button
               type="button"
@@ -527,76 +719,61 @@ export function WritingQaWorkspace() {
               }}
             >
               {state.usingSyntheticDemoSnapshot
-                ? 'Switch back to Browser Library'
-                : 'Use Read-Only Synthetic Demo Termbase'}
+                ? t('qa.switchSaved')
+                : t('qa.switchExample')}
             </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="load-synthetic-single-btn"
-              onClick={() => controller.loadSyntheticSingleMarkdownFixture()}
-            >
-              Load Synthetic Markdown Fixture
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="load-synthetic-bilingual-btn"
-              onClick={() => controller.loadSyntheticBilingualPairFixture()}
-            >
-              Load Synthetic EN/TR Pair Fixture
-            </button>
+            <ContextualHelp label={t('qa.termsHelp')} description={t('qa.termsBody')}/>
           </div>
 
-          {/* Scope Selectors */}
-          <div className="form-grid">
-            <div className="field">
-              <label htmlFor="qa-format">Input format (DOCX excluded)</label>
-              <select
-                id="qa-format"
-                className="select"
-                value={state.format}
-                onChange={(e) => controller.setFormat(e.target.value as QaDocumentFormat)}
+          {/* Action Bar */}
+          <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+            <div className="row-inline">
+              <button
+                type="button"
+                className="btn btn-primary"
+                data-testid="run-qa-btn"
+                disabled={
+                  state.status === 'running' ||
+                  (state.mode === 'single-document'
+                    ? state.singleText.trim().length === 0
+                    : state.pairedSegments.length === 0)
+                }
+                onClick={() => void controller.runAudit()}
               >
-                <option value="markdown">Markdown (.md — excludes code &amp; link URLs)</option>
-                <option value="txt">Plain Text (.txt)</option>
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="qa-source-lang">
-                {state.mode === 'single-document' ? 'Declared language' : 'Source language'}
-              </label>
-              <select
-                id="qa-source-lang"
-                className="select"
-                value={state.sourceLanguage}
-                onChange={(e) => controller.setSourceLanguage(e.target.value as QaLanguage)}
-              >
-                <option value="en">English (en)</option>
-                <option value="tr">Turkish (tr — no silent I/İ/ı folding)</option>
-                <option value="undetermined">Undetermined (conservative)</option>
-              </select>
-            </div>
-
-            {state.mode === 'bilingual-pair' && (
-              <div className="field">
-                <label htmlFor="qa-target-lang">Target language</label>
-                <select
-                  id="qa-target-lang"
-                  className="select"
-                  value={state.targetLanguage}
-                  onChange={(e) => controller.setTargetLanguage(e.target.value as QaLanguage)}
+                {state.status==='running'?t('qa.running'):state.mode==='single-document'?t('qa.runSingle'):t('qa.runPair')}
+              </button>
+              {state.status === 'running' && (
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => controller.cancelAudit()}
                 >
-                  <option value="tr">Turkish (tr)</option>
-                  <option value="en">English (en)</option>
-                  <option value="undetermined">Undetermined (skips assessment)</option>
-                </select>
-              </div>
-            )}
+                  {t('qa.cancel')}
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                data-testid="clear-session-btn"
+                onClick={() => {
+                  resetAlignment();
+                  controller.clearSession(browserSnapshot);
+                  setPolicyStatusNotice(null);
+                  setPolicyError(null);
+                }}
+              >
+                {t('qa.clear')}
+              </button>
+            </div>
+            <span className="small muted">
+              {t('qa.invalidate')}
+            </span>
+          </div>
 
-            <div className="field">
-              <label htmlFor="qa-section">Declared IMRaD section scope</label>
+          <details data-testid="qa-advanced-options" className="stack-sm">
+            <summary>{t('qa.advanced')}</summary>
+            <div className="form-grid">            <div className="field">
+              <label htmlFor="qa-section">{t('qa.section')}</label>
               <select
                 id="qa-section"
                 className="select"
@@ -610,12 +787,11 @@ export function WritingQaWorkspace() {
                 ))}
               </select>
             </div>
-          </div>
-
+</div>
           {/* Enabled Checks */}
           <div className="stack-sm">
             <span className="small muted">
-              <strong>Active deterministic checks:</strong>
+              <strong>{t('qa.activeChecks')}</strong>
             </span>
             <div className="row-inline">
               {(state.mode === 'single-document'
@@ -628,10 +804,11 @@ export function WritingQaWorkspace() {
                     checked={state.enabledChecks.includes(chk.id)}
                     onChange={() => controller.toggleCheck(chk.id)}
                   />
-                  <span>{chk.label}</span>
+                  <span>{t(`qa.check.${chk.id}`)}</span>
                 </label>
               ))}
             </div>
+            <ContextualHelp label={t('qa.checkHelp')} description={t('qa.checkBody')} example={t('qa.checkExample')}/>
             <div className="row-inline" style={{ marginTop: '0.25rem' }}>
               <label className="checkbox-row">
                 <input
@@ -684,7 +861,7 @@ export function WritingQaWorkspace() {
             <div className="concept-card stack-sm">
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <div>
-                  <strong>Optional WP05 Editorial Policy &amp; Phrasebank (Read-Only)</strong>
+                  <strong>{t('qa.policy')}</strong>
                   <p className="muted small" style={{ margin: 0 }}>
                     Load the WP05 synthetic sample or upload a SHA-256 verified WP05 portable JSON
                     (&le; 2 MiB). Archived phrases and inactive rules are automatically excluded.
@@ -697,7 +874,7 @@ export function WritingQaWorkspace() {
                     data-testid="load-wp05-sample-btn"
                     onClick={() => void handleLoadWp05Sample()}
                   >
-                    Load WP05 Synthetic Sample
+                    {t('qa.loadPolicy')}
                   </button>
                   <button
                     type="button"
@@ -705,7 +882,7 @@ export function WritingQaWorkspace() {
                     data-testid="load-saved-phrasebank-policy"
                     onClick={() => void handleLoadSavedPhrasebank()}
                   >
-                    Load saved local Phrasebank
+                    {t('qa.savedPolicy')}
                   </button>
                   {state.policyWorkspace && (
                     <button
@@ -786,191 +963,7 @@ export function WritingQaWorkspace() {
             </div>
           )}
 
-          {/* Input Text Editor */}
-          {state.mode === 'single-document' ? (
-            <div className="field">
-              {documentContext.source && (
-                <div className="row-inline">
-                  <button type="button" className="button button-secondary" onClick={() => { controller.setFormat(documentContext.source!.parsedDocument.format as QaDocumentFormat); controller.setSingleText(documentContext.source!.parsedDocument.text); }}>
-                    Use shared document ({documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16 chars)
-                  </button>
-                  <button type="button" className="button button-ghost" onClick={() => documentContext.clear('source')}>Clear shared context</button>
-                </div>
-              )}
-              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                <label htmlFor="qa-single-textarea">
-                  Synthetic manuscript / section text (session-only, never auto-rewritten)
-                </label>
-                <span className="mono muted">
-                  {totalInputChars.toLocaleString('en-US')} /{' '}
-                  {WRITING_QA_LIMITS.maxInputUtf16Chars.toLocaleString('en-US')} UTF-16 chars
-                </span>
-              </div>
-              <textarea
-                id="qa-single-textarea"
-                className="textarea mono"
-                rows={8}
-                data-testid="qa-single-textarea"
-                placeholder="Paste synthetic scientific text or click 'Load Synthetic Markdown Fixture' above..."
-                value={state.singleText}
-                onChange={(e) => controller.setSingleText(e.target.value)}
-              />
-            </div>
-          ) : (
-            <div className="stack-sm">
-              <BilingualAlignmentPanel
-                onApply={(segments) => controller.setPairedSegments(segments)}
-                onInvalidateAppliedAlignment={() => controller.setPairedSegments([])}
-              />
-              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                <span className="small">
-                  <strong>
-                    Manually Paired Segments ({state.pairedSegments.length} /{' '}
-                    {WRITING_QA_LIMITS.maxPairedSegments})
-                  </strong>{' '}
-                  — each segment is checked independently with exact per-side UTF-16 spans.
-                </span>
-                <div className="row-inline">
-                  <span className="mono muted">
-                    {totalInputChars.toLocaleString('en-US')} /{' '}
-                    {WRITING_QA_LIMITS.maxInputUtf16Chars.toLocaleString('en-US')} UTF-16 chars
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => controller.addPairedSegment()}
-                    disabled={state.pairedSegments.length >= WRITING_QA_LIMITS.maxPairedSegments}
-                  >
-                    + Add Segment Pair
-                  </button>
-                </div>
-              </div>
-
-              {state.pairedSegments.length === 0 ? (
-                <div className="empty-state">
-                  <h3>No paired segments yet</h3>
-                  <p>
-                    Add a manual source/target segment pair or load the synthetic EN/TR pair
-                    fixture above.
-                  </p>
-                </div>
-              ) : (
-                <div className="stack-sm">
-                  {state.pairedSegments.map((seg) => (
-                    <div key={seg.id} className="concept-card stack-sm">
-                      <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                        <div className="row-inline">
-                          <span className="tag tag-mono">{seg.id}</span>
-                          <select
-                            aria-label={`Section for ${seg.id}`}
-                            className="select"
-                            style={{ width: 'auto' }}
-                            value={seg.section}
-                            onChange={(e) =>
-                              controller.updatePairedSegment(seg.id, {
-                                section: e.target.value as QaSectionScope,
-                              })
-                            }
-                          >
-                            {SECTION_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => controller.removePairedSegment(seg.id)}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                      <div className="workbench-grid-equal">
-                        <div className="field">
-                          <label htmlFor={`src-${seg.id}`}>
-                            Source ({state.sourceLanguage})
-                          </label>
-                          <textarea
-                            id={`src-${seg.id}`}
-                            className="textarea"
-                            rows={3}
-                            value={seg.sourceText}
-                            onChange={(e) =>
-                              controller.updatePairedSegment(seg.id, {
-                                sourceText: e.target.value,
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`tgt-${seg.id}`}>
-                            Target ({state.targetLanguage})
-                          </label>
-                          <textarea
-                            id={`tgt-${seg.id}`}
-                            className="textarea"
-                            rows={3}
-                            value={seg.targetText}
-                            onChange={(e) =>
-                              controller.updatePairedSegment(seg.id, {
-                                targetText: e.target.value,
-                              })
-                            }
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Action Bar */}
-          <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-            <div className="row-inline">
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="run-qa-btn"
-                disabled={
-                  state.status === 'running' ||
-                  (state.mode === 'single-document'
-                    ? state.singleText.trim().length === 0
-                    : state.pairedSegments.length === 0)
-                }
-                onClick={() => void controller.runAudit()}
-              >
-                {state.status === 'running' ? 'Running advisory QA...' : 'Run Advisory QA'}
-              </button>
-              {state.status === 'running' && (
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => controller.cancelAudit()}
-                >
-                  Cancel run
-                </button>
-              )}
-              <button
-                type="button"
-                className="btn"
-                data-testid="clear-session-btn"
-                onClick={() => {
-                  controller.clearSession(browserSnapshot);
-                  setPolicyStatusNotice(null);
-                  setPolicyError(null);
-                }}
-              >
-                Clear session
-              </button>
-            </div>
-            <span className="small muted">
-              Any edit invalidates prior results immediately to prevent stale review or export.
-            </span>
-          </div>
+          </details>
 
           {state.errorMessage && (
             <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
@@ -988,10 +981,9 @@ export function WritingQaWorkspace() {
           >
             <div className="panel-header" style={{ marginBottom: 0 }}>
               <div>
-                <p className="status-label">2. READ-ONLY ADVISORY FINDINGS &amp; CONTEXT</p>
+                <p className="status-label">{t('qa.resultsLabel')}</p>
                 <h2 id="qa-results-heading">
-                  Audit Results ({state.result.findings.length} finding
-                  {state.result.findings.length === 1 ? '' : 's'})
+                  {t('qa.results')} ({state.result.findings.length})
                 </h2>
                 <p className="muted small" style={{ margin: 0 }}>
                   {state.result.noQualityScoreDisclosure}
@@ -1119,7 +1111,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-findings"
                 onClick={() => setResultTab('findings')}
               >
-                Findings ({state.result.findings.length})
+                {t('qa.findings')} ({state.result.findings.length})
               </button>
               <button
                 type="button"
@@ -1129,7 +1121,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-glossary"
                 onClick={() => setResultTab('glossary')}
               >
-                Scoped Glossary ({state.result.scopedGlossary.length})
+                {t('qa.glossary')} ({state.result.scopedGlossary.length})
               </button>
               <button
                 type="button"
@@ -1139,7 +1131,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-phrases"
                 onClick={() => setResultTab('phrases')}
               >
-                Phrase References ({state.result.phraseReferences.length})
+                {t('qa.phrases')} ({state.result.phraseReferences.length})
               </button>
               <button
                 type="button"
@@ -1149,7 +1141,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-coverage"
                 onClick={() => setResultTab('coverage')}
               >
-                Coverage &amp; Limitations
+                {t('qa.coverage')}
               </button>
               <button
                 type="button"
@@ -1159,7 +1151,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-export"
                 onClick={() => setResultTab('export')}
               >
-                Advisory Report Export
+                {t('qa.export')}
               </button>
             </div>
 

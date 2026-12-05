@@ -1,5 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildFilteredPhrasebankCandidates,
@@ -1211,7 +1212,7 @@ describe('FC-B08B — Phrasebank & Academic Studio Workflow Integration', () => 
       const policyWorkspace = makeLargePhrasebankWorkspace(15);
 
       const html = renderToStaticMarkup(
-        React.createElement(
+        React.createElement(UiLocaleProvider,null,React.createElement(
           LocalModelProvider,
           null,
           React.createElement(
@@ -1254,7 +1255,7 @@ describe('FC-B08B — Phrasebank & Academic Studio Workflow Integration', () => 
               ),
             ),
           ),
-        ),
+        )),
       );
 
       expect(html).toContain('studio-local-focused-context-panel');
