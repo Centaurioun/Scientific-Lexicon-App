@@ -122,3 +122,24 @@ test('editorial rule draft and n-gram evidence remain unchanged across interface
   await expect(page.getByRole('columnheader', { name: 'Tam UTF-16 aralıkları' })).toBeVisible();
   await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 1');
 });
+
+test('Turkish analysis rationales and coverage follow the locale without changing source spans', async ({ page }) => {
+  await page.goto('/turkish');
+  await page.getByTestId('ui-locale-en').click();
+  await page.getByTestId('tr-text-input').fill('Sentetik iskele matrisi ve CD4+ yanıt profili tekrar incelendi.');
+  await page.getByTestId('tr-run-btn').click();
+  const result = page.getByTestId('tr-results-section');
+  await expect(result).toBeVisible();
+  await page.getByTestId('tr-tab-unknown').click();
+  await expect(result).toContainText('Sentetik iskele matrisi');
+  await expect(result).toContainText('descriptive surface heuristic only');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(result).toContainText('Sentetik iskele matrisi');
+  await expect(result).toContainText('betimsel biçim buluşsal analizi');
+  await page.getByTestId('tr-tab-coverage').click();
+  await expect(result).toContainText('Belirteç ayrıştırma');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(result).toContainText('surface tokens parsed');
+  await expect(page.getByTestId('tr-text-input')).toHaveValue('Sentetik iskele matrisi ve CD4+ yanıt profili tekrar incelendi.');
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+});

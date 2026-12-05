@@ -19,6 +19,8 @@ import {
   type TurkishControllerState,
 } from './turkish-controller';
 import { TurkishResultsSection, type TurkishResultTab } from './TurkishResultsPanels';
+import { formatTurkishResultCopy } from './turkish-result-copy';
+import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 
 type ResultTab = TurkishResultTab;
 
@@ -124,8 +126,8 @@ export function TurkishWorkspace() {
 
   const [includeExcerpts, setIncludeExcerpts] = useState(false);
   const [excerptConsent, setExcerptConsent] = useState(false);
-  const [exportNotice, setExportNotice] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<{ filename: string; byteLength: number } | null>(null);
+  const [exportError, setExportError] = useState<UiMessageKey | null>(null);
 
   const t = COPY[locale];
 
@@ -203,13 +205,16 @@ export function TurkishWorkspace() {
     try {
       const report = controller.buildExport(format, includeExcerpts, excerptConsent);
       triggerDownload(report.content, report.filename, report.mimeType);
-      setExportNotice(
-        locale === 'tr'
-          ? `"${report.filename}" tarayıcı indirmesi için hazırlandı (${report.byteLength.toLocaleString('en-US')} bayt).`
-          : `Prepared "${report.filename}" for download (${report.byteLength.toLocaleString('en-US')} bytes).`,
-      );
+      setExportNotice({ filename: report.filename, byteLength: report.byteLength });
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Rapor dışa aktarılamadı.');
+      const message = err instanceof Error ? err.message : '';
+      setExportError(message === 'Dışa aktarılacak güncel bir analiz sonucu yok. Önce analizi çalıştırın.'
+        ? 'trResult.exportNoResult'
+        : message === 'Rapor içerisine sınırlı bağlam kesitleri eklemek için açık sentetik veri onayı gereklidir.'
+          ? 'trResult.exportConsent'
+          : message.startsWith('Eksik (incomplete) analiz raporu dışa aktarılamaz (')
+            ? 'trResult.exportIncomplete'
+            : 'trResult.exportFailed');
     }
   };
 
@@ -458,8 +463,8 @@ export function TurkishWorkspace() {
             onToggleIncludeExcerpts={setIncludeExcerpts}
             excerptConsent={excerptConsent}
             onToggleExcerptConsent={setExcerptConsent}
-            exportError={exportError}
-            exportNotice={exportNotice}
+            exportError={exportError ? ui(exportError) : null}
+            exportNotice={exportNotice ? formatTurkishResultCopy(locale, 'trResult.exportPrepared', { filename: exportNotice.filename, bytes: exportNotice.byteLength.toLocaleString(locale) }) : null}
             onExport={handleExport}
           />
         )}
