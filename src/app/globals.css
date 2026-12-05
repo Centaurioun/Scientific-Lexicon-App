@@ -1721,3 +1721,13 @@ footer {
 .phrasebank-register-row .concept-card-header, .phrasebank-register-row .actions-nowrap { flex-wrap: wrap; }
 .phrasebank-inspector-column, .turkish-context-grid > * { min-width: 0; overflow-wrap: anywhere; }
 .phrasebank-inspector-column h2 { overflow-wrap: anywhere; }
+
+/* UXP-06: task navigation and independent backup/recovery work areas. */
+.task-anchor-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap:.5rem; }
+.task-anchor-grid a { display:block; padding:.55rem .65rem; color:var(--d-text); border:1px solid var(--d-border); border-radius:5px; text-decoration:none; }
+.task-anchor-grid a:focus-visible { outline:2px solid var(--d-primary); }
+.task-filter-strip { display:flex; flex-wrap:wrap; gap:.4rem; }
+.task-filter-strip .btn[aria-pressed="true"] { color:var(--d-text); background:var(--d-primary-soft); border-color:var(--d-primary); }
+.review-workspace h2[id], .data-management-workspace h2[id], .data-management-workspace h3[id] { scroll-margin-top:5rem; }
+.backup-recovery-grid > * { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:900px) { .backup-recovery-grid { grid-template-columns:minmax(0,1fr); } }

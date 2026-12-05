@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   getBrowserLibraryRepository,
   inspectBrowserStorageStatus,
@@ -377,9 +378,9 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
     <section className="panel stack-md" aria-labelledby="backup-recovery-heading">
       <div>
         <p className="status-label">PORTABLE BACKUP &amp; ATOMIC RECOVERY (C2 / C3)</p>
-        <h2 id="backup-recovery-heading">Complete backup &amp; empty-target restore</h2>
+        <h2 id="backup-recovery-heading">Backup &amp; recovery</h2>
         <p className="muted small">
-          Portable backups use format <span className="mono">termforge-backup</span> v1 with a
+          Portable backups use format <span className="mono">termforge-backup</span> with a
           canonical SHA-256 digest over the complete persisted library snapshot (concepts,
           expressions, assertions, provenance, retained sources, runs, batches, and audit).
           Presentation exports are never accepted as backups.
@@ -462,8 +463,9 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         </div>
       )}
 
+      <div className="workbench-grid-equal backup-recovery-grid">
       {/* Generate Backup (Unified Design D Frame 16: Clear backup coverage) */}
-      <div className="stack-sm">
+      <div className="panel stack-sm" data-testid="backup-create-panel">
         <h3>1. Create complete portable backup</h3>
         <div
           data-testid="backup-coverage-summary"
@@ -489,8 +491,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
           </div>
           <div className="muted">
             &bull; <strong>Excluded by design:</strong> Temporary session documents, unapproved AI
-            drafts, and human-readable CSV/TSV presentation exports (which are not restorable
-            backups).
+            drafts, model files, derived semantic caches, session credentials and presentation exports (which are not restorable backups).
           </div>
         </div>
         <p className="muted small" style={{ margin: 0 }}>
@@ -533,14 +534,14 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             </span>
           )}
         </div>
+        <div className="panel stack-xs"><strong>Phrasebank</strong><p className="small muted">Independent phrase and editorial workspace. Save its portable file in Phrasebank; a workspace bundle includes the locally saved snapshot when present.</p><Link href="/phrasebank" className="btn btn-sm">Open Phrasebank backup controls</Link></div>
         <WorkspaceBundleInspectorCard disabled={disabled || creatingBackup} />
       </div>
 
-      <hr className="divider" />
-
       {/* Validate & Restore */}
-      <div className="stack-sm">
+      <div className="panel stack-sm" data-testid="backup-recovery-panel">
         <h3 id="restore-section-heading">2. Validate &amp; recover a canonical library backup</h3>
+        <div className="small muted" data-testid="backup-recovery-state">{restoring ? 'Recovery operation in progress' : validatedRestore ? 'Backup validated — review impact and confirm before recovery' : restoreFilename ? 'Selected file is not yet validated' : 'No file selected — no restoration started'}</div>
         <div className="banner banner-info small" data-testid="cross-store-restore-gate-disclosure">
           <strong>Independent store safety boundary:</strong> Restoring a canonical Lexicon backup
           validates its SHA-256 digest and preserves your separate Phrasebank store untouched.
@@ -778,6 +779,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             )}
           </div>
         )}
+      </div>
       </div>
     </section>
   );
