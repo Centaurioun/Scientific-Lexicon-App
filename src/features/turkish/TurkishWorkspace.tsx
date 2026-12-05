@@ -6,6 +6,7 @@ import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
 import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import type { LibrarySnapshot } from '@/domain/schema';
 import {
@@ -19,7 +20,6 @@ import {
 } from './turkish-controller';
 import { TurkishResultsSection, type TurkishResultTab } from './TurkishResultsPanels';
 
-type UiLocale = 'tr' | 'en';
 type ResultTab = TurkishResultTab;
 
 const PAGE_SIZE = 25;
@@ -27,7 +27,7 @@ const PAGE_SIZE = 25;
 const COPY = {
   tr: {
     eyebrow: 'TÜRKÇE VE KARMA TERMİNOLOJİ ANALİZİ (WP07 · B1-05)',
-    title: 'Türkçe Analiz ve Aday Keşfi Çalışma Alanı',
+    title: 'Türkçe Sözcük Analizi',
     subtitle:
       'Tarayıcı içi deterministik Türkçe/karma kesin terim eşleştirme, gözden geçirilmiş sözlüksel sınıflandırma gerektiren sınırlı ek hipotezleri (tr-morph-v3) ve boş sözlükle çalışan aday keşfi. Tüm analizler oturum içi ve salt okunurdur.',
     backExchange: 'Dışa Aktarım & Kurtarma (/exchange)',
@@ -60,7 +60,7 @@ const COPY = {
   },
   en: {
     eyebrow: 'TURKISH & MIXED TERMINOLOGY ANALYSIS (WP07 · B1-05)',
-    title: 'Turkish Analysis & Candidate Discovery Workspace',
+    title: 'Turkish Word Analysis',
     subtitle:
       'Browser-local deterministic Turkish/mixed exact term matching, bounded suffix hypotheses gated by reviewed lexical classification (tr-morph-v3), and empty-lexicon candidate discovery. Session-only and read-only.',
     backExchange: 'Export & Recovery (/exchange)',
@@ -113,7 +113,7 @@ export function TurkishWorkspace() {
   }
   const controller = controllerRef.current;
 
-  const [locale, setLocale] = useState<UiLocale>('tr');
+  const { locale } = useUiLocale();
   const [state, setState] = useState<TurkishControllerState>(() => controller.getState());
   const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
@@ -224,28 +224,6 @@ export function TurkishWorkspace() {
             <p className="muted small">{t.subtitle}</p>
           </div>
           <div className="row-inline">
-            <div className="tabs" role="tablist" aria-label="Workspace language toggle">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={locale === 'tr'}
-                className="tab-btn"
-                data-testid="tr-locale-tr"
-                onClick={() => setLocale('tr')}
-              >
-                Türkçe (TR)
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={locale === 'en'}
-                className="tab-btn"
-                data-testid="tr-locale-en"
-                onClick={() => setLocale('en')}
-              >
-                English (EN)
-              </button>
-            </div>
             <Link href="/library" className="btn" data-testid="tr-nav-library-link">
               {t.openLibrary}
             </Link>

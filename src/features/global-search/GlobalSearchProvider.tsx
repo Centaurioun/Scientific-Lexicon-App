@@ -697,6 +697,26 @@ export function GlobalSearchProvider({
     }
   }, [pathname]);
 
+  const setDirectFocusIntent = useCallback((intent: Extract<GlobalNavigationIntent, { kind: 'workspace-route' }>) => {
+    const next: PendingGlobalFocusIntent | null = intent.writingMode === undefined ? null : {
+      token: ++focusTokenRef.current,
+      issuedAtEpoch: currentDiscoverEpoch,
+      intent,
+    };
+    pendingFocusIntentRef.current = next;
+    setPendingFocusIntent(next);
+  }, [currentDiscoverEpoch]);
+
+  // Discard a Home task intent if navigation lands somewhere other than Home or its target.
+  useEffect(() => {
+    const pending = pendingFocusIntentRef.current;
+    if (pending?.intent.kind === 'workspace-route' && pending.intent.writingMode !== undefined &&
+        pathname !== '/' && pathname !== pending.intent.route) {
+      pendingFocusIntentRef.current = null;
+      setPendingFocusIntent(prev => prev?.token === pending.token ? null : prev);
+    }
+  }, [pathname]);
+
   // Static destinations require no canonical reads. Validate synchronously so
   // a second click or an asynchronous store refresh cannot overwrite a guard.
   const navigateFromShell = useCallback(
@@ -704,6 +724,8 @@ export function GlobalSearchProvider({
       if (isOpen || directRequestRef.current || !invoker.isConnected ||
           intent.kind !== 'workspace-route' ||
           !validateNavigationIntentTarget(intent, liveSources).valid) return false;
+      // Mode-specific entry is Home-only, never a same-route draft reset or a searchable action.
+      if (intent.writingMode !== undefined && pathname !== '/') return false;
       if (pathname === intent.route) return true;
       const summary = checkUnsavedGuardForRouteChange(intent.route);
       if (summary) {
@@ -712,12 +734,11 @@ export function GlobalSearchProvider({
         setDirectRequest(pending);
         return false;
       }
-      pendingFocusIntentRef.current = null;
-      setPendingFocusIntent(null);
+      setDirectFocusIntent(intent);
       router.push(intent.route);
       return true;
     },
-    [checkUnsavedGuardForRouteChange, isOpen, liveSources, pathname, router],
+    [checkUnsavedGuardForRouteChange, isOpen, liveSources, pathname, router, setDirectFocusIntent],
   );
 
   const confirmDirectNavigation = useCallback(() => {
@@ -730,10 +751,9 @@ export function GlobalSearchProvider({
     }
     directRequestRef.current = null;
     setDirectRequest(null);
-    pendingFocusIntentRef.current = null;
-    setPendingFocusIntent(null);
+    setDirectFocusIntent(pending.intent);
     router.push(pending.intent.route);
-  }, [cancelDirectNavigation, liveSources, pathname, router]);
+  }, [cancelDirectNavigation, liveSources, pathname, router, setDirectFocusIntent]);
 
   const buildFreshValidationSources = useCallback(async (): Promise<GlobalSearchInventorySources> => {
     if (sourcesOverride) return sourcesOverride;
@@ -798,7 +818,7 @@ export function GlobalSearchProvider({
 
   const selectIntent = useCallback(
     async (intent: GlobalNavigationIntent): Promise<boolean> => {
-      if (directRequestRef.current) return false;
+      if (directRequestRef.current || (intent.kind === 'workspace-route' && intent.writingMode !== undefined)) return false;
       setUnavailableNotice(null);
 
       // First revalidate target immediately against live canonical/session state

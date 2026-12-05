@@ -4,10 +4,10 @@ const destinations = [
   ['/', 'Home'],
   ['/extraction', 'Discover'],
   ['/library', 'Lexicon'],
-  ['/enrichment', 'Review & Improve'],
-  ['/writing-qa', 'Writing Studio'],
+  ['/enrichment', 'Terminology Review'],
+  ['/writing-qa', 'Manuscript & Translation Review'],
   ['/phrasebank', 'Phrasebank'],
-  ['/turkish', 'Turkish Tools'],
+  ['/turkish', 'Turkish Word Analysis'],
   ['/exchange', 'Data Management'],
   ['/settings', 'Settings'],
 ] as const;

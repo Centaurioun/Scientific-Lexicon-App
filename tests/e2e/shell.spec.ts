@@ -14,7 +14,7 @@ test('application shell exposes workspace destinations and sends no document dat
   await expect(page.getByRole('navigation', { name: 'Workspace navigation' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Lexicon', exact: true })).toHaveAttribute('href', '/library');
   await expect(page.getByRole('link', { name: 'Discover', exact: true })).toHaveAttribute('href', '/extraction');
-  await expect(page.getByRole('link', { name: 'Writing Studio', exact: true })).toHaveAttribute('href', '/writing-qa');
+  await expect(page.getByRole('link', { name: 'Manuscript & Translation Review', exact: true })).toHaveAttribute('href', '/writing-qa');
   await expect(page.getByRole('link', { name: 'Data Management', exact: true })).toHaveAttribute('href', '/exchange');
 
   // Direct links expose all supported legacy routes from the hub overview.

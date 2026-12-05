@@ -42,6 +42,8 @@ export type GlobalSearchResultCategory = Exclude<GlobalSearchCategory, 'all'>;
 export const SETTINGS_PANEL_KEYS = ['general', 'local-model-settings', 'semantic-index', 'ai-connection-settings', 'search-preferences', 'privacy-storage', 'advanced-diagnostics'] as const;
 export type SettingsPanelKey = (typeof SETTINGS_PANEL_KEYS)[number];
 
+export type WorkspaceWritingMode = 'single-document' | 'bilingual-pair';
+
 export type GlobalNavigationIntent =
   | {
       readonly kind: 'lexicon-concept';
@@ -106,6 +108,8 @@ export type GlobalNavigationIntent =
       readonly kind: 'workspace-route';
       readonly route: AllowedWorkspaceRoute;
       readonly label: string;
+      /** Only Home task entry uses this fixed, RAM-only mode; never a searchable result or URL parameter. */
+      readonly writingMode?: WorkspaceWritingMode;
     }
   | {
       readonly kind: 'settings-panel';

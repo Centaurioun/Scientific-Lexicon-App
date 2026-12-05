@@ -23,6 +23,7 @@ import {
   type SemanticRequestIdentity,
 } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import {
   formatLanguageUse,
   type Expression,
@@ -57,6 +58,7 @@ function downloadBlobFile(filename: string, content: string, mimeType: string): 
 const COMPARISON_PAGE_SIZE = 25;
 
 export function EnrichmentWorkspace() {
+  const { t } = useUiLocale();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -506,7 +508,7 @@ export function EnrichmentWorkspace() {
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">LEXICON / CONCEPT INTELLIGENCE &amp; SOURCE ENRICHMENT</p>
-            <h1>Review &amp; Improve</h1>
+            <h1>{t('nav.review')}</h1>
             <p className="muted small">
               Discover incomplete terminology records, inspect offline synthetic source suggestions,
               export scoped external review packets, compare blind reviewer slots, and commit

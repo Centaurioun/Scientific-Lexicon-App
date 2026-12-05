@@ -7,6 +7,7 @@ import { listLibrary } from '@/application/library';
 import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { BilingualAlignmentPanel } from './BilingualAlignmentPanel';
@@ -118,6 +119,7 @@ function HighlightedTextBox({
 }
 
 export function WritingQaWorkspace() {
+  const { t } = useUiLocale();
   const documentContext = useDocumentContext();
   const globalSearch = useOptionalGlobalSearch();
   const controllerRef = useRef<WritingQaSessionController | null>(null);
@@ -196,9 +198,15 @@ export function WritingQaWorkspace() {
     if (!globalSearch || pendingFocusToken === null) return;
     const intent = globalSearch.consumeFocusIntent(
       (candidate) =>
-        candidate.kind === 'session-document' && candidate.route === '/writing-qa',
+        candidate.route === '/writing-qa' && (candidate.kind === 'session-document' ||
+          (candidate.kind === 'workspace-route' && candidate.writingMode !== undefined)),
     );
     if (!intent) return;
+
+    if (intent.kind === 'workspace-route' && intent.writingMode !== undefined) {
+      controller.setMode(intent.writingMode);
+      return;
+    }
 
     if (intent.kind === 'session-document') {
       if (intent.role === 'target') {
@@ -362,7 +370,7 @@ export function WritingQaWorkspace() {
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">ACADEMIC STUDIO</p>
-            <h1>Writing Studio</h1>
+            <h1>{t('nav.writing')}</h1>
             <p className="muted small">
               Check terminology consistency in manuscripts, compare English and Turkish sections,
               and save reusable phrasing without mixing it into your Lexicon.

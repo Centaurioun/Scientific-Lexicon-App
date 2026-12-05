@@ -959,7 +959,11 @@ export function validateNavigationIntentTarget(
 
   switch (intent.kind) {
     case 'workspace-route':
-      return { valid: true };
+      return intent.writingMode === undefined ||
+        (intent.route === '/writing-qa' &&
+          (intent.writingMode === 'single-document' || intent.writingMode === 'bilingual-pair'))
+        ? { valid: true }
+        : { valid: false, reason: 'Manuscript task destination is not allowlisted.' };
     case 'settings-panel':
       return intent.route === '/settings' &&
         (SETTINGS_PANEL_KEYS as readonly string[]).includes(intent.panel)
