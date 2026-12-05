@@ -17,6 +17,7 @@ import {
   searchPhrasebank,
   type PhrasebankContextualRequestIdentity,
   type PhraseSearchLanguageFilter,
+  type PhraseSearchEntry,
   type PhraseSearchSortMode,
 } from '@/application/phrasebank-discovery';
 import { formatOptionalScopeKey } from '@/application/semantic-similarity';
@@ -132,6 +133,7 @@ export function PhrasebankWorkspace() {
   const [sortMode, setSortMode] = useState<PhraseSearchSortMode>('alphabetical');
   const [includeArchived, setIncludeArchived] = useState(false);
   const [pageIndex, setPageIndex] = useState(0);
+  const [inspectedPhraseId, setInspectedPhraseId] = useState<string | null>(null);
 
   // FC-B08B: Contextual / related Phrasebank & rule retrieval state
   const [includeContextInDenseQuery, setIncludeContextInDenseQuery] = useState(false);
@@ -380,6 +382,8 @@ export function PhrasebankWorkspace() {
     () => searchResult.items.slice(safePageIndex * PAGE_SIZE, (safePageIndex + 1) * PAGE_SIZE),
     [searchResult.items, safePageIndex],
   );
+
+  const inspectedEntry = pageItems.find(entry => entry.phrase.id === inspectedPhraseId) ?? null;
 
   // FC-B08B: Focused query spec & freshness identity for Phrasebank contextual retrieval
   const focusedPhrasebankQuery = useMemo(
@@ -738,11 +742,11 @@ export function PhrasebankWorkspace() {
   return (
     <>
       <AppHeader revision={canonicalSnapshot?.libraryRevision ?? null} />
-      <main className="workspace-container stack-md">
+      <main className="workspace-container stack-md phrasebank-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">ACADEMIC STUDIO / PHRASEBANK</p>
-            <h1>Academic Phrasebank &amp; Editorial Profiles</h1>
+            <h1>Academic Phrasebank</h1>
             <p className="muted small">
               Reusable academic phrasing organized by manuscript section and rhetorical function,
               plus declarative house-style rules. Saved separately from your Lexicon — phrases never
@@ -949,6 +953,7 @@ export function PhrasebankWorkspace() {
                   <h2 id="phrase-list-heading">
                     Phrasebank Entries ({searchResult.totalMatches})
                   </h2>
+                  <p className="small muted">Choose Inspect for an entry summary, or propose an explicit change.</p>
                 </div>
                 <span className="tag">
                   Mode: {searchResult.matchMode === 'exact' ? 'Exact UTF-16' : 'Advisory Folded'}
@@ -1417,11 +1422,12 @@ export function PhrasebankWorkspace() {
                   </p>
                 </div>
               ) : (
-                <div className="concept-list" data-testid="phrase-list">
+                <div className="concept-list phrasebank-register" data-testid="phrase-list">
                   {pageItems.map((entry) => (
                     <article
                       key={entry.phrase.id}
-                      className="concept-card stack-sm"
+                      className="concept-card stack-sm phrasebank-register-row"
+                      data-selected={inspectedPhraseId === entry.phrase.id}
                       data-testid={`phrase-card-${entry.phrase.id}`}
                     >
                       <div className="concept-card-header" style={{ marginBottom: 0 }}>
@@ -1442,6 +1448,8 @@ export function PhrasebankWorkspace() {
                           )}
                         </div>
                         <div className="actions-nowrap">
+                          <button type="button" className="btn btn-sm btn-subtle" aria-pressed={inspectedPhraseId === entry.phrase.id}
+                            aria-label={'Inspect phrase ' + entry.primaryText} onClick={() => setInspectedPhraseId(entry.phrase.id)}>Inspect</button>
                           <button
                             type="button"
                             className="btn btn-sm"
@@ -1610,7 +1618,8 @@ export function PhrasebankWorkspace() {
             </section>
 
             {/* Right Sidebar: Create Phrase + Read-only Canonical Concept Lookup */}
-            <aside className="stack-md sticky-panel">
+            <aside className="stack-md sticky-panel phrasebank-inspector-column">
+              <PhrasebankEntryInspector entry={inspectedEntry} onClear={() => setInspectedPhraseId(null)} />
               <section className="panel stack-sm" aria-labelledby="create-phrase-heading">
                 <p className="status-label">REVIEWED SESSION AUTHORING (P3)</p>
                 <h2 id="create-phrase-heading">Propose New Phrase / Collocation</h2>
@@ -1849,5 +1858,28 @@ export function PhrasebankWorkspace() {
         )}
       </main>
     </>
+  );
+}
+
+function PhrasebankEntryInspector({ entry, onClear }: { entry: PhraseSearchEntry | null; onClear: () => void }) {
+  if (!entry) return <section className="panel stack-xs" aria-label="Phrase inspector"><h2>Phrase details</h2><p className="small muted">Inspect an entry on the current page. Entries outside the active filters are not shown here.</p></section>;
+  return (
+    <section className="panel stack-sm" aria-label="Phrase inspector" data-testid="phrasebank-entry-inspector">
+      <div className="row-inline" style={{justifyContent:'space-between',flexWrap:'wrap'}}>
+        <h2>{entry.primaryText}</h2>
+        <button className="btn btn-sm" type="button" onClick={onClear}>Clear inspection</button>
+      </div>
+      <p className="small muted">{entry.phrase.archived ? 'Archived' : 'Active'} · {entry.phrase.kind} · {entry.phrase.sourceMarker}</p>
+      <dl className="settings-status-list">
+        <dt>Section</dt><dd>{IMRAD_SECTION_LABELS[entry.phrase.section]}</dd>
+        <dt>Function</dt><dd>{RHETORICAL_FUNCTION_LABELS[entry.phrase.rhetoricalFunction]}</dd>
+        <dt>Register</dt><dd>{ACADEMIC_REGISTER_LABELS[entry.phrase.register]}</dd>
+        <dt>Usage</dt><dd>{entry.phrase.usageRestrictions || 'No stored usage note'}</dd>
+        <dt>Equivalence</dt><dd>{entry.phrase.equivalenceKind} · {entry.phrase.equivalenceNote || 'No stored equivalence note'}</dd>
+      </dl>
+      <h3>Matching variants</h3>
+      {entry.variants.map(v => <p className="small" key={v.id}>{v.text} · {formatLanguageUse(v.language)} · {v.role}</p>)}
+      <p className="small muted">Separate Phrasebank workspace. Canonical references are unresolved until reviewed; no automatic links.</p>
+    </section>
   );
 }

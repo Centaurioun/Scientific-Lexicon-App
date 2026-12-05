@@ -75,7 +75,7 @@ export function LibrarySearchToolbar({
           <label htmlFor="library-search">
             {lookupMode === 'case-insensitive-view'
               ? 'Find a term (ordinary word search · case-insensitive)'
-              : 'Find a term (exact scientific match · case & symbols)'}
+              : 'Find a term (case & symbols preserved)'}
           </label>
           <button
             type="button"
@@ -89,7 +89,7 @@ export function LibrarySearchToolbar({
             }
           >
             {lookupMode === 'case-insensitive-view'
-              ? 'Switch to Exact scientific match (case & symbols)'
+              ? 'Switch to case-sensitive scientific lookup'
               : 'Switch to Ordinary word search (case-insensitive)'}
           </button>
         </div>
@@ -184,7 +184,7 @@ export function LibrarySearchToolbar({
           className="tab-btn"
           onClick={() => setViewMode('duplicates')}
         >
-          Duplicate Review ({duplicateClusterCount})
+          Duplicates ({duplicateClusterCount})
         </button>
         <button
           type="button"
@@ -194,7 +194,7 @@ export function LibrarySearchToolbar({
           className="tab-btn"
           onClick={() => setViewMode('graph')}
         >
-          Concept Graph ({relationCount})
+          Relations ({relationCount})
         </button>
       </div>
     </div>
@@ -205,7 +205,7 @@ export function LibrarySearchToolbar({
 export function LibraryContextualResults({
   contextualSearchReport, lookupMode, canEmbedFocusedQuery, hasSearchQuery,
   localRuntimeReady, searchQueryLoading, searchQueryError,
-  hasEphemeralSearchQueryRecord, onRunSemanticSearch, onInspectConcept,
+  hasEphemeralSearchQueryRecord, onRunSemanticSearch, onCancelSemanticSearch, onInspectConcept,
 }: {
   contextualSearchReport: TerminologyRetrievalReport;
   lookupMode: LookupMode;
@@ -216,6 +216,7 @@ export function LibraryContextualResults({
   searchQueryError: string | null;
   hasEphemeralSearchQueryRecord: boolean;
   onRunSemanticSearch: () => void;
+  onCancelSemanticSearch: () => void;
   onInspectConcept: (conceptId: string, expressionId: string | null | undefined) => void;
 }) {
   return (
@@ -232,17 +233,17 @@ export function LibraryContextualResults({
         }}
       >
         <div>
-          <strong className="small">
-            Contextual &amp; Related Concepts Advisory (Domain, Definition &amp;
-            Local Hybrid RRF)
-          </strong>
+          <h3>Related concepts — advisory</h3>
+          <p className="small muted">{searchQueryLoading ? 'Requested: combined search — computing local query vector.' : hasEphemeralSearchQueryRecord ? 'Requested: combined search.' : 'Contextual lexical search by default.'}</p>
+          {!localRuntimeReady && <p className="small muted">Load the local model in Settings → Local Models to request similarity assistance.</p>}
+          <p className="small muted">Contextual matches in domain, definition or local similarity; never included in direct-match counts or automatically linked.</p>
           <div
             className="muted small"
             data-testid="lexicon-contextual-retrieval-coverage"
           >
             {contextualSearchReport.mode === 'hybrid-rrf'
-              ? `Hybrid RRF (k=60) active: ${contextualSearchReport.coverage.denseIndexedCount}/${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts dense-indexed (${contextualSearchReport.coverage.denseMissingCount} lexical-only).`
-              : `Exact & deterministic contextual lexical retrieval active across ${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts (direct lookup mode "${lookupMode}" above remains strict).`}
+              ? `Actual: Hybrid RRF (k=60) active: ${contextualSearchReport.coverage.denseIndexedCount}/${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts dense-indexed (${contextualSearchReport.coverage.denseMissingCount} lexical-only).`
+              : `Actual: Exact & deterministic contextual lexical retrieval active across ${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts (direct lookup mode "${lookupMode}" above remains strict).`}
             {contextualSearchReport.denseRejectionReason && (
               <span style={{ color: 'var(--d-warning)', marginLeft: '0.35rem' }}>
                 ({contextualSearchReport.denseRejectionReason})
@@ -250,6 +251,7 @@ export function LibraryContextualResults({
             )}
           </div>
         </div>
+        {searchQueryLoading && <button type="button" className="btn btn-sm" data-testid="lexicon-cancel-semantic-search-btn" onClick={onCancelSemanticSearch}>Cancel local similarity</button>}
         {canEmbedFocusedQuery && (
           <button
             type="button"

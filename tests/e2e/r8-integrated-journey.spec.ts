@@ -78,6 +78,7 @@ test.describe('R8 — Full Integrated Cross-Workspace Journey (WP01–WP07)', ()
 
     // 2. Canonical /library lookup + add Turkish expression -> Rev 2
     await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
+    await page.getByTestId('lexicon-detailed-view').click();
     await expect(page.getByTestId('concept-card')).toHaveCount(1);
     await expect(
       page.getByTestId('expression-row').getByText('TNF-α', { exact: true }),

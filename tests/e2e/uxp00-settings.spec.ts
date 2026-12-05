@@ -77,7 +77,7 @@ test.describe('UXP-00 centralized Settings pilot', () => {
     await expect(page).toHaveURL(/\/settings$/);
     await page.goto('/library');
     await expect(page.getByTestId('library-revision')).toContainText('Rev 0');
-    await expect(page.getByTestId('concept-card').filter({ hasText: 'SYNTHETIC_UXP00_UNSAVED' })).toHaveCount(0);
+    await expect(page.getByTestId('lexicon-concept-row').filter({ hasText: 'SYNTHETIC_UXP00_UNSAVED' })).toHaveCount(0);
   });
 
   test('Settings is reachable from every previous workspace and fits the narrow viewport', async ({ page }) => {

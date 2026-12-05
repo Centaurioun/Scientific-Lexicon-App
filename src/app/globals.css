@@ -1679,3 +1679,70 @@ footer {
   .settings-workspace [data-testid="ai-connection-settings-panel"] > div { grid-template-columns: minmax(0, 1fr) !important; }
   .settings-status-list { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); }
 }
+
+/* UXP-03: compact direct register with a separate concept inspector. */
+.lexicon-lookup-panel { margin-bottom: 1rem; }
+.lexicon-lookup-panel .toolbar { margin-bottom: 0; flex-wrap: wrap; }
+.lexicon-view-heading, .lexicon-register-footer { justify-content: space-between; flex-wrap: wrap; gap: .5rem; }
+.lexicon-view-heading h2, .lexicon-view-heading p, .lexicon-concept-inspector h2,
+.lexicon-concept-inspector h3, .lexicon-inspector-expression p { margin: 0; }
+.lexicon-register-wrap { max-width: 100%; overflow-x: auto; }
+.lexicon-register { width: 100%; min-width: 32rem; }
+.lexicon-register th { background: var(--d-primary-soft); font-size: .75rem; }
+.lexicon-register td { padding: .5rem .65rem; overflow-wrap: anywhere; }
+.lexicon-register tr[data-selected="true"] { background: var(--d-primary-soft); }
+.lexicon-register-select { font: inherit; font-weight: 600; color: var(--d-text); background: transparent; border: 0; padding: .2rem 0; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.lexicon-register-select:focus-visible { outline: 2px solid var(--d-primary); outline-offset: 3px; }
+.lexicon-inspector-column, .lexicon-concept-inspector { min-width: 0; overflow-wrap: anywhere; }
+.lexicon-inspector-expression { border: 1px solid var(--d-border); border-radius: 5px; padding: .55rem .65rem; background: var(--surface-subtle); }
+.lexicon-inspector-expression .row-inline, .lexicon-concept-inspector .row-inline { flex-wrap: wrap; }
+@media (max-width: 700px) {
+  .lexicon-workspace .lexicon-split-grid { grid-template-columns: minmax(0, 1fr); }
+  .lexicon-workspace .lexicon-split-grid > *, .lexicon-lookup-panel { min-width: 0; }
+  .lexicon-lookup-panel .field { min-width: 0; flex-basis: 100%; }
+}
+
+/* UXP-04: keep one run and a wider source in Reading mode. */
+.discover-workspace .d-session-strip { flex-wrap: wrap; }
+.discover-workspace .d-session-strip > * { min-width: 0; }
+.discover-workspace .discover-three-pane-grid > * { min-width: 0; }
+@media (min-width: 1100px) {
+  .discover-workspace .discover-three-pane-grid[data-layout="reading"] { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .discover-workspace .discover-three-pane-grid[data-layout="reading"] > .discover-inspector-col { grid-column: 1 / -1; }
+}
+
+/* UXP-05: aligned academic task strip, selected Phrasebank entry and Turkish evidence. */
+.task-navigation-row { flex-wrap: wrap; justify-content: space-between; }
+.task-navigation p { margin: 0; }
+.alignment-passage { min-width: 0; }
+.alignment-passage .reading-passage { overflow-wrap: anywhere; }
+.phrasebank-register-row[data-selected="true"] { border-color: var(--d-primary); background: var(--d-primary-soft); }
+.phrasebank-register-row { padding: .65rem .85rem; }
+.phrasebank-register-row .concept-card-header, .phrasebank-register-row .actions-nowrap { flex-wrap: wrap; }
+.phrasebank-inspector-column, .turkish-context-grid > * { min-width: 0; overflow-wrap: anywhere; }
+.phrasebank-inspector-column h2 { overflow-wrap: anywhere; }
+
+/* UXP-06: task navigation and independent backup/recovery work areas. */
+.task-anchor-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap:.5rem; }
+.task-anchor-grid a { display:block; padding:.55rem .65rem; color:var(--d-text); border:1px solid var(--d-border); border-radius:5px; text-decoration:none; }
+.task-anchor-grid a:focus-visible { outline:2px solid var(--d-primary); }
+.task-filter-strip { display:flex; flex-wrap:wrap; gap:.4rem; }
+.task-filter-strip .btn[aria-pressed="true"] { color:var(--d-text); background:var(--d-primary-soft); border-color:var(--d-primary); }
+.review-workspace h2[id], .data-management-workspace h2[id], .data-management-workspace h3[id] { scroll-margin-top:5rem; }
+.backup-recovery-grid > * { min-width:0; overflow-wrap:anywhere; }
+@media(max-width:900px) { .backup-recovery-grid { grid-template-columns:minmax(0,1fr); } }
+
+/* UXP-07: viewport-aware workbench containment. No clipping at document level. */
+@media (min-width:1440px) {
+  .discover-workspace .discover-three-pane-grid[data-layout="research"] { grid-template-columns:minmax(0,.95fr) minmax(0,1.35fr) minmax(0,.85fr); }
+  .discover-workspace .discover-three-pane-grid[data-layout="research"] > .discover-inspector-col { grid-column:auto; }
+}
+.workspace-container .workbench-grid > *, .workspace-container .workbench-grid-equal > *, .workspace-container-wide .workbench-grid > *, .workspace-container-wide .workbench-grid-equal > * { min-width:0; }
+@media (max-width:640px) {
+  .workspace-container .form-grid, .workspace-container-wide .form-grid { grid-template-columns:minmax(0,1fr); }
+  .workspace-container .workbench-grid, .workspace-container .workbench-grid-equal, .workspace-container-wide .workbench-grid, .workspace-container-wide .workbench-grid-equal { grid-template-columns:minmax(0,1fr); }
+  .workspace-container .workspace-header, .workspace-container-wide .workspace-header { flex-wrap:wrap; }
+  .workspace-container .panel, .workspace-container-wide .panel { min-width:0; overflow-wrap:anywhere; }
+  .workspace-container .actions-nowrap, .workspace-container-wide .actions-nowrap { flex-wrap:wrap; }
+  .workspace-container .table-wrap, .workspace-container-wide .table-wrap { max-width:100%; }
+}

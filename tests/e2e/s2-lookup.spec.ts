@@ -20,6 +20,7 @@ test.describe('WP02 D9: Terminology lookup modes and concept navigation', () => 
     await page.getByRole('button', { name: 'Approve and save' }).click();
     await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
 
+    await page.getByTestId('lexicon-detailed-view').click();
     // Default literal substring finds only p53
     await page.locator('#library-search').fill('p53');
     await expect(page.getByTestId('expression-row')).toHaveCount(1);

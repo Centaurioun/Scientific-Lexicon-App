@@ -35,6 +35,7 @@ import {
 } from '@/domain/schema';
 import { ConceptEditor, type EditorMode } from './ConceptEditor';
 import { ExpressionList } from './ExpressionList';
+import { ConceptRegister } from './ConceptRegister';
 import { LibraryMetrics, LibrarySearchToolbar, LibraryContextualResults, type LexiconPrimaryView } from './LibraryWorkspacePanels';
 import { CurationPanel } from './CurationPanel';
 import { DuplicateReviewPanel } from './DuplicateReviewPanel';
@@ -59,6 +60,7 @@ export function LibraryWorkspace() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<LexiconPrimaryView>('concepts');
+  const [detailedCards, setDetailedCards] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [lookupMode, setLookupMode] = useState<LookupMode>('substring');
   const [languageFilter, setLanguageFilter] = useState<LanguageFilter>('all');
@@ -222,6 +224,9 @@ export function LibraryWorkspace() {
         return;
       }
       setActionError(null);
+      setSearchQuery('');
+      setLanguageFilter('all');
+      setRoleFilter('all');
       setSelectedConceptId(targetConcept.id);
       setFocusedExpressionId(null);
       setViewMode('concepts');
@@ -242,6 +247,9 @@ export function LibraryWorkspace() {
         return;
       }
       setActionError(null);
+      setSearchQuery('');
+      setLanguageFilter('all');
+      setRoleFilter('all');
       setSelectedConceptId(targetConcept.id);
       setFocusedExpressionId(targetExpr.id);
       setViewMode('expressions');
@@ -555,11 +563,11 @@ export function LibraryWorkspace() {
   return (
     <>
       <AppHeader revision={snapshot?.libraryRevision ?? null} />
-      <main className="workspace-container-wide">
+      <main className="workspace-container-wide lexicon-workspace">
         <div className="workspace-header">
           <div>
             <p className="eyebrow">LEXICON</p>
-            <h1>Manage your terminology</h1>
+            <h1>Terminology library</h1>
             <p className="muted small">
               A concept is a scientific meaning. Add translations, abbreviations and variants to the
               same meaning.
@@ -634,62 +642,9 @@ export function LibraryWorkspace() {
             duplicateClusterCount={duplicateProjection?.clusters.length ?? 0} />
         )}
 
-        {selectedConceptDetails && (
-          <FocusedConceptInspectionBanner
-            details={selectedConceptDetails}
-            onAddExpression={(concept) => {
-              setEditorMode({ kind: 'add-expression', concept });
-              setEditorKey((k) => k + 1);
-            }}
-            onEditMetadata={(concept) => {
-              setEditorMode({ kind: 'edit-concept-metadata', concept });
-              setEditorKey((k) => k + 1);
-            }}
-            onClearFocus={() => {
-              setSelectedConceptId(null);
-              setFocusedExpressionId(null);
-            }}
-            onSelectSiblingConcept={(conceptId) => {
-              setSelectedConceptId(conceptId);
-              setFocusedExpressionId(null);
-            }}
-          />
-        )}
 
-        {focusedExpressionId && selectedConceptDetails && (() => {
-          const focusedExpr = selectedConceptDetails.expressions.find(
-            (e) => e.id === focusedExpressionId,
-          );
-          if (!focusedExpr) return null;
-          return (
-            <div
-              className="banner banner-info focused-record-highlight"
-              role="status"
-              data-testid="lexicon-focused-expression-banner"
-              data-expression-id={focusedExpr.id}
-            >
-              <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
-                <span>
-                  <strong>Focused Expression (read-only):</strong>{' '}
-                  <span className="mono">{focusedExpr.text}</span>{' '}
-                  <span className="tag">{focusedExpr.role}</span>{' '}
-                  <span className="tag tag-mono">{formatLanguageUse(focusedExpr.language)}</span>
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => setFocusedExpressionId(null)}
-                >
-                  Clear highlight
-                </button>
-              </div>
-            </div>
-          );
-        })()}
 
-        <div className="lexicon-split-grid">
-          <div className="stack-md">
-            <section className="panel" aria-label="Library records">
+        <section className="panel lexicon-lookup-panel" aria-label="Direct lookup filters">
               <LibrarySearchToolbar
                 lookupMode={lookupMode} setLookupMode={setLookupMode}
                 searchQuery={searchQuery} setSearchQuery={setSearchQuery}
@@ -700,6 +655,11 @@ export function LibraryWorkspace() {
                 duplicateClusterCount={duplicateProjection?.clusters.length ?? 0}
                 relationCount={snapshot?.relations.length ?? 0}
               />
+        </section>
+        <div className="lexicon-split-grid">
+          <div className="stack-md">
+            <section className="panel" aria-label="Library records">
+
 
               {loading ? (
                 <div className="empty-state">
@@ -801,29 +761,25 @@ export function LibraryWorkspace() {
                 </div>
               ) : (
                 <div className="stack-md">
-                  {contextualSearchReport && (
-                    <LibraryContextualResults
-                      contextualSearchReport={contextualSearchReport}
-                      lookupMode={lookupMode}
-                      canEmbedFocusedQuery={Boolean(semanticIdx?.embedFocusedQuery)}
-                      hasSearchQuery={Boolean(trimmedSearchQuery)}
-                      localRuntimeReady={localRuntimeReady}
-                      searchQueryLoading={searchQueryLoading}
-                      searchQueryError={searchQueryError}
-                      hasEphemeralSearchQueryRecord={Boolean(ephemeralSearchQueryRecord)}
-                      onRunSemanticSearch={() => void handleRunLexiconSemanticSearch()}
-                      onInspectConcept={(conceptId, expressionId) => {
+                  <div className="row-inline lexicon-view-heading">
+                    <div><h2>Direct matches</h2><p className="small muted">Only expressions matching the selected lookup and filters are counted.</p></div>
+                    {viewMode === 'concepts' && <button type="button" className="btn btn-sm"
+                      data-testid="lexicon-detailed-view" aria-pressed={detailedCards}
+                      onClick={() => setDetailedCards(value => !value)}>
+                      {detailedCards ? 'Compact register' : 'Detailed cards'}
+                    </button>}
+                  </div>
+                  {viewMode === 'concepts' && !detailedCards ? (
+                    <ConceptRegister key={JSON.stringify([searchQuery, lookupMode, languageFilter, roleFilter])}
+                      snapshot={snapshot} matchedExpressions={filteredExpressions} selectedConceptId={selectedConceptId}
+                      onSelectConcept={(conceptId) => {
                         setSelectedConceptId(conceptId);
-                        if (expressionId && viewMode === 'expressions') {
-                          setFocusedExpressionId(expressionId);
-                        } else {
-                          setFocusedExpressionId(null);
-                        }
-                      }}
-                    />
-                  )}
+                        setFocusedExpressionId(null);
+                      }} />
+                  ) : null}
 
-                  <ExpressionList
+
+                  {(viewMode !== 'concepts' || detailedCards) && <ExpressionList
                     viewMode={viewMode}
                     snapshot={snapshot}
                     filteredExpressions={filteredExpressions}
@@ -855,7 +811,36 @@ export function LibraryWorkspace() {
                       setEditorKey((k) => k + 1);
                     }}
                     onAssertExpression={(expression) => void handleAssertExpression(expression)}
-                  />
+                  />}
+                  {contextualSearchReport && (
+                    <LibraryContextualResults
+                      contextualSearchReport={contextualSearchReport}
+                      lookupMode={lookupMode}
+                      canEmbedFocusedQuery={Boolean(semanticIdx?.embedFocusedQuery)}
+                      hasSearchQuery={Boolean(trimmedSearchQuery)}
+                      localRuntimeReady={localRuntimeReady}
+                      searchQueryLoading={searchQueryLoading}
+                      searchQueryError={searchQueryError}
+                      hasEphemeralSearchQueryRecord={Boolean(ephemeralSearchQueryRecord)}
+                      onRunSemanticSearch={() => void handleRunLexiconSemanticSearch()}
+                      onCancelSemanticSearch={() => {
+                        searchQuerySeqRef.current += 1;
+                        searchQueryAbortRef.current?.abort();
+                        searchQueryAbortRef.current = null;
+                        setEphemeralSearchQueryRecord(null);
+                        setSearchQueryLoading(false);
+                        setSearchQueryError('Local similarity request cancelled; contextual lexical results remain.');
+                      }}
+                      onInspectConcept={(conceptId, expressionId) => {
+                        setSelectedConceptId(conceptId);
+                        if (expressionId && viewMode === 'expressions') {
+                          setFocusedExpressionId(expressionId);
+                        } else {
+                          setFocusedExpressionId(null);
+                        }
+                      }}
+                    />
+                  )}
                 </div>
               )}
             </section>
@@ -869,7 +854,8 @@ export function LibraryWorkspace() {
             )}
           </div>
 
-          {snapshot ? (
+          <div className="stack-md lexicon-inspector-column" data-editor-open={editorMode.kind !== 'idle'}>
+          {snapshot && (editorMode.kind !== 'idle' || !selectedConceptDetails) ? (
             <ConceptEditor
               key={`${editorMode.kind}-${editorKey}`}
               mode={editorMode}
@@ -885,13 +871,81 @@ export function LibraryWorkspace() {
                 setEditorKey((k) => k + 1);
               }}
             />
-          ) : (
+          ) : !snapshot ? (
             <section className="panel">
               <p className="status-label">EDITOR PANEL</p>
               <h2>Storage required</h2>
               <p className="muted small">Editing is disabled until IndexedDB is accessible.</p>
             </section>
-          )}
+          ) : null}
+        {selectedConceptDetails && (
+          <FocusedConceptInspectionBanner
+            details={selectedConceptDetails}
+            snapshot={snapshot!}
+            disabled={storageUnavailable || applying || pendingProposal !== null || editorMode.kind !== 'idle'}
+            showExpressionActions={viewMode === 'concepts' && !detailedCards}
+            matchedExpressionIds={new Set(filteredExpressions.map(e => e.id))}
+            onEditExpression={(expression) => {
+              setActionError(null);
+              setEditorMode({ kind: 'edit-expression', expression });
+              setEditorKey((k) => k + 1);
+            }}
+            onEditLexicalMetadata={(expression) => {
+              setActionError(null);
+              setEditorMode({ kind: 'edit-expression-lexical-metadata', expression });
+              setEditorKey((k) => k + 1);
+            }}
+            onAssertExpression={(expression) => void handleAssertExpression(expression)}
+            onAddExpression={(concept) => {
+              setEditorMode({ kind: 'add-expression', concept });
+              setEditorKey((k) => k + 1);
+            }}
+            onEditMetadata={(concept) => {
+              setEditorMode({ kind: 'edit-concept-metadata', concept });
+              setEditorKey((k) => k + 1);
+            }}
+            onClearFocus={() => {
+              setSelectedConceptId(null);
+              setFocusedExpressionId(null);
+            }}
+            onSelectSiblingConcept={(conceptId) => {
+              setSelectedConceptId(conceptId);
+              setFocusedExpressionId(null);
+            }}
+          />
+        )}
+
+        {focusedExpressionId && selectedConceptDetails && (() => {
+          const focusedExpr = selectedConceptDetails.expressions.find(
+            (e) => e.id === focusedExpressionId,
+          );
+          if (!focusedExpr) return null;
+          return (
+            <div
+              className="banner banner-info focused-record-highlight"
+              role="status"
+              data-testid="lexicon-focused-expression-banner"
+              data-expression-id={focusedExpr.id}
+            >
+              <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+                <span>
+                  <strong>Focused Expression (read-only):</strong>{' '}
+                  <span className="mono">{focusedExpr.text}</span>{' '}
+                  <span className="tag">{focusedExpr.role}</span>{' '}
+                  <span className="tag tag-mono">{formatLanguageUse(focusedExpr.language)}</span>
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setFocusedExpressionId(null)}
+                >
+                  Clear highlight
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+          </div>
         </div>
       </main>
 

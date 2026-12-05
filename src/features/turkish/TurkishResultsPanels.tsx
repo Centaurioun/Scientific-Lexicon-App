@@ -148,7 +148,7 @@ export function TurkishResultsSection({
         </div>
       </div>
 
-      <div className="workbench-grid">
+      <div className="workbench-grid-equal turkish-context-grid">
         <div className="panel stack-sm">
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <h3>
@@ -169,6 +169,7 @@ export function TurkishResultsSection({
           <h3>{locale === 'tr' ? 'Seçili Öğe Ayrıntısı' : 'Selected Item Detail'}</h3>
           {selectedItem ? (
             <div className="stack-sm">
+              <div data-testid="tr-observed-surface"><p className="status-label">{locale === 'tr' ? 'Gözlenen yüzey' : 'Observed surface'}</p><strong>{selectedItem.surface}</strong></div>
               <div className="row-inline">
                 {selectedItem.kindsPresent.map((k) => {
                   const b = kindBadge(k, locale);

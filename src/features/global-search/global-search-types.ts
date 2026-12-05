@@ -39,6 +39,9 @@ export type GlobalSearchCategory =
 
 export type GlobalSearchResultCategory = Exclude<GlobalSearchCategory, 'all'>;
 
+export const SETTINGS_PANEL_KEYS = ['general', 'local-model-settings', 'semantic-index', 'ai-connection-settings', 'search-preferences', 'privacy-storage', 'advanced-diagnostics'] as const;
+export type SettingsPanelKey = (typeof SETTINGS_PANEL_KEYS)[number];
+
 export type GlobalNavigationIntent =
   | {
       readonly kind: 'lexicon-concept';
@@ -107,7 +110,7 @@ export type GlobalNavigationIntent =
   | {
       readonly kind: 'settings-panel';
       readonly route: '/settings';
-      readonly panel: 'local-model-settings' | 'ai-connection-settings';
+      readonly panel: SettingsPanelKey;
       readonly label: string;
     };
 

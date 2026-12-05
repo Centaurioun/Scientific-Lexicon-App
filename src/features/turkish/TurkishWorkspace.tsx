@@ -216,7 +216,7 @@ export function TurkishWorkspace() {
   return (
     <>
       <AppHeader revision={browserSnapshot?.libraryRevision ?? null} />
-      <main className="workspace-container stack-md" lang={locale}>
+      <main className="workspace-container stack-md turkish-workspace" lang={locale}>
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">{t.eyebrow}</p>
@@ -265,6 +265,9 @@ export function TurkishWorkspace() {
           </div>
         )}
 
+        <div className="panel small" data-testid="tr-analysis-scope-summary">
+          {locale === 'tr' ? 'Arayüz dili: ' : 'Interface language: '}{locale === 'tr' ? 'Türkçe' : 'English'} · {locale === 'tr' ? 'Metin modu: ' : 'Text mode: '}{state.mode === 'mixed' ? t.modeMixed : t.modeTr} · {locale === 'tr' ? 'Geçici oturum, salt okunur' : 'Temporary session, read-only'}
+        </div>
         {/* Controls & Input Workbench */}
         <section className="workbench-grid-equal">
           <div className="panel stack-md">

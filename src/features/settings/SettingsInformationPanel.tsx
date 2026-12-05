@@ -5,8 +5,8 @@ import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticInde
 import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { getInventoryPresentation } from './settings-index-presentation';
 
-export type SettingsSection = 'general' | 'local-model-settings' | 'semantic-index' |
-  'ai-connection-settings' | 'search-preferences' | 'privacy-storage' | 'advanced-diagnostics';
+export type { SettingsPanelKey as SettingsSection } from '@/features/global-search/global-search-types';
+import type { SettingsPanelKey as SettingsSection } from '@/features/global-search/global-search-types';
 
 export function SettingsInformationPanel({ section, onSelectSection }: {
   section: SettingsSection;

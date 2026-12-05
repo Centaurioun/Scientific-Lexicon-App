@@ -65,9 +65,7 @@ test.describe('FC-B07 Global Search and Quick Navigation', () => {
     await expect(page).toHaveURL(/\/library$/);
     expect(page.url()).not.toContain('?');
     await expect(dialog).toBeHidden();
-    await expect(
-      page.getByTestId('concept-card').getByRole('heading', { name: 'p53', exact: true }),
-    ).toBeVisible();
+    await expect(page.getByTestId('lexicon-inspector-title')).toHaveText('p53');
 
     // 5. Same-route navigation inside /library focuses "TNF-α" cleanly
     await page.keyboard.press('Control+k');
@@ -76,9 +74,7 @@ test.describe('FC-B07 Global Search and Quick Navigation', () => {
     await expect(page.getByTestId('global-search-option').first()).toContainText('TNF-α');
     await page.keyboard.press('Enter');
     await expect(dialog).toBeHidden();
-    await expect(
-      page.getByTestId('concept-card').getByRole('heading', { name: 'TNF-α', exact: true }),
-    ).toBeVisible();
+    await expect(page.getByTestId('lexicon-inspector-title')).toHaveText('TNF-α');
 
     // 6. Navigate to a static allowlisted route (Data Management) via keyboard
     await page.keyboard.press('Control+k');

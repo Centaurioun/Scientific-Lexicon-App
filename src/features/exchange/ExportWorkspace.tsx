@@ -165,14 +165,13 @@ export function ExportWorkspace() {
   return (
     <>
       <AppHeader revision={snapshot?.libraryRevision ?? null} />
-      <main className="workspace-container stack-md">
+      <main className="workspace-container stack-md data-management-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">DATA MANAGEMENT</p>
-            <h1>Import, export and protect your workspace</h1>
+            <h1>Data Management</h1>
             <p className="muted small">
-              Import structured terminology tables, export human-readable spreadsheets, create
-              verifiable JSON backups, and safely restore your browser-local workspace.
+              Review approved synthetic imports, export readable tables, and create or recover verified local backups.
             </p>
           </div>
           <div className="row-inline">
@@ -199,13 +198,13 @@ export function ExportWorkspace() {
           </div>
         </div>
 
-        {/* Unified Design D Frame 14: 4 Data Management Task Cards */}
+        {/* Five navigation tasks; sections stay mounted so staged and validated state is not lost. */}
         <section
           aria-label="Data Management tasks"
           data-testid="data-management-task-cards"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))',
             gap: '0.75rem',
           }}
         >
@@ -217,7 +216,7 @@ export function ExportWorkspace() {
             <span className="status-label">01 / IMPORT</span>
             <strong>Import terminology</strong>
             <span className="small muted">
-              Bounded CSV/TSV staging, positional column mapping, and reviewed additive commit.
+              Synthetic qualification only. Bounded staging, mapping and reviewed additive commit.
             </span>
           </a>
           <a
@@ -253,6 +252,11 @@ export function ExportWorkspace() {
               Validate digest before restoring into an empty or pre-backed-up Lexicon.
             </span>
           </a>
+          <a href="#quality-inspector-heading" className="panel stack-xs" style={{textDecoration:'none',padding:'0.9rem 1rem',color:'var(--d-text)'}}>
+            <span className="status-label">05 / INSPECT DATA</span>
+            <strong>Inspect data quality</strong>
+            <span className="small muted">Read-only integrity, coverage, homonym and protected-form diagnostics.</span>
+          </a>
         </section>
 
         {storageError && (
@@ -261,9 +265,9 @@ export function ExportWorkspace() {
           </div>
         )}
 
-        <div className="workbench-grid-equal">
+        <div className="stack-md">
           {/* C1 Presentation Exports */}
-          <section className="panel sticky-panel stack-md" aria-labelledby="presentation-export-heading">
+          <section className="panel stack-md" aria-labelledby="presentation-export-heading">
             <div>
               <p className="status-label">HUMAN-READABLE TABLE EXPORTS (NOT RESTORABLE BACKUPS)</p>
               <h2 id="presentation-export-heading">Deterministic table &amp; list exports</h2>

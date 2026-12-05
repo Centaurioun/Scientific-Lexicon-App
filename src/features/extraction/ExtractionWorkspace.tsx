@@ -170,8 +170,9 @@ export function ExtractionWorkspace() {
   const [processingLimitsReady, setProcessingLimitsReady] = useState(false);
   const [processingLimitsNotice, setProcessingLimitsNotice] = useState<string | null>(null);
 
-  // PR05: Collapsible advanced settings drawer (open by default so existing settings controls stay accessible)
-  const [showAdvancedSettings, setShowAdvancedSettings] = useState(true);
+  // UXP-04: advanced analysis controls are explicit and initially collapsed.
+  const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
+  const [sourceSetupCollapsed, setSourceSetupCollapsed] = useState(false);
   const initialSessionLayout = getSessionDiscoverLayoutMode();
   const [primaryLayout, setPrimaryLayout] = useState<'research' | 'reading'>(() =>
     initialSessionLayout === 'reading' ? 'reading' : 'research',
@@ -1897,16 +1898,14 @@ export function ExtractionWorkspace() {
   return (
     <>
       <AppHeader revision={snapshot?.libraryRevision ?? null} />
-      <main className="workspace-container-wide stack-md">
+      <main className="workspace-container-wide stack-md discover-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">LOCAL ENGLISH EXTRACTION &amp; AI-ASSISTED REVIEW</p>
-            <h1>Scientific Extraction Workbench</h1>
+            <p className="eyebrow">LOCAL SCIENTIFIC TERMINOLOGY DISCOVERY</p>
+            <h1>Discover terminology</h1>
             <p className="muted small">
-              Independent registered-term matching (Aho–Corasick), deterministic candidate
-              discovery (Wink NLP + s1-grammar-1), compact review groups, bulk curation, and
-              optional AI/semantic assistance. Session-only by default; no text leaves your browser
-              without explicit opt-in consent.
+              Analyze locally, inspect occurrences in context, and review terminology before saving.
+              Temporary source by default; no external transfer without explicit opt-in consent.
             </p>
           </div>
           <div className="row-inline">
@@ -1952,6 +1951,8 @@ export function ExtractionWorkspace() {
           </div>
         )}
 
+        {run && <div className="banner banner-warning small" role="note" data-testid="discover-invalidation-warning">Editing the source or analysis policy invalidates this run and can discard unsaved selections and staged review. Finish reviewing changes first. Switching Research / Reading or changing display filters does not clear the run.</div>}
+
         {showAdvancedSettings && (
           <>
             <ProcessingLimitsPanel
@@ -1985,6 +1986,11 @@ export function ExtractionWorkspace() {
           </>
         )}
 
+        {run && <div className="row-inline" style={{justifyContent:'space-between'}}>
+          <button type="button" className="btn btn-sm" data-testid="discover-toggle-source-setup" aria-expanded={!sourceSetupCollapsed} aria-controls="discover-source-setup" onClick={() => setSourceSetupCollapsed(value => !value)}>{sourceSetupCollapsed ? 'Show source setup' : 'Collapse source setup'}</button>
+          <span className="small muted">{run.text.length.toLocaleString('en-US')} UTF-16 chars · existing analysis</span>
+        </div>}
+        <div id="discover-source-setup" hidden={Boolean(run && sourceSetupCollapsed)}>
         <DiscoverDocumentSetup
           processingLimits={processingLimits}
           sourceLanguage={sourceLanguage}
@@ -2036,6 +2042,7 @@ export function ExtractionWorkspace() {
           onCancelAnalysis={handleCancelAnalysis}
           onClearSession={handleClearSession}
         />
+        </div>
 
         {/* Results full-width 3-pane scientific workspace */}
         {run && snapshot && (
@@ -2047,6 +2054,10 @@ export function ExtractionWorkspace() {
               blockCoverage={blockCoverage} sourceRetained={Boolean(activeRetainedDocument)}
               primaryLayout={primaryLayout} aiAssistanceOpen={aiAssistanceOpen}
               onChangeLayoutMode={handleChangeLayoutMode}
+              visibleGroupsCount={visibleReviewGroups.length}
+              selectedCount={selectedGroupKeys.size}
+              onOpenAnalysisSettings={() => setShowAdvancedSettings(value => !value)}
+              analysisSettingsOpen={showAdvancedSettings}
             />
 
             <DiscoverRunMetrics counts={counts}
@@ -2058,7 +2069,7 @@ export function ExtractionWorkspace() {
               <div className="collapsible-drawer-header">
                 <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
                   <label htmlFor="scientific-quality-filter-select" className="small">
-                    <strong>Scientific candidate filter (PR10):</strong>
+                    <strong>Scientific candidate filter:</strong>
                   </label>
                   <select
                     id="scientific-quality-filter-select"
@@ -2145,7 +2156,7 @@ export function ExtractionWorkspace() {
               </div>
             </div>
 
-            <div className="discover-three-pane-grid">
+            <div className="discover-three-pane-grid" data-layout={primaryLayout} data-testid="discover-review-workbench">
               <SourceContext
                 text={run.text}
                 occurrences={run.occurrences}
@@ -2189,7 +2200,7 @@ export function ExtractionWorkspace() {
                         aria-pressed={aiAssistanceOpen}
                         onClick={() => setCenterViewMode(aiAssistanceOpen ? 'candidates' : 'ai-review')}
                       >
-                        AI Review (PR06–PR09)
+                        AI Review
                       </button>
                     </div>
                     <span className="tag tag-mono">{run.algorithmVersion}</span>

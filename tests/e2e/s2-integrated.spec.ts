@@ -14,6 +14,7 @@ test.describe('WP02 D11: Integrated synthetic Markdown -> S2 review -> approve -
     });
 
     await page.goto('/extraction');
+    await page.getByTestId('toggle-advanced-settings-btn').click();
     await page.locator('#input-format-select').selectOption('markdown');
     await page.locator('#grammar-mode-select').selectOption('s2-grammar-2');
     await page.locator('#source-text-area').fill(

@@ -43,6 +43,7 @@ test.describe('C5 / G4: Real-data readiness probes (separate from G3)', () => {
 
     // Both tabs must converge on the one committed record after reload.
     await Promise.all([tabA.reload(), tabB.reload()]);
+    await Promise.all([tabA.getByTestId('lexicon-detailed-view').click(), tabB.getByTestId('lexicon-detailed-view').click()]);
     await Promise.all([
       expect(tabA.getByTestId('library-revision')).toContainText('Rev 1'),
       expect(tabB.getByTestId('library-revision')).toContainText('Rev 1'),

@@ -9,7 +9,12 @@ test('reviewed concept metadata, lexical policy, evidence and Decision Memory pe
   await page.getByRole('button', { name: 'Preview change' }).click();
   await page.getByRole('button', { name: 'Approve and save' }).click();
 
-  await page.getByRole('button', { name: /Edit metadata for concept/ }).click();
+  // UXP-03 defaults to the compact register: select the exact concept before editing.
+  await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
+  await page.getByTestId('lexicon-concept-row').getByRole('button', { name: 'scaffold', exact: true }).click();
+  const inspector = page.getByTestId('focused-concept-banner');
+  await expect(inspector.getByTestId('lexicon-inspector-title')).toHaveText('scaffold');
+  await inspector.getByRole('button', { name: 'Edit metadata', exact: true }).click();
   await page.getByLabel('Labels (JSON array of language/text records)').fill(
     JSON.stringify([{ language: { kind: 'language', tag: 'en' }, text: 'Scaffold' }]),
   );
@@ -21,7 +26,9 @@ test('reviewed concept metadata, lexical policy, evidence and Decision Memory pe
   await page.getByRole('button', { name: 'Preview change' }).click();
   await page.getByRole('button', { name: 'Approve and save' }).click();
 
-  await page.getByRole('button', { name: 'Edit lexical metadata for scaffold' }).click();
+  await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
+  await expect(inspector).toContainText('A reviewed synthetic definition.');
+  await inspector.getByRole('button', { name: 'Edit lexical metadata for scaffold', exact: true }).click();
   await page.getByLabel('Lexical class').selectOption('en-invariable');
   await page.getByLabel('Blocked forms (one per line)').fill('scaffolds');
   await page.getByRole('button', { name: 'Preview change' }).click();

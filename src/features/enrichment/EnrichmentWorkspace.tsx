@@ -502,11 +502,11 @@ export function EnrichmentWorkspace() {
   return (
     <>
       <AppHeader revision={snapshot?.libraryRevision ?? null} />
-      <main className="workspace-container stack-md">
+      <main className="workspace-container stack-md review-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">LEXICON / CONCEPT INTELLIGENCE &amp; SOURCE ENRICHMENT</p>
-            <h1>Explore related terms and evidence</h1>
+            <h1>Review &amp; Improve</h1>
             <p className="muted small">
               Discover incomplete terminology records, inspect offline synthetic source suggestions,
               export scoped external review packets, compare blind reviewer slots, and commit
@@ -587,6 +587,15 @@ export function EnrichmentWorkspace() {
           </div>
         )}
 
+        <nav className="panel task-navigation" aria-label="Review workflow sections" data-testid="review-workflow-navigation">
+          <div className="task-anchor-grid">
+            <a href="#f2-discovery-heading">1 · Select records</a>
+            <a href="#f3-source-heading">2 · Evidence &amp; packet</a>
+            <a href="#f5-f6-heading">3 · Compare responses</a>
+            <a href="#f7-commit-heading">4 · Preview &amp; approve</a>
+          </div>
+          <p className="small muted">Synthetic qualification only · maximum 50 targets · no network. Whole-library AI review is not available.</p>
+        </nav>
         {/* Step 1: F2 Missing-field Task Discovery & Explicit Selection */}
         <section className="panel stack-md" aria-labelledby="f2-discovery-heading">
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
@@ -601,6 +610,13 @@ export function EnrichmentWorkspace() {
             </div>
           </div>
 
+          <div className="task-filter-strip" role="group" aria-label="Find missing information">
+            {([
+              ['all','All eligible tasks'], ['missing-tr','Missing Turkish'], ['missing-en','Missing English'],
+              ['unspecified-role','Unspecified role'], ['undetermined-language','Undetermined language'], ['candidate-review','Candidate review / unasserted'],
+            ] as const).map(([kind,label]) => <button type="button" key={kind} className="btn btn-sm" aria-pressed={viewState.taskKindFilter === kind} onClick={() => controller.setTaskKindFilter(kind)}>{label}</button>)}
+          </div>
+          <p className="small muted">No records are selected automatically. Choosing a specific task type also changes the packet objective and invalidates dependent evidence, packets and previews when that objective changes.</p>
           <div className="form-grid">
             <div className="field">
               <label htmlFor="f2-task-filter">Discovery filter</label>
@@ -677,7 +693,7 @@ export function EnrichmentWorkspace() {
                   <thead>
                     <tr>
                       <th>Select</th>
-                      <th>Concept / Rev</th>
+                      <th>Record details</th>
                       <th>Current Expressions</th>
                       <th>Eligible Needs</th>
                       <th>Status</th>
@@ -708,10 +724,7 @@ export function EnrichmentWorkspace() {
                               }
                             />
                           </td>
-                          <td className="mono">
-                            {item.conceptId}
-                            <div className="muted small">rev {item.conceptRevision}</div>
-                          </td>
+                          <td><details><summary className="small">Rev {item.conceptRevision}</summary><span className="mono small">{item.conceptId}</span></details></td>
                           <td>
                             <div className="stack-sm">
                               {item.expressions.map((expr) => (

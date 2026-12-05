@@ -104,6 +104,6 @@ test.describe('UXP-01 unified application shell', () => {
     await expect(page).toHaveURL(/\/exchange$/);
     await page.goto('/library');
     await expect(page.getByTestId('library-revision')).toContainText('Rev 0');
-    await expect(page.getByTestId('concept-card').filter({ hasText: 'SYNTHETIC_UXP01_DRAFT' })).toHaveCount(0);
+    await expect(page.getByTestId('lexicon-concept-row').filter({ hasText: 'SYNTHETIC_UXP01_DRAFT' })).toHaveCount(0);
   });
 });

@@ -362,7 +362,7 @@ export function WritingQaWorkspace() {
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">ACADEMIC STUDIO</p>
-            <h1>Academic writing and translation support</h1>
+            <h1>Writing Studio</h1>
             <p className="muted small">
               Check terminology consistency in manuscripts, compare English and Turkish sections,
               and save reusable phrasing without mixing it into your Lexicon.
@@ -381,78 +381,33 @@ export function WritingQaWorkspace() {
           </div>
         </div>
 
-        {/* Academic Studio 3-task overview strip (Frame 10) */}
-        <section
-          aria-label="Academic Studio tasks"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-            gap: '0.75rem',
-          }}
-        >
-          <button
-            type="button"
-            className="panel stack-xs"
-            style={{
-              textAlign: 'left',
-              cursor: 'pointer',
-              borderColor:
-                state.mode === 'single-document' ? 'var(--d-primary)' : 'var(--d-border)',
-              backgroundColor:
-                state.mode === 'single-document' ? 'var(--d-primary-soft)' : 'var(--d-surface)',
-              padding: '0.9rem 1rem',
-            }}
-            onClick={() => controller.setMode('single-document')}
-          >
-            <span className="status-label">01 / MANUSCRIPT QA</span>
-            <strong style={{ fontSize: '1rem', color: 'var(--d-text)' }}>
-              Check a manuscript
-            </strong>
-            <span className="small muted">
-              Advisory terminology, protected expression, and editorial rule checks.
-            </span>
-          </button>
-
-          <button
-            type="button"
-            className="panel stack-xs"
-            style={{
-              textAlign: 'left',
-              cursor: 'pointer',
-              borderColor:
-                state.mode === 'bilingual-pair' ? 'var(--d-primary)' : 'var(--d-border)',
-              backgroundColor:
-                state.mode === 'bilingual-pair' ? 'var(--d-primary-soft)' : 'var(--d-surface)',
-              padding: '0.9rem 1rem',
-            }}
-            onClick={() => controller.setMode('bilingual-pair')}
-          >
-            <span className="status-label">02 / EN–TR ALIGNMENT</span>
-            <strong style={{ fontSize: '1rem', color: 'var(--d-text)' }}>
-              Compare English and Turkish
-            </strong>
-            <span className="small muted">
-              Review paragraph pairs before running bilingual terminology and surface parity QA.
-            </span>
-          </button>
-
-          <Link
-            href="/phrasebank"
-            className="panel stack-xs"
-            style={{
-              textDecoration: 'none',
-              padding: '0.9rem 1rem',
-              backgroundColor: 'var(--d-surface)',
-              borderColor: 'var(--d-border)',
-              color: 'var(--d-text)',
-            }}
-          >
-            <span className="status-label">03 / PHRASEBANK</span>
-            <strong style={{ fontSize: '1rem' }}>Browse Academic Phrasebank &rarr;</strong>
-            <span className="small muted">
-              Reusable IMRaD academic phrasing and house-style rules kept separate from Lexicon.
-            </span>
-          </Link>
+        <section className="panel task-navigation stack-xs" aria-label="Writing Studio tasks">
+          <div className="row-inline task-navigation-row">
+            <div className="tabs" role="tablist" aria-label="QA Mode">
+              <button
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={state.mode === 'single-document'}
+                data-testid="qa-mode-single"
+                onClick={() => controller.setMode('single-document')}
+              >
+                Single Document QA
+              </button>
+              <button
+                type="button"
+                role="tab"
+                className="tab-btn"
+                aria-selected={state.mode === 'bilingual-pair'}
+                data-testid="qa-mode-bilingual"
+                onClick={() => controller.setMode('bilingual-pair')}
+              >
+                Paired EN/TR Consistency
+              </button>
+            </div>
+            <Link className="btn btn-subtle" href="/phrasebank">Phrasebank</Link>
+          </div>
+          <p className="small muted">Session-only manuscript and paired-segment review. No automatic rewriting or external transfer.</p>
         </section>
 
         {/* Shared Temporary Document Session Strip (OP01b / Frame 10 & Frame 18) */}
@@ -538,30 +493,9 @@ export function WritingQaWorkspace() {
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <div>
               <p className="status-label">1. AUDIT SCOPE &amp; SYNTHETIC INPUT</p>
-              <h2 id="qa-setup-heading">Configure read-only advisory audit</h2>
+              <h2 id="qa-setup-heading">{state.mode === 'single-document' ? 'Manuscript QA' : 'Bilingual alignment and QA'}</h2>
             </div>
-            <div className="tabs" role="tablist" aria-label="QA Mode">
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={state.mode === 'single-document'}
-                data-testid="qa-mode-single"
-                onClick={() => controller.setMode('single-document')}
-              >
-                Single Document QA
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={state.mode === 'bilingual-pair'}
-                data-testid="qa-mode-bilingual"
-                onClick={() => controller.setMode('bilingual-pair')}
-              >
-                Paired EN/TR Consistency
-              </button>
-            </div>
+
           </div>
 
           {/* Termbase Source & Explicit Synthetic Fixtures Bar */}

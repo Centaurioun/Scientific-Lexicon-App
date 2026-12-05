@@ -88,6 +88,7 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
   await replacementPage.getByLabel('Initial expression text').fill('old-only-term');
   await replacementPage.getByRole('button', { name: 'Preview change' }).click();
   await replacementPage.getByRole('button', { name: 'Approve and save' }).click();
+  await replacementPage.getByTestId('lexicon-detailed-view').click();
   await expect(replacementPage.getByTestId('concept-card')).toHaveCount(1);
   await expect(
     replacementPage.getByTestId('expression-row').getByText('old-only-term', { exact: true }),
@@ -137,6 +138,7 @@ test('frozen v1 backup restores through empty and guarded replacement browser wo
   const reopenedReplacement = await downloadCanonicalBackup(replacementPage);
   expect(reopenedReplacement.snapshot).toEqual(replacement);
   await replacementPage.getByRole('link', { name: 'Lexicon', exact: true }).click();
+  await replacementPage.getByTestId('lexicon-detailed-view').click();
   await expect(
     replacementPage.getByTestId('expression-row').getByText('bağışıklık sistemi', { exact: true }),
   ).toBeVisible();
