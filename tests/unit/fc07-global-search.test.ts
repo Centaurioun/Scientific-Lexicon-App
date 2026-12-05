@@ -825,8 +825,8 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     )?.[0];
     for (const id of ['settings-semantic-toggle', 'global-search-semantic-toggle']) {
       expect(toggle(id), id).toBeDefined();
-      expect(toggle(id), id).not.toMatch(/\\bdisabled(?:=|\\s|>)/);
-      expect(toggle(id), id).not.toMatch(/\\bchecked(?:=|\\s|>)/);
+      expect(toggle(id), id).not.toMatch(/\bdisabled(?:=|\s|>)/);
+      expect(toggle(id), id).not.toMatch(/\bchecked(?:=|\s|>)/);
     }
     for (const id of ['settings-search-readiness', 'global-search-readiness']) {
       expect(positiveHtml.match(new RegExp('<[^>]*data-testid="' + id + '"[^>]*>'))?.[0], id)

@@ -52,3 +52,6 @@ Base aad3bb78fba6a08c222a11b173c870555bcff054. Compared terminology, editorial a
 
 ## Thirteenth source slice — positive shared semantic readiness presentation test
 Base 9ea54db8d7d742088e729f0c840d7cc3284f8132. Extended the existing FC07 actual-index synthetic test with the real GlobalSearchProvider and both SettingsInformationPanel and GlobalSearchDialog consumers. Injected only test-side installation/runtime/index-controller state; no production bypass. Partial compatible Lexicon scope must enable both controls while leaving both unchecked until explicit opt-in, and both must report partial. No inference on SSR. Ruling: use existing synthetic-vector fixture rather than a new runtime dependency or public test route. This is positive initial SSR coverage, not event-driven synchronization: browser clicks, effect invalidation and source changes still require native integration evidence. No production source changes. Six-Cycle manual scope, alternatives, fixture evidence, no bypass/privacy, test implementation, static review. Native execution NOT RUN.
+
+### Post-publication static review correction
+Corrected over-escaped disabled/checked assertion regex literals in the positive SSR fixture. Tested the reference regex against attribute-present and attribute-absent examples; native Vitest remains unexecuted. No production change.
