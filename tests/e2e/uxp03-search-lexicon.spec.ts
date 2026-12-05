@@ -46,29 +46,20 @@ test('UXP-03 compact register preserves scientific lookup and reviewed concept i
   expect(external).toEqual([]);
 });
 
-test('UXP-03 global search opens each new Settings destination and reports actual lexical mode', async ({ page }) => {
+test('terminology search excludes Settings and reports actual lexical mode; Settings categories remain accessible', async ({ page }) => {
   await page.goto('/');
-  const open = async () => { await page.getByTestId('global-search-trigger').click(); };
-  await open();
-  await page.getByTestId('global-search-input').fill('synthetic-no-match');
+  await page.getByTestId('global-search-trigger').click();
+  await page.getByTestId('global-search-input').fill('Settings');
   await expect(page.getByTestId('global-search-requested-method')).toContainText('Exact + lexical');
   await expect(page.getByTestId('global-search-mode-bar')).toContainText('Exact & lexical');
   await expect(page.getByTestId('global-search-semantic-toggle')).toBeDisabled();
+  await expect(page.getByTestId('global-search-option')).toHaveCount(0);
   await page.keyboard.press('Escape');
-  for (const [query, key, heading] of [
-    ['General Settings','general','General'],
-    ['Semantic Index','semantic-index','Semantic Index'],
-    ['Search Preferences','search-preferences','Search Preferences'],
-    ['Privacy & Storage Settings','privacy-storage','Privacy & Storage'],
-    ['Advanced Diagnostics','advanced-diagnostics','Advanced Diagnostics'],
-  ]) {
-    await open();
-    await page.getByTestId('global-search-input').fill(query);
-    const option = page.locator('[data-testid="global-search-option"][data-result-id="nav:settings:'+key+'"]');
-    await expect(option).toBeVisible();
-    await option.click();
-    await expect(page).toHaveURL(/\/settings$/);
+  await page.getByTestId('settings-nav-trigger').click();
+  await expect(page).toHaveURL(/\/settings$/);
+  for(const [key,heading] of [['general','General'],['semantic-index','Semantic Index'],['search-preferences','Search Preferences'],['privacy-storage','Privacy & Storage'],['advanced-diagnostics','Advanced Diagnostics']]) {
+    await page.getByRole('navigation',{name:'Settings sections'}).getByRole('button',{name:heading,exact:true}).click();
     await expect(page.getByTestId('global-search-settings-panel')).toHaveAttribute('data-settings-panel-kind',key);
-    await expect(page.getByRole('heading',{name:heading,exact:true})).toBeFocused();
+    await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
   }
 });

@@ -47,6 +47,7 @@ test.describe('FC-B07 Global Search and Quick Navigation', () => {
     await expect(page.getByTestId('global-search-mode-bar')).toContainText(
       'No search history stored',
     );
+    await expect(page.getByTestId('global-search-option')).toHaveCount(0);
 
     // 3. Escape closes dialog and restores focus to trigger
     await page.keyboard.press('Escape');
@@ -76,14 +77,31 @@ test.describe('FC-B07 Global Search and Quick Navigation', () => {
     await expect(dialog).toBeHidden();
     await expect(page.getByTestId('lexicon-inspector-title')).toHaveText('TNF-α');
 
-    // 6. Navigate to a static allowlisted route (Data Management) via keyboard
+    // A real saved-term search must continue to guard an unsaved manuscript.
+    await page.goto('/writing-qa');
+    await page.getByTestId('qa-single-textarea').fill('SYNTHETIC_B02_UNSAVED_CD4+');
+    await page.getByTestId('global-search-trigger').click();
+    await page.getByTestId('global-search-input').fill('p53');
+    await expect(page.getByTestId('global-search-option').first()).toContainText('p53');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('global-search-unsaved-confirm')).toBeVisible();
+    await page.getByTestId('global-search-unsaved-stay').click();
+    await expect(page).toHaveURL(/\/writing-qa$/);
+    await expect(page.getByTestId('qa-single-textarea')).toHaveValue('SYNTHETIC_B02_UNSAVED_CD4+');
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('global-search-unsaved-confirm')).toBeVisible();
+    await page.getByTestId('global-search-unsaved-leave').click();
+    await expect(page).toHaveURL(/\/library$/);
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('lexicon-inspector-title')).toHaveText('p53');
+
+    // Navigation is not a search result; direct shell navigation remains available.
     await page.keyboard.press('Control+k');
     await expect(dialog).toBeVisible();
     await page.getByTestId('global-search-input').fill('Data Management');
-    await expect(page.getByTestId('global-search-option').first()).toContainText(
-      'Data Management',
-    );
-    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('global-search-option')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.getByRole('navigation', {name:'Workspace navigation'}).getByRole('link',{name:'Data Management',exact:true}).click();
     await expect(page).toHaveURL(/\/exchange$/);
     expect(page.url()).not.toContain('?');
     await expect(dialog).toBeHidden();

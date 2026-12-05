@@ -9,6 +9,9 @@ import {
 } from '@/application/hybrid-retrieval';
 import { projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
 import { AppHeader } from '@/components/AppHeader';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
+import { collectTerminologyReadinessEvidence, deriveTerminologySearchReadiness } from '@/features/global-search/terminology-search-readiness';
+import { createEmptyCollectionCounts } from '@/features/semantic-index/semantic-index-types';
 import type { SharedDocumentSession } from '@/application/document-session-context';
 import type { ExtractionRun } from '@/domain/extraction';
 import type { PhraseEditorialWorkspaceSnapshot } from '@/domain/phrasebank';
@@ -52,7 +55,6 @@ import {
   MAX_GLOBAL_SEARCH_QUERY_LENGTH,
   sanitizeGlobalSearchQuery,
   validateNavigationIntentTarget,
-  WORKSPACE_NAVIGATION_ACTIONS,
 } from '@/features/global-search/global-search-engine';
 import { GlobalSearchProvider } from '@/features/global-search/GlobalSearchProvider';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
@@ -467,44 +469,20 @@ afterEach(() => {
 });
 
 describe('FC-B07: Global Search & Quick Navigation Engine', () => {
-  it('empty query returns fixed allowlisted workspace navigation actions only (no search history, no mutating actions)', async () => {
+  it('empty query invites terminology input without history or navigation results', async () => {
     const snapshot = makeSyntheticLibrarySnapshot();
     const pb = await makeSyntheticPhrasebankRecord();
-    const res = executeGlobalSearch({
-      query: '   ',
-      sources: {
-        librarySnapshot: snapshot,
-        phrasebankRecord: pb,
-        activeRun: null,
-        discoverGroups: [],
-        discoverEpoch: 0,
-        sharedSource: null,
-        sharedTarget: null,
-      },
-    });
-
+    const sources: GlobalSearchInventorySources = {librarySnapshot: snapshot, phrasebankRecord: pb, activeRun: null, discoverGroups: [], discoverEpoch: 0, sharedSource: null, sharedTarget: null};
+    const res = executeGlobalSearch({query:'   ',sources});
     expect(res.isEmptyQuery).toBe(true);
-    expect(res.mode).toBe('navigation-defaults');
-    expect(res.items.length).toBe(WORKSPACE_NAVIGATION_ACTIONS.length);
-
-    // Every single one of the 8 allowlisted routes is directly reachable
-    const routes = new Set(
-      res.items
-        .filter((i) => i.intent.kind === 'workspace-route')
-        .map((i) => i.intent.route),
-    );
-    for (const allowed of ALLOWED_WORKSPACE_ROUTES) {
-      expect(routes.has(allowed)).toBe(true);
-    }
-
-    // No mutating / download / provider actions exist in default actions
-    for (const item of res.items) {
-      expect(item.intent.kind === 'workspace-route' || item.intent.kind === 'settings-panel').toBe(true);
-      expect(ALLOWED_WORKSPACE_ROUTES).toContain(item.intent.route);
-    }
+    expect(res.mode).toBe('exact-and-lexical-only');
+    expect(res.items).toEqual([]);
+    expect(res.totalMatchedCount).toBe(0);
+    expect(Object.values(res.categoryCounts).every(count => count === 0)).toBe(true);
+    for (const route of ALLOWED_WORKSPACE_ROUTES) expect(validateNavigationIntentTarget({kind:'workspace-route', route, label:route},sources).valid).toBe(true);
   });
 
-  it('searches across Lexicon concepts/expressions, Phrasebank entries/rules, full-run Discover (>100 groups), safe document metadata, and navigation with zero raw-text leakage', async () => {
+  it('restricts candidate ranking to saved Lexicon, ignoring other collections and navigation with zero raw-text leakage', async () => {
     const fetchSpy = vi.fn();
     globalThis.fetch = fetchSpy as unknown as typeof fetch;
 
@@ -537,7 +515,8 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
       query: 'deep tail synthetic biomarker Z99',
       sources,
     });
-    expect(tailRes.items.some((i) => i.recordKind === 'discover-group' && i.title === 'deep tail synthetic biomarker Z99')).toBe(true);
+    expect(tailRes.items.every(i => i.category === 'lexicon')).toBe(true);
+    expect(tailRes.categoryCounts.discover).toBe(0);
 
     // 2. Turkish Lexicon expression alias resolves exact expression intent
     const trRes = executeGlobalSearch({
@@ -553,56 +532,17 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
       expressionId: 'expr-osmotic-tr',
     });
 
-    // 3. Phrasebank entry and editorial rule are found with exact IDs
-    const phraseRes = executeGlobalSearch({
-      query: 'equilibrated prior to spectral',
-      sources,
-    });
-    expect(
-      phraseRes.items.some(
-        (i) =>
-          i.intent.kind === 'phrasebank-entry' &&
-          i.intent.phraseId === 'phrase-methods-01',
-      ),
-    ).toBe(true);
-
-    const ruleRes = executeGlobalSearch({
-      query: 'utilize',
-      sources,
-    });
-    expect(
-      ruleRes.items.some(
-        (i) =>
-          i.intent.kind === 'phrasebank-rule' &&
-          i.intent.ruleId === 'rule-avoid-utilize',
-      ),
-    ).toBe(true);
-
-    // 4. Safe document metadata matches title, NEVER raw body text!
-    const retainedTitleRes = executeGlobalSearch({
-      query: 'Synthetic Cohort Protocol Alpha',
-      sources,
-    });
-    expect(
-      retainedTitleRes.items.some(
-        (i) =>
-          i.intent.kind === 'retained-document' &&
-          i.intent.documentId === 'retained-doc-01',
-      ),
-    ).toBe(true);
-
-    const sessionTitleRes = executeGlobalSearch({
-      query: 'Synthetic Oncology Manuscript Draft',
-      sources,
-    });
-    expect(
-      sessionTitleRes.items.some(
-        (i) =>
-          i.intent.kind === 'session-document' &&
-          i.intent.role === 'source' &&
-          i.intent.documentId === 'session-doc-source-1',
-      ),
-    ).toBe(true);
+    const lexiconOnly = {...sources, phrasebankRecord:null, activeRun:null, discoverGroups:[], sharedSource:null, sharedTarget:null, sourceTitle:null, targetTitle:null};
+    for (const query of ['ozmotik stres','p53','equilibrated prior to spectral','utilize','Synthetic Cohort Protocol Alpha','Synthetic Oncology Manuscript Draft','Settings','Data Management','deep tail synthetic biomarker Z99']) {
+      const all = executeGlobalSearch({query, sources});
+      const isolated = executeGlobalSearch({query, sources:lexiconOnly});
+      expect(all.items).toEqual(isolated.items);
+      expect(all.categoryCounts).toEqual(isolated.categoryCounts);
+      expect(all.totalMatchedCount).toBe(isolated.totalMatchedCount);
+      expect(all.retrievalCoverage).toEqual(isolated.retrievalCoverage);
+      expect(all.items.every(i => i.category === 'lexicon' && i.intent.route === '/library')).toBe(true);
+      for(const kind of ['phrasebank','discover','documents','navigation'] as const) expect(all.categoryCounts[kind]).toBe(0);
+    }
 
     // STRICT PRIVACY CHECK: secret tokens inside RetainedDocument.text and SharedDocumentSession.parsedDocument.text MUST return ZERO hits!
     const secretRetained = executeGlobalSearch({
@@ -724,17 +664,18 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     });
     expect(includedArch.items.some((i) => i.title === 'legacy buffer X9' && i.archived)).toBe(true);
 
-    // Pagination: 40 matching Discover groups with page size 24 reports exact total and hasMore
-    const paged = executeGlobalSearch({
-      query: 'synthetic analyte term',
-      sources,
-      category: 'discover',
-      limit: DEFAULT_GLOBAL_SEARCH_PAGE_SIZE,
-    });
+    const extraConcepts = Array.from({length:40},(_,i)=>conceptFixture('page-concept-'+i,{labels:[{text:'synthetic analyte term '+i,language:{kind:'shared'}}]}));
+    const extraExpressions = extraConcepts.map((c,i)=>expressionFixture('page-expr-'+i,c.id,'synthetic analyte term '+i,{language:{kind:'shared'},role:'preferred'}));
+    const expanded = {...snapshot, concepts:[...snapshot.concepts,...extraConcepts],expressions:[...snapshot.expressions,...extraExpressions]};
+    const paged = executeGlobalSearch({query:'synthetic analyte term',sources:{...sources,librarySnapshot:expanded},limit:DEFAULT_GLOBAL_SEARCH_PAGE_SIZE});
+    const unpaged = executeGlobalSearch({query:'synthetic analyte term',sources:{...sources,librarySnapshot:expanded},limit:1000});
+    expect(paged.items).toEqual(unpaged.items.slice(0,DEFAULT_GLOBAL_SEARCH_PAGE_SIZE));
     expect(paged.items.length).toBe(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
-    expect(paged.totalMatchedCount).toBe(39);
+    expect(paged.totalMatchedCount).toBe(unpaged.items.length);
+    expect(paged.totalMatchedCount).toBeGreaterThan(40);
     expect(paged.hasMore).toBe(true);
-    expect(paged.categoryCounts.discover).toBe(39);
+    expect(paged.categoryCounts.lexicon).toBe(paged.totalMatchedCount);
+    expect(paged.categoryCounts.discover).toBe(0);
 
     // Query length sanitization bounds overly long input
     expect(sanitizeGlobalSearchQuery('a'.repeat(500)).length).toBe(
@@ -814,6 +755,37 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
       sharedTarget: null,
     };
 
+    // Actual index evidence, not synthetic counters alone: same scope may hold unrelated Phrasebank vectors.
+    const count = (eligible:number,indexed:number)=>({...createEmptyCollectionCounts(),eligible,indexed,validReused:indexed,pending:eligible-indexed});
+    const evidenceParams = {
+      install:{status:'files-installed',manifestAdmitted:true,installSourceKind:'configured-local-dir',sourceGeneration:1} as const,
+      runtime:{status:'ready',backend:'webgpu',loadedSourceKind:'configured-local-dir',loadedSourceGeneration:1} as const,
+      snapshot,libraryLoading:false,libraryError:null,index,
+      indexState:{
+        status:'partial' as const,activeSpace:space,activeDocumentScope:docScope,lastReconciledIso:TS,
+        lastLibraryGeneration:snapshot.libraryGeneration,lastLibraryRevision:snapshot.libraryRevision,
+        collections:{
+          lexiconConcepts:count(conceptCandidates.length,1),
+          lexiconExpressions:count(buildRetrievalCandidatesFromLibrarySnapshot(snapshot,{mode:'expression'}).length,0),
+          phrasebankEntries:count(0,0),phrasebankRules:count(0,0),discoverGroups:count(0,0),
+        },
+      },
+    };
+    expect(deriveTerminologySearchReadiness(collectTerminologyReadinessEvidence(evidenceParams).evidence)).toMatchObject({available:true,reason:'partial',indexed:1});
+    const unrelatedIndex = new ScopedSemanticEmbeddingIndex({pinnedSpace:space});
+    unrelatedIndex.upsert({
+      recordKey:formatEmbeddingRecordKey('phrasebank-entry','unrelated-phrase'),
+      itemId:'unrelated-phrase',kind:'phrasebank-entry',surface:'unrelated synthetic phrase',language:'en',
+      scope:docScope,vector:new Float32Array(makeUnitVector(10)),contentDigest:indexedInput.contentDigest,
+      inputSerializationVersion:indexedInput.inputSerializationVersion,
+      freshness:{sourceKind:'local-directory',sourceGeneration:1,phrasebankWorkspaceId:'pb',phrasebankWorkspaceGeneration:'pb-gen',phrasebankRevision:1},
+      computedAtIso:TS,
+    });
+    const unrelatedParams={...evidenceParams,index:unrelatedIndex,indexState:{...evidenceParams.indexState,
+      collections:{...evidenceParams.indexState.collections,lexiconConcepts:count(conceptCandidates.length,0),phrasebankEntries:count(1,1)}}};
+    expect(deriveTerminologySearchReadiness(collectTerminologyReadinessEvidence(unrelatedParams).evidence)).toMatchObject({available:false,reason:'index-required',indexed:0});
+    expect(deriveTerminologySearchReadiness(collectTerminologyReadinessEvidence({...evidenceParams,snapshot:{...snapshot,libraryRevision:snapshot.libraryRevision+1}}).evidence)).toMatchObject({available:false,reason:'index-stale'});
+
     // Semantic query finds "osmotic stress" via dense RRF even with a non-overlapping query string
     const hybridRes = executeGlobalSearch({
       query: 'saline cellular dehydration response',
@@ -856,7 +828,7 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     ).toThrow(SemanticEmbeddingContractError);
   });
 
-  it('fails closed on unavailable canonical collections while preserving other readable categories', async () => {
+  it('fails closed on unavailable Lexicon rather than substituting unrelated collections', async () => {
     const pb = await makeSyntheticPhrasebankRecord();
     const { run, groups } = makeSyntheticDiscoverRun(5);
 
@@ -879,11 +851,8 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     expect(res.availability.lexiconError).toContain('IndexedDB read blocked');
     expect(res.availability.retainedDocumentsUnavailable).toBe(true);
     expect(res.availability.phrasebank).toBe('ready');
-    expect(
-      res.items.some(
-        (i) => i.intent.kind === 'phrasebank-rule' && i.intent.ruleId === 'rule-avoid-utilize',
-      ),
-    ).toBe(true);
+    expect(res.items).toEqual([]);
+    expect(res.categoryCounts.phrasebank).toBe(0);
   });
 
   it('revalidates navigation intents strictly against live state and rejects deleted, merged, archived, stale, or cross-generation targets', async () => {
@@ -1017,7 +986,7 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
   it('renders accessible Global Search header trigger and dialog markup via SSR with semantic toggle honestly disabled when runtime is unloaded', () => {
     // 1. Isolated AppHeader without provider still renders cleanly with visible Search trigger
     const isolatedHeaderHtml = renderToStaticMarkup(
-      React.createElement(AppHeader, { revision: 7 }),
+      React.createElement(UiLocaleProvider, null, React.createElement(AppHeader, { revision: 7 })),
     );
     expect(isolatedHeaderHtml).toContain('data-testid="global-search-trigger"');
     expect(isolatedHeaderHtml).toContain('Search');
@@ -1026,7 +995,7 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     // 2. GlobalSearchProvider with initialOpen renders accessible combobox/listbox/live-region
     const snapshot = makeSyntheticLibrarySnapshot();
     const html = renderToStaticMarkup(
-      React.createElement(
+      React.createElement(UiLocaleProvider, null, React.createElement(
         LocalModelProvider,
         null,
         React.createElement(
@@ -1053,7 +1022,7 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
             ),
           ),
         ),
-      ),
+      )),
     );
 
     expect(html).toContain('role="dialog"');
@@ -1063,7 +1032,8 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain('data-testid="global-search-semantic-toggle"');
     expect(html).toContain('disabled=""');
-    expect(html).toContain('Quick navigation · No search history stored');
-    expect(html).toContain('Workspace Overview');
+    expect(html).toContain('No search history stored');
+    expect(html).toContain('Enter a scientific term');
+    expect(html).not.toContain('nav:route:');
   });
 });

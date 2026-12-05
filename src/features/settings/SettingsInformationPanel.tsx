@@ -4,6 +4,8 @@ import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { getInventoryPresentation } from './settings-index-presentation';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { SEARCH_COPY, readinessMessage } from '@/features/global-search/terminology-search-copy';
 
 export type { SettingsPanelKey as SettingsSection } from '@/features/global-search/global-search-types';
 import type { SettingsPanelKey as SettingsSection } from '@/features/global-search/global-search-types';
@@ -15,6 +17,8 @@ export function SettingsInformationPanel({ section, onSelectSection }: {
   const { manifest, state, runtimeState } = useLocalModel();
   const semanticIdx = useOptionalSemanticIndex();
   const search = useGlobalSearch();
+  const {locale} = useUiLocale();
+  const copy = SEARCH_COPY[locale];
   if (section === 'general') return (
     <div className="stack-sm">
       <h3>Scientific workbench</h3>
@@ -27,16 +31,15 @@ export function SettingsInformationPanel({ section, onSelectSection }: {
       <h3>Global Search</h3>
       <div className="banner banner-info small"><strong>Exact + lexical</strong> — available without the local model; exact scientific matches have priority.</div>
       <div className="panel stack-sm">
-        <strong>Combined search (optional local RRF)</strong>
-        <p className="small muted" data-testid="settings-search-readiness">{search.semanticStatus.available
-          ? 'Compatible local retrieval scope available. Enable Local semantic RRF in Global Search for this session.'
-          : search.semanticStatus.reason ?? 'Local semantic retrieval unavailable.'}</p>
+        <strong>{copy.semantic}</strong>
+        <p className="small muted" data-testid="settings-search-readiness" data-readiness={search.semanticStatus.readiness.reason}>
+          {readinessMessage(locale,search.semanticStatus.readiness.reason)}
+          {search.semanticStatus.readiness.eligible!==null&&search.semanticStatus.readiness.indexed!==null?
+            ` · ${search.semanticStatus.readiness.indexed}/${search.semanticStatus.readiness.eligible}`:''}
+        </p>
         <p className="small" data-testid="settings-search-session-mode">Session selection: {search.semanticStatus.enabled ? 'Combined requested' : 'Exact + lexical'}</p>
-        {!search.semanticStatus.available && (
-          <button type="button" className="btn" onClick={() => onSelectSection(runtimeState.status === 'ready' ? 'semantic-index' : 'local-model-settings')}>
-            {runtimeState.status === 'ready' ? 'Set up semantic index' : 'Set up local model'}
-          </button>
-        )}
+        {/* Full Settings controls and localization remain B06. The shared readiness message
+            already names the relevant existing category; no generic setup link. */}
         <p className="small muted">The palette reports actual execution and fallback per query. No persisted default or standalone semantic-only mode is implemented.</p>
       </div>
       <h3>Lexicon lookup</h3>

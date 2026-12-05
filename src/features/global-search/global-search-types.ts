@@ -187,7 +187,7 @@ export interface GlobalSearchInventorySources {
 export interface GlobalSearchResponse {
   readonly query: string;
   readonly isEmptyQuery: boolean;
-  readonly mode: 'navigation-defaults' | 'exact-and-lexical-only' | 'hybrid-rrf';
+  readonly mode: 'exact-and-lexical-only' | 'hybrid-rrf';
   readonly spaceIdentity: LocalEmbeddingSpaceIdentity | null;
   readonly availability: GlobalSearchCollectionAvailability;
   readonly items: readonly GlobalSearchResultItem[];

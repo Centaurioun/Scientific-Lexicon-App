@@ -29,6 +29,11 @@ test('UXP-02 seven categories isolate actual controls and never initiate externa
   await expect(page.getByTestId('semantic-index-build-btn')).toBeDisabled();
   await nav.getByRole('button', { name: 'Search Preferences', exact: true }).click();
   await expect(page.getByTestId('settings-search-session-mode')).toHaveText('Session selection: Exact + lexical');
+  await page.getByTestId('global-search-trigger').click();
+  await expect(page.getByTestId('global-search-semantic-toggle')).toBeDisabled();
+  const readiness = await page.getByTestId('global-search-readiness').getAttribute('data-readiness');
+  await expect(page.getByTestId('settings-search-readiness')).toHaveAttribute('data-readiness',readiness!);
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 390, height: 844 });
   for (const name of ['Local Models', 'Semantic Index', 'AI Connections', 'Search Preferences', 'Privacy & Storage', 'Advanced Diagnostics']) {
     await nav.getByRole('button', { name, exact: true }).click();
