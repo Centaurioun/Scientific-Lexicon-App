@@ -159,7 +159,7 @@ export function LibrarySearchToolbar({
           <option value="all">{t('lexicon.b03.allRoles')}</option>
           {EXPRESSION_ROLES.map((role) => (
             <option key={role} value={role}>
-              {role}
+              {t(`termRole.${role}`)}
             </option>
           ))}
         </select>
@@ -243,16 +243,16 @@ export function LibraryContextualResults({
       >
         <div>
           <h3>{t('lexicon.b03.relatedConceptsAdvisory')}</h3>
-          <p className="small muted">{searchQueryLoading ? 'Requested: combined search — computing local query vector.' : hasEphemeralSearchQueryRecord ? 'Requested: combined search.' : 'Contextual lexical search by default.'}</p>
-          {!localRuntimeReady && <p className="small muted">Load the local model in Settings → Local Models to request similarity assistance.</p>}
-          <p className="small muted">Contextual matches in domain, definition or local similarity; never included in direct-match counts or automatically linked.</p>
+          <p className="small muted">{searchQueryLoading ? t('retrieval.requestedComputing') : hasEphemeralSearchQueryRecord ? t('retrieval.requestedCombined') : t('retrieval.defaultContextual')}</p>
+          {!localRuntimeReady && <p className="small muted">{t('retrieval.loadModelBody')}</p>}
+          <p className="small muted">{t('retrieval.contextBody')}</p>
           <div
             className="muted small"
             data-testid="lexicon-contextual-retrieval-coverage"
           >
             {contextualSearchReport.mode === 'hybrid-rrf'
-              ? `Actual: Hybrid RRF (k=60) active: ${contextualSearchReport.coverage.denseIndexedCount}/${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts dense-indexed (${contextualSearchReport.coverage.denseMissingCount} lexical-only).`
-              : `Actual: Exact & deterministic contextual lexical retrieval active across ${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts (direct lookup mode "${lookupMode}" above remains strict).`}
+              ? t('retrieval.contextHybrid').replace('{indexed}', String(contextualSearchReport.coverage.denseIndexedCount)).replace('{total}', String(contextualSearchReport.coverage.totalEligibleCount)).replace('{missing}', String(contextualSearchReport.coverage.denseMissingCount))
+              : t('retrieval.contextLexical').replace('{total}', String(contextualSearchReport.coverage.totalEligibleCount)).replace('{mode}', String(lookupMode))}
             {contextualSearchReport.denseRejectionReason && (
               <span style={{ color: 'var(--d-warning)', marginLeft: '0.35rem' }}>
                 ({contextualSearchReport.denseRejectionReason})
@@ -260,7 +260,7 @@ export function LibraryContextualResults({
             )}
           </div>
         </div>
-        {searchQueryLoading && <button type="button" className="btn btn-sm" data-testid="lexicon-cancel-semantic-search-btn" onClick={onCancelSemanticSearch}>Cancel local similarity</button>}
+        {searchQueryLoading && <button type="button" className="btn btn-sm" data-testid="lexicon-cancel-semantic-search-btn" onClick={onCancelSemanticSearch}>{t('retrieval.cancel')}</button>}
         {canEmbedFocusedQuery && (
           <button
             type="button"
@@ -274,15 +274,15 @@ export function LibraryContextualResults({
             onClick={() => void onRunSemanticSearch()}
             title={
               localRuntimeReady
-                ? 'Compute an ephemeral local query vector for RRF hybrid retrieval over filter-eligible Lexicon concepts'
-                : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                ? t('retrieval.contextHelp')
+                : t('retrieval.loadHelp')
             }
           >
             {searchQueryLoading
-              ? 'Embedding query…'
+              ? t('retrieval.embedding')
               : hasEphemeralSearchQueryRecord
-                ? 'Re-run local semantic RRF'
-                : 'Run local semantic RRF'}
+                ? t('retrieval.rerunSemantic')
+                : t('retrieval.runSemantic')}
           </button>
         )}
       </div>
@@ -292,14 +292,13 @@ export function LibraryContextualResults({
           className="small"
           style={{ color: 'var(--danger)', margin: 0 }}
         >
-          {searchQueryError}
+          {t('retrieval.queryFailed')}
         </p>
       )}
     
       {contextualSearchReport.suggestions.length === 0 ? (
         <p className="muted small" style={{ margin: 0 }}>
-          No contextual or semantic concept matches above threshold for active
-          language/role filters.
+          {t('retrieval.noneFiltered')}
         </p>
       ) : (
         <div className="stack-xs">
@@ -347,25 +346,25 @@ export function LibraryContextualResults({
                       }
                     >
                       {sug.exactCaseMatched
-                        ? 'Exact scientific match'
+                        ? t('retrieval.exact')
                         : isExactTier
-                          ? `Surface tier: ${sug.exactMatchTier}`
-                          : 'Contextual / related advisory'}
+                          ? t('retrieval.surfaceTier') + ' ' + t(`retrieval.tier.${sug.exactMatchTier}`)
+                          : t('retrieval.contextAdvisory')}
                     </span>
                     {sug.matchedField && (
                       <span className="tag tag-mono">
-                        Matched field: {sug.matchedField}
+                        {t('retrieval.field')} {sug.matchedField}
                       </span>
                     )}
                     <span className="tag">
                       {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
                         ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
-                        : `Lexical ${sug.similarity.toFixed(3)} · Advisory`}
+                        : `${t('retrieval.lexical')} ${sug.similarity.toFixed(3)} · ${t('retrieval.lexicalAdvisory')}`}
                     </span>
                   </div>
                   {sug.definitionText && (
                     <div className="small muted">
-                      <strong>Definition:</strong>{' '}
+                      <strong>{t('lexicon.storedDefinition')}:</strong>{' '}
                       {sug.definitionText.length > 150
                         ? `${sug.definitionText.slice(0, 150)}…`
                         : sug.definitionText}
@@ -379,7 +378,7 @@ export function LibraryContextualResults({
                     data-testid={`lexicon-contextual-inspect-${sug.conceptId}`}
                     onClick={() => onInspectConcept(sug.conceptId, sug.expressionId)}
                   >
-                    Inspect concept
+                    {t('retrieval.inspect')}
                   </button>
                 </div>
               </div>

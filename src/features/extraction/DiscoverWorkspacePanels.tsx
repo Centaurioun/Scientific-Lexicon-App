@@ -174,7 +174,7 @@ export function DiscoverDocumentSetup({
 
         </div>
         <details className="small muted"><summary>{t('discover.b03.inputLimits')}</summary>
-          {bounds.maxTxtInputBytes.toLocaleString(locale)} bytes · {bounds.maxWholeDocumentUtf16CodeUnits.toLocaleString(locale)} UTF-16 ({bounds.maxPerBlockUtf16CodeUnits}/block) · {bounds.maxWholeRunCandidateOccurrences.toLocaleString(locale)} / {bounds.maxPerBlockCandidateOccurrences.toLocaleString(locale)} {t('discover.b03.occurrencesNoPartialResults')}
+          {bounds.maxTxtInputBytes.toLocaleString(locale)} {t('discover.capacityBytes')} · {bounds.maxWholeDocumentUtf16CodeUnits.toLocaleString(locale)} UTF-16 ({bounds.maxPerBlockUtf16CodeUnits.toLocaleString(locale)}/{t('discover.capacityBlock')}) · {bounds.maxWholeRunCandidateOccurrences.toLocaleString(locale)} / {bounds.maxPerBlockCandidateOccurrences.toLocaleString(locale)} {t('discover.b03.occurrencesNoPartialResults')}
         </details>
       </details>
     </section>
@@ -213,31 +213,31 @@ export function DiscoverSessionStrip({
         <span className="tag">
           {sourceLanguage==='en'?(t('discover.b03.english')):sourceLanguage==='tr'?(t('discover.b03.turkish')):(t('discover.b03.mixedEnTr'))}
         </span>
-        <span className="tag">{researchField}</span>
+        <span className="tag">{researchField === 'Periodontology / dentistry' ? t('discover.b03.periodontologyDentistry') : researchField === 'Biomedical / clinical' ? t('discover.b03.biomedicalClinical') : researchField === 'General scientific' ? t('discover.b03.generalScientific') : researchField}</span>
         <span className="tag">
-          Scope:{' '}
+          {t('discover.scopeLabel')}{' '}
           {documentScope === 'main-text-and-methods'
-            ? 'Main text & methods'
+            ? t('discover.scopeMainShort')
             : documentScope === 'main-text-tables-and-legends'
-              ? 'Main text, tables & legends'
-              : 'All eligible sections'}
+              ? t('discover.scopeTablesShort')
+              : t('discover.scopeAllShort')}
         </span>
         {excludedSectionLabels.length > 0 && (
           <span className="tag tag-amber" data-testid="excluded-sections-tag">
-            Excluded sections ({excludedSectionLabels.length}):{' '}
+            {t('discover.excludedSections')} ({excludedSectionLabels.length}):{' '}
             {excludedSectionLabels.join(', ')}
           </span>
         )}
         <span className="tag tag-accent" data-testid="top-n-summary-tag">
-          Top-{topN === 'all' ? 'All' : topN} shortlist:{' '}
-          {topNRecommendationResult.recommendedGroups.length} of{' '}
-          {topNRecommendationResult.eligibleCount} scientific terms (
-          {topNRecommendationResult.totalEvaluatedGroups} total groups analyzed)
+          Top-{topN === 'all' ? t('discover.topAll') : topN} {t('discover.shortlist')}{' '}
+          {topNRecommendationResult.recommendedGroups.length} {t('lexicon.b03.of')}{' '}
+          {topNRecommendationResult.eligibleCount} {t('discover.scientificTerms')}
+          {topNRecommendationResult.totalEvaluatedGroups} {t('discover.totalAnalyzed')}
         </span>
         {blockCoverage && blockCoverage.totalBlocks > 1 && (
           <span className="tag" data-testid="block-coverage-tag">
-            Chunked blocks: {blockCoverage.analyzedBlocks}/{blockCoverage.totalBlocks} (
-            {blockCoverage.overlapChars} char overlap)
+            {t('discover.chunkedBlocks')} {blockCoverage.analyzedBlocks}/{blockCoverage.totalBlocks} (
+            {blockCoverage.overlapChars} {t('discover.overlap')}
           </span>
         )}
       </div>
@@ -347,7 +347,7 @@ export function DiscoverSelectionBar({
           <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
             <strong>{selectedCount} {t('discover.b03.selected')}</strong>
             <span className="small muted">
-              Review selected groups before saving · Lexicon · no additional source retention in this action
+              {t('discover.selectionReview')}
             </span>
           </div>
           <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>

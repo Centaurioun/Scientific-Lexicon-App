@@ -82,7 +82,7 @@ export function DiscoverInspector({
   onOpenFullSource,
   onRouteToPhrasebank,
 }: DiscoverInspectorProps) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
   const [phraseSection, setPhraseSection] = useState<ImradSection | ''>('');
   const [includeContextInDenseQuery, setIncludeContextInDenseQuery] = useState(false);
@@ -242,11 +242,7 @@ export function DiscoverInspector({
         return;
       }
       setEphemeralQueryRecord(null);
-      setQueryError(
-        err instanceof Error
-          ? err.message
-          : 'Could not compute local query vector; lexical matches stay active.',
-      );
+      setQueryError('local-query-failed');
     } finally {
       if (seq === querySeqRef.current) {
         setQueryLoading(false);
@@ -411,12 +407,12 @@ export function DiscoverInspector({
         </div>
 
         <div className="muted small" style={{ marginTop: '0.35rem' }}>
-          Normalized: <code>{selectedGroup?.normalizedSurface ?? activeSurface}</code>
+          {t('inspector.normalized')} <code>{selectedGroup?.normalizedSurface ?? activeSurface}</code>
           {activeOccurrence && (
             <>
               {' '}
-              &middot; Span: <code>[{activeOccurrence.start}, {activeOccurrence.end})</code>{' '}
-              &middot; State: <code>{activeOccurrence.state}</code>
+              &middot; {t('inspector.span')} <code>[{activeOccurrence.start}, {activeOccurrence.end})</code>{' '}
+              &middot; {t('inspector.state')} <code>{t(`occurrence.${activeOccurrence.state}`)}</code>
             </>
           )}
         </div>
@@ -434,17 +430,17 @@ export function DiscoverInspector({
         >
           <div className="row-between">
             <strong className="small" style={{ textTransform: 'uppercase' }}>
-              Proposed action
+              {t('inspector.action')}
             </strong>
             <span className="small muted">
               {activeMatchingConcepts.length > 0
-                ? 'Already saved or homonym review'
+                ? t('inspector.savedOrHomonym')
                 : qualityAssessment?.category === 'academic-phraseology'
-                  ? 'Route to Academic Phrasebank'
+                  ? t('inspector.routePhrase')
                   : qualityAssessment?.category === 'low-priority-fragment-or-noise' ||
                       qualityAssessment?.category === 'study-local-label'
-                    ? 'Not recommended (study label / generic prose)'
-                    : 'Save as new concept or link variant'}
+                    ? t('inspector.lowPriority')
+                    : t('inspector.saveOrLink')}
             </span>
           </div>
 
@@ -461,7 +457,7 @@ export function DiscoverInspector({
               }}
             >
               <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>
-                {duplicatePreflight.message}
+                {locale === 'en' ? duplicatePreflight.message : t(`preflight.${duplicatePreflight.status}`)}
               </div>
               {activeMatchingConcepts.map((m) => (
                 <div
@@ -481,7 +477,7 @@ export function DiscoverInspector({
                     className="btn btn-sm"
                     onClick={() => onLinkToExistingConcept(activeOccurrence, m.conceptId)}
                   >
-                    Link to {m.preferredLabel}
+                    {t('inspector.linkTo')} {m.preferredLabel}
                   </button>
                 </div>
               ))}
@@ -490,8 +486,8 @@ export function DiscoverInspector({
                 <input
                   type="text"
                   className="input"
-                  aria-label="Inspector homonym override reason"
-                  placeholder="Distinct homonym rationale to allow creating new concept..."
+                  aria-label={t('inspector.homonymReason')}
+                  placeholder={t('inspector.homonymPlaceholder')}
                   value={homonymOverrideReason}
                   onChange={(e) => setHomonymOverrideReason(e.target.value)}
                   style={{ width: '100%' }}
@@ -512,8 +508,8 @@ export function DiscoverInspector({
               }
             >
               {activeMatchingConcepts.length > 0
-                ? 'Create Distinct Homonym Concept'
-                : 'Create Concept'}
+                ? t('inspector.distinct')
+                : t('inspector.create')}
             </button>
 
             <button
@@ -521,7 +517,7 @@ export function DiscoverInspector({
               className="btn btn-sm"
               onClick={() => onLinkToExistingConcept(activeOccurrence)}
             >
-              Link as Synonym
+              {t('inspector.link')}
             </button>
 
             <button
@@ -535,7 +531,7 @@ export function DiscoverInspector({
                 )
               }
             >
-              {isStagedInCart ? 'Already Staged' : 'Stage in Cart'}
+              {isStagedInCart ? t('inspector.alreadyStaged') : t('inspector.stage')}
             </button>
 
             <button
@@ -543,7 +539,7 @@ export function DiscoverInspector({
               className="btn btn-sm"
               onClick={() => onRejectOccurrence(activeOccurrence.id)}
             >
-              Reject
+              {t('inspector.reject')}
             </button>
           </div>
 
@@ -559,23 +555,23 @@ export function DiscoverInspector({
               }}
             >
               <label htmlFor="inspector-phrasebank-section" className="small muted">
-                Phrasebank section:
+                {t('inspector.phraseSection')}
               </label>
               <select
                 id="inspector-phrasebank-section"
-                aria-label="Phrasebank section for routed phrase"
+                aria-label={t('inspector.phraseSectionAria')}
                 className="select"
                 style={{ width: 'auto', minHeight: '1.9rem', padding: '0.15rem 0.45rem', fontSize: '0.76rem' }}
                 value={phraseSection}
                 onChange={(e) => setPhraseSection(e.target.value as ImradSection | '')}
               >
-                <option value="">Select IMRaD section…</option>
-                <option value="introduction">Introduction</option>
-                <option value="methods">Methods</option>
-                <option value="results">Results</option>
-                <option value="discussion">Discussion</option>
-                <option value="conclusion">Conclusion</option>
-                <option value="general">General / Transitions</option>
+                <option value="">{t('inspector.sectionChoose')}</option>
+                <option value="introduction">{t('inspector.sectionIntro')}</option>
+                <option value="methods">{t('inspector.sectionMethods')}</option>
+                <option value="results">{t('inspector.sectionResults')}</option>
+                <option value="discussion">{t('inspector.sectionDiscussion')}</option>
+                <option value="conclusion">{t('inspector.sectionConclusion')}</option>
+                <option value="general">{t('inspector.sectionGeneral')}</option>
               </select>
               <button
                 type="button"
@@ -588,7 +584,7 @@ export function DiscoverInspector({
                   }
                 }}
               >
-                Save to Phrasebank
+                {t('inspector.savePhrase')}
               </button>
             </div>
           )}
@@ -599,7 +595,7 @@ export function DiscoverInspector({
         <div>
           <div className="row-between" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
             <strong className="small" style={{ textTransform: 'uppercase' }}>
-              Passage in context
+              {t('inspector.passage')}
             </strong>
             <div className="row-inline" style={{ gap: '0.3rem' }}>
               {selectedGroup && selectedGroup.occurrences.length > 1 && (
@@ -609,14 +605,14 @@ export function DiscoverInspector({
                     className="btn btn-sm"
                     onClick={() => handleCycleGroupOccurrence(-1)}
                   >
-                    Previous occurrence
+                    {t('inspector.previous')}
                   </button>
                   <button
                     type="button"
                     className="btn btn-sm"
                     onClick={() => handleCycleGroupOccurrence(1)}
                   >
-                    Next occurrence
+                    {t('inspector.next')}
                   </button>
                 </>
               )}
@@ -627,7 +623,7 @@ export function DiscoverInspector({
                   data-testid="inspector-open-full-source-btn"
                   onClick={onOpenFullSource}
                 >
-                  Open full source
+                  {t('inspector.openSource')}
                 </button>
               )}
             </div>
@@ -680,7 +676,7 @@ export function DiscoverInspector({
             }}
           >
             <strong className="small" style={{ textTransform: 'uppercase' }}>
-              Why suggested?
+              {t('inspector.why')}
             </strong>
             <span className="tag">
               {qualityAssessment.priorityTier} &middot; {qualityAssessment.category}
@@ -694,7 +690,7 @@ export function DiscoverInspector({
             ))}
           </ul>
           <p className="muted small" style={{ margin: '0.35rem 0 0 0', fontSize: '0.75rem' }}>
-            Local rule suggestion, not scientific verification.
+            {t('inspector.notVerification')}
           </p>
         </div>
       )}
@@ -702,7 +698,7 @@ export function DiscoverInspector({
       {selectedGroup && (
         <div>
           <strong className="small" style={{ textTransform: 'uppercase' }}>
-            Observed forms &amp; occurrences ({selectedGroup.occurrenceCount})
+            {t('inspector.forms')} ({selectedGroup.occurrenceCount})
           </strong>
           <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
             {selectedGroup.variants.map((v) => (
@@ -756,7 +752,7 @@ export function DiscoverInspector({
           style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
         >
           <strong className="small" style={{ textTransform: 'uppercase' }}>
-            Existing Lexicon Matches &amp; Similarity
+            {t('inspector.matches')}
           </strong>
           {onEmbedFocusedQuery && (
             <button
@@ -767,15 +763,15 @@ export function DiscoverInspector({
               onClick={() => void handleRunFocusedHybridQuery()}
               title={
                 runtimeReady
-                  ? 'Compute an ephemeral local query vector for RRF hybrid retrieval against indexed Lexicon concepts'
-                  : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                  ? t('retrieval.queryHelp')
+                  : t('retrieval.loadHelp')
               }
             >
               {queryLoading
-                ? 'Embedding query…'
+                ? t('retrieval.embedding')
                 : ephemeralQueryRecord
-                  ? 'Re-run local hybrid RRF'
-                  : 'Run local hybrid RRF'}
+                  ? t('retrieval.rerunHybrid')
+                  : t('retrieval.runHybrid')}
             </button>
           )}
         </div>
@@ -791,8 +787,7 @@ export function DiscoverInspector({
               onChange={(e) => setIncludeContextInDenseQuery(e.target.checked)}
             />
             <span>
-              Include verified passage &amp; field context in local semantic query (raw surface
-              preserved for exact/lexical tiers)
+              {t('inspector.contextQuery')}
             </span>
           </label>
         )}
@@ -803,23 +798,23 @@ export function DiscoverInspector({
             style={{ marginTop: '0.25rem', fontSize: '0.74rem' }}
           >
             {hybridCoverage.mode === 'hybrid-rrf'
-              ? `Hybrid RRF (k=60) active: ${hybridCoverage.denseIndexedCount}/${hybridCoverage.totalEligibleCount} active Lexicon concepts indexed (${hybridCoverage.denseMissingCount} lexical-only${hybridCoverage.denseStaleCount > 0 ? `, ${hybridCoverage.denseStaleCount} stale` : ''}${hybridCoverage.denseIncompatibleCount > 0 ? `, ${hybridCoverage.denseIncompatibleCount} incompatible` : ''}).`
-              : `Exact & deterministic lexical retrieval active (${hybridCoverage.totalEligibleCount} active Lexicon concepts; ephemeral query ${ephemeralQueryRecord ? 'ready' : 'not run'}).`}
+              ? t('retrieval.hybridCoverage').replace('{indexed}', String(hybridCoverage.denseIndexedCount)).replace('{total}', String(hybridCoverage.totalEligibleCount)).replace('{missing}', String(hybridCoverage.denseMissingCount)).replace('{stale}', String(hybridCoverage.denseStaleCount > 0 ? ', ' + hybridCoverage.denseStaleCount + ' ' + t('retrieval.stale') : '')).replace('{incompatible}', String(hybridCoverage.denseIncompatibleCount > 0 ? ', ' + hybridCoverage.denseIncompatibleCount + ' ' + t('retrieval.incompatible') : ''))
+              : t('retrieval.lexicalCoverage').replace('{total}', String(hybridCoverage.totalEligibleCount)).replace('{query}', String(ephemeralQueryRecord ? t('retrieval.ready') : t('retrieval.notRun')))}
             {hybridCoverage.denseRejectionReason && (
               <div style={{ color: 'var(--d-warning)', marginTop: '0.15rem' }}>
-                Dense retrieval fallback: {hybridCoverage.denseRejectionReason}
+                {t('retrieval.fallback')} {hybridCoverage.denseRejectionReason}
               </div>
             )}
           </div>
         )}
         {queryError && (
           <p className="small" style={{ color: 'var(--danger)', margin: '0.25rem 0 0 0' }}>
-            {queryError}
+            {t('retrieval.queryFailed')}
           </p>
         )}
         {semanticSuggestions.length === 0 ? (
           <p className="muted small" style={{ margin: '0.3rem 0 0 0' }}>
-            No similar concepts above threshold in the active Lexicon.
+            {t('inspector.noSimilar')}
           </p>
         ) : (
           <div className="stack-sm" style={{ marginTop: '0.4rem' }}>
@@ -859,23 +854,23 @@ export function DiscoverInspector({
                         }
                       >
                         {sug.exactCaseMatched
-                          ? 'Exact scientific match'
+                          ? t('retrieval.exact')
                           : isExactOrPrefix
-                            ? `Surface tier: ${sug.exactMatchTier}`
-                            : 'Advisory neighbor'}
+                            ? t('retrieval.surfaceTier') + ' ' + t(`retrieval.tier.${sug.exactMatchTier}`)
+                            : t('retrieval.advisoryNeighbor')}
                       </span>
                       <span className="tag">
                         {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
                           ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
                           : sug.sourceKind === 'local-embeddinggemma2-sts'
                             ? `Cosine ${sug.similarity.toFixed(3)} · Local EmbeddingGemma 2 (STS)`
-                            : `${sug.exactCaseMatched ? 'Exact match' : `Lexical ${sug.similarity.toFixed(3)}`} · Lexical advisory`}
+                            : `${sug.exactCaseMatched ? t('retrieval.exactShort') : `${t('retrieval.lexical')} ${sug.similarity.toFixed(3)}`} · ${t('retrieval.lexicalAdvisory')}`}
                       </span>
                     </div>
                   </div>
                   {sug.definitionText && (
                     <div className="small" style={{ marginTop: '0.2rem' }}>
-                      <strong>Approved definition:</strong>{' '}
+                      <strong>{t('lexicon.storedDefinition')}:</strong>{' '}
                       {sug.definitionText.length > 160
                         ? `${sug.definitionText.slice(0, 160)}…`
                         : sug.definitionText}
@@ -883,11 +878,11 @@ export function DiscoverInspector({
                   )}
                   {sug.aliases && sug.aliases.length > 0 && (
                     <div className="muted small" style={{ marginTop: '0.15rem' }}>
-                      <strong>Expressions:</strong> {sug.aliases.slice(0, 5).join(', ')}
+                      <strong>{t('lexicon.b03.expressions')}:</strong> {sug.aliases.slice(0, 5).join(', ')}
                     </div>
                   )}
                   <div className="muted small" style={{ marginTop: '0.15rem' }}>
-                    {sug.explanation} &middot; <em>Unverified retrieval candidate</em>
+                    {sug.explanation} &middot; <em>{t('inspector.unverified')}</em>
                   </div>
                   {activeOccurrence && (
                     <div className="row-inline" style={{ gap: '0.35rem', marginTop: '0.3rem' }}>
@@ -896,7 +891,7 @@ export function DiscoverInspector({
                         className="btn btn-sm"
                         onClick={() => onLinkToExistingConcept(activeOccurrence, sug.conceptId)}
                       >
-                        Link as Synonym to {sug.preferredLabel}
+                        {t('inspector.linkSynonymTarget')} {sug.preferredLabel}
                       </button>
                     </div>
                   )}
@@ -909,9 +904,9 @@ export function DiscoverInspector({
 
       {selectedRanked && (
         <div className="muted small" style={{ borderTop: '1px solid var(--d-border)', paddingTop: '0.5rem' }}>
-          <strong>S1/S2 Baseline Ranking:</strong>{' '}
+          <strong>{t('inspector.baselineRanking')}</strong>{' '}
           {selectedRanked.score !== null ? `C-value ${selectedRanked.score.toFixed(2)}` : selectedRanked.rankMode}{' '}
-          (Freq: {selectedRanked.features.frequency}, Tokens: {selectedRanked.features.tokenCount})
+          ({t('inspector.frequency')} {selectedRanked.features.frequency}, {t('inspector.tokens')} {selectedRanked.features.tokenCount})
         </div>
       )}
     </aside>

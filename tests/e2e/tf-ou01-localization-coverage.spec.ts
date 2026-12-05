@@ -55,3 +55,20 @@ test('Lexicon graph retains distinct relation endpoints across locale switches w
   await expect(preview).toBeDisabled();
   await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
 });
+
+test('Discover session scope and shortlist follow the locale without invalidating the run', async ({ page }) => {
+  await page.goto('/extraction');
+  await page.getByLabel('Scientific source text', { exact: true }).fill('Periodontal ligament cells express TNF-α and CD4+.');
+  await page.getByRole('button', { name: 'Analyze locally' }).click();
+  const total = page.getByTestId('occurrence-total');
+  await expect(total).toBeVisible();
+  const occurrenceCount = await total.innerText();
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(page.getByTestId('discover-session-strip')).toContainText('Kapsam:');
+  await expect(page.getByTestId('top-n-summary-tag')).toContainText('öneri listesi:');
+  await expect(total).toHaveText(occurrenceCount);
+  await expect(page.getByLabel('Bilimsel kaynak metin', { exact: true })).toHaveValue('Periodontal ligament cells express TNF-α and CD4+.');
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(total).toHaveText(occurrenceCount);
+});
