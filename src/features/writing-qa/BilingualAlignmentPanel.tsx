@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { QaTestFileInput } from './QaTestFileInput';
+import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 import type { QaLanguage } from '@/domain/writing-qa';
 import {
   ambiguousAlignmentSegmentIds,
@@ -61,14 +62,14 @@ export function BilingualAlignmentPanel({
     target: DocumentSessionCapture | null;
   }>({ source: null, target: null });
   const [hasAppliedPairs, setHasAppliedPairs] = useState(false);
-  const [staleAlignmentNotice, setStaleAlignmentNotice] = useState<string | null>(null);
+  const [staleAlignmentNotice, setStaleAlignmentNotice] = useState<UiMessageKey | null>(null);
 
   // Optional local semantic alignment state (RAM-only, discarded on edit/cancel/session change/unmount)
   const [semanticReport, setSemanticReport] = useState<SemanticAlignmentSuggestionReport | null>(
     null,
   );
   const [semanticRunning, setSemanticRunning] = useState(false);
-  const [semanticError, setSemanticError] = useState<string | null>(null);
+  const [semanticError, setSemanticError] = useState<UiMessageKey | null>(null);
   const [stagingNotice, setStagingNotice] = useState<string | null>(null);
   const semanticRequestSeqRef = useRef(0);
   const semanticAbortRef = useRef<AbortController | null>(null);
@@ -128,7 +129,7 @@ export function BilingualAlignmentPanel({
   };
 
   const resetSemanticAndInvalidateIfNeeded = useCallback(
-    (reason: string) => {
+    (reason: UiMessageKey) => {
       if (semanticAbortRef.current) {
         semanticAbortRef.current.abort();
         semanticAbortRef.current = null;
@@ -152,7 +153,7 @@ export function BilingualAlignmentPanel({
     if ((!sourceIsCurrent || !targetIsCurrent) && hasAppliedPairs) {
       setHasAppliedPairs(false);
       setStaleAlignmentNotice(
-        'A selected shared document or its library/profile identity changed after pairs were applied. Applied bilingual pairs were cleared; re-select and re-review before running QA.',
+        'alignment.sharedChanged',
       );
       onInvalidateAppliedAlignment?.();
     }
@@ -170,8 +171,8 @@ export function BilingualAlignmentPanel({
 
   const invalidateAppliedReview=useCallback(()=>{
     inputEpoch.current++;
-    if(hasAppliedPairs){setHasAppliedPairs(false);onInvalidateAppliedAlignment?.();setStaleAlignmentNotice(t('alignment.edited'));}
-  },[hasAppliedPairs,onInvalidateAppliedAlignment,t]);
+    if(hasAppliedPairs){setHasAppliedPairs(false);onInvalidateAppliedAlignment?.();setStaleAlignmentNotice('alignment.edited');}
+  },[hasAppliedPairs,onInvalidateAppliedAlignment]);
   const propose = () => {
     invalidateAppliedReview();
     setProposals(proposeAlignment(source, target));
@@ -206,13 +207,13 @@ export function BilingualAlignmentPanel({
         localModel.runtimeState.backend !== 'wasm')
     ) {
       setSemanticError(
-        'Local EmbeddingGemma 2 runtime is not ready. Paragraph-order and manual alignment remain available.',
+        'alignment.modelNotReady',
       );
       return;
     }
     if (source.length === 0 || target.length === 0) {
       setSemanticError(
-        'Provide both source and target text segments before running semantic STS suggestions.',
+        'alignment.bothRequired',
       );
       return;
     }
@@ -375,9 +376,7 @@ export function BilingualAlignmentPanel({
         return;
       }
       setSemanticError(
-        err instanceof Error
-          ? `Local semantic STS suggestion failed (${err.message}). Paragraph-order and manual review remain unchanged.`
-          : 'Local semantic STS suggestion failed. Paragraph-order and manual review remain unchanged.',
+        'alignment.stsFailed',
       );
     } finally {
       if (semanticRequestSeqRef.current === nextRequestId) {
@@ -471,7 +470,7 @@ export function BilingualAlignmentPanel({
           role="alert"
           data-testid="alignment-stale-invalidation-banner"
         >
-          {staleAlignmentNotice}
+          {t(staleAlignmentNotice)}
         </div>
       )}
 
@@ -491,7 +490,7 @@ export function BilingualAlignmentPanel({
                 }));
                 setProposals(null);
                 resetSemanticAndInvalidateIfNeeded(
-                  'Source document changed to shared document session; previously applied bilingual pairs were cleared.',
+                  'alignment.sourceShared',
                 );
               }}
             >
@@ -512,7 +511,7 @@ export function BilingualAlignmentPanel({
                 }));
                 setProposals(null);
                 resetSemanticAndInvalidateIfNeeded(
-                  'Target document changed to shared document session; previously applied bilingual pairs were cleared.',
+                  'alignment.targetShared',
                 );
               }}
             >
@@ -537,11 +536,11 @@ export function BilingualAlignmentPanel({
               setSelectedSession((current) => ({ ...current, source: null }));
               setProposals(null);
               resetSemanticAndInvalidateIfNeeded(
-                'Source alignment text was edited after pairs were applied. Applied bilingual pairs were cleared; re-propose and review pairs before running QA.',
+                'alignment.sourceEdited',
               );
             }}
           />
-          <QaTestFileInput side="source" active={active} captureGuard={captureGuard} onAccept={text=>{inputEpoch.current++;setSourceText(text);setSourceParsedDocument(null);setSelectedSession(current=>({...current,source:null}));setProposals(null);resetSemanticAndInvalidateIfNeeded(t('alignment.edited'));}}/>
+          <QaTestFileInput side="source" active={active} captureGuard={captureGuard} onAccept={text=>{inputEpoch.current++;setSourceText(text);setSourceParsedDocument(null);setSelectedSession(current=>({...current,source:null}));setProposals(null);resetSemanticAndInvalidateIfNeeded('alignment.edited');}}/>
         </div>
         <div className="field">
           <label htmlFor="alignment-target-input">{t('alignment.target')} ({targetLanguage})</label>
@@ -557,11 +556,11 @@ export function BilingualAlignmentPanel({
               setSelectedSession((current) => ({ ...current, target: null }));
               setProposals(null);
               resetSemanticAndInvalidateIfNeeded(
-                'Target alignment text was edited after pairs were applied. Applied bilingual pairs were cleared; re-propose and review pairs before running QA.',
+                'alignment.targetEdited',
               );
             }}
           />
-          <QaTestFileInput side="target" active={active} captureGuard={captureGuard} onAccept={text=>{inputEpoch.current++;setTargetText(text);setTargetParsedDocument(null);setSelectedSession(current=>({...current,target:null}));setProposals(null);resetSemanticAndInvalidateIfNeeded(t('alignment.edited'));}}/>
+          <QaTestFileInput side="target" active={active} captureGuard={captureGuard} onAccept={text=>{inputEpoch.current++;setTargetText(text);setTargetParsedDocument(null);setSelectedSession(current=>({...current,target:null}));setProposals(null);resetSemanticAndInvalidateIfNeeded('alignment.edited');}}/>
         </div>
       </div>
 
@@ -588,13 +587,13 @@ export function BilingualAlignmentPanel({
           onClick={() => void handleRunSemanticSuggestions()}
           title={
             localModel.runtimeState.status === 'ready'
-              ? 'Compute bounded local symmetric sts-similarity alignment suggestions'
-              : 'Requires ready local EmbeddingGemma 2 runtime'
+              ? t('alignment.stsTitle')
+              : t('alignment.stsRequires')
           }
         >
           {semanticRunning
-            ? 'Computing local STS suggestions…'
-            : 'Suggest semantic pairs (local STS)'}
+            ? t('alignment.stsRunning')
+            : t('alignment.stsRun')}
         </button>
 
         {semanticRunning && (
@@ -609,10 +608,10 @@ export function BilingualAlignmentPanel({
         )}
 
         <span className="tag" data-testid="alignment-local-model-status-tag">
-          Local STS:{' '}
+          {t('alignment.localSts')}{' '}
           {localModel.runtimeState.status === 'ready'
-            ? `Ready (${localModel.runtimeState.backend})`
-            : 'Unavailable (paragraph/manual fallback)'}
+            ? `${t('alignment.ready')} (${localModel.runtimeState.backend})`
+            : t('alignment.stsUnavailable')}
         </span>
       </div>
 
@@ -622,7 +621,7 @@ export function BilingualAlignmentPanel({
           role="alert"
           data-testid="alignment-semantic-error-banner"
         >
-          {semanticError}
+          {t(semanticError)}
         </div>
       )}
 
@@ -647,12 +646,10 @@ export function BilingualAlignmentPanel({
           >
             <div>
               <span className="status-label">
-                HEURISTIC LOCAL SEMANTIC ALIGNMENT SUGGESTIONS (STS-SIMILARITY · RAM-ONLY)
+                {t('alignment.stsLabel')}
               </span>
               <div className="small muted">
-                Advisory candidate pairs ranked by symmetric <code>sts-similarity</code> cosine.
-                Staging a suggestion creates a <code>heuristic</code> proposal only and never
-                overwrites manual <code>reviewed</code> or <code>rejected</code> pairs.
+                {t('alignment.stsBody')}
               </div>
             </div>
             <button
@@ -669,19 +666,19 @@ export function BilingualAlignmentPanel({
             className="small muted mono"
             data-testid="alignment-semantic-coverage-note"
           >
-            Source analyzed: {semanticReport.sourceAnalyzedSegments}/
-            {semanticReport.sourceTotalSegments} (omitted: {semanticReport.sourceOmittedSegments}) ·
-            Target analyzed: {semanticReport.targetAnalyzedSegments}/
-            {semanticReport.targetTotalSegments} (omitted: {semanticReport.targetOmittedSegments}) ·
-            Comparisons: {semanticReport.pairComparisonsEvaluated}
+            {t('alignment.srcAnalyzed')} {semanticReport.sourceAnalyzedSegments}/
+            {semanticReport.sourceTotalSegments} ({t('alignment.omitted')} {semanticReport.sourceOmittedSegments}) ·
+            {t('alignment.tgtAnalyzed')} {semanticReport.targetAnalyzedSegments}/
+            {semanticReport.targetTotalSegments} ({t('alignment.omitted')} {semanticReport.targetOmittedSegments}) ·
+            {t('alignment.comparisons')} {semanticReport.pairComparisonsEvaluated}
             {semanticReport.omissionReasons.length > 0
-              ? ` · Notes: ${semanticReport.omissionReasons.join(' ')}`
+              ? ` · ${t('alignment.notes')} ${semanticReport.omissionReasons.join(' ')}`
               : ''}
           </div>
 
           {semanticReport.suggestions.length === 0 ? (
             <div className="small muted">
-              No candidate pairs met the symmetric STS cosine threshold (
+              {t('alignment.noCandidates')}
               {SEMANTIC_ALIGNMENT_LIMITS.defaultMinCosineSimilarity}).
             </div>
           ) : (
@@ -709,13 +706,13 @@ export function BilingualAlignmentPanel({
                         {suggestion.targetSpan.start},{suggestion.targetSpan.end})
                       </strong>
                       <span className="tag tag-mono">
-                        STS cosine {suggestion.cosineSimilarity.toFixed(3)} ({suggestion.backend})
+                        {t('alignment.cosine')} {suggestion.cosineSimilarity.toFixed(3)} ({suggestion.backend})
                       </span>
-                      <span className="tag">{suggestion.advisoryLabel}</span>
+                      <span className="tag">{t('alignment.stsAdvisory')}</span>
                     </div>
                     <div className="small muted" style={{ marginTop: '0.2rem' }}>
-                      <span>Src: &ldquo;{suggestion.sourcePreview}&rdquo;</span> ·{' '}
-                      <span>Tgt: &ldquo;{suggestion.targetPreview}&rdquo;</span>
+                      <span>{t('alignment.src')} &ldquo;{suggestion.sourcePreview}&rdquo;</span> ·{' '}
+                      <span>{t('alignment.tgt')} &ldquo;{suggestion.targetPreview}&rdquo;</span>
                     </div>
                   </div>
                   <button
@@ -724,7 +721,7 @@ export function BilingualAlignmentPanel({
                     data-testid={`alignment-stage-suggestion-${suggestion.sourceId}-${suggestion.targetId}`}
                     onClick={() => handleStageSuggestion(suggestion)}
                   >
-                    Stage as heuristic pair
+                    {t('alignment.stage')}
                   </button>
                 </div>
               ))}
@@ -736,12 +733,12 @@ export function BilingualAlignmentPanel({
       {proposals && reviewStats && (
         <div className="stack-sm">
           <div className="row-inline" data-testid="alignment-review-coverage" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
-            <span className="tag tag-green">Reviewed pairs: {reviewStats.reviewed}</span>
-            <span className="tag">Heuristic (pending): {reviewStats.heuristic}</span>
+            <span className="tag tag-green">{t('alignment.reviewedCount')} {reviewStats.reviewed}</span>
+            <span className="tag">{t('alignment.pendingCount')} {reviewStats.heuristic}</span>
             <span className="tag tag-amber">
-              Unmatched / Ambiguous: {reviewStats.unmatched + reviewStats.ambiguous}
+              {t('alignment.unmatchedCount')} {reviewStats.unmatched + reviewStats.ambiguous}
             </span>
-            <span className="tag">Rejected / skipped: {reviewStats.rejected}</span>
+            <span className="tag">{t('alignment.rejectedCount')} {reviewStats.rejected}</span>
           </div>
 
           {proposals.map((item) => {
@@ -885,8 +882,7 @@ export function BilingualAlignmentPanel({
 
           {(!sourceIsCurrent || !targetIsCurrent) && (
             <p className="banner banner-warning" role="alert">
-              A selected document or its library/profile identity changed. Re-select that document
-              before applying these alignments.
+              {t('alignment.staleBeforeApply')}
             </p>
           )}
 

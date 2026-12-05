@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { ALLOWED_PROVIDER_MODELS } from '@/application/ai-providers';
 import { formatOptionalScopeKey } from '@/application/semantic-similarity';
 import {
@@ -664,6 +665,7 @@ export function ContextualLlmAdvisoryPanel({
     setErrorMessage('Contextual advisory request cancelled by user.');
   };
 
+  const { t } = useUiLocale();
   return (
     <div
       className="panel stack-sm"
@@ -681,10 +683,10 @@ export function ContextualLlmAdvisoryPanel({
         >
           <div>
             <span className="status-label">
-              READ-ONLY LOCAL PASSAGE, TERMINOLOGY &amp; PHRASEBANK CONTEXT (FC-B08B)
+              {t('studio.localLabel')}
             </span>
             <h3 style={{ margin: '0.15rem 0 0' }}>
-              Focused Passage &amp; Relevant Local Scientific Context
+              {t('studio.localHeading')}
             </h3>
           </div>
           <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -693,16 +695,16 @@ export function ContextualLlmAdvisoryPanel({
               data-testid="studio-local-termbase-mode-badge"
             >
               {localContextReport.termbaseMode === 'synthetic-demo-termbase'
-                ? 'Synthetic Demo Termbase (isolated)'
-                : `Browser Canonical Library Rev ${libraryRevision ?? 0}`}
+                ? t('studio.demo')
+                : `${t('studio.libraryRevision')} ${libraryRevision ?? 0}`}
             </span>
             <span
               className="tag"
               data-testid="studio-local-retrieval-mode-badge"
             >
               {localContextReport.retrievalMode === 'hybrid-rrf'
-                ? 'Hybrid RRF (Exact + Lexical + Local EmbeddingGemma 2)'
-                : 'Exact + Deterministic Lexical'}
+                ? t('studio.hybrid')
+                : t('studio.lexical')}
             </span>
             <button
               type="button"
@@ -710,7 +712,7 @@ export function ContextualLlmAdvisoryPanel({
               data-testid="toggle-studio-local-context-btn"
               onClick={() => setLocalLookupOpen((v) => !v)}
             >
-              {localLookupOpen ? 'Hide local context' : 'Show local context'}
+              {localLookupOpen ? t('studio.hideLocal') : t('studio.showLocal')}
             </button>
           </div>
         </div>
@@ -723,7 +725,7 @@ export function ContextualLlmAdvisoryPanel({
             >
               <div className="field" style={{ flex: '1 1 260px', marginBottom: 0 }}>
                 <label htmlFor="studio-local-context-query" className="small">
-                  Focused surface or passage lookup query (read-only local retrieval)
+                  {t('studio.queryLabel')}
                 </label>
                 <input
                   id="studio-local-context-query"
@@ -733,7 +735,7 @@ export function ContextualLlmAdvisoryPanel({
                   placeholder={
                     selectedFinding?.observedSurface ||
                     boundedWindow.focusedSpan?.surface ||
-                    'Enter surface or leave empty to use active finding/passage…'
+                    t('studio.queryPlaceholder')
                   }
                   value={customLocalQuery}
                   onChange={(e) => setCustomLocalQuery(e.target.value)}
@@ -751,10 +753,10 @@ export function ContextualLlmAdvisoryPanel({
                       onClick={() => void handleRunLocalSemanticRrf()}
                     >
                       {localQueryBusy
-                        ? 'Embedding query…'
+                        ? t('retrieval.embedding')
                         : localQueryEmbedding
-                          ? 'Re-run local semantic RRF'
-                          : 'Run local semantic RRF'}
+                          ? t('retrieval.rerunSemantic')
+                          : t('retrieval.runSemantic')}
                     </button>
                   )}
                 {localQueryBusy && (
@@ -764,7 +766,7 @@ export function ContextualLlmAdvisoryPanel({
                     data-testid="studio-local-cancel-semantic-rrf-btn"
                     onClick={handleCancelLocalSemanticRrf}
                   >
-                    Cancel
+                    {t('alignment.cancel')}
                   </button>
                 )}
               </div>
@@ -782,8 +784,7 @@ export function ContextualLlmAdvisoryPanel({
                   onChange={(e) => setIncludePassageInDenseQuery(e.target.checked)}
                 />
                 <span>
-                  Include bounded passage excerpt &amp; section in local dense query (exact match
-                  always checks raw surface <code className="mono">{focusedQuerySpec.rawFocusSurface || '—'}</code>)
+                  {t('studio.includeLocal')} <code className="mono">{focusedQuerySpec.rawFocusSurface || '—'}</code>)
                 </span>
               </label>
               {localContextReport.denseTermbaseBlockedReason && (
@@ -809,12 +810,11 @@ export function ContextualLlmAdvisoryPanel({
 
             <div className="stack-xs" data-testid="studio-local-terminology-list">
               <strong className="small">
-                Relevant Local Terminology ({localContextReport.terminologyMatches.length}) — direct
-                finding &amp; exact surface evidence prioritized
+                {t('studio.localTerms')} ({localContextReport.terminologyMatches.length}) — {t('studio.priority')}
               </strong>
               {localContextReport.terminologyMatches.length === 0 ? (
                 <p className="small muted" style={{ margin: 0 }}>
-                  No matching active terminology concepts found for this focus span.
+                  {t('studio.noTerminology')}
                 </p>
               ) : (
                 localContextReport.terminologyMatches.map((item) => {
@@ -845,14 +845,14 @@ export function ContextualLlmAdvisoryPanel({
                           </span>
                           <span className="tag tag-indigo">{item.advisoryStatusLabel}</span>
                           {item.protectedByAssertion && (
-                            <span className="tag tag-amber">PROTECTED</span>
+                            <span className="tag tag-amber">{t('qa.findings.protected')}</span>
                           )}
                           {includedInOutbound && (
                             <span
                               className="tag tag-green"
                               data-testid={`studio-term-outbound-badge-${item.conceptId}`}
                             >
-                              In outbound LLM context
+                              {t('studio.outbound')}
                             </span>
                           )}
                         </div>
@@ -870,7 +870,7 @@ export function ContextualLlmAdvisoryPanel({
                               }
                             />
                             <span>
-                              Include in outbound LLM advisory (&le;{' '}
+                              {t('studio.includeOutbound')}{' '}
                               {MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT})
                             </span>
                           </label>
@@ -890,15 +890,12 @@ export function ContextualLlmAdvisoryPanel({
             {policyWorkspace && (
               <div className="stack-xs" data-testid="studio-local-phrasebank-list">
                 <strong className="small">
-                  Relevant Local Phrasebank &amp; Declarative Editorial Rules (
-                  {localContextReport.phrasebankMatches.length} phrase(s),{' '}
-                  {localContextReport.editorialRuleMatches.length} rule(s) · read-only local only,
-                  never sent to external LLM)
+                  {t('studio.localPolicy')} ({localContextReport.phrasebankMatches.length} {t('pb.secondary.phrasesCount')}, {' '}{localContextReport.editorialRuleMatches.length} {t('pb.secondary.rules')} · {t('studio.localOnly')})
                 </strong>
                 {localContextReport.phrasebankMatches.length === 0 &&
                 localContextReport.editorialRuleMatches.length === 0 ? (
                   <p className="small muted" style={{ margin: 0 }}>
-                    No section/language-compatible Phrasebank entries or declarative rules matched{' '}
+                    {t('studio.noPolicy')}{' '}
                     <code className="mono">{focusedQuerySpec.rawFocusSurface || '—'}</code>.
                   </p>
                 ) : (
@@ -930,7 +927,7 @@ export function ContextualLlmAdvisoryPanel({
                         style={{ padding: '0.5rem 0.7rem' }}
                       >
                         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
-                          <span className="tag tag-amber">Declarative Rule</span>
+                          <span className="tag tag-amber">{t('studio.declarative')}</span>
                           <strong className="mono">{rm.rule.literalTarget}</strong>
                           {rm.rule.preferredReplacement && (
                             <span className="tag tag-accent">
@@ -958,15 +955,15 @@ export function ContextualLlmAdvisoryPanel({
       <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <div>
           <span className="status-label">
-            OPTIONAL CONTEXTUAL LLM ADVISORY (F08 · BOUNDED EXCERPT)
+            {t('studio.advisoryLabel')}
           </span>
           <h3 style={{ margin: '0.15rem 0 0' }}>
-            Passage &amp; Lexicon-Grounded Contextual Advisory
+            {t('studio.advisoryHeading')}
           </h3>
         </div>
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
           <span className={badge.toneClass} data-testid="studio-llm-prerequisite-badge">
-            {!statusChecked ? 'Opt-in external LLM (checking status)' : badge.label}
+            {!statusChecked ? t('studio.statusChecking') : badge.label}
           </span>
           <button
             type="button"
@@ -974,7 +971,7 @@ export function ContextualLlmAdvisoryPanel({
             data-testid="toggle-studio-llm-advisory-btn"
             onClick={() => setIsOpen((prev) => !prev)}
           >
-            {isOpen ? 'Hide contextual LLM advisory' : 'Open contextual LLM advisory'}
+            {isOpen ? t('studio.hideAdvisory') : t('studio.openAdvisory')}
           </button>
         </div>
       </div>
@@ -986,11 +983,7 @@ export function ContextualLlmAdvisoryPanel({
             style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
           >
             <p className="small muted" style={{ margin: 0, flex: '1 1 320px' }}>
-              Sends only the bounded passage window (&le;{' '}
-              {MAX_STUDIO_ADVISORY_PASSAGE_CHARS.toLocaleString('en-US')} UTF-16 chars around the
-              selected span) and up to {scopedConcepts.length} grounded Lexicon concept meaning(s)
-              to your selected server-configured provider. <strong>Never</strong> auto-rewrites your
-              manuscript or mutates your Lexicon.
+              {t('studio.outboundBody').replace('{limit}', String(MAX_STUDIO_ADVISORY_PASSAGE_CHARS)).replace('{count}', String(scopedConcepts.length))}
             </p>
             <button
               type="button"
@@ -998,7 +991,7 @@ export function ContextualLlmAdvisoryPanel({
               data-testid="studio-manage-ai-connections-btn"
               onClick={() => setShowConnectionSettings((v) => !v)}
             >
-              {showConnectionSettings ? 'Hide AI connections' : 'Manage AI connections'}
+              {showConnectionSettings ? t('studio.hideConnections') : t('studio.manageConnections')}
             </button>
           </div>
 
@@ -1011,22 +1004,22 @@ export function ContextualLlmAdvisoryPanel({
               data-testid="studio-llm-gated-notice"
               style={{ marginBottom: 0 }}
             >
-              <strong>External LLM execution gated:</strong>{' '}
+              <strong>{t('studio.gated')}</strong>{' '}
               {!hasCallerToken
-                ? 'Session caller access token is required (enter it under "Manage AI connections"). Consent alone never authorizes outbound requests.'
+                ? t('studio.callerRequired')
                 : openAiMissingCredential
                   ? providerMeta?.siwcClientConfigured
-                    ? 'OPENAI_SIWC_CLIENT_ID alone is not an API key or bearer credential. Provide a session OpenAI OAuth access token under "Manage AI connections", configure server OPENAI_API_KEY, or use Discover Manual Packet Exchange.'
-                    : 'OpenAI credential prerequisite is missing (requires server OPENAI_API_KEY or SIWC OAuth registration + session OAuth token).'
+                    ? t('studio.siwcRequired')
+                    : t('studio.openaiRequired')
                   : providerMeta?.setupRequirementNote ??
-                    'Server prerequisites for this provider are not currently open.'}{' '}
-              Deterministic Academic Studio QA remains fully available offline.
+                    t('studio.providerClosed')}{' '}
+              {t('studio.offline')}
             </div>
           )}
 
           <div className="form-grid">
             <div className="field">
-              <label htmlFor="studio-advisory-provider">AI Provider</label>
+              <label htmlFor="studio-advisory-provider">{t('studio.provider')}</label>
               <select
                 id="studio-advisory-provider"
                 className="select"
@@ -1047,12 +1040,12 @@ export function ContextualLlmAdvisoryPanel({
                       : p.id === 'chatgpt-siwc' &&
                           meta.siwcClientConfigured &&
                           !meta.hasServerCredential
-                        ? ' (OAuth client only · session token needed)'
+                        ? t('studio.oauthOnly')
                         : meta.configured
                           ? meta.lastSuccessfulRequestIso
-                            ? ' (Reachable)'
-                            : ' (Configured · unverified)'
-                          : ' (Credential missing)';
+                            ? t('studio.reachable')
+                            : t('studio.configured')
+                          : t('studio.credentialMissing');
                   return (
                     <option key={p.id} value={p.id}>
                       {p.label}
@@ -1063,7 +1056,7 @@ export function ContextualLlmAdvisoryPanel({
               </select>
             </div>
             <div className="field">
-              <label htmlFor="studio-advisory-model">Model</label>
+              <label htmlFor="studio-advisory-model">{t('studio.model')}</label>
               <select
                 id="studio-advisory-model"
                 className="select"
@@ -1082,7 +1075,7 @@ export function ContextualLlmAdvisoryPanel({
 
           <div className="concept-card stack-xs" data-testid="studio-llm-payload-preview">
             <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <strong className="small">Exact Bounded Outbound Payload Preview</strong>
+              <strong className="small">{t('studio.preview')}</strong>
               <span className="mono small muted">
                 {provider} · {modelId} · {mode} · {sourceLanguage}
                 {mode === 'bilingual-pair' ? ` -> ${targetLanguage}` : ''} · section:{' '}
@@ -1091,16 +1084,16 @@ export function ContextualLlmAdvisoryPanel({
             </div>
 
             <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <span className="small muted">Source passage window</span>
+              <span className="small muted">{t('studio.sourceWindow')}</span>
               <span className="mono small muted">
                 {boundedWindow.passageText.length} / {MAX_STUDIO_ADVISORY_PASSAGE_CHARS} UTF-16 chars
                 {boundedWindow.focusedSpan
                   ? ` · span [${boundedWindow.focusedSpan.start}, ${boundedWindow.focusedSpan.end}) "${boundedWindow.focusedSpan.surface}"`
-                  : ' · passage-level'}
+                  : t('studio.passageLevel')}
               </span>
             </div>
             <div className="mono small muted" style={{ whiteSpace: 'pre-wrap' }}>
-              {boundedWindow.passageText || '(No source passage text)'}
+              {boundedWindow.passageText || t('studio.noSource')}
             </div>
 
             {mode === 'bilingual-pair' && (
@@ -1109,7 +1102,7 @@ export function ContextualLlmAdvisoryPanel({
                   className="row-inline"
                   style={{ justifyContent: 'space-between', flexWrap: 'wrap', marginTop: '0.25rem' }}
                 >
-                  <span className="small muted">Target passage window ({targetLanguage})</span>
+                  <span className="small muted">{t('studio.targetWindow')} ({targetLanguage})</span>
                   <span className="mono small muted">
                     {boundedTargetWindow?.passageText.length ?? 0} /{' '}
                     {MAX_STUDIO_ADVISORY_PASSAGE_CHARS} UTF-16 chars
@@ -1119,7 +1112,7 @@ export function ContextualLlmAdvisoryPanel({
                   </span>
                 </div>
                 <div className="mono small muted" style={{ whiteSpace: 'pre-wrap' }}>
-                  {boundedTargetWindow?.passageText || '(No target passage text)'}
+                  {boundedTargetWindow?.passageText || t('studio.noTarget')}
                 </div>
               </>
             )}
@@ -1127,7 +1120,7 @@ export function ContextualLlmAdvisoryPanel({
             {scopedConcepts.length > 0 && (
               <div className="stack-xs">
                 <span className="small muted">
-                  Scoped Lexicon concepts ({scopedConcepts.length}):
+                  {t('studio.scoped')} ({scopedConcepts.length}):
                 </span>
                 <div className="row-inline small" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
                   {scopedConcepts.map((c) => (
@@ -1141,7 +1134,7 @@ export function ContextualLlmAdvisoryPanel({
             )}
 
             <div className="mono small muted" data-testid="studio-llm-payload-digest">
-              Payload SHA-256 digest: {payloadDigest ? payloadDigest : 'computing…'}
+              {t('studio.digest')} {payloadDigest ? payloadDigest : t('studio.computing')}
             </div>
           </div>
 
@@ -1160,9 +1153,7 @@ export function ContextualLlmAdvisoryPanel({
                 }
               />
               <span>
-                I explicitly consent to send this exact bounded excerpt preview (digest{' '}
-                <code className="mono">{payloadDigest ? payloadDigest.slice(0, 12) : '…'}</code>) and
-                scoped Lexicon terms to {selectedOption.label} for read-only advisory inspection.
+                {t('studio.consent').replace('{digest}', payloadDigest ? payloadDigest.slice(0, 12) : '…').replace('{provider}', selectedOption.label)}
               </span>
             </label>
             <div className="row-inline" style={{ gap: '0.45rem' }}>
@@ -1173,7 +1164,7 @@ export function ContextualLlmAdvisoryPanel({
                   data-testid="cancel-studio-llm-advisory-btn"
                   onClick={handleCancelAdvisory}
                 >
-                  Cancel request
+                  {t('studio.cancelRequest')}
                 </button>
               )}
               <button
@@ -1183,7 +1174,7 @@ export function ContextualLlmAdvisoryPanel({
                 disabled={!canSend}
                 onClick={() => void handleRequestAdvisory()}
               >
-                {busy ? 'Requesting contextual advisory…' : 'Request Contextual LLM Advisory'}
+                {busy ? t('studio.requesting') : t('studio.request')}
               </button>
             </div>
           </div>
@@ -1195,7 +1186,7 @@ export function ContextualLlmAdvisoryPanel({
               data-testid="studio-llm-error-banner"
               style={{ marginBottom: 0 }}
             >
-              <strong>Contextual advisory notice:</strong> {errorMessage}
+              <strong>{t('studio.advisoryNotice')}</strong> {errorMessage}
             </div>
           )}
 
@@ -1206,7 +1197,7 @@ export function ContextualLlmAdvisoryPanel({
               data-testid="studio-llm-omission-banner"
               style={{ marginBottom: 0 }}
             >
-              <strong>Grounding filter applied:</strong> {omissionNotice}
+              <strong>{t('studio.grounding')}</strong> {omissionNotice}
             </div>
           )}
 
@@ -1214,13 +1205,13 @@ export function ContextualLlmAdvisoryPanel({
             <div className="stack-xs" data-testid="studio-llm-advisory-results">
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <strong className="small">
-                  Grounded Advisory Notes ({response.items.length}) · {response.modelId}
+                  {t('studio.notes')} ({response.items.length}) · {response.modelId}
                 </strong>
-                <span className="tag tag-amber">Read-only · Auto-rewrite forbidden</span>
+                <span className="tag tag-amber">{t('studio.readOnly')}</span>
               </div>
               {response.items.length === 0 ? (
                 <p className="small muted" style={{ margin: 0 }}>
-                  No grounded advisory items returned for this passage span.
+                  {t('studio.noNotes')}
                 </p>
               ) : (
                 response.items.map((item) => (
@@ -1237,10 +1228,10 @@ export function ContextualLlmAdvisoryPanel({
                       </div>
                       {item.optionalSuggestedPhrasing ? (
                         <span className="tag tag-accent">
-                          Advisory phrasing: {item.optionalSuggestedPhrasing}
+                          {t('studio.phrasing')} {item.optionalSuggestedPhrasing}
                         </span>
                       ) : (
-                        <span className="small muted">No replacement phrasing</span>
+                        <span className="small muted">{t('studio.noReplacement')}</span>
                       )}
                     </div>
                     <p className="small" style={{ margin: 0 }}>

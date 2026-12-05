@@ -143,3 +143,21 @@ test('Turkish analysis rationales and coverage follow the locale without changin
   await expect(page.getByTestId('tr-text-input')).toHaveValue('Sentetik iskele matrisi ve CD4+ yanıt profili tekrar incelendi.');
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 });
+
+test('alignment review and draft remain stable across UI locale changes', async ({ page }) => {
+  await page.goto('/writing-qa');
+  await page.getByTestId('qa-mode-bilingual').click();
+  await page.getByTestId('alignment-source').fill('Flow cytometry quantified CD4+ cells.');
+  await page.getByTestId('alignment-target').fill('Akış sitometrisi CD4+ hücrelerini ölçtü.');
+  await page.getByRole('button', { name: 'Propose paragraph alignment' }).click();
+  await page.getByRole('button', { name: 'Review pair', exact: true }).first().click();
+  const coverage = page.getByTestId('alignment-review-coverage');
+  await expect(coverage).toContainText('Reviewed pairs: 1');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(coverage).toContainText('İncelenen çiftler: 1');
+  await expect(page.getByTestId('alignment-source')).toHaveValue('Flow cytometry quantified CD4+ cells.');
+  await expect(page.getByTestId('alignment-target')).toHaveValue('Akış sitometrisi CD4+ hücrelerini ölçtü.');
+  await page.getByRole('button', { name: /İncelenen çiftleri iki dilli kontrolde kullan/ }).click();
+  await page.getByTestId('ui-locale-en').click();
+  await expect(coverage).toContainText('Reviewed pairs: 1');
+});
