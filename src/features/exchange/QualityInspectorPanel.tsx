@@ -10,6 +10,7 @@ import {
   QUALITY_INSPECTOR_PAGE_SIZE,
 } from '@/application/quality-inspector';
 import type { LibrarySnapshot } from '@/domain/schema';
+import { matchesQualityFlagQuery } from './quality-inspector-copy';
 
 type InspectorTab =
   | 'duplicates'
@@ -67,9 +68,9 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
     return report.conceptCoverageItems.filter(
       (item) =>
         item.conceptId.toLowerCase().includes(query) ||
-        item.flags.some((f) => f.toLowerCase().includes(query))
+        item.flags.some((f) => matchesQualityFlagQuery(f, searchFilter))
     );
-  }, [report, query]);
+  }, [report, query, searchFilter]);
 
   const filteredAdvisories = useMemo(() => {
     if (!report) return [];
@@ -79,9 +80,9 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
         item.text.toLowerCase().includes(query) ||
         item.conceptId.toLowerCase().includes(query) ||
         item.expressionId.toLowerCase().includes(query) ||
-        item.flags.some((f) => f.toLowerCase().includes(query))
+        item.flags.some((f) => matchesQualityFlagQuery(f, searchFilter))
     );
-  }, [report, query]);
+  }, [report, query, searchFilter]);
 
   const filteredProtected = useMemo(() => {
     if (!report) return [];
