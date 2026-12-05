@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentQaFindingRationale } from './qa-finding-copy';
 
 import type { Dispatch, SetStateAction } from 'react';
 import type { QaPassageFindingGroup } from '@/application/writing-qa-grouping';
@@ -33,7 +34,7 @@ export function WritingQaFindingsPanel({
   selectedFinding: QaFinding | null;
   onSelectFinding: (key: string) => void;
 }) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <div className="stack-sm" data-testid="qa-findings-panel">
       <div className="row-inline" style={{ justifyContent: 'space-between' }}>
@@ -219,7 +220,7 @@ export function WritingQaFindingsPanel({
                         </div>
                       </div>
                       <div className="small" style={{ marginTop: '0.3rem' }}>
-                        {f.rationale}
+                        {presentQaFindingRationale(locale, f)}
                       </div>
                     </div>
                   );
@@ -299,7 +300,7 @@ export function WritingQaFindingsPanel({
                         </span>
                       )}
                     </td>
-                    <td className="small">{f.rationale}</td>
+                    <td className="small">{presentQaFindingRationale(locale, f)}</td>
                   </tr>
                 );
               })}

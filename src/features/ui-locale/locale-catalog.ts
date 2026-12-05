@@ -1943,7 +1943,22 @@ const EN = {
   "qa.engine.bilingual": "Evaluated {pairs} manually paired segment(s) against {expressions} canonical expression(s).",
   "qa.engine.numeric": "Checked numeric, percentage, and placeholder surfaces across {pairs} pair(s) ({equivalences} localized EN/TR decimal/percent equivalence(s) honored).",
   "qa.engine.scanLimit": "Canonical library exceeded the {selected}-expression scan cap; {excluded} additional expression(s) were not scanned.",
-  "qa.engine.archivedLimit": "{count} archived WP05 phrasebank record(s) were excluded from QA advisories."
+  "qa.engine.archivedLimit": "{count} archived WP05 phrasebank record(s) were excluded from QA advisories.",
+  "qa.rationale.protected": "Protected user-confirmed canonical expression \"{surface}\" observed; replacement suggestions are disabled for protected spans.",
+  "qa.rationale.homonym": "Exact surface \"{surface}\" maps to {count} canonical concepts ({ids}); manual disambiguation is required and no replacement is suggested.",
+  "qa.rationale.conflict": "Conflicting active editorial rules ({rules}) match \"{surface}\"; replacement suggestion is suppressed until the profile conflict is resolved.",
+  "qa.rationale.undetermined": "Bilingual terminology assessment skipped for this paired segment because source or target language is undetermined.",
+  "qa.rationale.sourceHomonym": "Source surface \"{surface}\" is an ambiguous homonym ({ids}); bilingual equivalence cannot be assessed automatically.",
+  "qa.rationale.sharedMissing": "Shared scientific symbol \"{surface}\" (concept {id}) was not matched verbatim on the target side; manual review required (no target-language translation registered).",
+  "qa.rationale.noRegistered": "Concept {id} (\"{surface}\") has no registered \"{language}\" expression in the canonical library; unavailable translation cannot be assessed as an error.",
+  "qa.rationale.excluded": "Concept {id} (\"{surface}\") has registered \"{language}\" expressions that were excluded from the active scan scope; bilingual equivalence cannot be assessed without full concept scope.",
+  "qa.rationale.missingPreferred": "Source concept {id} (\"{surface}\") has no matching registered \"{language}\" form in the paired target segment; registered preferred target form is \"{suggestion}\".",
+  "qa.rationale.missingManual": "Source concept {id} (\"{surface}\") has no matching registered \"{language}\" form in the paired target segment (review manually; morphological inflection or paraphrase may apply).",
+  "qa.rationale.targetOnly": "Target concept {id} (\"{surface}\") was observed in the target segment without a matching registered \"{language}\" concept in the paired source segment.",
+  "qa.rationale.sourcePlaceholder": "Placeholder token \"{surface}\" appears in source segment \"{segment}\" but is missing from the paired target segment.",
+  "qa.rationale.targetPlaceholder": "Placeholder token \"{surface}\" appears in target segment \"{segment}\" but is absent from the paired source segment.",
+  "qa.rationale.sourceNumber": "Numeric/percentage surface \"{surface}\" in source segment \"{segment}\" has no equivalent normalized numeric value in the paired target segment (caveat: intentional localization, rounding, or unit conversion requires human review).",
+  "qa.rationale.targetNumber": "Numeric/percentage surface \"{surface}\" in target segment \"{segment}\" has no equivalent normalized numeric value in the paired source segment (caveat: intentional localization, rounding, or unit conversion requires human review)."
 } as const;
 export type UiMessageKey = keyof typeof EN;
 const TR: Record<UiMessageKey, string> = {
@@ -3881,7 +3896,22 @@ const TR: Record<UiMessageKey, string> = {
   "qa.engine.bilingual": "{pairs} elle eşleştirilmiş bölüm {expressions} kanonik ifadeye göre değerlendirildi.",
   "qa.engine.numeric": "{pairs} çiftte sayısal ifade, yüzde ve yer tutucu biçimleri denetlendi ({equivalences} yerel EN/TR ondalık/yüzde eşdeğerliği dikkate alındı).",
   "qa.engine.scanLimit": "Kanonik sözlük {selected} ifadeli tarama üst sınırını aştı; {excluded} ek ifade taranmadı.",
-  "qa.engine.archivedLimit": "{count} arşivlenmiş WP05 akademik ifade kaydı inceleme önerilerinden çıkarıldı."
+  "qa.engine.archivedLimit": "{count} arşivlenmiş WP05 akademik ifade kaydı inceleme önerilerinden çıkarıldı.",
+  "qa.rationale.protected": "Kullanıcı tarafından doğrulanmış korunan kanonik ifade \"{surface}\" gözlendi; korunan metin aralıklarında değiştirme önerileri devre dışıdır.",
+  "qa.rationale.homonym": "Tam ifade biçimi \"{surface}\", {count} kanonik kavramla ({ids}) eşleşiyor; anlam ayrımının elle yapılması gerekir ve değiştirme önerilmez.",
+  "qa.rationale.conflict": "Çakışan etkin editoryal kurallar ({rules}), \"{surface}\" biçimiyle eşleşiyor; profil çakışması çözülene kadar değiştirme önerisi engellenir.",
+  "qa.rationale.undetermined": "Kaynak veya hedef dil belirlenmediği için bu eşleştirilmiş bölümde iki dilli terminoloji değerlendirmesi atlandı.",
+  "qa.rationale.sourceHomonym": "Kaynak ifade \"{surface}\" belirsiz bir eş yazımlı biçimdir ({ids}); iki dilli eşdeğerlik otomatik değerlendirilemez.",
+  "qa.rationale.sharedMissing": "Ortak bilimsel simge \"{surface}\" (kavram {id}) hedefte bire bir eşleşmedi; elle inceleme gerekir (hedef dilde kayıtlı çeviri yok).",
+  "qa.rationale.noRegistered": "Kanonik sözlükte {id} kavramının (\"{surface}\") kayıtlı \"{language}\" ifadesi yok; mevcut olmayan çeviri hata olarak değerlendirilemez.",
+  "qa.rationale.excluded": "{id} kavramının (\"{surface}\") kayıtlı \"{language}\" ifadeleri etkin tarama kapsamının dışında kaldı; kavramın tam kapsamı olmadan iki dilli eşdeğerlik değerlendirilemez.",
+  "qa.rationale.missingPreferred": "{id} kaynak kavramının (\"{surface}\") kayıtlı \"{language}\" biçimi eşleştirilmiş hedef bölümde bulunamadı; kayıtlı tercih edilen hedef biçim \"{suggestion}\".",
+  "qa.rationale.missingManual": "{id} kaynak kavramının (\"{surface}\") kayıtlı \"{language}\" biçimi eşleştirilmiş hedef bölümde bulunamadı (elle inceleyin; biçimbilimsel çekim veya farklı ifadeyle anlatım söz konusu olabilir).",
+  "qa.rationale.targetOnly": "{id} hedef kavramı (\"{surface}\") hedef bölümde gözlendi; eşleştirilmiş kaynak bölümde kayıtlı \"{language}\" kavram eşleşmesi bulunmadı.",
+  "qa.rationale.sourcePlaceholder": "\"{surface}\" yer tutucusu \"{segment}\" kaynak bölümünde bulunuyor, ancak eşleştirilmiş hedef bölümde yok.",
+  "qa.rationale.targetPlaceholder": "\"{surface}\" yer tutucusu \"{segment}\" hedef bölümünde bulunuyor, ancak eşleştirilmiş kaynak bölümde yok.",
+  "qa.rationale.sourceNumber": "\"{segment}\" kaynak bölümündeki \"{surface}\" sayısal/yüzdelik ifadesinin eşleştirilmiş hedef bölümde eşdeğer normalleştirilmiş sayısal değeri yok (bilinçli lokalizasyon, yuvarlama veya birim dönüşümü insan incelemesi gerektirir).",
+  "qa.rationale.targetNumber": "\"{segment}\" hedef bölümündeki \"{surface}\" sayısal/yüzdelik ifadesinin eşleştirilmiş kaynak bölümde eşdeğer normalleştirilmiş sayısal değeri yok (bilinçli lokalizasyon, yuvarlama veya birim dönüşümü insan incelemesi gerektirir)."
 };
 
 export const UI_MESSAGES = { en: EN, tr: TR } as const;
