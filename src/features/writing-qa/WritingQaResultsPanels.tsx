@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentQaEngineCopy } from './qa-result-copy';
 
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import type { QaAuditResult } from '@/domain/writing-qa';
@@ -99,7 +100,7 @@ export function WritingQaPhrasesTabPanel({ result }: { readonly result: QaAuditR
 }
 
 export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAuditResult }) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <div className="stack-md" data-testid="qa-coverage-panel">
       <div className="table-wrap">
@@ -130,7 +131,7 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
                   </span>
                 </td>
                 <td className="mono">{c.findingCount}</td>
-                <td className="small">{c.summary}</td>
+                <td className="small">{presentQaEngineCopy(locale, c.summary)}</td>
               </tr>
             ))}
           </tbody>
@@ -155,7 +156,7 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
         <h3>{t('qa.results.limits')}</h3>
         <ul className="preview-list">
           {result.limitations.map((lim) => (
-            <li key={lim}>{lim}</li>
+            <li key={lim}>{presentQaEngineCopy(locale, lim)}</li>
           ))}
         </ul>
       </div>

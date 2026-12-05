@@ -9,6 +9,7 @@ import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentQaEngineCopy } from './qa-result-copy';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { BilingualAlignmentPanel } from './BilingualAlignmentPanel';
@@ -134,7 +135,7 @@ export function WritingQaWorkspace() {
   const [alignmentReset,setAlignmentReset]=useState(0);
   const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
   const [libraryLoadError, setLibraryLoadError] = useState<string | null>(null);
-  const [focusedSessionDocBanner, setFocusedSessionDocBanner] = useState<string | null>(null);
+  const [focusedSessionDocBanner, setFocusedSessionDocBanner] = useState<'qa.workspace.sourceFocus' | 'qa.workspace.targetFocus' | null>(null);
 
   // Policy portable upload state
   const [policyUploadConsent, setPolicyUploadConsent] = useState(false);
@@ -215,11 +216,11 @@ export function WritingQaWorkspace() {
       if (intent.role === 'target') {
         controller.setMode('bilingual-pair');
         setFocusedSessionDocBanner(
-          'Focused active target session document (read-only navigation).',
+          'qa.workspace.targetFocus',
         );
       } else {
         setFocusedSessionDocBanner(
-          'Focused active source session document (read-only navigation).',
+          'qa.workspace.sourceFocus',
         );
       }
     }
@@ -391,9 +392,9 @@ export function WritingQaWorkspace() {
           </div>
         </div>
 
-        <section className="panel task-navigation stack-xs" aria-label="Writing Studio tasks">
+        <section className="panel task-navigation stack-xs" aria-label={t('qa.workspace.tasks')}>
           <div className="row-inline task-navigation-row">
-            <div className="tabs" role="tablist" aria-label="QA Mode">
+            <div className="tabs" role="tablist" aria-label={t('qa.workspace.mode')}>
               <button
                 type="button"
                 role="tab"
@@ -423,14 +424,13 @@ export function WritingQaWorkspace() {
         {documentContext.source && (
           <div className="d-session-strip" data-testid="studio-shared-document-strip">
             <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-              <span className="tag tag-green">Temporary document loaded</span>
+              <span className="tag tag-green">{t('qa.workspace.temporary')}</span>
               <strong className="small">
                 {documentContext.discoverSession.sourceTitle ||
-                  `Shared ${documentContext.source.parsedDocument.format.toUpperCase()} document`}
+                  `${t('qa.workspace.shared')} ${documentContext.source.parsedDocument.format.toUpperCase()} ${t('qa.workspace.document')}`}
               </strong>
               <span className="small muted">
-                {documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16
-                chars · in browser memory only
+                {documentContext.source.parsedDocument.text.length.toLocaleString(locale)} {t('qa.workspace.memory')}
               </span>
             </div>
             <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
@@ -446,14 +446,14 @@ export function WritingQaWorkspace() {
                   controller.setSingleText(documentContext.source!.parsedDocument.text);
                 }}
               >
-                Use in Manuscript QA
+                {t('qa.workspace.useShared')}
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => documentContext.clear('source')}
               >
-                Clear
+                {t('qa.workspace.clear')}
               </button>
             </div>
           </div>
@@ -463,7 +463,7 @@ export function WritingQaWorkspace() {
         <div
           className="banner banner-warning"
           role="region"
-          aria-label="Session-only advisory boundary"
+          aria-label={t('qa.workspace.boundary')}
           data-testid="writing-qa-session-warning"
           style={{ marginBottom: 0 }}
         >
@@ -474,20 +474,20 @@ export function WritingQaWorkspace() {
 
         {libraryLoadError && (
           <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
-            <strong>Canonical library read error:</strong> {libraryLoadError}
+            <strong>{t('qa.workspace.libraryError')}</strong> {libraryLoadError}
           </div>
         )}
 
         {focusedSessionDocBanner && (
           <div className="banner banner-info focused-record-highlight" role="status">
             <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
-              <span>{focusedSessionDocBanner}</span>
+              <span>{t(focusedSessionDocBanner)}</span>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => setFocusedSessionDocBanner(null)}
               >
-                Dismiss
+                {t('qa.workspace.dismiss')}
               </button>
             </div>
           </div>
@@ -820,8 +820,7 @@ export function WritingQaWorkspace() {
                   }
                 />
                 <span>
-                  Opt-in Turkish morphology advisories (tr-morph-v3 — requires reviewed lexical
-                  classification; compound, possessive &amp; softening hypotheses stay advisory)
+                  {t('qa.workspace.trMorph')}
                 </span>
               </label>
               <label className="checkbox-row">
@@ -834,7 +833,7 @@ export function WritingQaWorkspace() {
                   }
                 />
                 <span>
-                  Opt-in English inflection &amp; sentence-initial case advisories (en-morph-v1)
+                  {t('qa.workspace.enMorph')}
                 </span>
               </label>
               {state.format === 'markdown' && (
@@ -848,8 +847,7 @@ export function WritingQaWorkspace() {
                     }
                   />
                   <span>
-                    Opt-in academic Markdown exclusion (md-academic-v1 — excludes math/citations/LaTeX
-                    from prose &amp; terminology while preserving numeric QA access)
+                    {t('qa.workspace.markdown')}
                   </span>
                 </label>
               )}
@@ -863,8 +861,7 @@ export function WritingQaWorkspace() {
                 <div>
                   <strong>{t('qa.policy')}</strong>
                   <p className="muted small" style={{ margin: 0 }}>
-                    Load the WP05 synthetic sample or upload a SHA-256 verified WP05 portable JSON
-                    (&le; 2 MiB). Archived phrases and inactive rules are automatically excluded.
+                    {t('qa.workspace.policyBody')}
                   </p>
                 </div>
                 <div className="row-inline">
@@ -893,7 +890,7 @@ export function WritingQaWorkspace() {
                         setPolicyStatusNotice(null);
                       }}
                     >
-                      Clear policy
+                      {t('qa.workspace.clearPolicy')}
                     </button>
                   )}
                 </div>
@@ -906,10 +903,10 @@ export function WritingQaWorkspace() {
                     checked={policyUploadConsent}
                     onChange={(e) => setPolicyUploadConsent(e.target.checked)}
                   />
-                  <span>Synthetic-only consent for portable WP05 JSON upload</span>
+                  <span>{t('qa.workspace.policyConsent')}</span>
                 </label>
                 <label className="btn btn-sm">
-                  Upload WP05 Portable JSON
+                  {t('qa.workspace.uploadPolicy')}
                   <input
                     type="file"
                     accept="application/json,.json"
@@ -922,7 +919,7 @@ export function WritingQaWorkspace() {
               {state.policyWorkspace && (
                 <div className="form-grid">
                   <div className="field">
-                    <label htmlFor="qa-policy-profile">Active editorial profile</label>
+                    <label htmlFor="qa-policy-profile">{t('qa.workspace.profile')}</label>
                     <select
                       id="qa-policy-profile"
                       className="select"
@@ -940,11 +937,11 @@ export function WritingQaWorkspace() {
                     </select>
                   </div>
                   <div className="field">
-                    <label>Loaded policy summary</label>
+                    <label>{t('qa.workspace.policySummary')}</label>
                     <div className="small muted">
                       {state.loadedPolicy
-                        ? `${state.loadedPolicy.literalRules.length} active literal rule(s), ${state.loadedPolicy.preferredVariants.length} active phrase variant(s), ${state.loadedPolicy.conflicts.length} conflict(s), rev ${state.loadedPolicy.workspaceRevision}.`
-                        : 'No profile selected.'}
+                        ? t('qa.workspace.profileCounts').replace('{rules}', String(state.loadedPolicy.literalRules.length)).replace('{variants}', String(state.loadedPolicy.preferredVariants.length)).replace('{conflicts}', String(state.loadedPolicy.conflicts.length)).replace('{revision}', String(state.loadedPolicy.workspaceRevision))
+                        : t('qa.workspace.noProfile')}
                     </div>
                   </div>
                 </div>
@@ -967,7 +964,7 @@ export function WritingQaWorkspace() {
 
           {state.errorMessage && (
             <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
-              <strong>QA Audit Notice:</strong> {state.errorMessage}
+              <strong>{t('qa.workspace.auditNotice')}</strong> {state.errorMessage}
             </div>
           )}
         </section>
@@ -986,18 +983,18 @@ export function WritingQaWorkspace() {
                   {t('qa.results')} ({state.result.findings.length})
                 </h2>
                 <p className="muted small" style={{ margin: 0 }}>
-                  {state.result.noQualityScoreDisclosure}
+                  {presentQaEngineCopy(locale, state.result.noQualityScoreDisclosure)}
                 </p>
               </div>
               <div className="row-inline">
                 <span className="tag tag-mono">
-                  Digest: {state.result.inputDigest.slice(0, 12)}
+                  {t('qa.workspace.digest')} {state.result.inputDigest.slice(0, 12)}
                 </span>
                 <span className="tag">
-                  Expr scanned: {state.result.selectedExpressionCount}
+                  {t('qa.workspace.scanned')} {state.result.selectedExpressionCount}
                 </span>
                 <span className="tag">
-                  Glossary concepts: {state.result.scopedGlossary.length}
+                  {t('qa.workspace.glossaryCount')} {state.result.scopedGlossary.length}
                 </span>
               </div>
             </div>
@@ -1009,7 +1006,7 @@ export function WritingQaWorkspace() {
                 data-testid="qa-incomplete-banner"
                 style={{ marginBottom: 0 }}
               >
-                <strong>Incomplete Audit (Export Blocked):</strong>{' '}
+                <strong>{t('qa.workspace.incomplete')}</strong>{' '}
                 {state.result.incompleteReason}
               </div>
             )}
@@ -1018,18 +1015,18 @@ export function WritingQaWorkspace() {
             <div className="stack-sm" data-testid="qa-context-viewer">
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <span className="small">
-                  <strong>Read-only exact UTF-16 span highlight</strong>
+                  <strong>{t('qa.workspace.spanHighlight')}</strong>
                   {selectedFinding ? (
                     <>
                       {' '}
-                      — selected: <span className="mono">{selectedFinding.kind}</span>{' '}
-                      (<span className="mono">{selectedFinding.observedSurface || 'segment'}</span>)
+                      — {t('qa.workspace.selected')} <span className="mono">{t(`qa.kind.${selectedFinding.kind}`)}</span>{' '}
+                      (<span className="mono">{selectedFinding.observedSurface || t('qa.workspace.segment')}</span>)
                     </>
                   ) : null}
                 </span>
                 {selectedFinding?.protectedOverlap && (
                   <span className="tag tag-amber">
-                    Protected Canonical Span — Replacement Disabled
+                    {t('qa.workspace.protectedSpan')}
                   </span>
                 )}
               </div>
@@ -1102,7 +1099,7 @@ export function WritingQaWorkspace() {
             />
 
             {/* Result Sub-tabs */}
-            <div className="tabs" role="tablist" aria-label="QA Result Views">
+            <div className="tabs" role="tablist" aria-label={t('qa.workspace.views')}>
               <button
                 type="button"
                 role="tab"
@@ -1203,11 +1200,9 @@ export function WritingQaWorkspace() {
           </section>
         ) : (
           <section className="empty-state" data-testid="qa-empty-results">
-            <h3>No active audit result</h3>
+            <h3>{t('qa.workspace.empty')}</h3>
             <p>
-              Enter synthetic text (or load a synthetic fixture above) and click{' '}
-              <strong>Run Advisory QA</strong>. All inputs and results remain session-only in memory
-              and clear automatically on page reload.
+              {t('qa.workspace.emptyBody')}
             </p>
           </section>
         )}
