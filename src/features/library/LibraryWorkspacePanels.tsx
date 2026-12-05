@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentRetrievalRejection } from '@/features/ui-locale/retrieval-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 
 import type { Dispatch, SetStateAction } from 'react';
@@ -227,7 +228,7 @@ export function LibraryContextualResults({
   onCancelSemanticSearch: () => void;
   onInspectConcept: (conceptId: string, expressionId: string | null | undefined) => void;
 }) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <div
       className="collapsible-drawer stack-sm"
@@ -255,7 +256,7 @@ export function LibraryContextualResults({
               : t('retrieval.contextLexical').replace('{total}', String(contextualSearchReport.coverage.totalEligibleCount)).replace('{mode}', String(lookupMode))}
             {contextualSearchReport.denseRejectionReason && (
               <span style={{ color: 'var(--d-warning)', marginLeft: '0.35rem' }}>
-                ({contextualSearchReport.denseRejectionReason})
+                ({presentRetrievalRejection(locale, contextualSearchReport.denseRejectionReason)})
               </span>
             )}
           </div>
@@ -353,12 +354,12 @@ export function LibraryContextualResults({
                     </span>
                     {sug.matchedField && (
                       <span className="tag tag-mono">
-                        {t('retrieval.field')} {sug.matchedField}
+                        {t('retrieval.field')} {t(`retrieval.fieldLabel.${sug.matchedField}`)}
                       </span>
                     )}
                     <span className="tag">
                       {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
-                        ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
+                        ? `RRF ${sug.rrfScore.toFixed(4)} · ${t('retrieval.localModelLabel')}`
                         : `${t('retrieval.lexical')} ${sug.similarity.toFixed(3)} · ${t('retrieval.lexicalAdvisory')}`}
                     </span>
                   </div>

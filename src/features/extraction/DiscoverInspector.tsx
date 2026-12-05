@@ -2,6 +2,7 @@
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentCandidateSignal } from './candidate-quality-copy';
+import { presentRetrievalExplanation, presentRetrievalRejection } from '@/features/ui-locale/retrieval-copy';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
@@ -806,7 +807,7 @@ export function DiscoverInspector({
               : t('retrieval.lexicalCoverage').replace('{total}', String(hybridCoverage.totalEligibleCount)).replace('{query}', String(ephemeralQueryRecord ? t('retrieval.ready') : t('retrieval.notRun')))}
             {hybridCoverage.denseRejectionReason && (
               <div style={{ color: 'var(--d-warning)', marginTop: '0.15rem' }}>
-                {t('retrieval.fallback')} {hybridCoverage.denseRejectionReason}
+                {t('retrieval.fallback')} {presentRetrievalRejection(locale, hybridCoverage.denseRejectionReason)}
               </div>
             )}
           </div>
@@ -865,9 +866,9 @@ export function DiscoverInspector({
                       </span>
                       <span className="tag">
                         {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
-                          ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
+                          ? `RRF ${sug.rrfScore.toFixed(4)} · ${t('retrieval.localModelLabel')}`
                           : sug.sourceKind === 'local-embeddinggemma2-sts'
-                            ? `Cosine ${sug.similarity.toFixed(3)} · Local EmbeddingGemma 2 (STS)`
+                            ? `${t('retrieval.cosineLabel')} ${sug.similarity.toFixed(3)} · ${t('retrieval.localModelLabel')} (STS)`
                             : `${sug.exactCaseMatched ? t('retrieval.exactShort') : `${t('retrieval.lexical')} ${sug.similarity.toFixed(3)}`} · ${t('retrieval.lexicalAdvisory')}`}
                       </span>
                     </div>
@@ -886,7 +887,7 @@ export function DiscoverInspector({
                     </div>
                   )}
                   <div className="muted small" style={{ marginTop: '0.15rem' }}>
-                    {sug.explanation} &middot; <em>{t('inspector.unverified')}</em>
+                    {presentRetrievalExplanation(locale, sug)} &middot; <em>{t('inspector.unverified')}</em>
                   </div>
                   {activeOccurrence && (
                     <div className="row-inline" style={{ gap: '0.35rem', marginTop: '0.3rem' }}>
