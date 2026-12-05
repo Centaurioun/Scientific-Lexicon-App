@@ -715,7 +715,7 @@ export function BilingualAlignmentPanel({
 
       {proposals && reviewStats && (
         <div className="stack-sm">
-          <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
+          <div className="row-inline" data-testid="alignment-review-coverage" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
             <span className="tag tag-green">Reviewed pairs: {reviewStats.reviewed}</span>
             <span className="tag">Heuristic (pending): {reviewStats.heuristic}</span>
             <span className="tag tag-amber">
@@ -822,17 +822,23 @@ export function BilingualAlignmentPanel({
                 </div>
 
                 <div className="form-grid">
-                  <div className="source-context-box reading-passage">
+                  <div className="alignment-passage stack-xs">
+                    <strong className="small">Source passage</strong>
+                    <div className="source-context-box reading-passage">
                     {item.sourceIds
                       .map((id) => source.find((part) => part.id === id)?.text)
                       .filter(Boolean)
                       .join('\n\n') || 'Unmatched source segment'}
+                    </div>
                   </div>
-                  <div className="source-context-box reading-passage">
+                  <div className="alignment-passage stack-xs">
+                    <strong className="small">Target passage</strong>
+                    <div className="source-context-box reading-passage">
                     {item.targetIds
                       .map((id) => target.find((part) => part.id === id)?.text)
                       .filter(Boolean)
                       .join('\n\n') || 'Unmatched target segment'}
+                    </div>
                   </div>
                 </div>
 

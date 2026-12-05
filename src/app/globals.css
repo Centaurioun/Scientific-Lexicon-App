@@ -1710,3 +1710,14 @@ footer {
   .discover-workspace .discover-three-pane-grid[data-layout="reading"] { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
   .discover-workspace .discover-three-pane-grid[data-layout="reading"] > .discover-inspector-col { grid-column: 1 / -1; }
 }
+
+/* UXP-05: aligned academic task strip, selected Phrasebank entry and Turkish evidence. */
+.task-navigation-row { flex-wrap: wrap; justify-content: space-between; }
+.task-navigation p { margin: 0; }
+.alignment-passage { min-width: 0; }
+.alignment-passage .reading-passage { overflow-wrap: anywhere; }
+.phrasebank-register-row[data-selected="true"] { border-color: var(--d-primary); background: var(--d-primary-soft); }
+.phrasebank-register-row { padding: .65rem .85rem; }
+.phrasebank-register-row .concept-card-header, .phrasebank-register-row .actions-nowrap { flex-wrap: wrap; }
+.phrasebank-inspector-column, .turkish-context-grid > * { min-width: 0; overflow-wrap: anywhere; }
+.phrasebank-inspector-column h2 { overflow-wrap: anywhere; }
