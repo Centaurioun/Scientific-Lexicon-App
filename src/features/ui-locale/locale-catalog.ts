@@ -2165,7 +2165,19 @@ const EN = {
   "ai.billing.openai": "Uses authorized OpenAI Responses API credential or manual ChatGPT packet exchange.",
   "ai.billing.claude": "Billed separately via Anthropic Console API key usage when authorized.",
   "ai.billing.unknown": "Provider usage and billing details are not verified.",
-  "ai.setup.manual": "Always available offline without external credentials. Reviews all candidate groups locally; does not interpret free-text instructions."
+  "ai.setup.manual": "Always available offline without external credentials. Reviews all candidate groups locally; does not interpret free-text instructions.",
+  "qa.rationale.variantProtected": "Canonical {roles} variant \"{surface}\" is protected by an active user-confirmed assertion; review manually without automated replacement.",
+  "qa.rationale.variantIncomplete": "Canonical {roles} variant \"{surface}\" observed; replacement suggestion is suppressed fail-closed because protected canonical expression coverage is {status}.",
+  "qa.rationale.variantPreferred": "Canonical {roles} variant \"{surface}\" observed; unambiguous preferred form in scope is \"{suggestion}\".",
+  "qa.rationale.variantNoPreferred": "Canonical {roles} variant \"{surface}\" observed; no single unambiguous preferred replacement is available in this language scope.",
+  "qa.rationale.caseMismatch": "Pure-ASCII capitalization difference detected: \"{surface}\" differs in case from registered expression \"{suggestion}\" (Turkish/symbolic forms are never silently folded).",
+  "qa.rationale.editorialProtected": "Editorial rule \"{rule}\" ({kind}) matched \"{surface}\", which overlaps a protected user-confirmed canonical expression; replacement suggestion is suppressed.",
+  "qa.rationale.editorialIncomplete": "Editorial rule \"{rule}\" ({kind}) matched \"{surface}\"; replacement suggestion is suppressed fail-closed because protected canonical expression coverage is {status}.",
+  "qa.rationale.phraseRepeat": "Exact phrasebank variant \"{surface}\" repeats {count} times in the analyzed text; consider stylistic variation if appropriate (advisory only).",
+  "qa.rationale.possibleMismatch": "Possible terminology mismatch in paired segment \"{segment}\": source concept {sourceId} (\"{sourceSurface}\") is absent on the target side while unpaired target concept {targetId} (\"{targetSurface}\") appears.",
+  "qa.rationaleCoverage.complete": "complete",
+  "qa.rationaleCoverage.incomplete": "incomplete",
+  "qa.rationaleCoverage.unavailable": "unavailable"
 } as const;
 export type UiMessageKey = keyof typeof EN;
 const TR: Record<UiMessageKey, string> = {
@@ -4325,7 +4337,19 @@ const TR: Record<UiMessageKey, string> = {
   "ai.billing.openai": "Yetkilendirilmiş OpenAI Responses API kimlik bilgisi veya elle ChatGPT paket alışverişi kullanılır.",
   "ai.billing.claude": "Yetkilendirildiğinde Anthropic Console API anahtarı kullanımı üzerinden ayrı ücretlendirilir.",
   "ai.billing.unknown": "Sağlayıcı kullanım ve ücretlendirme ayrıntıları doğrulanmadı.",
-  "ai.setup.manual": "Harici kimlik bilgisi olmadan çevrimdışı kullanılabilir. Tüm aday gruplarını yerel olarak inceler; serbest metin talimatlarını yorumlamaz."
+  "ai.setup.manual": "Harici kimlik bilgisi olmadan çevrimdışı kullanılabilir. Tüm aday gruplarını yerel olarak inceler; serbest metin talimatlarını yorumlamaz.",
+  "qa.rationale.variantProtected": "Kanonik {roles} varyantı \"{surface}\", etkin kullanıcı doğrulamasıyla korunmaktadır; otomatik değiştirme olmadan elle inceleyin.",
+  "qa.rationale.variantIncomplete": "Kanonik {roles} varyantı \"{surface}\" gözlendi; korunan kanonik ifade kapsamı {status} olduğu için değiştirme önerisi güvenli biçimde engellendi.",
+  "qa.rationale.variantPreferred": "Kanonik {roles} varyantı \"{surface}\" gözlendi; kapsamda belirsizlik taşımayan tercih edilen biçim \"{suggestion}\".",
+  "qa.rationale.variantNoPreferred": "Kanonik {roles} varyantı \"{surface}\" gözlendi; bu dil kapsamında belirsizlik taşımayan tek bir tercih edilen alternatif bulunmuyor.",
+  "qa.rationale.caseMismatch": "Yalnızca ASCII harf biçimi farkı saptandı: \"{surface}\", kayıtlı \"{suggestion}\" ifadesinden büyük/küçük harf bakımından farklıdır (Türkçe ve simgesel biçimler sessizce dönüştürülmez).",
+  "qa.rationale.editorialProtected": "\"{rule}\" editoryal kuralı ({kind}), kullanıcı tarafından doğrulanmış korunan kanonik ifadeyle örtüşen \"{surface}\" biçimiyle eşleşti; değiştirme önerisi engellendi.",
+  "qa.rationale.editorialIncomplete": "\"{rule}\" editoryal kuralı ({kind}), \"{surface}\" biçimiyle eşleşti; korunan kanonik ifade kapsamı {status} olduğu için değiştirme önerisi güvenli biçimde engellendi.",
+  "qa.rationale.phraseRepeat": "Tam akademik ifade varyantı \"{surface}\", incelenen metinde {count} kez tekrarlanıyor; uygunsa üslup çeşitliliğini değerlendirin (yalnızca öneri).",
+  "qa.rationale.possibleMismatch": "Eşleştirilmiş \"{segment}\" bölümünde olası terminoloji uyuşmazlığı: {sourceId} kaynak kavramı (\"{sourceSurface}\") hedefte bulunmazken eşleşmemiş {targetId} hedef kavramı (\"{targetSurface}\") görülüyor.",
+  "qa.rationaleCoverage.complete": "tam",
+  "qa.rationaleCoverage.incomplete": "eksik",
+  "qa.rationaleCoverage.unavailable": "kullanılamaz"
 };
 
 export const UI_MESSAGES = { en: EN, tr: TR } as const;

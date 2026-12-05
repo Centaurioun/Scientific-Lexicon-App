@@ -36,3 +36,33 @@ describe('B06B finding rationale presentation', () => {
     expect(presentQaFindingRationale('tr', literal)).toContain('"CD4+ {id}"');
   });
 });
+
+describe('B06B remaining structured rationale variants', () => {
+  it('distinguishes protected, incomplete and preferred variant outcomes', () => {
+    const finding: QaFinding = { ...base, kind: 'nonpreferred-variant-use',
+      rationale: 'Canonical alternative/nonpreferred variant "CD4+" is protected by an active user-confirmed assertion; review manually without automated replacement.' };
+    expect(presentQaFindingRationale('tr', finding)).toContain('otomatik değiştirme olmadan');
+    const blocked: QaFinding = { ...finding, protectedOverlap: false,
+      rationale: 'Canonical alternative variant "CD4+" observed; replacement suggestion is suppressed fail-closed because protected canonical expression coverage is incomplete.' };
+    expect(presentQaFindingRationale('tr', blocked)).toContain('kapsamı eksik');
+    const preferred: QaFinding = { ...blocked, suggestedForm: 'CD4 receptor',
+      rationale: 'Canonical alternative variant "CD4+" observed; unambiguous preferred form in scope is "CD4 receptor".' };
+    expect(presentQaFindingRationale('tr', preferred)).toContain('"CD4 receptor"');
+    expect(presentQaFindingRationale('tr', { ...preferred, protectedOverlap: true })).toBe(preferred.rationale);
+  });
+  it('keeps repetition counts and exact quoted surfaces', () => {
+    const surface = 'CD4+ {count} "cells"';
+    const finding: QaFinding = { ...base, category: 'phrasebank', kind: 'phrase-repetition-advisory',
+      observedSurface: surface, rationale: 'Exact phrasebank variant "' + surface + '" repeats 12 times in the analyzed text; consider stylistic variation if appropriate (advisory only).' };
+    expect(presentQaFindingRationale('tr', finding)).toContain('"' + surface + '", incelenen metinde 12 kez');
+    expect(presentQaFindingRationale('tr', { ...finding, observedSurface: 'p53' })).toBe(finding.rationale);
+  });
+  it('preserves source/target identity even when concept IDs are sorted', () => {
+    const finding: QaFinding = { ...base, category: 'bilingual', kind: 'bilingual-possible-mismatch',
+      side: 'pair', segmentId: 's1', conceptIds: ['a-target', 'z-source'],
+      targetSpan: { start: 0, end: 3, surface: 'p53' },
+      rationale: 'Possible terminology mismatch in paired segment "s1": source concept z-source ("CD4+") is absent on the target side while unpaired target concept a-target ("p53") appears.' };
+    expect(presentQaFindingRationale('tr', finding)).toContain('z-source kaynak kavramı ("CD4+")');
+    expect(presentQaFindingRationale('tr', finding)).toContain('a-target hedef kavramı ("p53")');
+  });
+});
