@@ -1731,3 +1731,18 @@ footer {
 .review-workspace h2[id], .data-management-workspace h2[id], .data-management-workspace h3[id] { scroll-margin-top:5rem; }
 .backup-recovery-grid > * { min-width:0; overflow-wrap:anywhere; }
 @media(max-width:900px) { .backup-recovery-grid { grid-template-columns:minmax(0,1fr); } }
+
+/* UXP-07: viewport-aware workbench containment. No clipping at document level. */
+@media (min-width:1440px) {
+  .discover-workspace .discover-three-pane-grid[data-layout="research"] { grid-template-columns:minmax(0,.95fr) minmax(0,1.35fr) minmax(0,.85fr); }
+  .discover-workspace .discover-three-pane-grid[data-layout="research"] > .discover-inspector-col { grid-column:auto; }
+}
+.workspace-container .workbench-grid > *, .workspace-container .workbench-grid-equal > *, .workspace-container-wide .workbench-grid > *, .workspace-container-wide .workbench-grid-equal > * { min-width:0; }
+@media (max-width:640px) {
+  .workspace-container .form-grid, .workspace-container-wide .form-grid { grid-template-columns:minmax(0,1fr); }
+  .workspace-container .workbench-grid, .workspace-container .workbench-grid-equal, .workspace-container-wide .workbench-grid, .workspace-container-wide .workbench-grid-equal { grid-template-columns:minmax(0,1fr); }
+  .workspace-container .workspace-header, .workspace-container-wide .workspace-header { flex-wrap:wrap; }
+  .workspace-container .panel, .workspace-container-wide .panel { min-width:0; overflow-wrap:anywhere; }
+  .workspace-container .actions-nowrap, .workspace-container-wide .actions-nowrap { flex-wrap:wrap; }
+  .workspace-container .table-wrap, .workspace-container-wide .table-wrap { max-width:100%; }
+}

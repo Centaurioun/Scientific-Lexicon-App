@@ -170,8 +170,9 @@ export function ExtractionWorkspace() {
   const [processingLimitsReady, setProcessingLimitsReady] = useState(false);
   const [processingLimitsNotice, setProcessingLimitsNotice] = useState<string | null>(null);
 
-  // PR05: Collapsible advanced settings drawer (open by default so existing settings controls stay accessible)
+  // UXP-04: advanced analysis controls are explicit and initially collapsed.
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
+  const [sourceSetupCollapsed, setSourceSetupCollapsed] = useState(false);
   const initialSessionLayout = getSessionDiscoverLayoutMode();
   const [primaryLayout, setPrimaryLayout] = useState<'research' | 'reading'>(() =>
     initialSessionLayout === 'reading' ? 'reading' : 'research',
@@ -1950,7 +1951,7 @@ export function ExtractionWorkspace() {
           </div>
         )}
 
-        {run && <div className="banner banner-warning small" role="note" data-testid="discover-invalidation-warning">Editing the source or analysis policy clears this run, its unsaved selections and staged review. Review or save approved changes first. Switching Research / Reading or changing display filters does not clear the run.</div>}
+        {run && <div className="banner banner-warning small" role="note" data-testid="discover-invalidation-warning">Editing the source or analysis policy invalidates this run and can discard unsaved selections and staged review. Finish reviewing changes first. Switching Research / Reading or changing display filters does not clear the run.</div>}
 
         {showAdvancedSettings && (
           <>
@@ -1985,6 +1986,11 @@ export function ExtractionWorkspace() {
           </>
         )}
 
+        {run && <div className="row-inline" style={{justifyContent:'space-between'}}>
+          <button type="button" className="btn btn-sm" data-testid="discover-toggle-source-setup" aria-expanded={!sourceSetupCollapsed} aria-controls="discover-source-setup" onClick={() => setSourceSetupCollapsed(value => !value)}>{sourceSetupCollapsed ? 'Show source setup' : 'Collapse source setup'}</button>
+          <span className="small muted">{run.text.length.toLocaleString('en-US')} UTF-16 chars · existing analysis</span>
+        </div>}
+        <div id="discover-source-setup" hidden={Boolean(run && sourceSetupCollapsed)}>
         <DiscoverDocumentSetup
           processingLimits={processingLimits}
           sourceLanguage={sourceLanguage}
@@ -2036,6 +2042,7 @@ export function ExtractionWorkspace() {
           onCancelAnalysis={handleCancelAnalysis}
           onClearSession={handleClearSession}
         />
+        </div>
 
         {/* Results full-width 3-pane scientific workspace */}
         {run && snapshot && (

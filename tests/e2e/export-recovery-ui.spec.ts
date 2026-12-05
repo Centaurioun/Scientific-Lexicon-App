@@ -47,7 +47,7 @@ test.describe('C4: Export and recovery workspace', () => {
     // Navigate to Data Management
     await page.getByRole('link', { name: 'Data Management', exact: true }).click();
     await expect(
-      page.getByRole('heading', { name: 'Import, export and protect your workspace' }),
+      page.getByRole('heading', { name: 'Data Management', exact: true }),
     ).toBeVisible();
     await expect(page.getByText(/Browser storage is not a permanent backup/i)).toBeVisible();
     await expect(page.getByText(/recoverable backups are limited to 16 MiB/i)).toBeVisible();

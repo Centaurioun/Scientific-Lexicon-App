@@ -13,6 +13,11 @@ test('UXP-04 keeps one run across research, reading and display-only filters', a
   await expect(page.getByTestId('discover-invalidation-warning')).toBeVisible();
   const workbench = page.getByTestId('discover-review-workbench');
   await expect(workbench).toHaveAttribute('data-layout', 'research');
+  await page.getByTestId('discover-toggle-source-setup').click();
+  await expect(page.getByLabel('English scientific source text')).toBeHidden();
+  await expect(total).toHaveText(occurrences);
+  await page.getByTestId('discover-toggle-source-setup').click();
+  await expect(page.getByLabel('English scientific source text')).toBeVisible();
   await page.getByTestId('discover-mode-reading-btn').click();
   await expect(workbench).toHaveAttribute('data-layout', 'reading');
   await expect(total).toHaveText(occurrences);

@@ -616,7 +616,7 @@ export function EnrichmentWorkspace() {
               ['unspecified-role','Unspecified role'], ['undetermined-language','Undetermined language'], ['candidate-review','Candidate review / unasserted'],
             ] as const).map(([kind,label]) => <button type="button" key={kind} className="btn btn-sm" aria-pressed={viewState.taskKindFilter === kind} onClick={() => controller.setTaskKindFilter(kind)}>{label}</button>)}
           </div>
-          <p className="small muted">These filters inspect incomplete information; they do not select records, change packet scope or infer translations.</p>
+          <p className="small muted">No records are selected automatically. Choosing a specific task type also changes the packet objective and invalidates dependent evidence, packets and previews when that objective changes.</p>
           <div className="form-grid">
             <div className="field">
               <label htmlFor="f2-task-filter">Discovery filter</label>
