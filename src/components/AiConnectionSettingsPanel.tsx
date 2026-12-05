@@ -1,13 +1,13 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentProviderBadge, presentProviderSetup } from '@/features/ui-locale/ai-connection-copy';
 
 import React from 'react';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
 import { describeProviderConnectionBadge } from '@/features/ai-session/ai-session-store';
 import { LocalModelInstallCard } from '@/components/LocalModelInstallCard';
 
-const providerBadgeTr:Record<string,string>={"Status unverified":"Durum doğrulanmadı","Local · Available":"Yerel · Kullanılabilir","Configured · Caller auth closed":"Yapılandırıldı · Sunucu yetkisi kapalı","OAuth client only · Session token needed":"Yalnız OAuth istemcisi · Oturum belirteci gerekli","Credential prerequisite missing":"Kimlik bilgisi önkoşulu eksik","Configured · Session caller token required":"Yapılandırıldı · Oturum erişim belirteci gerekli","Configured · Reachable":"Yapılandırıldı · Erişim gözlemlendi","Unreachable · Gateway intercept":"Erişilemiyor · Ağ geçidi engeli","Configured · Reachability unverified":"Yapılandırıldı · Erişim doğrulanmadı"};
 
 export interface AiConnectionSettingsPanelProps {
   readonly compact?: boolean;
@@ -117,8 +117,7 @@ export function AiConnectionSettingsPanel({
             <span className="tag tag-green">{t('ai.available')}</span>
           </div>
           <div className="muted">
-            Discover Local Rule Review, Offline Packet Exchange, and Academic Studio Deterministic
-            QA always work offline with zero external transfer.
+            {t('ai.offlineBody')}
           </div>
         </div>
 
@@ -165,7 +164,7 @@ export function AiConnectionSettingsPanel({
                   }}
                 >
                   <strong>{p.displayName}</strong>
-                  <span className={badge.toneClass}>{locale==='tr'?(providerBadgeTr[badge.label]??t('ai.notChecked')):badge.label}</span>
+                  <span className={badge.toneClass}>{presentProviderBadge(locale, badge.label)}</span>
                 </div>
                 <dl className="settings-status-list">
                   <dt>{t('ai.configured')}</dt><dd>{p.configured?t('ai.yes'):t('ai.no')}</dd>
@@ -173,7 +172,7 @@ export function AiConnectionSettingsPanel({
                   <dt>{t('ai.auth')}</dt><dd>{t('ai.authBody')}</dd>
                   <dt>{t('ai.reachability')}</dt><dd>{badge.reachability==='reachable'&&p.lastSuccessfulRequestIso?t('ai.observed'):badge.reachability==='unreachable-gateway-intercept'?t('ai.blocked'):t('ai.unverified')}</dd>
                 </dl>
-                <details><summary>{t('shell.details')}</summary>{p.setupRequirementNote}</details>
+                <details><summary>{t('shell.details')}</summary>{presentProviderSetup(locale, p.setupRequirementNote)}</details>
                 {p.lastSuccessfulRequestIso && (
                   <div className="mono" style={{ marginTop: '0.25rem', fontSize: '0.72rem' }}>
                     {t('ai.lastResponse')} {p.lastSuccessfulRequestIso}
@@ -212,7 +211,7 @@ export function AiConnectionSettingsPanel({
             autoComplete="off"
             className="input"
             data-testid="ai-caller-access-token-input"
-            placeholder="Shared token matching server TERMFORGE_AI_ACCESS_TOKEN"
+            placeholder={t('ai.callerPlaceholder')}
             value={callerAccessToken}
             onChange={(e) => setCallerAccessToken(e.target.value)}
             style={{ width: '100%', marginTop: '0.25rem' }}
@@ -226,7 +225,7 @@ export function AiConnectionSettingsPanel({
             autoComplete="off"
             className="input"
             data-testid="ai-chatgpt-oauth-token-input"
-            placeholder="Session OAuth access token (when OPENAI_API_KEY is absent)"
+            placeholder={t('ai.oauthPlaceholder')}
             value={chatgptOauthToken}
             onChange={(e) => setChatgptOauthToken(e.target.value)}
             style={{ width: '100%', marginTop: '0.25rem' }}
@@ -235,7 +234,7 @@ export function AiConnectionSettingsPanel({
       </div>
 
       <div className="small muted" data-testid="ai-session-epoch-indicator">
-        {t('ai.epochBody')} <details><summary>{t('shell.details')}</summary>Epoch: {sessionEpoch}</details>
+        {t('ai.epochBody')} <details><summary>{t('shell.details')}</summary>{t('ai.epoch')} {sessionEpoch}</details>
       </div>
       </>}
     </div>

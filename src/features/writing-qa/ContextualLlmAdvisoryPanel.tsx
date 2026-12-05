@@ -2,6 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
+import { presentProviderBadge, presentProviderSetup, studioErrorKey, presentStudioDenseBlocked, presentStudioLocalMatch } from '@/features/ui-locale/ai-connection-copy';
+import { presentRetrievalAdvisoryLabel } from '@/features/ui-locale/retrieval-copy';
 import { ALLOWED_PROVIDER_MODELS } from '@/application/ai-providers';
 import { formatOptionalScopeKey } from '@/application/semantic-similarity';
 import {
@@ -149,8 +152,8 @@ export function ContextualLlmAdvisoryPanel({
     readonly digest: string;
   } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [omissionNotice, setOmissionNotice] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<UiMessageKey | null>(null);
+  const [omissionNotice, setOmissionNotice] = useState<number | null>(null);
   const [response, setResponse] = useState<StudioContextualAdvisoryResponse | null>(null);
 
   // FC-B08B: Local focused passage, terminology & Phrasebank context state
@@ -642,30 +645,28 @@ export function ContextualLlmAdvisoryPanel({
       onSuccess: (res) => {
         setResponse(res.advisory);
         if (res.rejectedItemCount > 0) {
-          setOmissionNotice(
-            `${res.rejectedItemCount} ungrounded advisory item(s) were filtered fail-closed.`,
-          );
+          setOmissionNotice(res.rejectedItemCount);
         }
         markProviderSuccess(provider);
       },
-      onError: ({ message }) => {
-        setErrorMessage(message);
+      onError: ({ category, message }) => {
+        setErrorMessage(studioErrorKey(category, message));
       },
     });
 
     setBusy(false);
     if (outcome.status === 'cancelled') {
-      setErrorMessage(outcome.errorMessage ?? 'Contextual advisory request cancelled.');
+      setErrorMessage('studio.error.cancelled');
     }
   };
 
   const handleCancelAdvisory = () => {
     controllerRef.current?.invalidateAndAbort();
     setBusy(false);
-    setErrorMessage('Contextual advisory request cancelled by user.');
+    setErrorMessage('studio.error.cancelUser');
   };
 
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <div
       className="panel stack-sm"
@@ -792,7 +793,7 @@ export function ContextualLlmAdvisoryPanel({
                   className="small muted"
                   data-testid="studio-local-dense-blocked-note"
                 >
-                  {localContextReport.denseTermbaseBlockedReason}
+                  {presentStudioDenseBlocked(locale, localContextReport.denseTermbaseBlockedReason)}
                 </span>
               )}
             </div>
@@ -804,7 +805,7 @@ export function ContextualLlmAdvisoryPanel({
                 data-testid="studio-local-query-error"
                 style={{ marginBottom: 0 }}
               >
-                {localQueryError}
+                {t('studio.localQueryFailure')}
               </div>
             )}
 
@@ -843,7 +844,7 @@ export function ContextualLlmAdvisoryPanel({
                           <span className="mono small muted">
                             [{item.expressions.join(', ')}]
                           </span>
-                          <span className="tag tag-indigo">{item.advisoryStatusLabel}</span>
+                          <span className="tag tag-indigo">{presentStudioLocalMatch(locale, item.advisoryStatusLabel)}</span>
                           {item.protectedByAssertion && (
                             <span className="tag tag-amber">{t('qa.findings.protected')}</span>
                           )}
@@ -909,13 +910,13 @@ export function ContextualLlmAdvisoryPanel({
                       >
                         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
                           <span className="tag tag-indigo">
-                            {IMRAD_SECTION_LABELS[pm.phrase.section]}
+                            {locale === 'en' ? IMRAD_SECTION_LABELS[pm.phrase.section] : t(`pb.section.${pm.phrase.section}`)}
                           </span>
                           <span className="tag">
-                            {RHETORICAL_FUNCTION_LABELS[pm.phrase.rhetoricalFunction]}
+                            {locale === 'en' ? RHETORICAL_FUNCTION_LABELS[pm.phrase.rhetoricalFunction] : t(`studio.rhetorical.${pm.phrase.rhetoricalFunction}`)}
                           </span>
                           <strong>{pm.hit.primarySurface}</strong>
-                          <span className="tag">{pm.hit.advisoryStatusLabel}</span>
+                          <span className="tag">{presentRetrievalAdvisoryLabel(locale, pm.hit.advisoryStatusLabel)}</span>
                         </div>
                       </div>
                     ))}
@@ -934,7 +935,7 @@ export function ContextualLlmAdvisoryPanel({
                               &rarr; {rm.rule.preferredReplacement}
                             </span>
                           )}
-                          <span className="tag">scope: {rm.rule.scopeSection}</span>
+                          <span className="tag">{t('studio.ruleScope')} {t(`pb.section.${rm.rule.scopeSection}`)}</span>
                           <span className="tag tag-mono">
                             {formatLanguageUse(rm.rule.language)}
                           </span>
@@ -963,7 +964,7 @@ export function ContextualLlmAdvisoryPanel({
         </div>
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
           <span className={badge.toneClass} data-testid="studio-llm-prerequisite-badge">
-            {!statusChecked ? t('studio.statusChecking') : badge.label}
+            {!statusChecked ? t('studio.statusChecking') : presentProviderBadge(locale, badge.label)}
           </span>
           <button
             type="button"
@@ -1011,8 +1012,7 @@ export function ContextualLlmAdvisoryPanel({
                   ? providerMeta?.siwcClientConfigured
                     ? t('studio.siwcRequired')
                     : t('studio.openaiRequired')
-                  : providerMeta?.setupRequirementNote ??
-                    t('studio.providerClosed')}{' '}
+                  : providerMeta ? presentProviderSetup(locale, providerMeta.setupRequirementNote) : t('studio.providerClosed')}{' '}
               {t('studio.offline')}
             </div>
           )}
@@ -1042,7 +1042,7 @@ export function ContextualLlmAdvisoryPanel({
                           !meta.hasServerCredential
                         ? t('studio.oauthOnly')
                         : meta.configured
-                          ? meta.lastSuccessfulRequestIso
+                          ? meta.reachabilityStatus === 'reachable' && meta.lastSuccessfulRequestIso
                             ? t('studio.reachable')
                             : t('studio.configured')
                           : t('studio.credentialMissing');
@@ -1186,18 +1186,18 @@ export function ContextualLlmAdvisoryPanel({
               data-testid="studio-llm-error-banner"
               style={{ marginBottom: 0 }}
             >
-              <strong>{t('studio.advisoryNotice')}</strong> {errorMessage}
+              <strong>{t('studio.advisoryNotice')}</strong> {t(errorMessage)}
             </div>
           )}
 
-          {omissionNotice && (
+          {omissionNotice !== null && omissionNotice > 0 && (
             <div
               className="banner banner-warning small"
               role="status"
               data-testid="studio-llm-omission-banner"
               style={{ marginBottom: 0 }}
             >
-              <strong>{t('studio.grounding')}</strong> {omissionNotice}
+              <strong>{t('studio.grounding')}</strong> {t('studio.omission').replace('{count}', String(omissionNotice))}
             </div>
           )}
 
@@ -1218,11 +1218,11 @@ export function ContextualLlmAdvisoryPanel({
                   <div key={item.advisoryId} className="concept-card stack-xs">
                     <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                       <div className="row-inline">
-                        <span className="tag tag-indigo">{item.status}</span>
+                        <span className="tag tag-indigo">{t(`studio.itemStatus.${item.status}`)}</span>
                         <strong className="mono small">{item.focusSurface}</strong>
                         {item.groundedConceptId && (
                           <span className="tag tag-mono">
-                            concept {item.groundedConceptId.slice(0, 8)}
+                            {t('studio.conceptLabel')} {item.groundedConceptId.slice(0, 8)}
                           </span>
                         )}
                       </div>
