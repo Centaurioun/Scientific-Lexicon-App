@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -53,6 +54,7 @@ export function stateBadgeClass(state: Occurrence['state']): string {
 
 export function qualityBadgeInfo(
   assessment: ScientificCandidateAssessment | undefined,
+  locale: UiLocale = 'en',
 ): { label: string; className: string } | null {
   if (!assessment) return null;
   switch (assessment.category) {
@@ -60,26 +62,26 @@ export function qualityBadgeInfo(
       return {
         label:
           assessment.priorityTier === 'high-priority'
-            ? 'New term · High priority'
-            : 'Scientific term',
+            ? translate(locale, 'candidateBadge.high')
+            : translate(locale, 'candidateBadge.scientific'),
         className: 'tag tag-accent',
       };
     case 'clinical-procedure':
-      return { label: 'Clinical / diagnostic', className: 'tag tag-accent' };
+      return { label: translate(locale, 'candidateBadge.clinical'), className: 'tag tag-accent' };
     case 'methods-or-statistics':
-      return { label: 'Methods / statistics', className: 'tag tag-indigo' };
+      return { label: translate(locale, 'candidateBadge.methods'), className: 'tag tag-indigo' };
     case 'abbreviation-or-symbol':
-      return { label: 'Symbol / formula', className: 'tag tag-indigo' };
+      return { label: translate(locale, 'candidateBadge.symbol'), className: 'tag tag-indigo' };
     case 'academic-phraseology':
-      return { label: 'Academic phrase', className: 'tag tag-amber' };
+      return { label: translate(locale, 'candidateBadge.phrase'), className: 'tag tag-amber' };
     case 'nested-subterm':
-      return { label: 'Nested subterm', className: 'tag tag-indigo' };
+      return { label: translate(locale, 'candidateBadge.nested'), className: 'tag tag-indigo' };
     case 'study-local-label':
-      return { label: 'Not recommended · Study label', className: 'tag' };
+      return { label: translate(locale, 'candidateBadge.study'), className: 'tag' };
     case 'uncertain':
-      return { label: 'Needs review', className: 'tag tag-amber' };
+      return { label: translate(locale, 'candidateBadge.review'), className: 'tag tag-amber' };
     case 'low-priority-fragment-or-noise':
-      return { label: 'Not recommended · Generic prose', className: 'tag' };
+      return { label: translate(locale, 'candidateBadge.noise'), className: 'tag' };
   }
 }
 
@@ -327,7 +329,7 @@ export function ReviewGroupCard({
   evidenceBySpan?: ReadonlyMap<string, CandidateEvidence>;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
-  const {t}=useUiLocale();
+  const {t,locale}=useUiLocale();
   const [subgroupPageByKey, setSubgroupPageByKey] = useState<Record<string, number>>({});
   const prevSubgroupsRef = useRef<PreviousSubgroupPaginationState[]>([]);
   const lastRevealRef = useRef<number>(revealOccurrenceSeq);
@@ -444,7 +446,7 @@ export function ReviewGroupCard({
 
   const primaryRank = group.primaryRankedCandidate;
   const showExactScoreQualifier = group.variants.length > 1 || group.subgroups.length > 1;
-  const qualityBadge = qualityBadgeInfo(qualityAssessment);
+  const qualityBadge = qualityBadgeInfo(qualityAssessment, locale);
 
   return (
     <article
