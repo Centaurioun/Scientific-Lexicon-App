@@ -72,3 +72,25 @@ test('Discover session scope and shortlist follow the locale without invalidatin
   await page.getByTestId('ui-locale-en').click();
   await expect(total).toHaveText(occurrenceCount);
 });
+
+test('manuscript QA finding labels follow locale without rerunning or modifying scientific findings', async ({ page }) => {
+  await page.goto('/writing-qa');
+  await page.getByTestId('toggle-synthetic-termbase-btn').click();
+  await page.getByTestId('load-synthetic-single-btn').click();
+  await page.getByTestId('run-qa-btn').click();
+  await expect(page.getByTestId('qa-results-section')).toBeVisible();
+  const finding = page.getByTestId('qa-finding-row-protected-expression-review').first();
+  await expect(finding).toContainText('PROTECTED');
+  await expect(finding).toContainText('pericementum');
+  const draft = await page.getByTestId('qa-single-textarea').inputValue();
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(finding).toContainText('KORUNAN');
+  await expect(finding).toContainText('Korunan ifade incelemesi');
+  await expect(finding).toContainText('pericementum');
+  await expect(page.locator('#qa-filter-cat option[value="terminology"]')).toHaveText('Terminoloji');
+  await page.getByTestId('qa-findings-table-toggle').click();
+  await expect(finding).toContainText('KORUNAN');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(finding).toContainText('PROTECTED');
+  await expect(page.getByTestId('qa-single-textarea')).toHaveValue(draft);
+});

@@ -1,21 +1,22 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import type { QaAuditResult } from '@/domain/writing-qa';
 
 export function WritingQaGlossaryTabPanel({ result }: { readonly result: QaAuditResult }) {
+  const { t } = useUiLocale();
   return (
     <div className="stack-sm" data-testid="qa-glossary-panel">
       <p className="muted small" style={{ margin: 0 }}>
-        Read-only scoped glossary listing <strong>only</strong> canonical concepts observed in the
-        analyzed text. Protected expressions are marked explicitly.
+        {t('qa.results.glossaryBody')}
       </p>
       {result.scopedGlossary.length === 0 ? (
         <div className="empty-state">
-          <h3>No canonical concepts observed</h3>
+          <h3>{t('qa.results.glossaryEmpty')}</h3>
           <p>
-            Load the read-only synthetic demo termbase or add expressions in your local Library to
-            populate a scoped glossary.
+            {t('qa.results.glossaryEmptyBody')}
           </p>
         </div>
       ) : (
@@ -23,11 +24,11 @@ export function WritingQaGlossaryTabPanel({ result }: { readonly result: QaAudit
           <table className="data-table">
             <thead>
               <tr>
-                <th>Concept ID</th>
-                <th>Observed Surfaces</th>
-                <th>Count</th>
-                <th>Flags</th>
-                <th>Registered Canonical Forms</th>
+                <th>{t('qa.results.conceptId')}</th>
+                <th>{t('qa.results.observed')}</th>
+                <th>{t('qa.results.count')}</th>
+                <th>{t('qa.results.flags')}</th>
+                <th>{t('qa.results.forms')}</th>
               </tr>
             </thead>
             <tbody>
@@ -38,15 +39,15 @@ export function WritingQaGlossaryTabPanel({ result }: { readonly result: QaAudit
                   <td className="mono">{g.occurrenceCount}</td>
                   <td>
                     <div className="row-inline">
-                      {g.ambiguous && <span className="tag tag-danger">Ambiguous</span>}
-                      {g.hasProtectedExpression && <span className="tag tag-amber">Protected</span>}
+                      {g.ambiguous && <span className="tag tag-danger">{t('qa.results.ambiguous')}</span>}
+                      {g.hasProtectedExpression && <span className="tag tag-amber">{t('qa.results.protected')}</span>}
                     </div>
                   </td>
                   <td className="small">
                     {g.expressions.map((e) => (
                       <div key={e.expressionId}>
-                        <span className="mono">{e.text}</span> ({e.languageLabel}, {e.role}
-                        {e.protectedByAssertion ? ', protected' : ''})
+                        <span className="mono">{e.text}</span> ({e.languageLabel}, {t(`termRole.${e.role}`)}
+                        {e.protectedByAssertion ? ', ' + t('qa.results.protected').toLocaleLowerCase() : ''})
                       </div>
                     ))}
                   </td>
@@ -61,20 +62,17 @@ export function WritingQaGlossaryTabPanel({ result }: { readonly result: QaAudit
 }
 
 export function WritingQaPhrasesTabPanel({ result }: { readonly result: QaAuditResult }) {
+  const { t } = useUiLocale();
   return (
     <div className="stack-sm" data-testid="qa-phrase-panel">
       <p className="muted small" style={{ margin: 0 }}>
-        Active non-archived WP05 phrasebank preferred variants filtered for language{' '}
-        <strong>{result.sourceLanguage}</strong> and section{' '}
-        <strong>{result.declaredSection}</strong>. Read-only reference only — never treated as
-        obligatory.
+        {t('qa.results.phraseBody').replace('{language}', t(`qa.resultLanguage.${result.sourceLanguage}`)).replace('{section}', t(`qa.sectionLabel.${result.declaredSection}`))}
       </p>
       {result.phraseReferences.length === 0 ? (
         <div className="empty-state">
-          <h3>No active phrasebank references in scope</h3>
+          <h3>{t('qa.results.phraseEmpty')}</h3>
           <p>
-            Load the WP05 synthetic sample or a verified WP05 portable workspace in Single Document
-            mode to browse section-matched phrasing references.
+            {t('qa.results.phraseEmptyBody')}
           </p>
         </div>
       ) : (
@@ -82,14 +80,14 @@ export function WritingQaPhrasesTabPanel({ result }: { readonly result: QaAuditR
           {result.phraseReferences.map((ref) => (
             <div key={ref.variantId} className="concept-card">
               <div className="row-inline" style={{ marginBottom: '0.35rem' }}>
-                <span className="tag tag-indigo">{ref.section}</span>
-                <span className="tag">{ref.language}</span>
+                <span className="tag tag-indigo">{t(`qa.sectionLabel.${ref.section}`)}</span>
+                <span className="tag">{t(`qa.resultLanguage.${ref.language}`)}</span>
                 <span className="mono muted">{ref.phraseId}</span>
               </div>
               <div>{ref.text}</div>
               {ref.cautionNote && (
                 <p className="muted small" style={{ margin: '0.35rem 0 0' }}>
-                  Note: {ref.cautionNote}
+                  {t('qa.results.note')} {ref.cautionNote}
                 </p>
               )}
             </div>
@@ -101,16 +99,17 @@ export function WritingQaPhrasesTabPanel({ result }: { readonly result: QaAuditR
 }
 
 export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAuditResult }) {
+  const { t } = useUiLocale();
   return (
     <div className="stack-md" data-testid="qa-coverage-panel">
       <div className="table-wrap">
         <table className="data-table">
           <thead>
             <tr>
-              <th>Check ID</th>
-              <th>Status</th>
-              <th>Findings</th>
-              <th>Summary</th>
+              <th>{t('qa.results.checkId')}</th>
+              <th>{t('qa.results.status')}</th>
+              <th>{t('qa.results.findings')}</th>
+              <th>{t('qa.results.summary')}</th>
             </tr>
           </thead>
           <tbody>
@@ -127,7 +126,7 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
                           : 'tag'
                     }
                   >
-                    {c.status}
+                    {t(`qa.coverageStatus.${c.status}`)}
                   </span>
                 </td>
                 <td className="mono">{c.findingCount}</td>
@@ -140,7 +139,7 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
 
       {result.conflicts.length > 0 && (
         <div className="banner banner-warning" style={{ marginBottom: 0 }}>
-          <strong>Surfaced Editorial Rule Conflicts ({result.conflicts.length}):</strong>
+          <strong>{t('qa.results.conflicts')} ({result.conflicts.length}):</strong>
           <ul className="preview-list">
             {result.conflicts.map((conf) => (
               <li key={`${conf.ruleIdA}:${conf.ruleIdB}:${conf.pattern}`}>
@@ -153,7 +152,7 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
       )}
 
       <div className="concept-card">
-        <h3>Explicit Scope Limitations</h3>
+        <h3>{t('qa.results.limits')}</h3>
         <ul className="preview-list">
           {result.limitations.map((lim) => (
             <li key={lim}>{lim}</li>
@@ -183,15 +182,11 @@ export function WritingQaExportTabPanel({
   readonly onToggleExcerptConsent: (checked: boolean) => void;
   readonly onDownloadReport: (format: WritingQaExportFormat) => void;
 }) {
+  const { t } = useUiLocale();
   return (
     <div className="stack-md" data-testid="qa-export-panel">
       <div className="banner banner-info" style={{ marginBottom: 0 }}>
-        <strong>Privacy-first advisory report export:</strong> By default, exports omit full
-        manuscript source text and unrequested surrounding context, while still including{' '}
-        <strong>matched surface substrings</strong> (<code>observedSurface</code>), advisory
-        suggestions, rationales, and scoped glossary terms for emitted findings. Advisory JSON
-        reports use format <code>termforge-writing-qa-report</code> v1 and are intentionally
-        incompatible with canonical Library backups.
+        {t('qa.results.exportPrivacy')}
       </div>
 
       <div className="stack-sm">
@@ -202,7 +197,7 @@ export function WritingQaExportTabPanel({
             data-testid="export-include-excerpts-checkbox"
             onChange={(e) => onToggleIncludeExcerpts(e.target.checked)}
           />
-          <span>Include bounded context excerpts around matched spans (&plusmn;48 chars max)</span>
+          <span>{t('qa.results.excerpts')}</span>
         </label>
 
         {includeExcerpts && (
@@ -214,8 +209,7 @@ export function WritingQaExportTabPanel({
               onChange={(e) => onToggleExcerptConsent(e.target.checked)}
             />
             <span>
-              I confirm this session contains synthetic text only and consent to exporting bounded
-              context excerpts (G4 NOT READY).
+              {t('qa.results.excerptConsent')}
             </span>
           </label>
         )}
@@ -229,7 +223,7 @@ export function WritingQaExportTabPanel({
           disabled={incomplete || (includeExcerpts && !syntheticExcerptConsent)}
           onClick={() => onDownloadReport('json')}
         >
-          Download JSON Report
+          {t('qa.results.downloadJson')}
         </button>
         <button
           type="button"
@@ -238,7 +232,7 @@ export function WritingQaExportTabPanel({
           disabled={incomplete || (includeExcerpts && !syntheticExcerptConsent)}
           onClick={() => onDownloadReport('markdown')}
         >
-          Download Markdown Report
+          {t('qa.results.downloadMd')}
         </button>
         <button
           type="button"
@@ -247,7 +241,7 @@ export function WritingQaExportTabPanel({
           disabled={incomplete || (includeExcerpts && !syntheticExcerptConsent)}
           onClick={() => onDownloadReport('csv')}
         >
-          Download CSV Report (Formula-Safe)
+          {t('qa.results.downloadCsv')}
         </button>
       </div>
 
