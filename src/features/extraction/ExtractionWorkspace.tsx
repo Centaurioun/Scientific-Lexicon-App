@@ -2062,7 +2062,7 @@ export function ExtractionWorkspace() {
               <div className="collapsible-drawer-header">
                 <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
                   <label htmlFor="scientific-quality-filter-select" className="small">
-                    <strong>Scientific candidate filter:</strong>
+                    <strong>{t('discover.qualityFilter')}</strong>
                   </label>
                   <select
                     id="scientific-quality-filter-select"
@@ -2074,18 +2074,18 @@ export function ExtractionWorkspace() {
                       setQualityFilter(e.target.value as ScientificQualityFilterMode)
                     }
                   >
-                    <option value="all">All extracted candidates (unfiltered)</option>
+                    <option value="all">{t('discover.allCandidates')}</option>
                     <option value="hide-low-priority-noise">
-                      Hide low-priority generic prose noise
+                      {t('discover.hideNoise')}
                     </option>
                     <option value="scientific-and-symbols-only">
-                      Scientific terms &amp; symbols/formulas only
+                      {t('discover.scientificOnly')}
                     </option>
                     <option value="academic-phrases-only">
-                      Academic phrase candidates only
+                      {t('discover.phrasesOnly')}
                     </option>
                     <option value="low-priority-noise-only">
-                      Inspect low-priority generic noise only
+                      {t('discover.noiseOnly')}
                     </option>
                   </select>
 
@@ -2096,7 +2096,7 @@ export function ExtractionWorkspace() {
                       checked={prioritizeScientificQuality}
                       onChange={(e) => setPrioritizeScientificQuality(e.target.checked)}
                     />
-                    <span>Prioritize scientific specificity &amp; technical symbols</span>
+                    <span>{t('discover.priority')}</span>
                   </label>
                 </div>
 
@@ -2107,7 +2107,7 @@ export function ExtractionWorkspace() {
                   <span className="small muted" data-testid="discover-semantic-status">
                     {semanticIdx
                       ? `Local retrieval: Lexicon ${semanticIdx.state.collections.lexiconConcepts.indexed}/${semanticIdx.state.collections.lexiconConcepts.eligible} concepts · Discover (RAM) ${semanticIdx.state.collections.discoverGroups.indexed}/${allRunReviewGroups.length} groups`
-                      : 'Exact & deterministic lexical retrieval active locally (paid remote embeddings retired).'}
+                      : t('discover.lexicalOnly')}
                   </span>
                   {semanticIdx && (
                     <button
@@ -2138,11 +2138,11 @@ export function ExtractionWorkspace() {
                       }
                       title={
                         localRuntimeReady
-                          ? 'Index all eligible candidate groups from this Discover run into RAM only (never persisted)'
-                          : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                          ? t('discover.indexRunHelp')
+                          : t('retrieval.loadHelp')
                       }
                     >
-                      Index active run locally (RAM only)
+                      {t('discover.indexRun')}
                     </button>
                   )}
                 </div>
@@ -2166,17 +2166,17 @@ export function ExtractionWorkspace() {
                   <div>
                     <p className="status-label">
                       {primaryLayout === 'reading'
-                        ? 'READING MODE · SYNCHRONIZED SHORTLIST'
-                        : 'CANDIDATE & AI REVIEW WORKSPACE'}
+                        ? t('discover.readingShortlist')
+                        : t('discover.reviewWorkspace')}
                     </p>
                     <h2 id="candidate-review-heading">
                       {groupedView
-                        ? 'Compact review groups'
-                        : 'Discovered & matched occurrences'}
+                        ? t('discover.compactGroups')
+                        : t('discover.matchedOccurrences')}
                     </h2>
                   </div>
                   <div className="row-inline">
-                    <div className="tabs" role="group" aria-label="Discover center workspace mode">
+                    <div className="tabs" role="group" aria-label={t('discover.centerMode')}>
                       <button
                         type="button"
                         className="tab-btn"
@@ -2184,7 +2184,7 @@ export function ExtractionWorkspace() {
                         aria-pressed={!aiAssistanceOpen}
                         onClick={() => setCenterViewMode('candidates')}
                       >
-                        Manual &amp; Bulk Review
+                        {t('discover.manualBulk')}
                       </button>
                       <button
                         type="button"
@@ -2193,7 +2193,7 @@ export function ExtractionWorkspace() {
                         aria-pressed={aiAssistanceOpen}
                         onClick={() => setCenterViewMode(aiAssistanceOpen ? 'candidates' : 'ai-review')}
                       >
-                        AI Review
+                        {t('discover.aiReview')}
                       </button>
                     </div>
                     <details className="small"><summary>{t('shell.details')}</summary><span className="mono">{run.algorithmVersion}</span></details>
@@ -2215,7 +2215,7 @@ export function ExtractionWorkspace() {
                         )
                       }
                     >
-                      Select as source document for Academic Studio
+                      {t('discover.shareSource')}
                     </button>
                     <button
                       type="button"
@@ -2230,7 +2230,7 @@ export function ExtractionWorkspace() {
                         )
                       }
                     >
-                      Select as target document for Academic Studio
+                      {t('discover.shareTarget')}
                     </button>
                   </div>
                 )}
@@ -2274,14 +2274,14 @@ export function ExtractionWorkspace() {
                   />
                 </div>
 
-                <div className="tabs" role="tablist" aria-label="Candidate state filter">
+                <div className="tabs" role="tablist" aria-label={t('discover.stateFilter')}>
                   {(
                     [
-                      ['all', `All (${run.occurrences.length})`],
-                      ['new-candidate', `New candidates (${counts.newCand})`],
-                      ['known-form', `Known forms (${counts.known})`],
-                      ['ambiguous', 'Ambiguous'],
-                      ['possible-new-form', 'Possible new'],
+                      ['all', `${t('discover.topAll')} (${run.occurrences.length})`],
+                      ['new-candidate', `${t('discover.b03.newCandidates')} (${counts.newCand})`],
+                      ['known-form', `${t('discover.b03.knownForms')} (${counts.known})`],
+                      ['ambiguous', t('discover.ambiguousTab')],
+                      ['possible-new-form', t('discover.possibleNewTab')],
                     ] as const
                   ).map(([value, label], index) => (
                     <button
@@ -2305,7 +2305,7 @@ export function ExtractionWorkspace() {
                 {rankingError ? (
                   <div className="banner banner-error stack-sm" role="alert">
                     <div>
-                      <strong>Ranking bound exceeded:</strong> {rankingError}
+                      <strong>{t('discover.rankingBound')}</strong> {rankingError}
                     </div>
                     <div className="row-inline">
                       <button
@@ -2313,14 +2313,14 @@ export function ExtractionWorkspace() {
                         className="btn btn-sm"
                         onClick={() => setRankMode('source-order')}
                       >
-                        Switch to source-order
+                        {t('discover.switchSourceOrder')}
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm"
                         onClick={() => setRankMode('frequency')}
                       >
-                        Switch to frequency
+                        {t('discover.switchFrequency')}
                       </button>
                     </div>
                   </div>

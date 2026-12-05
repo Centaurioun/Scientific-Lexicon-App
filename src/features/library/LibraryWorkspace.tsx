@@ -568,7 +568,7 @@ export function LibraryWorkspace() {
       <main className="workspace-container-wide lexicon-workspace">
         <div className="workspace-header">
           <div>
-            <p className="eyebrow">LEXICON</p>
+            <p className="eyebrow">{t('lexicon.eyebrow')}</p>
             <h1>{t('nav.lexicon')}</h1>
             <p className="muted small">
               {t('lexicon.b03.aConceptIsAScientificMeaning')}
@@ -620,7 +620,7 @@ export function LibraryWorkspace() {
                   void loadSnapshot();
                 }}
               >
-                Reload latest revision
+                {t('lexicon.reloadRevision')}
               </button>
             </div>
           </div>
@@ -639,7 +639,7 @@ export function LibraryWorkspace() {
 
 
 
-        <section className="panel lexicon-lookup-panel" aria-label="Direct lookup filters">
+        <section className="panel lexicon-lookup-panel" aria-label={t('lexicon.directFilters')}>
               <LibrarySearchToolbar
                 lookupMode={lookupMode} setLookupMode={setLookupMode}
                 searchQuery={searchQuery} setSearchQuery={setSearchQuery}
@@ -653,7 +653,7 @@ export function LibraryWorkspace() {
         </section>
         <div className="lexicon-split-grid">
           <div className="stack-md">
-            <section className="panel" aria-label="Library records">
+            <section className="panel" aria-label={t('lexicon.records')}>
 
 
               {loading ? (
@@ -689,17 +689,14 @@ export function LibraryWorkspace() {
                     <div className="collapsible-drawer-header">
                       <div>
                         <strong className="small">
-                          Local Semantic Neighbor Advisory (
+                          {t('lexicon.neighborAdvisory')} (
                           {semanticIdx && semanticIdx.state.stsSummary.indexedCount > 0
-                            ? `STS Vectors Ready: ${semanticIdx.state.stsSummary.indexedCount} concepts`
-                            : 'Deterministic Lexical Active'}
+                            ? t('lexicon.stsReady') + ' ' + semanticIdx.state.stsSummary.indexedCount + ' ' + t('lexicon.b03.concepts')
+                            : t('lexicon.lexicalActive')}
                           )
                         </strong>
                         <p className="muted small" style={{ margin: 0 }}>
-                          Concept Graph comparisons use compatible local EmbeddingGemma 2{' '}
-                          <span className="mono">sts-similarity</span> vectors when computed for
-                          this bounded scope, and fall back to deterministic lexical similarity
-                          otherwise (never mixing retrieval vectors or paid remote APIs).
+                          {t('lexicon.stsBody')}
                         </p>
                       </div>
                       {semanticIdx && (
@@ -717,13 +714,13 @@ export function LibraryWorkspace() {
                           }
                           title={
                             localRuntimeReady
-                              ? 'Compute bounded symmetric sts-similarity vectors for active concepts (max 80)'
-                              : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                              ? t('lexicon.stsHelp')
+                              : t('retrieval.loadHelp')
                           }
                         >
                           {semanticIdx.state.stsSummary.runningCount > 0
-                            ? 'Computing STS…'
-                            : 'Compute bounded STS vectors'}
+                            ? t('lexicon.stsComputing')
+                            : t('lexicon.stsCompute')}
                         </button>
                       )}
                     </div>
@@ -872,9 +869,9 @@ export function LibraryWorkspace() {
             />
           ) : !snapshot ? (
             <section className="panel">
-              <p className="status-label">EDITOR PANEL</p>
-              <h2>Storage required</h2>
-              <p className="muted small">Editing is disabled until IndexedDB is accessible.</p>
+              <p className="status-label">{t('lexicon.editorPanel')}</p>
+              <h2>{t('lexicon.storageRequired')}</h2>
+              <p className="muted small">{t('lexicon.storageEditor')}</p>
             </section>
           ) : null}
         {selectedConceptDetails && (
@@ -928,7 +925,7 @@ export function LibraryWorkspace() {
             >
               <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
                 <span>
-                  <strong>Focused Expression (read-only):</strong>{' '}
+                  <strong>{t('lexicon.focusedReadOnly')}</strong>{' '}
                   <span className="mono">{focusedExpr.text}</span>{' '}
                   <span className="tag">{focusedExpr.role}</span>{' '}
                   <span className="tag tag-mono">{formatLanguageUse(focusedExpr.language)}</span>
@@ -938,7 +935,7 @@ export function LibraryWorkspace() {
                   className="btn btn-secondary btn-sm"
                   onClick={() => setFocusedExpressionId(null)}
                 >
-                  Clear highlight
+                  {t('lexicon.clearHighlight')}
                 </button>
               </div>
             </div>
