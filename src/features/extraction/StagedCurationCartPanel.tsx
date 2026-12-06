@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import React from 'react';
 import {
   MAX_CURATION_CART_OPS,
@@ -45,6 +47,7 @@ export function StagedCurationCartPanel({
   onProposeStagedCart,
   onClearCurationCart,
 }: StagedCurationCartPanelProps) {
+  const {t}=useUiLocale();
   return (
     <section
       className="panel stack-md"
@@ -53,14 +56,12 @@ export function StagedCurationCartPanel({
     >
       <div className="panel-header" style={{ marginBottom: 0 }}>
         <div>
-          <p className="status-label">STAGED CURATION CART (SESSION BATCH REVIEW)</p>
+          <p className="status-label">{t('cart.label')}</p>
           <h2 id="staged-curation-cart-heading">
-            Batch candidate curation ({curationCart?.items.length ?? 0} / {MAX_CURATION_CART_OPS} ops)
+            {t('cart.title')} ({curationCart?.items.length ?? 0} / {MAX_CURATION_CART_OPS} {t('cart.ops')})
           </h2>
           <p className="muted small">
-            Stage multiple candidate concepts and linked forms across occurrences, optionally
-            include local source retention in the same atomic transaction, and review all
-            operations in a single gateway proposal.
+            {t('cart.body')}
           </p>
         </div>
         <div className="row-inline">
@@ -69,7 +70,7 @@ export function StagedCurationCartPanel({
           </span>
           {retainedRunLink && retainedRunLink.forRunId === run.id && (
             <span className="tag tag-indigo" data-testid="active-retained-link-badge">
-              Linked to retained source {retainedRunLink.documentId.slice(0, 8)}
+              {t('closure.cart.retained')} {retainedRunLink.documentId.slice(0, 8)}
             </span>
           )}
         </div>
@@ -77,10 +78,7 @@ export function StagedCurationCartPanel({
 
       {!curationCart || curationCart.items.length === 0 ? (
         <p className="muted small" style={{ margin: 0 }}>
-          No candidates staged yet. Use <strong>Stage concept</strong> or{' '}
-          <strong>Stage link</strong> in the candidate table above to queue multiple operations
-          into a single review batch, or use <strong>Create concept</strong> /{' '}
-          <strong>Link form</strong> for immediate single-item proposals.
+          {t('cart.empty')}
         </p>
       ) : (
         <>
@@ -88,12 +86,12 @@ export function StagedCurationCartPanel({
             <table className="data-table" data-testid="curation-cart-table">
               <thead>
                 <tr>
-                  <th>Action</th>
-                  <th>Surface &amp; Span</th>
-                  <th>Language</th>
-                  <th>Role</th>
-                  <th>Target Concept</th>
-                  <th>Remove</th>
+                  <th>{t('cart.action')}</th>
+                  <th>{t('cart.surface')}</th>
+                  <th>{t('cart.language')}</th>
+                  <th>{t('cart.role')}</th>
+                  <th>{t('cart.target')}</th>
+                  <th>{t('cart.remove')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -105,7 +103,7 @@ export function StagedCurationCartPanel({
                           item.kind === 'createConcept' ? 'tag tag-accent' : 'tag tag-indigo'
                         }
                       >
-                        {item.kind === 'createConcept' ? 'Create concept' : 'Add expression'}
+                        {item.kind === 'createConcept' ? t('cart.create') : t('cart.add')}
                       </span>
                     </td>
                     <td>
@@ -169,7 +167,7 @@ export function StagedCurationCartPanel({
                         data-testid="remove-cart-item-btn"
                         onClick={() => onRemoveCartItem(item.itemId)}
                       >
-                        Remove
+                        {t('cart.remove')}
                       </button>
                     </td>
                   </tr>
@@ -188,9 +186,7 @@ export function StagedCurationCartPanel({
                 disabled={runIsStale}
               />
               <span>
-                Include local source retention (<code>retainDocument</code>) as the first
-                operation in this batch and attach span provenance to all staged items
-                (requires B5 title and consent below).
+                {t('cart.retain')}
               </span>
             </label>
           )}
@@ -209,8 +205,7 @@ export function StagedCurationCartPanel({
               }
               onClick={onProposeStagedCart}
             >
-              Propose staged batch (
-              {curationCart.items.length + (includeRetainInCart ? 1 : 0)} ops)
+              {t('cart.propose')} ({curationCart.items.length + (includeRetainInCart ? 1 : 0)} {t('cart.ops')})
             </button>
             <button
               type="button"
@@ -219,7 +214,7 @@ export function StagedCurationCartPanel({
               disabled={applying}
               onClick={onClearCurationCart}
             >
-              Clear cart
+              {t('cart.clear')}
             </button>
           </div>
         </>

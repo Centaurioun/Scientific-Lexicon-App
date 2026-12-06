@@ -1,5 +1,8 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { formatRecoveryNotice, recoveryValidationNotice, type RecoveryNotice } from './recovery-copy';
+
 import { useEffect, useRef, useState } from 'react';
 import {
   MAX_WORKSPACE_BUNDLE_BYTES,
@@ -29,8 +32,9 @@ function triggerDownload(filename: string, content: string): void {
  * selection generation counter. Keeps `combinedCrossStoreDestructiveRestoreEnabled: false`.
  */
 export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: boolean }) {
+  const {t}=useUiLocale();
   const [bundleFileName, setBundleFileName] = useState('');
-  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [bundleError, setBundleError] = useState<RecoveryNotice | null>(null);
   const [extracted, setExtracted] = useState<{
     readonly bundleDigest: string;
     readonly lexiconRevision: number;
@@ -67,7 +71,7 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
     setBundleFileName(file.name);
     if (file.size > MAX_WORKSPACE_BUNDLE_BYTES) {
       setBundleError(
-        `Selected bundle (${file.size.toLocaleString('en-US')} bytes) exceeds the ${(MAX_WORKSPACE_BUNDLE_BYTES / (1024 * 1024)).toFixed(0)} MiB maximum limit and was rejected before reading.`,
+        { key: 'recovery.bundleOversize', params: { bytes: file.size.toLocaleString('en-US'), limit: (MAX_WORKSPACE_BUNDLE_BYTES / (1024 * 1024)).toFixed(0) } },
       );
       return;
     }
@@ -87,7 +91,7 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
     } catch (err) {
       if (capturedGen !== selectionGenRef.current) return;
       setBundleError(
-        err instanceof Error ? err.message : 'Workspace bundle failed SHA-256 digest verification.',
+        recoveryValidationNotice(err, 'bundle'),
       );
     }
   };
@@ -98,20 +102,18 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
       style={{ padding: '1rem' }}
       data-testid="workspace-bundle-inspector-card"
     >
-      <p className="status-label">NON-DESTRUCTIVE WORKSPACE BUNDLE INSPECTOR (H01 / F10)</p>
+      <p className="status-label">{t('bundle.label')}</p>
       <h4 style={{ margin: 0 }}>
-        Verify &amp; unpack a <code>termforge-workspace-bundle</code> archive
+        {t('bundle.title')}
       </h4>
       <p className="muted small" style={{ margin: 0 }}>
-        Verifies the outer bundle SHA-256 digest and nested Lexicon and Phrasebank digests without
-        overwriting either store. Combined cross-store destructive restore remains disabled until
-        atomic cross-store rollback is qualified.
+        {t('bundle.body')}
       </p>
 
       <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem', alignItems: 'flex-end' }}>
         <div className="field" style={{ flex: '1 1 280px', marginBottom: 0 }}>
           <label htmlFor="workspace-bundle-file-input">
-            Select workspace bundle file (.json) to inspect
+            {t('bundle.select')}
           </label>
           <input
             id="workspace-bundle-file-input"
@@ -131,24 +133,24 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
             onClick={handleClearBundleSelection}
             data-testid="clear-bundle-selection-btn"
           >
-            Clear selection
+            {t('bundle.clear')}
           </button>
         )}
       </div>
 
       {bundleError && (
         <div className="banner banner-error small" role="alert" data-testid="workspace-bundle-error">
-          <strong>Bundle verification failed:</strong> {bundleError}
+          <strong>{t('bundle.error')}</strong> {formatRecoveryNotice(t, bundleError)}
         </div>
       )}
 
       {extracted && (
         <div className="stack-xs" data-testid="workspace-bundle-verified-preview">
           <p className="mono small" style={{ margin: 0 }}>
-            Verified <strong>{bundleFileName}</strong> · Bundle SHA-256:{' '}
-            {extracted.bundleDigest.slice(0, 16)}… · Lexicon Rev {extracted.lexiconRevision} (
-            {extracted.lexiconConceptCount} concepts) · Phrasebank:{' '}
-            {extracted.phrasebankPresent ? 'included & verified' : 'none in bundle'}
+            {t('bundle.verified')} <strong>{bundleFileName}</strong> · {t('bundle.sha')}{' '}
+            {extracted.bundleDigest.slice(0, 16)}… · {t('bundle.lexRev')} {extracted.lexiconRevision} (
+            {extracted.lexiconConceptCount} {t('bundle.concepts')}) · {t('bundle.phrasebankLabel')}{' '}
+            {extracted.phrasebankPresent ? t('bundle.included') : t('bundle.none')}
           </p>
           <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
             <button
@@ -162,7 +164,7 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
                 )
               }
             >
-              Download verified Lexicon backup (.json)
+              {t('bundle.lexicon')}
             </button>
             {extracted.files.phrasebankBackupJson && extracted.files.phrasebankFilename && (
               <button
@@ -176,7 +178,7 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
                   )
                 }
               >
-                Download verified Phrasebank file (.json)
+                {t('bundle.phrasebank')}
               </button>
             )}
           </div>

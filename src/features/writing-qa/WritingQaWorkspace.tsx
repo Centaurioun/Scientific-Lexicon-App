@@ -1,12 +1,15 @@
 'use client';
 
-import Link from 'next/link';
+import { ContextualHelp } from '@/components/ContextualHelp';
+import { QaTestFileInput } from './QaTestFileInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
 import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentQaEngineCopy } from './qa-result-copy';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { BilingualAlignmentPanel } from './BilingualAlignmentPanel';
@@ -118,6 +121,7 @@ function HighlightedTextBox({
 }
 
 export function WritingQaWorkspace() {
+  const { t,locale } = useUiLocale();
   const documentContext = useDocumentContext();
   const globalSearch = useOptionalGlobalSearch();
   const controllerRef = useRef<WritingQaSessionController | null>(null);
@@ -127,9 +131,11 @@ export function WritingQaWorkspace() {
   const controller = controllerRef.current;
 
   const [state, setState] = useState<WritingQaControllerState>(() => controller.getState());
+  const alignmentDraftRef=useRef(false);
+  const [alignmentReset,setAlignmentReset]=useState(0);
   const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
   const [libraryLoadError, setLibraryLoadError] = useState<string | null>(null);
-  const [focusedSessionDocBanner, setFocusedSessionDocBanner] = useState<string | null>(null);
+  const [focusedSessionDocBanner, setFocusedSessionDocBanner] = useState<'qa.workspace.sourceFocus' | 'qa.workspace.targetFocus' | null>(null);
 
   // Policy portable upload state
   const [policyUploadConsent, setPolicyUploadConsent] = useState(false);
@@ -184,7 +190,7 @@ export function WritingQaWorkspace() {
     return globalSearch.registerUnsavedGuard({
       id: 'writing-qa-workspace',
       route: '/writing-qa',
-      hasUnsavedChanges: () => draftRef.current.hasDraft,
+      hasUnsavedChanges: () => draftRef.current.hasDraft || alignmentDraftRef.current,
       summary: () =>
         'Academic Studio has active session manuscript text in memory.',
     });
@@ -196,23 +202,40 @@ export function WritingQaWorkspace() {
     if (!globalSearch || pendingFocusToken === null) return;
     const intent = globalSearch.consumeFocusIntent(
       (candidate) =>
-        candidate.kind === 'session-document' && candidate.route === '/writing-qa',
+        candidate.route === '/writing-qa' && (candidate.kind === 'session-document' ||
+          (candidate.kind === 'workspace-route' && candidate.writingMode !== undefined)),
     );
     if (!intent) return;
+
+    if (intent.kind === 'workspace-route' && intent.writingMode !== undefined) {
+      controller.setMode(intent.writingMode);
+      return;
+    }
 
     if (intent.kind === 'session-document') {
       if (intent.role === 'target') {
         controller.setMode('bilingual-pair');
         setFocusedSessionDocBanner(
-          'Focused active target session document (read-only navigation).',
+          'qa.workspace.targetFocus',
         );
       } else {
         setFocusedSessionDocBanner(
-          'Focused active source session document (read-only navigation).',
+          'qa.workspace.sourceFocus',
         );
       }
     }
   }, [controller, globalSearch, pendingFocusToken]);
+
+  const resetAlignment=()=>{alignmentDraftRef.current=false;setAlignmentReset(v=>v+1);};
+  const captureSingleGuard=()=>{const before=controller.getState();return ()=>controller.getState()===before&&before.mode==='single-document';};
+  const loadSingleExample=()=>{
+    if(controller.getState().singleText.trim()&&!window.confirm(t('qa.replaceSingle')))return;
+    controller.loadSyntheticSingleMarkdownFixture();
+  };
+  const loadPairExample=()=>{
+    if((alignmentDraftRef.current||controller.getState().pairedSegments.length>0)&&!window.confirm(t('qa.replacePair')))return;
+    resetAlignment();controller.loadSyntheticBilingualPairFixture();
+  };
 
   // Read-only canonical snapshot load from browser IndexedDB (ZERO writes!)
   useEffect(() => {
@@ -361,29 +384,17 @@ export function WritingQaWorkspace() {
         {/* Workspace Header (Unified Design D Frame 10: Academic Studio) */}
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">ACADEMIC STUDIO</p>
-            <h1>Writing Studio</h1>
+            <p className="eyebrow">{t('qa.eyebrow')}</p>
+            <h1>{t('nav.writing')}</h1>
             <p className="muted small">
-              Check terminology consistency in manuscripts, compare English and Turkish sections,
-              and save reusable phrasing without mixing it into your Lexicon.
+              {t('qa.intro')}
             </p>
-          </div>
-          <div className="row-inline">
-            <Link href="/phrasebank" className="btn">
-              Phrasebank &amp; Editorial
-            </Link>
-            <Link href="/turkish" className="btn">
-              Turkish Morphology
-            </Link>
-            <Link href="/exchange" className="btn">
-              Data Management
-            </Link>
           </div>
         </div>
 
-        <section className="panel task-navigation stack-xs" aria-label="Writing Studio tasks">
+        <section className="panel task-navigation stack-xs" aria-label={t('qa.workspace.tasks')}>
           <div className="row-inline task-navigation-row">
-            <div className="tabs" role="tablist" aria-label="QA Mode">
+            <div className="tabs" role="tablist" aria-label={t('qa.workspace.mode')}>
               <button
                 type="button"
                 role="tab"
@@ -392,7 +403,7 @@ export function WritingQaWorkspace() {
                 data-testid="qa-mode-single"
                 onClick={() => controller.setMode('single-document')}
               >
-                Single Document QA
+                {t('qa.singleTab')}
               </button>
               <button
                 type="button"
@@ -402,26 +413,24 @@ export function WritingQaWorkspace() {
                 data-testid="qa-mode-bilingual"
                 onClick={() => controller.setMode('bilingual-pair')}
               >
-                Paired EN/TR Consistency
+                {t('qa.pairTab')}
               </button>
             </div>
-            <Link className="btn btn-subtle" href="/phrasebank">Phrasebank</Link>
           </div>
-          <p className="small muted">Session-only manuscript and paired-segment review. No automatic rewriting or external transfer.</p>
+          <p className="small muted">{t('qa.taskBody')}</p>
         </section>
 
         {/* Shared Temporary Document Session Strip (OP01b / Frame 10 & Frame 18) */}
         {documentContext.source && (
           <div className="d-session-strip" data-testid="studio-shared-document-strip">
             <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-              <span className="tag tag-green">Temporary document loaded</span>
+              <span className="tag tag-green">{t('qa.workspace.temporary')}</span>
               <strong className="small">
                 {documentContext.discoverSession.sourceTitle ||
-                  `Shared ${documentContext.source.parsedDocument.format.toUpperCase()} document`}
+                  `${t('qa.workspace.shared')} ${documentContext.source.parsedDocument.format.toUpperCase()} ${t('qa.workspace.document')}`}
               </strong>
               <span className="small muted">
-                {documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16
-                chars · in browser memory only
+                {documentContext.source.parsedDocument.text.length.toLocaleString(locale)} {t('qa.workspace.memory')}
               </span>
             </div>
             <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
@@ -429,6 +438,7 @@ export function WritingQaWorkspace() {
                 type="button"
                 className="btn btn-sm btn-primary"
                 onClick={() => {
+                  if(controller.getState().singleText.trim()&&!window.confirm(t('qa.replaceSingle')))return;
                   controller.setMode('single-document');
                   controller.setFormat(
                     documentContext.source!.parsedDocument.format as QaDocumentFormat,
@@ -436,17 +446,14 @@ export function WritingQaWorkspace() {
                   controller.setSingleText(documentContext.source!.parsedDocument.text);
                 }}
               >
-                Use in Manuscript QA
+                {t('qa.workspace.useShared')}
               </button>
-              <Link href="/extraction" className="btn btn-sm">
-                Return to Discover
-              </Link>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => documentContext.clear('source')}
               >
-                Clear
+                {t('qa.workspace.clear')}
               </button>
             </div>
           </div>
@@ -456,33 +463,31 @@ export function WritingQaWorkspace() {
         <div
           className="banner banner-warning"
           role="region"
-          aria-label="Session-only advisory boundary"
+          aria-label={t('qa.workspace.boundary')}
           data-testid="writing-qa-session-warning"
           style={{ marginBottom: 0 }}
         >
-          <strong>Session-only advisory QA (G4 NOT READY, G5 NOT ESTABLISHED):</strong> Synthetic
-          test texts only — do not paste confidential or real unpublished manuscripts. No automatic
-          rewrites are applied, no scientific/translation quality score is produced, zero writes are
-          made to your canonical IndexedDB library, and all session text and findings clear on page
-          reload.
+          <strong>{t('qa.boundary')}</strong>{' '}
+          {t('qa.boundaryBody')}
+          <details><summary>{t('shell.details')}</summary>G4 NOT READY · G5 NOT ESTABLISHED</details>
         </div>
 
         {libraryLoadError && (
           <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
-            <strong>Canonical library read error:</strong> {libraryLoadError}
+            <strong>{t('qa.workspace.libraryError')}</strong> {libraryLoadError}
           </div>
         )}
 
         {focusedSessionDocBanner && (
           <div className="banner banner-info focused-record-highlight" role="status">
             <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
-              <span>{focusedSessionDocBanner}</span>
+              <span>{t(focusedSessionDocBanner)}</span>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => setFocusedSessionDocBanner(null)}
               >
-                Dismiss
+                {t('qa.workspace.dismiss')}
               </button>
             </div>
           </div>
@@ -492,72 +497,30 @@ export function WritingQaWorkspace() {
         <section className="panel stack-md" aria-labelledby="qa-setup-heading">
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <div>
-              <p className="status-label">1. AUDIT SCOPE &amp; SYNTHETIC INPUT</p>
-              <h2 id="qa-setup-heading">{state.mode === 'single-document' ? 'Manuscript QA' : 'Bilingual alignment and QA'}</h2>
+              <p className="status-label">{t('qa.entry')}</p>
+              <h2 id="qa-setup-heading">{state.mode === 'single-document' ? t('qa.singleTitle') : t('qa.pairTitle')}</h2>
             </div>
 
-          </div>
-
-          {/* Termbase Source & Explicit Synthetic Fixtures Bar */}
-          <div className="row-inline">
-            <span className="tag tag-indigo" data-testid="qa-termbase-badge">
-              Termbase:{' '}
-              {state.usingSyntheticDemoSnapshot
-                ? `Read-only Synthetic Demo (${state.canonicalSnapshot?.expressions.length ?? 0} expr.)`
-                : `Browser IndexedDB Rev ${browserSnapshot?.libraryRevision ?? 0} (${browserSnapshot?.expressions.length ?? 0} expr.)`}
-            </span>
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="toggle-synthetic-termbase-btn"
-              onClick={() => {
-                if (state.usingSyntheticDemoSnapshot) {
-                  controller.disableSyntheticDemoTermbase(browserSnapshot);
-                } else {
-                  controller.enableSyntheticDemoTermbase(browserSnapshot);
-                }
-              }}
-            >
-              {state.usingSyntheticDemoSnapshot
-                ? 'Switch back to Browser Library'
-                : 'Use Read-Only Synthetic Demo Termbase'}
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="load-synthetic-single-btn"
-              onClick={() => controller.loadSyntheticSingleMarkdownFixture()}
-            >
-              Load Synthetic Markdown Fixture
-            </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="load-synthetic-bilingual-btn"
-              onClick={() => controller.loadSyntheticBilingualPairFixture()}
-            >
-              Load Synthetic EN/TR Pair Fixture
-            </button>
           </div>
 
           {/* Scope Selectors */}
           <div className="form-grid">
             <div className="field">
-              <label htmlFor="qa-format">Input format (DOCX excluded)</label>
+              <label htmlFor="qa-format">{t('qa.format')}</label>
               <select
                 id="qa-format"
                 className="select"
                 value={state.format}
                 onChange={(e) => controller.setFormat(e.target.value as QaDocumentFormat)}
               >
-                <option value="markdown">Markdown (.md — excludes code &amp; link URLs)</option>
-                <option value="txt">Plain Text (.txt)</option>
+                <option value="markdown">{t('qa.option.markdown')}</option>
+                <option value="txt">{t('qa.option.txt')}</option>
               </select>
             </div>
 
             <div className="field">
               <label htmlFor="qa-source-lang">
-                {state.mode === 'single-document' ? 'Declared language' : 'Source language'}
+                {state.mode === 'single-document' ? t('qa.declaredLanguage') : t('qa.sourceLanguage')}
               </label>
               <select
                 id="qa-source-lang"
@@ -565,234 +528,41 @@ export function WritingQaWorkspace() {
                 value={state.sourceLanguage}
                 onChange={(e) => controller.setSourceLanguage(e.target.value as QaLanguage)}
               >
-                <option value="en">English (en)</option>
-                <option value="tr">Turkish (tr — no silent I/İ/ı folding)</option>
-                <option value="undetermined">Undetermined (conservative)</option>
+                <option value="en">{t('qa.option.en')}</option>
+                <option value="tr">{t('qa.option.tr')}</option>
+                <option value="undetermined">{t('qa.option.unknown')}</option>
               </select>
             </div>
 
             {state.mode === 'bilingual-pair' && (
               <div className="field">
-                <label htmlFor="qa-target-lang">Target language</label>
+                <label htmlFor="qa-target-lang">{t('qa.targetLanguage')}</label>
                 <select
                   id="qa-target-lang"
                   className="select"
                   value={state.targetLanguage}
                   onChange={(e) => controller.setTargetLanguage(e.target.value as QaLanguage)}
                 >
-                  <option value="tr">Turkish (tr)</option>
-                  <option value="en">English (en)</option>
-                  <option value="undetermined">Undetermined (skips assessment)</option>
+                  <option value="tr">{t('qa.option.targetTr')}</option>
+                  <option value="en">{t('qa.option.en')}</option>
+                  <option value="undetermined">{t('qa.option.targetUnknown')}</option>
                 </select>
               </div>
             )}
 
-            <div className="field">
-              <label htmlFor="qa-section">Declared IMRaD section scope</label>
-              <select
-                id="qa-section"
-                className="select"
-                value={state.declaredSection}
-                onChange={(e) => controller.setDeclaredSection(e.target.value as QaSectionScope)}
-              >
-                {SECTION_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </div>
           </div>
-
-          {/* Enabled Checks */}
-          <div className="stack-sm">
-            <span className="small muted">
-              <strong>Active deterministic checks:</strong>
-            </span>
-            <div className="row-inline">
-              {(state.mode === 'single-document'
-                ? SINGLE_CHECK_LABELS
-                : BILINGUAL_CHECK_LABELS
-              ).map((chk) => (
-                <label key={chk.id} className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    checked={state.enabledChecks.includes(chk.id)}
-                    onChange={() => controller.toggleCheck(chk.id)}
-                  />
-                  <span>{chk.label}</span>
-                </label>
-              ))}
-            </div>
-            <div className="row-inline" style={{ marginTop: '0.25rem' }}>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  data-testid="qa-enable-tr-morph-toggle"
-                  checked={state.enableTurkishMorphologyAdvisories}
-                  onChange={(e) =>
-                    controller.setEnableTurkishMorphologyAdvisories(e.target.checked)
-                  }
-                />
-                <span>
-                  Opt-in Turkish morphology advisories (tr-morph-v3 — requires reviewed lexical
-                  classification; compound, possessive &amp; softening hypotheses stay advisory)
-                </span>
-              </label>
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  data-testid="qa-enable-en-morph-toggle"
-                  checked={state.enableEnglishAdvisoryMorphology}
-                  onChange={(e) =>
-                    controller.setEnableEnglishAdvisoryMorphology(e.target.checked)
-                  }
-                />
-                <span>
-                  Opt-in English inflection &amp; sentence-initial case advisories (en-morph-v1)
-                </span>
-              </label>
-              {state.format === 'markdown' && (
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    data-testid="qa-enable-academic-md-toggle"
-                    checked={state.enableAcademicMarkupExclusion}
-                    onChange={(e) =>
-                      controller.setEnableAcademicMarkupExclusion(e.target.checked)
-                    }
-                  />
-                  <span>
-                    Opt-in academic Markdown exclusion (md-academic-v1 — excludes math/citations/LaTeX
-                    from prose &amp; terminology while preserving numeric QA access)
-                  </span>
-                </label>
-              )}
-            </div>
-          </div>
-
-          {/* Optional WP05 Editorial Policy Integration (Single Document Mode) */}
-          {state.mode === 'single-document' && (
-            <div className="concept-card stack-sm">
-              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                <div>
-                  <strong>Optional WP05 Editorial Policy &amp; Phrasebank (Read-Only)</strong>
-                  <p className="muted small" style={{ margin: 0 }}>
-                    Load the WP05 synthetic sample or upload a SHA-256 verified WP05 portable JSON
-                    (&le; 2 MiB). Archived phrases and inactive rules are automatically excluded.
-                  </p>
-                </div>
-                <div className="row-inline">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="load-wp05-sample-btn"
-                    onClick={() => void handleLoadWp05Sample()}
-                  >
-                    Load WP05 Synthetic Sample
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="load-saved-phrasebank-policy"
-                    onClick={() => void handleLoadSavedPhrasebank()}
-                  >
-                    Load saved local Phrasebank
-                  </button>
-                  {state.policyWorkspace && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() => {
-                        controller.clearPolicy();
-                        setPolicyStatusNotice(null);
-                      }}
-                    >
-                      Clear policy
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div className="row-inline">
-                <label className="checkbox-row small">
-                  <input
-                    type="checkbox"
-                    checked={policyUploadConsent}
-                    onChange={(e) => setPolicyUploadConsent(e.target.checked)}
-                  />
-                  <span>Synthetic-only consent for portable WP05 JSON upload</span>
-                </label>
-                <label className="btn btn-sm">
-                  Upload WP05 Portable JSON
-                  <input
-                    type="file"
-                    accept="application/json,.json"
-                    style={{ display: 'none' }}
-                    onChange={(e) => void handlePortablePolicyFileChange(e)}
-                  />
-                </label>
-              </div>
-
-              {state.policyWorkspace && (
-                <div className="form-grid">
-                  <div className="field">
-                    <label htmlFor="qa-policy-profile">Active editorial profile</label>
-                    <select
-                      id="qa-policy-profile"
-                      className="select"
-                      data-testid="policy-profile-select"
-                      value={state.selectedPolicyProfileId ?? ''}
-                      onChange={(e) =>
-                        void controller.selectPolicyProfile(e.target.value || null)
-                      }
-                    >
-                      {state.policyWorkspace.profiles.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} ({p.locale})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label>Loaded policy summary</label>
-                    <div className="small muted">
-                      {state.loadedPolicy
-                        ? `${state.loadedPolicy.literalRules.length} active literal rule(s), ${state.loadedPolicy.preferredVariants.length} active phrase variant(s), ${state.loadedPolicy.conflicts.length} conflict(s), rev ${state.loadedPolicy.workspaceRevision}.`
-                        : 'No profile selected.'}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {policyStatusNotice && (
-                <div className="small muted" data-testid="policy-status-notice">
-                  {policyStatusNotice}
-                </div>
-              )}
-              {policyError && (
-                <div className="error-detail" role="alert">
-                  {policyError}
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Input Text Editor */}
           {state.mode === 'single-document' ? (
             <div className="field">
               {documentContext.source && (
                 <div className="row-inline">
-                  <button type="button" className="button button-secondary" onClick={() => { controller.setFormat(documentContext.source!.parsedDocument.format as QaDocumentFormat); controller.setSingleText(documentContext.source!.parsedDocument.text); }}>
-                    Use shared document ({documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16 chars)
+                  <button type="button" className="button button-secondary" onClick={() => { if(controller.getState().singleText.trim()&&!window.confirm(t('qa.replaceSingle')))return; controller.setFormat(documentContext.source!.parsedDocument.format as QaDocumentFormat); controller.setSingleText(documentContext.source!.parsedDocument.text); }}>
+                    {t('qa.useShared')} ({documentContext.source.parsedDocument.text.length.toLocaleString(locale)} UTF-16)
                   </button>
-                  <button type="button" className="button button-ghost" onClick={() => documentContext.clear('source')}>Clear shared context</button>
                 </div>
               )}
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                <label htmlFor="qa-single-textarea">
-                  Synthetic manuscript / section text (session-only, never auto-rewritten)
-                </label>
+                <label htmlFor="qa-single-textarea">{t('qa.textLabel')}</label>
                 <span className="mono muted">
                   {totalInputChars.toLocaleString('en-US')} /{' '}
                   {WRITING_QA_LIMITS.maxInputUtf16Chars.toLocaleString('en-US')} UTF-16 chars
@@ -803,21 +573,33 @@ export function WritingQaWorkspace() {
                 className="textarea mono"
                 rows={8}
                 data-testid="qa-single-textarea"
-                placeholder="Paste synthetic scientific text or click 'Load Synthetic Markdown Fixture' above..."
+                placeholder={t('qa.placeholder')}
                 value={state.singleText}
                 onChange={(e) => controller.setSingleText(e.target.value)}
               />
+              <div className="row-inline">
+                <button type="button" className="btn btn-sm" data-testid="load-synthetic-single-btn" onClick={loadSingleExample}>{t('qa.loadSingle')}</button>
+              </div>
+              <QaTestFileInput side="single" captureGuard={captureSingleGuard} onAccept={(text,format)=>{controller.setFormat(format);controller.setSingleText(text);}}/>
             </div>
-          ) : (
+          ) : null}
+          <div hidden={state.mode!=='bilingual-pair'} style={state.mode==='bilingual-pair'?undefined:{display:'none'}}>
             <div className="stack-sm">
+              <button type="button" className="btn btn-sm" data-testid="load-synthetic-bilingual-btn" onClick={loadPairExample}>{t('qa.loadPair')}</button>
               <BilingualAlignmentPanel
+                key={alignmentReset}
+                active={state.mode==='bilingual-pair'}
+                getParentState={()=>controller.getState()}
+                onDraftChange={value=>{alignmentDraftRef.current=value;}}
+                sourceLanguage={state.sourceLanguage}
+                targetLanguage={state.targetLanguage}
                 onApply={(segments) => controller.setPairedSegments(segments)}
                 onInvalidateAppliedAlignment={() => controller.setPairedSegments([])}
               />
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <span className="small">
                   <strong>
-                    Manually Paired Segments ({state.pairedSegments.length} /{' '}
+                    {t('qa.manualPairs')} ({state.pairedSegments.length} /{' '}
                     {WRITING_QA_LIMITS.maxPairedSegments})
                   </strong>{' '}
                   — each segment is checked independently with exact per-side UTF-16 spans.
@@ -833,17 +615,16 @@ export function WritingQaWorkspace() {
                     onClick={() => controller.addPairedSegment()}
                     disabled={state.pairedSegments.length >= WRITING_QA_LIMITS.maxPairedSegments}
                   >
-                    + Add Segment Pair
+                    {t('qa.addPair')}
                   </button>
                 </div>
               </div>
 
               {state.pairedSegments.length === 0 ? (
                 <div className="empty-state">
-                  <h3>No paired segments yet</h3>
+                  <h3>{t('qa.noPairs')}</h3>
                   <p>
-                    Add a manual source/target segment pair or load the synthetic EN/TR pair
-                    fixture above.
+                    {t('qa.emptyPairs')}
                   </p>
                 </div>
               ) : (
@@ -876,13 +657,13 @@ export function WritingQaWorkspace() {
                           className="btn btn-sm"
                           onClick={() => controller.removePairedSegment(seg.id)}
                         >
-                          Remove
+                          {t('qa.remove')}
                         </button>
                       </div>
                       <div className="workbench-grid-equal">
                         <div className="field">
                           <label htmlFor={`src-${seg.id}`}>
-                            Source ({state.sourceLanguage})
+                            {t('qa.sourceLanguage')} ({state.sourceLanguage})
                           </label>
                           <textarea
                             id={`src-${seg.id}`}
@@ -898,7 +679,7 @@ export function WritingQaWorkspace() {
                         </div>
                         <div className="field">
                           <label htmlFor={`tgt-${seg.id}`}>
-                            Target ({state.targetLanguage})
+                            {t('qa.targetLanguage')} ({state.targetLanguage})
                           </label>
                           <textarea
                             id={`tgt-${seg.id}`}
@@ -918,7 +699,31 @@ export function WritingQaWorkspace() {
                 </div>
               )}
             </div>
-          )}
+          </div>
+          {/* Termbase Source & Explicit Synthetic Fixtures Bar */}
+          <div className="row-inline">
+            <span className="tag tag-indigo" data-testid="qa-termbase-badge">
+              {state.usingSyntheticDemoSnapshot?t('qa.exampleTerms'):t('qa.savedTerms')}{' '}
+              {state.canonicalSnapshot? `(${state.canonicalSnapshot.expressions.length} ${t('qa.expressions')})`:`(${t('qa.unavailable')})`}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="toggle-synthetic-termbase-btn"
+              onClick={() => {
+                if (state.usingSyntheticDemoSnapshot) {
+                  controller.disableSyntheticDemoTermbase(browserSnapshot);
+                } else {
+                  controller.enableSyntheticDemoTermbase(browserSnapshot);
+                }
+              }}
+            >
+              {state.usingSyntheticDemoSnapshot
+                ? t('qa.switchSaved')
+                : t('qa.switchExample')}
+            </button>
+            <ContextualHelp label={t('qa.termsHelp')} description={t('qa.termsBody')}/>
+          </div>
 
           {/* Action Bar */}
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
@@ -935,7 +740,7 @@ export function WritingQaWorkspace() {
                 }
                 onClick={() => void controller.runAudit()}
               >
-                {state.status === 'running' ? 'Running advisory QA...' : 'Run Advisory QA'}
+                {state.status==='running'?t('qa.running'):state.mode==='single-document'?t('qa.runSingle'):t('qa.runPair')}
               </button>
               {state.status === 'running' && (
                 <button
@@ -943,7 +748,7 @@ export function WritingQaWorkspace() {
                   className="btn"
                   onClick={() => controller.cancelAudit()}
                 >
-                  Cancel run
+                  {t('qa.cancel')}
                 </button>
               )}
               <button
@@ -951,22 +756,215 @@ export function WritingQaWorkspace() {
                 className="btn"
                 data-testid="clear-session-btn"
                 onClick={() => {
+                  resetAlignment();
                   controller.clearSession(browserSnapshot);
                   setPolicyStatusNotice(null);
                   setPolicyError(null);
                 }}
               >
-                Clear session
+                {t('qa.clear')}
               </button>
             </div>
             <span className="small muted">
-              Any edit invalidates prior results immediately to prevent stale review or export.
+              {t('qa.invalidate')}
             </span>
           </div>
 
+          <details data-testid="qa-advanced-options" className="stack-sm">
+            <summary>{t('qa.advanced')}</summary>
+            <div className="form-grid">            <div className="field">
+              <label htmlFor="qa-section">{t('qa.section')}</label>
+              <select
+                id="qa-section"
+                className="select"
+                value={state.declaredSection}
+                onChange={(e) => controller.setDeclaredSection(e.target.value as QaSectionScope)}
+              >
+                {SECTION_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+</div>
+          {/* Enabled Checks */}
+          <div className="stack-sm">
+            <span className="small muted">
+              <strong>{t('qa.activeChecks')}</strong>
+            </span>
+            <div className="row-inline">
+              {(state.mode === 'single-document'
+                ? SINGLE_CHECK_LABELS
+                : BILINGUAL_CHECK_LABELS
+              ).map((chk) => (
+                <label key={chk.id} className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={state.enabledChecks.includes(chk.id)}
+                    onChange={() => controller.toggleCheck(chk.id)}
+                  />
+                  <span>{t(`qa.check.${chk.id}`)}</span>
+                </label>
+              ))}
+            </div>
+            <ContextualHelp label={t('qa.checkHelp')} description={t('qa.checkBody')} example={t('qa.checkExample')}/>
+            <div className="row-inline" style={{ marginTop: '0.25rem' }}>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="qa-enable-tr-morph-toggle"
+                  checked={state.enableTurkishMorphologyAdvisories}
+                  onChange={(e) =>
+                    controller.setEnableTurkishMorphologyAdvisories(e.target.checked)
+                  }
+                />
+                <span>
+                  {t('qa.workspace.trMorph')}
+                </span>
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="qa-enable-en-morph-toggle"
+                  checked={state.enableEnglishAdvisoryMorphology}
+                  onChange={(e) =>
+                    controller.setEnableEnglishAdvisoryMorphology(e.target.checked)
+                  }
+                />
+                <span>
+                  {t('qa.workspace.enMorph')}
+                </span>
+              </label>
+              {state.format === 'markdown' && (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    data-testid="qa-enable-academic-md-toggle"
+                    checked={state.enableAcademicMarkupExclusion}
+                    onChange={(e) =>
+                      controller.setEnableAcademicMarkupExclusion(e.target.checked)
+                    }
+                  />
+                  <span>
+                    {t('qa.workspace.markdown')}
+                  </span>
+                </label>
+              )}
+            </div>
+          </div>
+
+          {/* Optional WP05 Editorial Policy Integration (Single Document Mode) */}
+          {state.mode === 'single-document' && (
+            <div className="concept-card stack-sm">
+              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                <div>
+                  <strong>{t('qa.policy')}</strong>
+                  <p className="muted small" style={{ margin: 0 }}>
+                    {t('qa.workspace.policyBody')}
+                  </p>
+                </div>
+                <div className="row-inline">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="load-wp05-sample-btn"
+                    onClick={() => void handleLoadWp05Sample()}
+                  >
+                    {t('qa.loadPolicy')}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="load-saved-phrasebank-policy"
+                    onClick={() => void handleLoadSavedPhrasebank()}
+                  >
+                    {t('qa.savedPolicy')}
+                  </button>
+                  {state.policyWorkspace && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        controller.clearPolicy();
+                        setPolicyStatusNotice(null);
+                      }}
+                    >
+                      {t('qa.workspace.clearPolicy')}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="row-inline">
+                <label className="checkbox-row small">
+                  <input
+                    type="checkbox"
+                    checked={policyUploadConsent}
+                    onChange={(e) => setPolicyUploadConsent(e.target.checked)}
+                  />
+                  <span>{t('qa.workspace.policyConsent')}</span>
+                </label>
+                <label className="btn btn-sm">
+                  {t('qa.workspace.uploadPolicy')}
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    style={{ display: 'none' }}
+                    onChange={(e) => void handlePortablePolicyFileChange(e)}
+                  />
+                </label>
+              </div>
+
+              {state.policyWorkspace && (
+                <div className="form-grid">
+                  <div className="field">
+                    <label htmlFor="qa-policy-profile">{t('qa.workspace.profile')}</label>
+                    <select
+                      id="qa-policy-profile"
+                      className="select"
+                      data-testid="policy-profile-select"
+                      value={state.selectedPolicyProfileId ?? ''}
+                      onChange={(e) =>
+                        void controller.selectPolicyProfile(e.target.value || null)
+                      }
+                    >
+                      {state.policyWorkspace.profiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} ({p.locale})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label>{t('qa.workspace.policySummary')}</label>
+                    <div className="small muted">
+                      {state.loadedPolicy
+                        ? t('qa.workspace.profileCounts').replace('{rules}', String(state.loadedPolicy.literalRules.length)).replace('{variants}', String(state.loadedPolicy.preferredVariants.length)).replace('{conflicts}', String(state.loadedPolicy.conflicts.length)).replace('{revision}', String(state.loadedPolicy.workspaceRevision))
+                        : t('qa.workspace.noProfile')}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {policyStatusNotice && (
+                <div className="small muted" data-testid="policy-status-notice">
+                  {policyStatusNotice}
+                </div>
+              )}
+              {policyError && (
+                <div className="error-detail" role="alert">
+                  {policyError}
+                </div>
+              )}
+            </div>
+          )}
+
+          </details>
+
           {state.errorMessage && (
             <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
-              <strong>QA Audit Notice:</strong> {state.errorMessage}
+              <strong>{t('qa.workspace.auditNotice')}</strong> {state.errorMessage}
             </div>
           )}
         </section>
@@ -980,24 +978,23 @@ export function WritingQaWorkspace() {
           >
             <div className="panel-header" style={{ marginBottom: 0 }}>
               <div>
-                <p className="status-label">2. READ-ONLY ADVISORY FINDINGS &amp; CONTEXT</p>
+                <p className="status-label">{t('qa.resultsLabel')}</p>
                 <h2 id="qa-results-heading">
-                  Audit Results ({state.result.findings.length} finding
-                  {state.result.findings.length === 1 ? '' : 's'})
+                  {t('qa.results')} ({state.result.findings.length})
                 </h2>
                 <p className="muted small" style={{ margin: 0 }}>
-                  {state.result.noQualityScoreDisclosure}
+                  {presentQaEngineCopy(locale, state.result.noQualityScoreDisclosure)}
                 </p>
               </div>
               <div className="row-inline">
                 <span className="tag tag-mono">
-                  Digest: {state.result.inputDigest.slice(0, 12)}
+                  {t('qa.workspace.digest')} {state.result.inputDigest.slice(0, 12)}
                 </span>
                 <span className="tag">
-                  Expr scanned: {state.result.selectedExpressionCount}
+                  {t('qa.workspace.scanned')} {state.result.selectedExpressionCount}
                 </span>
                 <span className="tag">
-                  Glossary concepts: {state.result.scopedGlossary.length}
+                  {t('qa.workspace.glossaryCount')} {state.result.scopedGlossary.length}
                 </span>
               </div>
             </div>
@@ -1009,8 +1006,8 @@ export function WritingQaWorkspace() {
                 data-testid="qa-incomplete-banner"
                 style={{ marginBottom: 0 }}
               >
-                <strong>Incomplete Audit (Export Blocked):</strong>{' '}
-                {state.result.incompleteReason}
+                <strong>{t('qa.workspace.incomplete')}</strong>{' '}
+                {state.result.incompleteReason && presentQaEngineCopy(locale, state.result.incompleteReason)}
               </div>
             )}
 
@@ -1018,18 +1015,18 @@ export function WritingQaWorkspace() {
             <div className="stack-sm" data-testid="qa-context-viewer">
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <span className="small">
-                  <strong>Read-only exact UTF-16 span highlight</strong>
+                  <strong>{t('qa.workspace.spanHighlight')}</strong>
                   {selectedFinding ? (
                     <>
                       {' '}
-                      — selected: <span className="mono">{selectedFinding.kind}</span>{' '}
-                      (<span className="mono">{selectedFinding.observedSurface || 'segment'}</span>)
+                      — {t('qa.workspace.selected')} <span className="mono">{t(`qa.kind.${selectedFinding.kind}`)}</span>{' '}
+                      (<span className="mono">{selectedFinding.observedSurface || t('qa.workspace.segment')}</span>)
                     </>
                   ) : null}
                 </span>
                 {selectedFinding?.protectedOverlap && (
                   <span className="tag tag-amber">
-                    Protected Canonical Span — Replacement Disabled
+                    {t('qa.workspace.protectedSpan')}
                   </span>
                 )}
               </div>
@@ -1102,7 +1099,7 @@ export function WritingQaWorkspace() {
             />
 
             {/* Result Sub-tabs */}
-            <div className="tabs" role="tablist" aria-label="QA Result Views">
+            <div className="tabs" role="tablist" aria-label={t('qa.workspace.views')}>
               <button
                 type="button"
                 role="tab"
@@ -1111,7 +1108,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-findings"
                 onClick={() => setResultTab('findings')}
               >
-                Findings ({state.result.findings.length})
+                {t('qa.findings')} ({state.result.findings.length})
               </button>
               <button
                 type="button"
@@ -1121,7 +1118,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-glossary"
                 onClick={() => setResultTab('glossary')}
               >
-                Scoped Glossary ({state.result.scopedGlossary.length})
+                {t('qa.glossary')} ({state.result.scopedGlossary.length})
               </button>
               <button
                 type="button"
@@ -1131,7 +1128,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-phrases"
                 onClick={() => setResultTab('phrases')}
               >
-                Phrase References ({state.result.phraseReferences.length})
+                {t('qa.phrases')} ({state.result.phraseReferences.length})
               </button>
               <button
                 type="button"
@@ -1141,7 +1138,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-coverage"
                 onClick={() => setResultTab('coverage')}
               >
-                Coverage &amp; Limitations
+                {t('qa.coverage')}
               </button>
               <button
                 type="button"
@@ -1151,7 +1148,7 @@ export function WritingQaWorkspace() {
                 data-testid="tab-qa-export"
                 onClick={() => setResultTab('export')}
               >
-                Advisory Report Export
+                {t('qa.export')}
               </button>
             </div>
 
@@ -1203,11 +1200,9 @@ export function WritingQaWorkspace() {
           </section>
         ) : (
           <section className="empty-state" data-testid="qa-empty-results">
-            <h3>No active audit result</h3>
+            <h3>{t('qa.workspace.empty')}</h3>
             <p>
-              Enter synthetic text (or load a synthetic fixture above) and click{' '}
-              <strong>Run Advisory QA</strong>. All inputs and results remain session-only in memory
-              and clear automatically on page reload.
+              {t('qa.workspace.emptyBody')}
             </p>
           </section>
         )}

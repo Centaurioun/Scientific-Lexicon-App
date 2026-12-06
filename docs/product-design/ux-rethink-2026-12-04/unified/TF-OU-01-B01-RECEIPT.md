@@ -1,0 +1,34 @@
+# TF-OU-01-B01 — Shared Foundation implementation receipt
+
+Date: 2026-12-05. Status: SOURCE IMPLEMENTED / NATIVE VERIFICATION PENDING. This receipt records B01 only, not TF-OU-01 completion or release authorization.
+
+## Scope and provenance
+
+- Production main: 09f17fd9dd246b80617fcb65bdb530828effd5ed, docs-only successor to native-qualified baseline. Native main run 47514059883 completed successfully before B01 work; previous baseline run 47455099636 remains historical evidence.
+- Working branch: ux/tf-owner-usability-01; synchronized parent e8422bed57f3af20d50f71b8efa393f7a0fb0f2c preserves original handoff branch history and merges the two approved main documents without product changes. Candidate inspection object 9755872ec0a69538c182da96d946c7da4bc53c9b is not a second working branch. Final receipt belongs to the single B01 implementation commit following the synchronized parent; use its actual Git SHA for subsequent qualification.
+- Authority: [implementation plan](TF-OU-01-IMPLEMENTATION-PLAN.md), [UX analysis](TF-OU-01-UX-ANALYSIS.md), and OWNER-USABILITY-01.md. No implementation outside B01 except the narrow existing destination heading/typed writing-entry integration required by B01.
+
+## Implemented source
+
+1. Shared stable root UiLocaleProvider and typed EN/TR catalog (75 keys per locale), English default, allowlisted explicit preference only in termforge.ui-locale.v1, no reload or locale-keyed providers. Document html lang updates in client effect. Storage failure is safe session-only fallback.
+2. Single nine-route destination registry and localized shell/Home, meaningful grouped task actions, English/Türkçe controls, accessible names, localized install/runtime states and revision behind Details. No separate Home Turkish-analysis shortcut. Long labels wrap. Existing root providers and route allowlist preserved.
+3. Home manuscript/translation task buttons reuse existing synchronous guarded direct navigation; fixed mode is RAM-only, allowed only on writing route and Home origin; no route/query payload. Writing QA consumes one focus intent via existing controller.setMode. Same-route draft reset and searchable mode intent rejected; unrelated route clears abandoned task intent. Generic route navigation and existing document focus behavior remain.
+4. Reusable ContextualHelp with example, hover/focus/click/touch, accessible description and Escape/outside dismissal, actual Home document-language usage. Hover-only help does not suppress Escape from a different dialog. Critical warnings remain visible; help not a consent surface.
+5. Turkish workspace adopts the common UI locale and EN default without changing text mode or controller; redundant local language selector removed. Consistent writing, terminology review and Turkish workspace titles. Shared direct navigation modal controls localized; controller-specific summaries and all other feature copy remain for their owning blocks/B06. This is NOT full app localization.
+
+## Tests and verification
+
+Test source was staged before production source, then reviewed against actual interfaces. Added tests/unit/tf-ou01-locale.test.ts (default/allowlist, parity/destinations, mode validation) and tests/e2e/tf-ou01-locale-shell.spec.ts (locale persistence and invalid fallback, help mouse/keyboard/touch/Escape including search dialog, Home task modes and dirty guard, Lexicon draft retention, Turkish analysis state and prohibited requests, narrow layout). Existing tests updated only for intentionally changed labels/selectors and global Turkish locale control; retained prior route, guard, revision, morphology and privacy assertions. No real/private data used.
+
+Source-level checks: matched exact EN/TR key sets (75 each), all actual install/runtime status variants covered, nine allowlisted routes exactly mapped, only explicit locale preference read/write, root provider order unchanged except outer locale wrapper, review of typed direct guard/consume flow, CSS token availability, exact candidate diff and protected-file boundary. Adversarial source review corrected the help Escape interference and abandoned task focus handling before publishing. Native red/green, TypeScript, full unit, Playwright, real model/credential/session and visual checks NOT RUN: no authorized checked-out repository with pinned dependencies/Chromium in this ChatGPT environment. No independent reviewer/subagent available or executed. No claim of passed TDD, browser verification, WCAG, or full localization; B02 can proceed at source level under integrated qualification plan, but B07 must run the exact native candidate and resolve all failures. If focused native evidence becomes materially necessary, bounded Codex handoff is preferred to weakening the gate.
+
+## Six-Cycle refinement — actual B01 review
+
+1. Intent: re-read B01 and current requirements; kept task focus on shared presentation, not B02 ranking/readiness or B03–06 feature UX.
+2. Alternatives: rejected per-page language state (drift), route/URL-based locale or reload (draft/session risk), new i18n dependency (unnecessary lock churn), and direct unguarded navigation. Chose typed shared catalog/provider and existing guarded task intent.
+3. Evidence: checked exact remote main/active heads, successful docs-only CI, merged docs non-force; inspected layout, AppHeader, Home, GlobalSearchProvider/engine/types/dialog, QA controller/workspace, Turkish workspace, model status types, CSS and affected regressions. Reused actual interfaces rather than speculative API.
+4. Adversarial: no source or document language persistence, no unsafe route/mode, no same-route reset, preserve dirty guard and focus, stale task intent cleanup, help Escape conflict resolved, accessible description and touch, no unsupported claims, no locale-keyed controller.
+5. Feasibility: direct GitHub source changes within one branch and one coherent implementation commit, no dependencies or CI changes. Test-first source staged; native execution unavailable, so disclose no red/green or test pass rather than fake qualification. Prior exact main evidence not evidence for this candidate.
+6. Reconciliation: source/diff and test assertions reviewed; A/C B01 foundation implemented, full feature translation and search changes explicitly pending; B02 next (term-only candidate scope and shared readiness). No main product changes or per-block CI dispatch.
+
+Superpowers Brainstorming, Executing Plans, Using Git Worktrees, TDD and Verification Before Completion read and applied where supported; Requesting Code Review read, self-review substituted and disclosed because no independent reviewer tool. Manual Six-Cycle applied; no separately named skill available. No new plans, duplicate branches, or dispatch. Keep G4/G5/G6 gates and all scientific/privacy/storage contracts unchanged.

@@ -6,29 +6,17 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { isAllowedWorkspaceRoute } from '@/features/global-search/global-search-types';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { WORKSPACE_DESTINATIONS, getWorkspaceDestination, translate } from '@/features/ui-locale/locale-catalog';
 
 export interface NavItem {
   href: string;
   label: string;
 }
 
-export const IMPLEMENTED_NAV_ITEMS: NavItem[] = [
-  { href: '/', label: 'Home' },
-  { href: '/extraction', label: 'Discover' },
-  { href: '/library', label: 'Lexicon' },
-  { href: '/enrichment', label: 'Review & Improve' },
-  { href: '/writing-qa', label: 'Writing Studio' },
-  { href: '/phrasebank', label: 'Phrasebank' },
-  { href: '/turkish', label: 'Turkish Tools' },
-  { href: '/exchange', label: 'Data Management' },
-  { href: '/settings', label: 'Settings' },
-];
-
-const GROUPS: Readonly<Record<string, string>> = {
-  '/extraction': 'Terminology',
-  '/writing-qa': 'Academic tools',
-  '/exchange': 'Workspace',
-};
+export const IMPLEMENTED_NAV_ITEMS: NavItem[] = WORKSPACE_DESTINATIONS.map(item => ({
+  href: item.href, label: translate('en', item.labelKey),
+}));
 
 export function routeMatchesHub(href: string, pathname: string): boolean {
   return href === pathname;
@@ -44,10 +32,11 @@ export function AppHeader({
   const pathname = usePathname();
   const globalSearch = useOptionalGlobalSearch();
   const { state: modelState, runtimeState } = useLocalModel();
+  const { locale, setLocale, t } = useUiLocale();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuToggle = useRef<HTMLButtonElement>(null);
-  const activeLabel = navItems.find(item => routeMatchesHub(item.href, pathname))?.label
-    ?? 'Workspace';
+  const activeDestination = getWorkspaceDestination(pathname ?? '');
+  const activeLabel = activeDestination ? t(activeDestination.labelKey) : t('shell.workspace');
 
   useEffect(() => { setMenuOpen(false); }, [pathname]);
 
@@ -76,44 +65,44 @@ export function AppHeader({
   }
 
   return (
-    <header
-      className="app-header unified-app-header"
+    <header className="app-header unified-app-header"
       onKeyDown={event => {
         if (event.key === 'Escape' && menuOpen && !globalSearch?.isOpen) {
           event.preventDefault();
           closeMenu();
         }
-      }}
-    >
+      }}>
       <div className="unified-rail" data-testid="workspace-navigation-rail">
         <div className="brand-group">
           <Link href="/" className="brand-mark"
-            onClick={event => followWorkspace(event, '/', 'Home')}>TermForge</Link>
-          <span className="brand-subtitle">Scientific workbench</span>
+            onClick={event => followWorkspace(event, '/', t('nav.home'))}>TermForge</Link>
+          <span className="brand-subtitle">{t('shell.brandSubtitle')}</span>
           <button ref={menuToggle} type="button" className="workspace-menu-toggle btn"
             data-testid="workspace-menu-toggle" aria-expanded={menuOpen}
             aria-controls="workspace-navigation"
             onClick={() => setMenuOpen(open => !open)}>
-            {menuOpen ? 'Close menu' : 'Menu'}
+            {t(menuOpen ? 'shell.closeMenu' : 'shell.menu')}
           </button>
         </div>
 
         <nav id="workspace-navigation" className="app-nav unified-nav"
-          data-menu-open={menuOpen} aria-label="Workspace navigation">
+          data-menu-open={menuOpen} aria-label={t('shell.navigation')}>
           {navItems.filter(item => isAllowedWorkspaceRoute(item.href)).map(item => {
+            const destination = getWorkspaceDestination(item.href);
+            const label = destination ? t(destination.labelKey) : item.label;
             const active = routeMatchesHub(item.href, pathname);
             return (
               <div key={item.href} className="workspace-nav-entry"
                 data-quick-settings={item.href === '/settings' ? 'true' : undefined}>
-                {GROUPS[item.href] && (
-                  <div className="workspace-nav-group">{GROUPS[item.href]}</div>
+                {destination?.groupKey && (
+                  <div className="workspace-nav-group">{t(destination.groupKey)}</div>
                 )}
                 <Link href={item.href}
                   className={active ? 'nav-link active' : 'nav-link'}
                   aria-current={active ? 'page' : undefined}
-                  data-testid={item.href === '/settings' ? 'settings-nav-trigger' : undefined}
-                  onClick={event => followWorkspace(event, item.href, item.label)}>
-                  {item.label}
+                  data-testid={item.href === '/settings' ? 'settings-nav-trigger' : item.href==='/enrichment'?'nav-enrichment-link':item.href==='/phrasebank'?'nav-phrasebank-link':item.href==='/writing-qa'?'nav-writing-qa-link':item.href==='/turkish'?'nav-turkish-link':undefined}
+                  onClick={event => followWorkspace(event, item.href, label)}>
+                  {label}
                 </Link>
               </div>
             );
@@ -121,39 +110,42 @@ export function AppHeader({
         </nav>
 
         <div className="workspace-rail-status">
-          <span className="workspace-nav-group">Local workspace</span>
-          <span data-testid="shell-model-state">Model: {modelState.statusLabel}</span>
-          <span data-testid="shell-runtime-state">Runtime: {runtimeState.statusLabel}</span>
-          <span>Default: exact + lexical</span>
+          <span className="workspace-nav-group">{t('shell.localWorkspace')}</span>
+          <span data-testid="shell-model-state" data-model-status={modelState.status}>
+            {t('shell.model')}: {t(`install.${modelState.status}`)}
+          </span>
+          <span data-testid="shell-runtime-state" data-runtime-status={runtimeState.status}>
+            {t('shell.runtime')}: {t(`runtime.${runtimeState.status}`)}
+            {runtimeState.backend !== 'none' ? ` · ${runtimeState.backend.toUpperCase()}` : ''}
+          </span>
+          <span>{t('shell.defaultSearch')}</span>
         </div>
       </div>
 
       <div className="app-header-inner unified-topbar">
-        <span className="workspace-breadcrumb">Workspace / <strong>{activeLabel}</strong></span>
+        <span className="workspace-breadcrumb">{t('shell.workspace')} / <strong>{activeLabel}</strong></span>
         <div className="header-meta">
-          <button
-            type="button"
-            className="global-search-trigger"
-            data-testid="global-search-trigger"
-            aria-label="Open Global Search (Cmd+K or Ctrl+K)"
-            aria-keyshortcuts="Meta+K Control+K"
-            aria-haspopup="dialog"
+          <button type="button" className="global-search-trigger"
+            data-testid="global-search-trigger" aria-label={t('shell.openSearch')}
+            aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog"
             aria-expanded={globalSearch?.isOpen ?? false}
-            onClick={event => globalSearch?.openSearch(event.currentTarget)}
-          >
+            onClick={event => globalSearch?.openSearch(event.currentTarget)}>
             <span aria-hidden="true">⌕</span>
-            <span>Search</span>
+            <span>{t('shell.search')}</span>
             <kbd className="global-search-kbd">⌘K / Ctrl+K</kbd>
           </button>
-          <span className="small muted" data-testid="header-workspace-status">
-            Local workspace · EN / TR
-          </span>
+          <div className="ui-locale-control" role="group" aria-label={t('shell.language')}>
+            <button type="button" lang="en" data-testid="ui-locale-en"
+              aria-pressed={locale === 'en'} onClick={() => setLocale('en')}>English</button>
+            <button type="button" lang="tr" data-testid="ui-locale-tr"
+              aria-pressed={locale === 'tr'} onClick={() => setLocale('tr')}>Türkçe</button>
+          </div>
+          <span className="small muted" data-testid="header-workspace-status">{t('shell.localWorkspace')}</span>
           {typeof revision === 'number' && (
-            <details className="small" style={{ display: 'inline-block' }}>
-              <summary className="tag tag-mono" data-testid="header-revision"
-                style={{ cursor: 'pointer', listStyle: 'none' }}>Rev {revision}</summary>
-              <span className="muted small" style={{ marginLeft: '0.35rem' }}>
-                Browser-local IndexedDB snapshot revision {revision}
+            <details className="small header-technical-details">
+              <summary className="tag">{t('shell.details')}</summary>
+              <span className="muted small">{t('shell.revisionDetails')}:
+                {' '}<span data-testid="header-revision">Rev {revision}</span>
               </span>
             </details>
           )}

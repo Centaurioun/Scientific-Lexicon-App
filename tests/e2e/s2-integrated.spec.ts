@@ -42,6 +42,7 @@ test.describe('WP02 D11: Integrated synthetic Markdown -> S2 review -> approve -
 
     // Download backup from /exchange and restore into isolated empty browser context
     await page.goto('/exchange');
+    await page.getByTestId('data-task-backup').click();
     const [download] = await Promise.all([
       page.waitForEvent('download'),
       page.getByRole('button', { name: 'Download complete backup (.json)' }).click(),
@@ -52,6 +53,7 @@ test.describe('WP02 D11: Integrated synthetic Markdown -> S2 review -> approve -
     const freshContext = await browser.newContext();
     const freshPage = await freshContext.newPage();
     await freshPage.goto('/exchange');
+    await freshPage.getByTestId('data-task-restore').click();
     const restoreInput = freshPage.locator('#backup-file-input');
     // File selection must wait for the authoritative empty-library snapshot.
     await expect(restoreInput).toBeEnabled();

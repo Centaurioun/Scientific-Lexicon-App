@@ -3,41 +3,12 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { MAX_GLOBAL_SEARCH_QUERY_LENGTH } from './global-search-engine';
 import type {
-  GlobalSearchCategory,
-  GlobalSearchResultCategory,
   GlobalSearchResultItem,
 } from './global-search-types';
 import { useOptionalGlobalSearch } from './GlobalSearchProvider';
-
-const CATEGORY_TABS: ReadonlyArray<{
-  readonly id: GlobalSearchCategory;
-  readonly label: string;
-}> = [
-  { id: 'all', label: 'All' },
-  { id: 'lexicon', label: 'Lexicon' },
-  { id: 'phrasebank', label: 'Phrasebank' },
-  { id: 'discover', label: 'Discover' },
-  { id: 'documents', label: 'Documents' },
-  { id: 'navigation', label: 'Navigation' },
-];
-
-function CategoryGlyph({ category }: { readonly category: GlobalSearchResultCategory }) {
-  const code =
-    category === 'lexicon'
-      ? 'LX'
-      : category === 'phrasebank'
-        ? 'PB'
-        : category === 'discover'
-          ? 'DS'
-          : category === 'documents'
-            ? 'DOC'
-            : 'GO';
-  return (
-    <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 700 }} aria-hidden="true">
-      {code}
-    </span>
-  );
-}
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { SEARCH_COPY, readinessMessage } from './terminology-search-copy';
+import { ContextualHelp } from '@/components/ContextualHelp';
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const selector = [
@@ -53,17 +24,17 @@ function getFocusableElements(container: HTMLElement): HTMLElement[] {
   );
 }
 
-function formatExactBadge(item: GlobalSearchResultItem): string | null {
+function formatExactBadge(item: GlobalSearchResultItem, copy: typeof SEARCH_COPY.en): string | null {
   switch (item.exactMatchTier) {
     case 'exact-case-unicode':
-      return 'Exact match';
+      return copy.exact;
     case 'case-insensitive-scientific':
-      return 'Case variant';
+      return copy.caseVariant;
     case 'exact-prefix':
-      return 'Prefix';
+      return copy.prefix;
     case 'exact-substring':
     case 'case-insensitive-substring':
-      return 'Substring';
+      return copy.substring;
     case 'none':
       return null;
   }
@@ -71,6 +42,8 @@ function formatExactBadge(item: GlobalSearchResultItem): string | null {
 
 export function GlobalSearchDialog() {
   const ctx = useOptionalGlobalSearch();
+  const { locale } = useUiLocale();
+  const copy = SEARCH_COPY[locale];
   const baseId = useId();
   const listboxId = `${baseId}-listbox`;
   const inputId = `${baseId}-input`;
@@ -196,24 +169,13 @@ export function GlobalSearchDialog() {
 
   const liveStatusMessage = useMemo(() => {
     if (!ctx || !isOpen) return '';
-    if (ctx.unavailableNotice) {
-      return `Target unavailable: ${ctx.unavailableNotice}`;
-    }
-    if (ctx.pendingUnsavedConfirmation) {
-      return `Unsaved changes warning: ${ctx.pendingUnsavedConfirmation.summary}`;
-    }
-    if (ctx.loadingSources) {
-      return 'Reading local Lexicon and Phrasebank collections.';
-    }
-    if (ctx.response.isEmptyQuery) {
-      return `Showing ${ctx.response.items.length} workspace navigation actions. Type to search records locally.`;
-    }
-    const modeLabel =
-      ctx.response.mode === 'hybrid-rrf'
-        ? 'exact, lexical, and local semantic RRF'
-        : 'exact and lexical only';
-    return `Showing ${ctx.response.items.length} of ${ctx.response.totalMatchedCount} matches (${modeLabel}).`;
-  }, [ctx, isOpen]);
+    if (ctx.unavailableNotice) return copy.targetUnavailable;
+    if (ctx.pendingUnsavedConfirmation) return copy.unsaved;
+    if (ctx.loadingSources) return copy.loading;
+    if (ctx.response.isEmptyQuery) return copy.prompt;
+    const actualMethod = ctx.response.mode === 'hybrid-rrf' ? copy.combined : copy.lexical;
+    return copy.count(ctx.response.items.length,ctx.response.totalMatchedCount) + ' — ' + actualMethod;
+  }, [ctx,isOpen,copy]);
 
   if (!ctx || !isOpen) {
     return null;
@@ -243,7 +205,7 @@ export function GlobalSearchDialog() {
         className="global-search-panel"
         role="dialog"
         aria-modal="true"
-        aria-label="Global Search and Quick Navigation"
+        aria-label={copy.title}
         data-global-search-dialog="true"
         data-testid="global-search-dialog"
         onKeyDown={handleDialogKeyDown}
@@ -255,7 +217,7 @@ export function GlobalSearchDialog() {
               ⌕
             </span>
             <label htmlFor={inputId} className="sr-only">
-              Search Lexicon, Phrasebank, Discover candidates, documents, or workspaces
+              {copy.title}
             </label>
             <input
               ref={inputRef}
@@ -270,7 +232,7 @@ export function GlobalSearchDialog() {
               spellCheck={false}
               maxLength={MAX_GLOBAL_SEARCH_QUERY_LENGTH}
               className="global-search-input"
-              placeholder="Search concepts, expressions, phrases, rules, candidates, or workspaces..."
+              placeholder={copy.placeholder}
               value={ctx.query}
               data-testid="global-search-input"
               onChange={(event) => ctx.setQuery(event.target.value)}
@@ -286,7 +248,7 @@ export function GlobalSearchDialog() {
               <button
                 type="button"
                 className="global-search-icon-btn"
-                aria-label="Clear search query"
+                aria-label={copy.clear}
                 onClick={() => {
                   ctx.setQuery('');
                   inputRef.current?.focus();
@@ -299,7 +261,7 @@ export function GlobalSearchDialog() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            aria-label="Close Global Search"
+            aria-label={copy.close}
             data-testid="global-search-close"
             onClick={() => ctx.closeSearch({ restoreFocus: true })}
           >
@@ -307,142 +269,42 @@ export function GlobalSearchDialog() {
           </button>
         </div>
 
-        {/* Category Filter Strip */}
-        <div
-          className="global-search-filters"
-          role="group"
-          aria-label="Filter search categories"
-        >
-          <div className="global-search-tabs">
-            {CATEGORY_TABS.map((tab) => {
-              const count = ctx.response.categoryCounts[tab.id];
-              const isSelected = ctx.category === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  className={
-                    isSelected
-                      ? 'global-search-tab active'
-                      : 'global-search-tab'
-                  }
-                  aria-pressed={isSelected}
-                  data-testid={`global-search-category-${tab.id}`}
-                  onClick={() => ctx.setCategory(tab.id)}
-                >
-                  <span>{tab.label}</span>
-                  <span className="global-search-count">{count}</span>
-                </button>
-              );
-            })}
-          </div>
-
+        <div className="global-search-filters" role="group" aria-label={copy.options}>
           <div className="global-search-toggles">
             <label className="global-search-toggle-label">
-              <input
-                type="checkbox"
-                checked={ctx.includeArchived}
-                data-testid="global-search-include-archived"
-                onChange={(event) => ctx.setIncludeArchived(event.target.checked)}
-              />
-              <span>Include archived</span>
+              <input type="checkbox" checked={ctx.includeArchived} data-testid="global-search-include-archived"
+                onChange={event=>ctx.setIncludeArchived(event.target.checked)} />
+              <span>{copy.archived}</span>
             </label>
-
-            <label
-              className={
-                ctx.semanticStatus.available
-                  ? 'global-search-toggle-label'
-                  : 'global-search-toggle-label disabled'
-              }
-              title={
-                ctx.semanticStatus.reason ??
-                'Opt in to local EmbeddingGemma 2 asymmetric retrieval with Reciprocal Rank Fusion (advisory)'
-              }
-            >
-              <input
-                type="checkbox"
-                checked={ctx.semanticStatus.enabled}
-                disabled={!ctx.semanticStatus.available}
-                data-testid="global-search-semantic-toggle"
-                onChange={(event) => ctx.setSemanticOptIn(event.target.checked)}
-              />
-              <span>
-                Combined search (local semantic RRF)
-                {ctx.semanticStatus.embeddingInFlight ? ' (embedding...)' : ''}
-              </span>
+            <label className={ctx.semanticStatus.available?'global-search-toggle-label':'global-search-toggle-label disabled'}>
+              <input type="checkbox" checked={ctx.semanticStatus.enabled} disabled={!ctx.semanticStatus.available}
+                data-testid="global-search-semantic-toggle" onChange={event=>ctx.setSemanticOptIn(event.target.checked)} />
+              <span>{copy.semantic}</span>
             </label>
+            <ContextualHelp label={copy.semanticHelpLabel} description={copy.semanticHelp} example={copy.semanticExample}/>
           </div>
         </div>
-
-        {/* Truthful Mode & Collection Availability Bar */}
         <div className="global-search-meta-bar" data-testid="global-search-mode-bar">
-          <span>
-            {ctx.response.isEmptyQuery
-              ? 'Quick navigation · No search history stored'
-              : ctx.response.mode === 'hybrid-rrf'
-                ? `Hybrid RRF (${ctx.response.spaceIdentity?.backend?.toUpperCase() ?? 'LOCAL'} · advisory)`
-                : 'Exact & lexical search (offline local)'}
+          <span>{ctx.response.isEmptyQuery ? copy.noHistory : ctx.response.mode==='hybrid-rrf' ? copy.combined : copy.lexical}</span>
+          {!ctx.response.isEmptyQuery && <span className="muted" data-testid="global-search-requested-method">
+            {copy.requested}: {ctx.semanticStatus.enabled ? copy.semantic : copy.lexicalShort}
+          </span>}
+          {!ctx.response.isEmptyQuery && ctx.semanticStatus.enabled && ctx.response.mode!=='hybrid-rrf' && (
+            <span className="muted" data-testid="global-search-fallback-reason">{ctx.semanticStatus.embeddingInFlight ? copy.pending : ctx.semanticStatus.error ? copy.failed : copy.fallback}</span>
+          )}
+          <span className="muted" data-testid="global-search-readiness" data-readiness={ctx.semanticStatus.readiness.reason}>
+            {readinessMessage(locale,ctx.semanticStatus.readiness.reason)}
+            {ctx.semanticStatus.readiness.eligible!==null&&ctx.semanticStatus.readiness.indexed!==null ?
+              ` · ${ctx.semanticStatus.readiness.indexed}/${ctx.semanticStatus.readiness.eligible}` : ''}
           </span>
-          {!ctx.response.isEmptyQuery && (
-            <span className="muted" data-testid="global-search-requested-method">
-              Requested: {ctx.semanticStatus.enabled ? 'Combined search' : 'Exact + lexical'}
-            </span>
-          )}
-          {!ctx.response.isEmptyQuery && ctx.semanticStatus.enabled && ctx.response.mode !== 'hybrid-rrf' && (
-            <span className="muted" data-testid="global-search-fallback-reason">
-              {ctx.semanticStatus.embeddingInFlight ? 'Local query embedding in progress; current results are lexical.'
-                : ctx.semanticStatus.error ? 'Local embedding failed; showing lexical results.'
-                : 'No compatible query/vector contribution yet; current results are lexical.'}
-            </span>
-          )}
-          {!ctx.response.isEmptyQuery && coverage && ctx.semanticStatus.enabled && (
-            <span className="muted">
-              Dense coverage: {coverage.denseIndexedCount}/{coverage.denseEligibleCount}
-              {coverage.denseMissingCount > 0
-                ? ` (${coverage.denseMissingCount} lexical-only)`
-                : ''}
-              {coverage.denseStaleCount > 0
-                ? ` (${coverage.denseStaleCount} stale omitted)`
-                : ''}
-            </span>
-          )}
-          {!ctx.semanticStatus.available && ctx.semanticStatus.reason && (
-            <span className="muted">{ctx.semanticStatus.reason} <button type="button" className="btn btn-sm" onClick={() => void ctx.selectIntent({ kind: 'settings-panel', route: '/settings', panel: 'search-preferences', label: 'Search Preferences' })}>Search setup</button></span>
-          )}
+          {!ctx.response.isEmptyQuery && coverage && ctx.semanticStatus.enabled && <span className="muted">
+            {copy.coverage}: {coverage.denseIndexedCount}/{coverage.denseEligibleCount}
+          </span>}
         </div>
-
-        {/* Collection Read Failure Notices (Fail-Closed) */}
-        {(availability.lexicon === 'unavailable' ||
-          availability.phrasebank === 'unavailable') && (
-          <div
-            className="global-search-notice warning"
-            role="status"
-            data-testid="global-search-availability-notice"
-          >
-            <span aria-hidden="true" style={{ fontWeight: 700 }}>!</span>
-            <div>
-              {availability.lexicon === 'unavailable' && (
-                <div>
-                  Lexicon &amp; retained metadata unavailable:{' '}
-                  {availability.lexiconError ?? 'canonical read failed.'}
-                </div>
-              )}
-              {availability.phrasebank === 'unavailable' && (
-                <div>
-                  Phrasebank unavailable:{' '}
-                  {availability.phrasebankError ?? 'verified read failed.'}
-                </div>
-              )}
-            </div>
-          </div>
+        {!ctx.loadingSources&&availability.lexicon==='unavailable' && (
+          <div className="global-search-notice warning" role="status" data-testid="global-search-availability-notice">{copy.unavailable}</div>
         )}
-
-        {ctx.semanticStatus.error && (
-          <div className="global-search-notice warning" role="status">
-            <span aria-hidden="true" style={{ fontWeight: 700 }}>!</span>
-            <span>{ctx.semanticStatus.error}</span>
-          </div>
-        )}
+        {ctx.semanticStatus.error && <div className="global-search-notice warning" role="status">{copy.failed}</div>}
 
         {/* Target Unavailable Notice */}
         {ctx.unavailableNotice && (
@@ -452,13 +314,13 @@ export function GlobalSearchDialog() {
             data-testid="global-search-unavailable-notice"
           >
             <span aria-hidden="true" style={{ fontWeight: 700 }}>!</span>
-            <span style={{ flex: 1 }}>{ctx.unavailableNotice}</span>
+            <span style={{ flex: 1 }}>{copy.targetUnavailable}</span>
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               onClick={() => ctx.clearUnavailableNotice()}
             >
-              Dismiss
+              {copy.dismiss}
             </button>
           </div>
         )}
@@ -468,16 +330,15 @@ export function GlobalSearchDialog() {
           <div
             className="global-search-unsaved-confirm"
             role="region"
-            aria-label="Confirm leaving unsaved workspace changes"
+            aria-label={copy.unsaved}
             data-testid="global-search-unsaved-confirm"
           >
             <div className="row-inline" style={{ alignItems: 'flex-start' }}>
               <span aria-hidden="true" style={{ fontWeight: 700, flexShrink: 0 }}>!</span>
               <div className="stack-xs" style={{ flex: 1 }}>
-                <strong>Unsaved changes in current workspace</strong>
+                <strong>{copy.unsaved}</strong>
                 <p className="small" style={{ margin: 0 }}>
-                  {pendingConfirm.summary} Navigating away will leave these unsaved
-                  changes without saving automatically.
+                  {pendingConfirm.summary} {copy.unsavedBody}
                 </p>
               </div>
             </div>
@@ -491,7 +352,7 @@ export function GlobalSearchDialog() {
                   inputRef.current?.focus();
                 }}
               >
-                Stay on current page
+                {copy.stay}
               </button>
               <button
                 type="button"
@@ -501,7 +362,7 @@ export function GlobalSearchDialog() {
                   void ctx.confirmPendingUnsavedNavigation();
                 }}
               >
-                Leave without saving
+                {copy.leave}
               </button>
             </div>
           </div>
@@ -521,31 +382,27 @@ export function GlobalSearchDialog() {
         <div
           id={listboxId}
           role="listbox"
-          aria-label="Global search results"
+          aria-label={copy.results}
           className="global-search-results"
           data-testid="global-search-results"
         >
           {ctx.loadingSources && items.length === 0 ? (
             <div className="global-search-empty">
-              Reading local workspace records...
+              {copy.loading}
             </div>
           ) : items.length === 0 ? (
             <div className="global-search-empty" data-testid="global-search-empty">
-              {ctx.response.isEmptyQuery
-                ? 'No navigation entries available for this filter.'
-                : `No matching records found for "${ctx.query.trim()}".`}
+              {ctx.response.isEmptyQuery ? copy.prompt : availability.lexicon==='unavailable' ? copy.unavailable : availability.lexicon==='empty' ? copy.empty : copy.noMatch}
               {!ctx.includeArchived && ctx.response.archivedExcludedCount > 0 && (
                 <div className="small muted" style={{ marginTop: '0.35rem' }}>
-                  {ctx.response.archivedExcludedCount} archived or inactive item
-                  {ctx.response.archivedExcludedCount === 1 ? '' : 's'} excluded — enable
-                  &ldquo;Include archived&rdquo; to inspect them.
+                  {copy.archivedExcluded(ctx.response.archivedExcludedCount)}
                 </div>
               )}
             </div>
           ) : (
             items.map((item, idx) => {
               const isSelected = idx === activeIndex;
-              const exactBadge = formatExactBadge(item);
+              const exactBadge = formatExactBadge(item,copy);
               const optionId = `${baseId}-opt-${idx}`;
               return (
                 <div
@@ -565,33 +422,33 @@ export function GlobalSearchDialog() {
                   onClick={() => handleActivateIndex(idx)}
                 >
                   <div className="global-search-option-icon">
-                    <CategoryGlyph category={item.category} />
+                    <span aria-hidden="true">{item.recordKind==='lexicon-concept'?'C':'E'}</span>
                   </div>
                   <div className="global-search-option-body">
                     <div className="global-search-option-top">
                       <span className="global-search-option-title">{item.title}</span>
                       <div className="global-search-option-badges">
-                        <span className="tag">{item.badgeLabel}</span>
+                        <span className="tag">{item.recordKind==='lexicon-concept'?copy.concept:copy.expression}{item.archived?' · '+copy.archivedLabel:''}</span>
                         {item.language && item.language !== 'undetermined' && (
                           <span className="tag tag-mono">{item.language}</span>
                         )}
                         {item.protectedForm && (
-                          <span className="tag">Protected</span>
+                          <span className="tag">{copy.protected}</span>
                         )}
                         {exactBadge && (
                           <span className="tag tag-accent">{exactBadge}</span>
                         )}
                         {item.denseRank !== null && (
-                          <span className="tag">Semantic RRF</span>
+                          <span className="tag">{item.lexicalRank===null&&item.exactMatchTier==='none'?copy.related:copy.semanticContribution}</span>
                         )}
                       </div>
                     </div>
                     <div className="global-search-option-sub">
-                      {item.subtitle}
+                      {item.recordKind==='lexicon-expression' ? copy.expressionIn+': ' : ''}{item.subtitle}
                     </div>
                     {item.matchedField === 'definition' || item.matchedField === 'domain' ? (
                       <div className="global-search-option-match-note">
-                        Matched in {item.matchedField === 'domain' ? 'subject field' : 'definition'}
+                        {item.matchedField === 'domain' ? copy.matchedDomain : copy.matchedDefinition}
                       </div>
                     ) : null}
                   </div>
@@ -607,11 +464,7 @@ export function GlobalSearchDialog() {
         {/* Footer & Pagination */}
         <div className="global-search-footer">
           <div className="small muted">
-            {ctx.response.isEmptyQuery
-              ? `${ctx.response.totalMatchedCount} read-only destinations`
-              : `Showing ${items.length} of ${ctx.response.totalMatchedCount} match${
-                  ctx.response.totalMatchedCount === 1 ? '' : 'es'
-                }`}
+            {ctx.response.isEmptyQuery ? copy.noHistory : copy.count(items.length,ctx.response.totalMatchedCount)}
           </div>
           <div className="row-inline">
             {ctx.response.hasMore && (
@@ -621,11 +474,11 @@ export function GlobalSearchDialog() {
                 data-testid="global-search-show-more"
                 onClick={() => ctx.showMoreResults()}
               >
-                Show more ({ctx.response.totalMatchedCount - items.length} remaining)
+                {copy.more(ctx.response.totalMatchedCount-items.length)}
               </button>
             )}
             <span className="small muted global-search-hints">
-              ↑↓ navigate · Enter open · Esc close
+              {copy.hints}
             </span>
           </div>
         </div>

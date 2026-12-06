@@ -71,6 +71,7 @@ test.describe('C5 / G4: Real-data readiness probes (separate from G3)', () => {
     page,
   }) => {
     await page.goto('/exchange');
+    await page.getByTestId('data-task-backup').click();
     await expect(page.getByText(/Browser storage is not a permanent backup/i)).toBeVisible();
     await expect(page.getByTestId('storage-persisted')).toBeVisible();
   });

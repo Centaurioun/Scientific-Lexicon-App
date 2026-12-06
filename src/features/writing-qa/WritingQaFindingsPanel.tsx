@@ -1,5 +1,8 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentQaFindingRationale } from './qa-finding-copy';
+
 import type { Dispatch, SetStateAction } from 'react';
 import type { QaPassageFindingGroup } from '@/application/writing-qa-grouping';
 import type { QaFinding, QaFindingCategory, QaFindingSeverity } from '@/domain/writing-qa';
@@ -31,12 +34,13 @@ export function WritingQaFindingsPanel({
   selectedFinding: QaFinding | null;
   onSelectFinding: (key: string) => void;
 }) {
+  const { t, locale } = useUiLocale();
   return (
     <div className="stack-sm" data-testid="qa-findings-panel">
       <div className="row-inline" style={{ justifyContent: 'space-between' }}>
         <div className="row-inline">
           <label className="small muted" htmlFor="qa-filter-cat">
-            Category:
+            {t('qa.findings.category')}
           </label>
           <select
             id="qa-filter-cat"
@@ -48,15 +52,15 @@ export function WritingQaFindingsPanel({
               setFindingsPage(1);
             }}
           >
-            <option value="all">All categories</option>
-            <option value="terminology">Terminology</option>
-            <option value="editorial">Editorial</option>
-            <option value="phrasebank">Phrasebank</option>
-            <option value="bilingual">Bilingual</option>
-            <option value="surface">Surface</option>
+            <option value="all">{t('qa.findings.allCategories')}</option>
+            <option value="terminology">{t('qa.category.terminology')}</option>
+            <option value="editorial">{t('qa.category.editorial')}</option>
+            <option value="phrasebank">{t('qa.category.phrasebank')}</option>
+            <option value="bilingual">{t('qa.category.bilingual')}</option>
+            <option value="surface">{t('qa.category.surface')}</option>
           </select>
           <label className="small muted" htmlFor="qa-filter-sev">
-            Severity:
+            {t('qa.findings.severity')}
           </label>
           <select
             id="qa-filter-sev"
@@ -68,14 +72,14 @@ export function WritingQaFindingsPanel({
               setFindingsPage(1);
             }}
           >
-            <option value="all">All severities</option>
-            <option value="warning">Warning</option>
-            <option value="advisory">Advisory</option>
-            <option value="info">Info</option>
+            <option value="all">{t('qa.findings.allSeverities')}</option>
+            <option value="warning">{t('qa.severityOption.warning')}</option>
+            <option value="advisory">{t('qa.severityOption.advisory')}</option>
+            <option value="info">{t('qa.severityOption.info')}</option>
           </select>
         </div>
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-          <div className="tabs" role="tablist" aria-label="Findings layout">
+          <div className="tabs" role="tablist" aria-label={t('qa.findings.layout')}>
             <button
               type="button"
               role="tab"
@@ -84,7 +88,7 @@ export function WritingQaFindingsPanel({
               data-testid="qa-findings-grouped-toggle"
               onClick={() => setFindingsViewMode('grouped')}
             >
-              Grouped by passage ({groupedPageFindings.length})
+              {t('qa.findings.grouped')} ({groupedPageFindings.length})
             </button>
             <button
               type="button"
@@ -94,20 +98,19 @@ export function WritingQaFindingsPanel({
               data-testid="qa-findings-table-toggle"
               onClick={() => setFindingsViewMode('table')}
             >
-              Flat table ({pageFindings.length})
+              {t('qa.findings.table')} ({pageFindings.length})
             </button>
           </div>
           <span className="small muted">
-            Showing {pageFindings.length} of {filteredFindingCount} filtered finding(s)
-            (Page {safePage} / {totalPages})
+            {t('qa.findings.pageSummary').replace('{shown}', String(pageFindings.length)).replace('{total}', String(filteredFindingCount)).replace('{page}', String(safePage)).replace('{pages}', String(totalPages))}
           </span>
         </div>
       </div>
     
       {pageFindings.length === 0 ? (
         <div className="empty-state">
-          <h3>No findings match the current filter</h3>
-          <p>Adjust the category/severity filter or run checks with another input.</p>
+          <h3>{t('qa.findings.empty')}</h3>
+          <p>{t('qa.findings.emptyBody')}</p>
         </div>
       ) : findingsViewMode === 'grouped' ? (
         <div className="stack-sm" data-testid="qa-passage-grouped-list">
@@ -129,29 +132,29 @@ export function WritingQaFindingsPanel({
               >
                 <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
                   <span className={severityTagClass(group.highestSeverity)}>
-                    {group.highestSeverity}
+                    {t(`qa.severity.${group.highestSeverity}`)}
                   </span>
                   <strong className="mono">{group.primarySurface}</strong>
                   <span className="tag">
                     {group.findings.length}{' '}
-                    {group.findings.length === 1 ? 'finding' : 'findings on this span'}
+                    {group.findings.length === 1 ? t('qa.findings.one') : t('qa.findings.many')}
                   </span>
                   {group.hasProtectedOverlap && (
-                    <span className="tag tag-amber">PROTECTED</span>
+                    <span className="tag tag-amber">{t('qa.findings.protected')}</span>
                   )}
                   {group.hasAmbiguousHomonym && (
-                    <span className="tag tag-amber">Homonym — needs manual choice</span>
+                    <span className="tag tag-amber">{t('qa.findings.homonym')}</span>
                   )}
                 </div>
                 <span className="mono small muted">
                   {group.segmentId ? `${group.segmentId} · ` : ''}
                   {group.sourceSpan
-                    ? `src [${group.sourceSpan.start}, ${group.sourceSpan.end})`
+                    ? `${t('qa.findings.src')} [${group.sourceSpan.start}, ${group.sourceSpan.end})`
                     : ''}
                   {group.targetSpan
-                    ? ` tgt [${group.targetSpan.start}, ${group.targetSpan.end})`
+                    ? ` ${t('qa.findings.tgt')} [${group.targetSpan.start}, ${group.targetSpan.end})`
                     : ''}
-                  {!group.sourceSpan && !group.targetSpan ? 'segment-level' : ''}
+                  {!group.sourceSpan && !group.targetSpan ? t('qa.findings.segment') : ''}
                 </span>
               </div>
     
@@ -194,30 +197,30 @@ export function WritingQaFindingsPanel({
                           style={{ flexWrap: 'wrap', gap: '0.4rem' }}
                         >
                           <span className={severityTagClass(f.severity)}>
-                            {f.severity}
+                            {t(`qa.severity.${f.severity}`)}
                           </span>
-                          <span className="mono small">{f.kind}</span>
+                          <span className="mono small">{t(`qa.kind.${f.kind}`)}</span>
                           <strong className="mono small">
                             {f.observedSurface || '—'}
                           </strong>
                           {f.protectedOverlap && (
-                            <span className="tag tag-amber">PROTECTED</span>
+                            <span className="tag tag-amber">{t('qa.findings.protected')}</span>
                           )}
                         </div>
                         <div>
                           {f.suggestedForm ? (
                             <span className="tag tag-accent">
-                              Suggestion: {f.suggestedForm}
+                              {t('qa.findings.suggestion')} {f.suggestedForm}
                             </span>
                           ) : (
                             <span className="small muted">
-                              Suggestion: None (protected/disallowed/N/A)
+                              {t('qa.findings.suggestionNone')}
                             </span>
                           )}
                         </div>
                       </div>
                       <div className="small" style={{ marginTop: '0.3rem' }}>
-                        {f.rationale}
+                        {presentQaFindingRationale(locale, f)}
                       </div>
                     </div>
                   );
@@ -231,11 +234,11 @@ export function WritingQaFindingsPanel({
           <table className="data-table">
             <thead>
               <tr>
-                <th>Severity / Kind</th>
-                <th>Location (UTF-16)</th>
-                <th>Observed Surface</th>
-                <th>Advisory Suggestion</th>
-                <th>Rationale</th>
+                <th>{t('qa.findings.severityKind')}</th>
+                <th>{t('qa.findings.location')}</th>
+                <th>{t('qa.findings.observed')}</th>
+                <th>{t('qa.findings.suggestionHeader')}</th>
+                <th>{t('qa.findings.rationale')}</th>
               </tr>
             </thead>
             <tbody>
@@ -255,26 +258,26 @@ export function WritingQaFindingsPanel({
                         style={{ gap: '0.25rem', alignItems: 'flex-start' }}
                       >
                         <span className={severityTagClass(f.severity)}>
-                          {f.severity}
+                          {t(`qa.severity.${f.severity}`)}
                         </span>
-                        <span className="mono">{f.kind}</span>
-                        <span className="small muted">{f.category}</span>
+                        <span className="mono">{t(`qa.kind.${f.kind}`)}</span>
+                        <span className="small muted">{t(`qa.category.${f.category}`)}</span>
                       </div>
                     </td>
                     <td className="mono">
                       {f.segmentId ? <div>{f.segmentId}</div> : null}
                       {f.sourceSpan ? (
                         <div>
-                          src [{f.sourceSpan.start}, {f.sourceSpan.end})
+                          {t('qa.findings.src')} [{f.sourceSpan.start}, {f.sourceSpan.end})
                         </div>
                       ) : null}
                       {f.targetSpan ? (
                         <div>
-                          tgt [{f.targetSpan.start}, {f.targetSpan.end})
+                          {t('qa.findings.tgt')} [{f.targetSpan.start}, {f.targetSpan.end})
                         </div>
                       ) : null}
                       {!f.sourceSpan && !f.targetSpan ? (
-                        <span className="muted">segment-level</span>
+                        <span className="muted">{t('qa.findings.segment')}</span>
                       ) : null}
                     </td>
                     <td>
@@ -284,7 +287,7 @@ export function WritingQaFindingsPanel({
                       >
                         <span className="mono">{f.observedSurface || '—'}</span>
                         {f.protectedOverlap && (
-                          <span className="tag tag-amber">PROTECTED</span>
+                          <span className="tag tag-amber">{t('qa.findings.protected')}</span>
                         )}
                       </div>
                     </td>
@@ -293,11 +296,11 @@ export function WritingQaFindingsPanel({
                         <span className="tag tag-accent">{f.suggestedForm}</span>
                       ) : (
                         <span className="small muted">
-                          None (protected/disallowed/N/A)
+                          {t('qa.findings.none')}
                         </span>
                       )}
                     </td>
-                    <td className="small">{f.rationale}</td>
+                    <td className="small">{presentQaFindingRationale(locale, f)}</td>
                   </tr>
                 );
               })}
@@ -314,10 +317,10 @@ export function WritingQaFindingsPanel({
             disabled={safePage <= 1}
             onClick={() => setFindingsPage((p) => Math.max(1, p - 1))}
           >
-            Previous
+            {t('qa.findings.previous')}
           </button>
           <span className="small muted">
-            Page {safePage} of {totalPages}
+            {t('qa.findings.page').replace('{page}', String(safePage)).replace('{pages}', String(totalPages))}
           </span>
           <button
             type="button"
@@ -325,7 +328,7 @@ export function WritingQaFindingsPanel({
             disabled={safePage >= totalPages}
             onClick={() => setFindingsPage((p) => Math.min(totalPages, p + 1))}
           >
-            Next
+            {t('qa.findings.next')}
           </button>
         </div>
       )}

@@ -47,8 +47,9 @@ test.describe('WP06 Scientific Writing QA — End-to-End Session & Privacy Verif
 
     // 3. Single-document QA with read-only synthetic demo termbase + Markdown fixture + WP05 sample
     await page.getByTestId('toggle-synthetic-termbase-btn').click();
-    await expect(page.getByTestId('qa-termbase-badge')).toContainText('Read-only Synthetic Demo');
+    await expect(page.getByTestId('qa-termbase-badge')).toContainText('Example terminology (session only)');
     await page.getByTestId('load-synthetic-single-btn').click();
+    await page.getByTestId('qa-advanced-options').locator('summary').click();
     await page.getByTestId('load-wp05-sample-btn').click();
     await expect(page.getByTestId('policy-status-notice')).toBeVisible();
 

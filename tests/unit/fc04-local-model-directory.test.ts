@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { NextRequest } from 'next/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
@@ -723,14 +724,14 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
 
     // 2. Render shared UI via LocalModelProvider + AiConnectionSettingsPanel
     const html = renderToStaticMarkup(
-      React.createElement(AiSessionProvider, {
+      React.createElement(UiLocaleProvider,null,React.createElement(AiSessionProvider, {
         children: React.createElement(LocalModelProvider, {
           controller: unsupportedCacheCtrl,
           children: React.createElement(AiConnectionSettingsPanel, null),
         }),
-      }),
+      })),
     );
-    expect(html).toContain('Existing local model (~/embeddinggemma-2-onnx)');
+    expect(html).toContain('Local home folder (read-only)');
     expect(html).toContain('Read-only user directory');
     expect(html).toContain('127.0.0.1 loopback mode');
     expect(html).toContain('Files installed');

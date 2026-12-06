@@ -1,5 +1,8 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
+
 import { useMemo, useRef, useState } from 'react';
 import {
   EXPRESSION_ROLES,
@@ -63,6 +66,7 @@ export function ConceptEditor({
   onValidationError,
   onSwitchToAddExpression,
 }: ConceptEditorProps) {
+  const {locale,t}=useUiLocale();
   const initialText = mode.kind === 'edit-expression' ? mode.expression.text : '';
   const initialLang: LanguageOptionValue =
     mode.kind === 'edit-expression' ? toLanguageOption(mode.expression.language) : 'en';
@@ -129,19 +133,17 @@ export function ConceptEditor({
   if (mode.kind === 'idle') {
     return (
       <section className="panel sticky-panel" aria-labelledby="editor-idle-heading">
-        <p className="status-label">EDITOR PANEL</p>
-        <h2 id="editor-idle-heading">Terminology actions</h2>
+        <p className="status-label">{t('editor.panel')}</p>
+        <h2 id="editor-idle-heading">{t('editor.idle')}</h2>
         <p className="muted small">
-          Select <strong>New concept</strong> to create a concept and its initial expression
-          atomically, or select an existing concept or expression to add bilingual forms, edit
-          permitted fields, or record a user-confirmed assertion.
+          {t('editor.idleBody')}
         </p>
         <hr className="divider" />
         <div className="stack-sm small muted">
-          <div>• Partial bilingual concepts (EN-only, TR-only, shared) are valid.</div>
-          <div>• Identical surface forms (e.g., PD) may belong to separate concepts via explicit homonym override.</div>
-          <div>• Original scientific Unicode, spelling, punctuation, and case are preserved.</div>
-          <div>• Every canonical change requires immutable preview and explicit approval.</div>
+          <div>{t('editor.partial')}</div>
+          <div>{t('editor.homonym')}</div>
+          <div>{t('editor.unicode')}</div>
+          <div>{t('editor.explicit')}</div>
         </div>
       </section>
     );
@@ -197,28 +199,28 @@ export function ConceptEditor({
     };
     return (
       <section className="panel sticky-panel" aria-labelledby="metadata-editor-heading">
-        <p className="status-label">REVIEWED METADATA</p>
-        <h2 id="metadata-editor-heading">{isConcept ? `Edit concept ${mode.concept.id.slice(0, 8)}` : `Edit lexical policy for “${mode.expression.text}”`}</h2>
-        {localError && <div className="banner banner-warning" role="alert">{localError}</div>}
+        <p className="status-label">{t('closure.editor.metadata')}</p>
+        <h2 id="metadata-editor-heading">{isConcept ? t('editor.editConcept')+' '+mode.concept.id.slice(0,8) : t('editor.editLexical')+' “'+mode.expression.text+'”'}</h2>
+        {localError && <div className="banner banner-warning" role="alert">{presentScientificWorkflowError(locale,localError)}</div>}
         <form className="stack-md" onSubmit={(event) => void submitMetadata(event)}>
           {isConcept ? (
             <>
-              <label>Labels (JSON array of language/text records)<textarea className="input" rows={5} value={labelsJson} onChange={(e) => setLabelsJson(e.target.value)} disabled={disabled} /></label>
-              <label>Definitions (JSON array of id/language/text/evidenceIds records)<textarea className="input" rows={7} value={definitionsJson} onChange={(e) => setDefinitionsJson(e.target.value)} disabled={disabled} /></label>
-              <label>Subject fields (one per line)<textarea className="input" rows={3} value={subjectFields} onChange={(e) => setSubjectFields(e.target.value)} disabled={disabled} /></label>
-              <label>Domain profile IDs (one per line)<textarea className="input" rows={2} value={domainProfileIds} onChange={(e) => setDomainProfileIds(e.target.value)} disabled={disabled} /></label>
-              <label>Notes<textarea className="input" rows={4} value={conceptNotes} onChange={(e) => setConceptNotes(e.target.value)} disabled={disabled} /></label>
+              <label>{t('editor.labels')}<textarea className="input" rows={5} value={labelsJson} onChange={(e) => setLabelsJson(e.target.value)} disabled={disabled} /></label>
+              <label>{t('editor.definitions')}<textarea className="input" rows={7} value={definitionsJson} onChange={(e) => setDefinitionsJson(e.target.value)} disabled={disabled} /></label>
+              <label>{t('editor.fields')}<textarea className="input" rows={3} value={subjectFields} onChange={(e) => setSubjectFields(e.target.value)} disabled={disabled} /></label>
+              <label>{t('editor.profiles')}<textarea className="input" rows={2} value={domainProfileIds} onChange={(e) => setDomainProfileIds(e.target.value)} disabled={disabled} /></label>
+              <label>{t('editor.notes')}<textarea className="input" rows={4} value={conceptNotes} onChange={(e) => setConceptNotes(e.target.value)} disabled={disabled} /></label>
             </>
           ) : (
             <>
-              <label>Lexical class<select className="select" value={lexicalClass} onChange={(e) => setLexicalClass(e.target.value as LexicalMetadata['classKind'])} disabled={disabled}>{['unknown','tr-plain-noun','tr-possessive-3sg-compound','tr-softening-stem','tr-nonsoftening-loan','en-regular-noun','en-invariable','scientific-symbol'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
-              <label>Allowlisted alternate forms (one per line)<textarea className="input" rows={3} value={alternateForms} onChange={(e) => setAlternateForms(e.target.value)} disabled={disabled} /></label>
-              <label>Blocked forms (one per line)<textarea className="input" rows={3} value={blockedForms} onChange={(e) => setBlockedForms(e.target.value)} disabled={disabled} /></label>
-              <label>Review note<textarea className="input" rows={3} value={lexicalNote} onChange={(e) => setLexicalNote(e.target.value)} disabled={disabled} /></label>
-              <p className="muted small">Classifications guide bounded advisory recognition only; they do not validate scientific meaning.</p>
+              <label>{t('editor.lexicalClass')}<select className="select" value={lexicalClass} onChange={(e) => setLexicalClass(e.target.value as LexicalMetadata['classKind'])} disabled={disabled}>{['unknown','tr-plain-noun','tr-possessive-3sg-compound','tr-softening-stem','tr-nonsoftening-loan','en-regular-noun','en-invariable','scientific-symbol'].map((v) => <option key={v} value={v}>{v}</option>)}</select></label>
+              <label>{t('editor.alternates')}<textarea className="input" rows={3} value={alternateForms} onChange={(e) => setAlternateForms(e.target.value)} disabled={disabled} /></label>
+              <label>{t('editor.blocked')}<textarea className="input" rows={3} value={blockedForms} onChange={(e) => setBlockedForms(e.target.value)} disabled={disabled} /></label>
+              <label>{t('editor.reviewNote')}<textarea className="input" rows={3} value={lexicalNote} onChange={(e) => setLexicalNote(e.target.value)} disabled={disabled} /></label>
+              <p className="muted small">{t('closure.editor.classification')}</p>
             </>
           )}
-          <div className="form-actions"><button type="submit" className="btn btn-primary" disabled={disabled}>Preview change</button><button type="button" className="btn" onClick={onCancel} disabled={disabled}>Close editor</button></div>
+          <div className="form-actions"><button type="submit" className="btn btn-primary" disabled={disabled}>{t('editor.preview')}</button><button type="button" className="btn" onClick={onCancel} disabled={disabled}>{t('editor.close')}</button></div>
         </form>
       </section>
     );
@@ -382,36 +384,34 @@ export function ConceptEditor({
 
   const title =
     mode.kind === 'create-concept'
-      ? 'Create concept with initial expression'
+      ? t('editor.createTitle')
       : mode.kind === 'add-expression'
-        ? `Add expression to concept ${mode.concept.id.slice(0, 8)}`
-        : `Edit expression "${mode.expression.text}"`;
+        ? t('editor.addTitle')+' '+mode.concept.id.slice(0,8)
+        : t('lexicon.editExpression')+' “'+mode.expression.text+'”';
 
   const textLabel =
-    mode.kind === 'create-concept' ? 'Initial expression text' : 'Expression text';
+    mode.kind === 'create-concept' ? t('editor.initialText') : t('editor.expressionText');
   const langLabel =
-    mode.kind === 'create-concept' ? 'Language' : 'Expression language';
+    mode.kind === 'create-concept' ? t('editor.language') : t('editor.expressionLanguage');
   const roleLabel =
-    mode.kind === 'create-concept' ? 'Role' : 'Expression role';
+    mode.kind === 'create-concept' ? t('editor.role') : t('editor.expressionRole');
 
   return (
     <section className="panel sticky-panel" aria-labelledby="editor-form-heading">
       <p className="status-label">
         {mode.kind === 'create-concept'
-          ? 'NEW CONCEPT'
+          ? t('editor.new')
           : mode.kind === 'add-expression'
-            ? 'ADD EXPRESSION'
-            : 'EDIT EXPRESSION'}
+            ? t('editor.add')
+            : t('editor.edit')}
       </p>
       <h2 id="editor-form-heading">{title}</h2>
 
       {isProtected && (
         <div className="banner banner-warning">
-          <strong>User-confirmed protection active:</strong> Text (
-          <span className="mono">{mode.expression.text}</span>) and language (
-          <span className="mono">{formatLanguageUse(mode.expression.language)}</span>) are bound by
-          an explicit user-confirmed assertion. Changing text or language will be rejected by the
-          write gateway; role metadata remains editable.
+          <strong>{t('editor.protected')}</strong> {t('editor.text')} (
+          <span className="mono">{mode.expression.text}</span>) {t('editor.andLanguage')} (
+          <span className="mono">{formatLanguageUse(mode.expression.language)}</span>) — {t('editor.protectedBody')}
         </div>
       )}
 
@@ -425,8 +425,9 @@ export function ConceptEditor({
           data-testid="editor-duplicate-preflight-panel"
         >
           <div>
-            <strong>Duplicate / Homonym Preflight ({duplicatePreflight.status}):</strong>{' '}
-            {duplicatePreflight.message}
+            <strong>{t('editor.preflight')}:</strong>{' '}
+            {locale === 'en' ? duplicatePreflight.message : t(`preflight.${duplicatePreflight.status}`)}
+            {locale === 'tr' && <details><summary>{t('shell.details')}</summary><p>{duplicatePreflight.message}</p></details>}
           </div>
           {duplicatePreflight.matchingConcepts.length > 0 && (
             <div className="row-inline small" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -445,7 +446,7 @@ export function ConceptEditor({
                         data-testid={`switch-to-link-concept-${mc.conceptId.slice(0, 8)}`}
                         onClick={() => onSwitchToAddExpression(targetConcept)}
                       >
-                        Link to existing concept {mc.conceptId.slice(0, 8)} instead
+                        {t('closure.editor.link').replace('{id}', () => String(mc.conceptId.slice(0, 8)))}
                       </button>
                     )}
                   </div>
@@ -457,7 +458,7 @@ export function ConceptEditor({
           {mode.kind === 'create-concept' && duplicatePreflight.canOverrideAsHomonym && (
             <div className="field">
               <label htmlFor="editor-homonym-override-reason">
-                Distinct homonym override reason (required to create a separate concept with the same surface)
+                {t('editor.homonymReason')}
               </label>
               <input
                 id="editor-homonym-override-reason"
@@ -466,7 +467,7 @@ export function ConceptEditor({
                 data-testid="editor-homonym-override-input"
                 value={homonymOverrideReason}
                 onChange={(e) => setHomonymOverrideReason(e.target.value)}
-                placeholder="e.g., Distinct scientific meaning (Probing Depth vs Parkinson Disease)"
+                placeholder={t('closure.editor.homonym')}
                 disabled={disabled}
               />
             </div>
@@ -476,7 +477,7 @@ export function ConceptEditor({
 
       {localError && (
         <div className="banner banner-error" role="alert">
-          {localError}
+          {presentScientificWorkflowError(locale,localError)}
         </div>
       )}
 
@@ -491,7 +492,7 @@ export function ConceptEditor({
             value={text}
             onChange={(event) => setText(event.target.value)}
             disabled={disabled}
-            placeholder="e.g., TNF-α, tümör nekroz faktörü alfa, CD4+, PD"
+            placeholder={t('closure.editor.example')}
             autoComplete="off"
           />
         </div>
@@ -506,12 +507,12 @@ export function ConceptEditor({
               onChange={(event) => setLanguage(event.target.value as LanguageOptionValue)}
               disabled={disabled}
             >
-              <option value="en">English (en)</option>
-              <option value="en-US">English US (en-US)</option>
-              <option value="en-GB">English UK (en-GB)</option>
-              <option value="tr">Turkish (tr)</option>
-              <option value="shared">Shared (notation/symbol)</option>
-              <option value="undetermined">Undetermined</option>
+              <option value="en">{t('editor.lang.en')}</option>
+              <option value="en-US">{t('editor.lang.en-US')}</option>
+              <option value="en-GB">{t('editor.lang.en-GB')}</option>
+              <option value="tr">{t('editor.lang.tr')}</option>
+              <option value="shared">{t('editor.lang.shared')}</option>
+              <option value="undetermined">{t('editor.lang.undetermined')}</option>
             </select>
           </div>
 
@@ -526,7 +527,7 @@ export function ConceptEditor({
             >
               {EXPRESSION_ROLES.map((item) => (
                 <option key={item} value={item}>
-                  {item}
+                  {t(`termRole.${item}`)}
                 </option>
               ))}
             </select>
@@ -534,16 +535,15 @@ export function ConceptEditor({
         </div>
 
         <p className="muted small" style={{ margin: 0 }}>
-          Role &ldquo;preferred&rdquo; is a local editorial designation, not independent scientific
-          verification.
+          {t('editor.roleNotice')}
         </p>
 
         <div className="form-actions">
           <button type="submit" className="btn btn-primary" disabled={disabled}>
-            Preview change
+            {t('editor.preview')}
           </button>
           <button type="button" className="btn" onClick={onCancel} disabled={disabled}>
-            Close editor
+            {t('editor.close')}
           </button>
         </div>
       </form>

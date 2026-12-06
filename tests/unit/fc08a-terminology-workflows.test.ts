@@ -1,5 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildDiscoverAiReviewPacketPlan,
@@ -1120,7 +1121,7 @@ describe('FC-B08A Terminology Workflow Integration', () => {
       const groups = makeReviewGroupsFromOccurrences(occurrences, run.id);
 
       const wrapProviders = (node: React.ReactNode) =>
-        React.createElement(
+        React.createElement(UiLocaleProvider,null,React.createElement(
           DocumentContextProvider,
           null,
           React.createElement(
@@ -1132,7 +1133,7 @@ describe('FC-B08A Terminology Workflow Integration', () => {
               React.createElement(AiSessionProvider, null, node),
             ),
           ),
-        );
+        ));
 
       const inspectorHtml = renderToStaticMarkup(
         wrapProviders(

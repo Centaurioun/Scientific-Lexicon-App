@@ -16,7 +16,9 @@ import {
 } from '@/adapters/storage/dexie-library';
 import type { PhrasebankWorkspaceRecord } from '@/domain/phrasebank-persistence';
 import type { LibrarySnapshot } from '@/domain/schema';
-import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
+import { areEmbeddingSpacesCompatible, type ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
+import { collectTerminologyReadinessEvidence, deriveTerminologySearchReadiness, type TerminologySearchReadiness } from './terminology-search-readiness';
+import { readinessMessage } from './terminology-search-copy';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import {
   getSessionExtractionRun,
@@ -49,6 +51,7 @@ export interface PendingUnsavedNavigationConfirmation {
 
 export interface GlobalSearchSemanticStatus {
   readonly available: boolean;
+  readonly readiness: TerminologySearchReadiness;
   readonly enabled: boolean;
   readonly embeddingInFlight: boolean;
   readonly reason: string | null;
@@ -131,7 +134,7 @@ export function GlobalSearchProvider({
   const [category, setCategoryState] = useState<GlobalSearchCategory>('all');
   const [includeArchived, setIncludeArchivedState] = useState(false);
   const [pageLimit, setPageLimit] = useState<number>(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
-  const [semanticOptIn, setSemanticOptInState] = useState(false);
+  const [acceptedSemanticIdentity, setAcceptedSemanticIdentity] = useState<string|null>(null);
 
   // Authoritative canonical reads (kept in RAM only while provider lives)
   const [librarySnapshot, setLibrarySnapshot] = useState<LibrarySnapshot | null>(null);
@@ -139,7 +142,7 @@ export function GlobalSearchProvider({
   const [phrasebankRecord, setPhrasebankRecord] =
     useState<PhrasebankWorkspaceRecord | null>(null);
   const [phrasebankError, setPhrasebankError] = useState<string | null>(null);
-  const [loadingSources, setLoadingSources] = useState(false);
+  const [loadingSources, setLoadingSources] = useState(!sourcesOverride);
 
   // RAM-only session Discover snapshot trigger
   const [sessionStoreVersion, setSessionStoreVersion] = useState(0);
@@ -148,6 +151,8 @@ export function GlobalSearchProvider({
   const [ephemeralQueryVector, setEphemeralQueryVector] = useState<{
     readonly queryText: string;
     readonly record: ValidatedEmbeddingRecord;
+    readonly indexVersion: number;
+    readonly sourceGeneration: number;
   } | null>(null);
   const [embeddingInFlight, setEmbeddingInFlight] = useState(false);
   const [semanticError, setSemanticError] = useState<string | null>(null);
@@ -172,6 +177,7 @@ export function GlobalSearchProvider({
   const focusTokenRef = useRef(0);
   const openTokenRef = useRef(0);
   const semanticReqIdRef = useRef(0);
+  const canonicalReadIdRef = useRef(0);
   const semanticAbortRef = useRef<AbortController | null>(null);
   const unsavedGuardsRef = useRef<Map<string, UnsavedNavigationGuardRegistration>>(
     new Map(),
@@ -193,22 +199,19 @@ export function GlobalSearchProvider({
       };
     }
 
+    const readId = ++canonicalReadIdRef.current;
     const idbProbe = probeIndexedDbAccess();
     if (!idbProbe.available) {
       const reason =
         idbProbe.reason ?? 'Browser IndexedDB is unavailable in this environment.';
-      return {
-        librarySnapshot: null,
-        libraryError: reason,
-        phrasebankRecord: null,
-        phrasebankError: reason,
-      };
+      setLibrarySnapshot(null); setLibraryError(reason);
+      setPhrasebankRecord(null); setPhrasebankError(reason); setLoadingSources(false);
+      return {librarySnapshot:null,libraryError:reason,phrasebankRecord:null,phrasebankError:reason};
     }
 
-    const repo = getBrowserLibraryRepository();
     const [lexResult, pbResult] = await Promise.allSettled([
-      repo.snapshot(),
-      repo.readPhrasebankWorkspace(),
+      Promise.resolve().then(() => getBrowserLibraryRepository().snapshot()),
+      Promise.resolve().then(() => getBrowserLibraryRepository().readPhrasebankWorkspace()),
     ]);
 
     let nextLib: LibrarySnapshot | null = null;
@@ -233,10 +236,12 @@ export function GlobalSearchProvider({
           : 'Unable to read verified Phrasebank store.';
     }
 
+    if (canonicalReadIdRef.current !== readId) return {librarySnapshot:null,libraryError:'Canonical read superseded.',phrasebankRecord:null,phrasebankError:'Canonical read superseded.'};
     setLibrarySnapshot(nextLib);
     setLibraryError(nextLibErr);
     setPhrasebankRecord(nextPb);
     setPhrasebankError(nextPbErr);
+    setLoadingSources(false);
 
     return {
       librarySnapshot: nextLib,
@@ -246,49 +251,31 @@ export function GlobalSearchProvider({
     };
   }, [sourcesOverride]);
 
-  // Subscribe to session-run store and canonical IndexedDB updates
+  // Keep authoritative Lexicon freshness available even while the search dialog is closed
+  // (Settings shares this readiness). Reads only; no model action or source persistence.
   useEffect(() => {
-    const unsubSession = subscribeSessionRunStore(() => {
-      setSessionStoreVersion((v) => v + 1);
-    });
-
-    if (sourcesOverride || !probeIndexedDbAccess().available) {
-      return () => {
-        unsubSession();
-      };
+    const unsubSession = subscribeSessionRunStore(() => setSessionStoreVersion(v=>v+1));
+    if (sourcesOverride) return unsubSession;
+    const refresh = () => {
+      setLoadingSources(true);
+      void refreshCanonicalSources();
+    };
+    const probe = probeIndexedDbAccess();
+    if (!probe.available) { refresh(); return unsubSession; }
+    let unsubLib: (()=>void)|undefined;
+    let unsubPb: (()=>void)|undefined;
+    try {
+      const repo = getBrowserLibraryRepository();
+      unsubLib = repo.subscribeRevision(refresh);
+      unsubPb = repo.subscribePhrasebankChanged(() => { void refreshCanonicalSources(); });
+    } catch {
+      // Read failures below surface as unavailable; never let a blocked browser store crash the shell.
+      unsubLib?.(); unsubLib = undefined;
+      unsubPb?.(); unsubPb = undefined;
     }
-
-    const repo = getBrowserLibraryRepository();
-    const unsubLib = repo.subscribeRevision(() => {
-      if (isOpen) {
-        void refreshCanonicalSources();
-      }
-    });
-    const unsubPb = repo.subscribePhrasebankChanged(() => {
-      if (isOpen) {
-        void refreshCanonicalSources();
-      }
-    });
-
-    return () => {
-      unsubSession();
-      unsubLib();
-      unsubPb();
-    };
-  }, [isOpen, refreshCanonicalSources, sourcesOverride]);
-
-  // Refresh canonical collections whenever the dialog opens
-  useEffect(() => {
-    if (!isOpen || sourcesOverride) return;
-    let cancelled = false;
-    setLoadingSources(true);
-    void refreshCanonicalSources().finally(() => {
-      if (!cancelled) setLoadingSources(false);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [isOpen, refreshCanonicalSources, sourcesOverride]);
+    refresh();
+    return () => { canonicalReadIdRef.current++; unsubSession(); unsubLib?.(); unsubPb?.(); };
+  }, [refreshCanonicalSources, sourcesOverride]);
 
   // Auto-invalidate stale ephemeral Discover/session focus intents if document/run resets
   const currentDiscoverEpoch = Math.max(
@@ -370,7 +357,11 @@ export function GlobalSearchProvider({
 
   const openSearch = useCallback(
     (invoker?: HTMLElement | null) => {
-      if (directRequestRef.current) return;
+      if (directRequestRef.current || isOpen) return;
+      if (!sourcesOverride && !loadingSources && (!librarySnapshot || libraryError)) {
+        setLoadingSources(true);
+        void refreshCanonicalSources();
+      }
       if (invoker) {
         invokerRef.current = invoker;
       } else if (
@@ -385,7 +376,7 @@ export function GlobalSearchProvider({
       setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
       setIsOpen(true);
     },
-    [],
+    [isOpen, sourcesOverride, loadingSources, librarySnapshot, libraryError, refreshCanonicalSources],
   );
 
   // Single root Cmd+K / Ctrl+K shortcut registration
@@ -414,146 +405,81 @@ export function GlobalSearchProvider({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [closeSearch, isOpen, openSearch]);
 
-  // Semantic availability check: never auto-loads, auto-downloads, or auto-builds
-  const runtimeReady = runtimeState.status === 'ready';
-  const activeDocumentScope = semanticIndex?.state.activeDocumentScope ?? null;
-  const activeBackend = runtimeState.backend;
-  const compatibleDocumentScope = useMemo(() => {
-    if (!runtimeReady || !activeDocumentScope || !activeBackend) return null;
-    if (activeDocumentScope.space.backend !== activeBackend) return null;
-    if (activeDocumentScope.taskProfile !== 'retrieval-document') return null;
-    return activeDocumentScope;
-  }, [activeBackend, activeDocumentScope, runtimeReady]);
-
-  const semanticAvailable = Boolean(semanticIndex && compatibleDocumentScope);
-  const semanticUnavailableReason = useMemo(() => {
-    if (!semanticIndex) {
-      return 'Shared semantic index provider is unavailable.';
-    }
-    if (!runtimeReady) {
-      return 'Load local EmbeddingGemma 2 in Settings to enable optional semantic RRF (lexical search works immediately).';
-    }
-    if (!compatibleDocumentScope) {
-      return 'Build the local semantic index for the active backend to enable semantic RRF (lexical search remains active).';
-    }
-    return null;
-  }, [compatibleDocumentScope, runtimeReady, semanticIndex]);
-
-  const setSemanticOptIn = useCallback(
-    (next: boolean) => {
-      setSemanticError(null);
-      if (!next) {
-        cancelInFlightSemanticQuery();
-        setEphemeralQueryVector(null);
-        setSemanticOptInState(false);
-        return;
-      }
-      if (!semanticAvailable || !semanticIndex) {
-        setSemanticOptInState(false);
-        return;
-      }
-      setSemanticOptInState(true);
-      // Reconcile canonical freshness without triggering model download/index build
-      void semanticIndex.reconcileNow().catch(() => {
-        // Reconcile errors surface cleanly without breaking lexical search
-      });
-    },
-    [cancelInFlightSemanticQuery, semanticAvailable, semanticIndex],
-  );
-
-  // If runtime becomes unavailable or backend changes while opted in, drop ephemeral vector
-  useEffect(() => {
-    if (!semanticAvailable) {
-      cancelInFlightSemanticQuery();
-      setEphemeralQueryVector(null);
-      if (semanticOptIn) {
-        setSemanticOptInState(false);
-      }
-    }
-  }, [cancelInFlightSemanticQuery, semanticAvailable, semanticOptIn]);
-
-  // Debounced, cancellable ephemeral query embedding ONLY when explicitly opted in
-  const trimmedQuery = query.trim();
+  // One session preference and one Lexicon-specific readiness contract.
   const currentIndexVersion = semanticIndex?.indexVersion ?? 0;
   const currentSourceGeneration = localModelState.sourceGeneration;
+  const trimmedQuery = query.trim();
+  const readinessEvidence = useMemo(()=>collectTerminologyReadinessEvidence({
+    install:localModelState,runtime:runtimeState,
+    snapshot:sourcesOverride ? sourcesOverride.librarySnapshot : librarySnapshot,
+    libraryLoading:loadingSources,
+    libraryError:sourcesOverride ? sourcesOverride.libraryError??null : libraryError,
+    indexState:semanticIndex?.state??null,index:semanticIndex?.index??null,
+  }),[localModelState,runtimeState,sourcesOverride,librarySnapshot,loadingSources,libraryError,semanticIndex]);
+  const readiness = useMemo(()=>deriveTerminologySearchReadiness(readinessEvidence.evidence),[readinessEvidence]);
+  const semanticAvailable = readiness.available;
+  const compatibleDocumentScope = semanticAvailable ? readinessEvidence.scope : null;
+  const semanticUnavailableReason = semanticAvailable ? null : readinessMessage('en',readiness.reason);
+  const optInIdentity = readinessEvidence.optInIdentity;
+  // Check authorization in the render itself, before a passive effect can run.
+  const semanticOptIn = semanticAvailable && optInIdentity!==null && acceptedSemanticIdentity===optInIdentity;
+  const previousIdentity = useRef(optInIdentity);
 
-  useEffect(() => {
-    if (!isOpen || !semanticOptIn || !semanticAvailable || !semanticIndex || !trimmedQuery) {
+  const setSemanticOptIn = useCallback((next:boolean)=>{
+    const nextIdentity = next && semanticAvailable ? optInIdentity : null;
+    if (acceptedSemanticIdentity === nextIdentity) return;
+    cancelInFlightSemanticQuery();
+    setEphemeralQueryVector(null);
+    setSemanticError(null);
+    setAcceptedSemanticIdentity(nextIdentity);
+  },[cancelInFlightSemanticQuery,semanticAvailable,optInIdentity,acceptedSemanticIdentity]);
+
+  useEffect(()=>{
+    const changed = previousIdentity.current !== optInIdentity;
+    previousIdentity.current = optInIdentity;
+    if(!semanticAvailable||changed){
+      cancelInFlightSemanticQuery();
+      setEphemeralQueryVector(null);
+      setAcceptedSemanticIdentity(null);
+      setSemanticError(null);
+    }
+  },[cancelInFlightSemanticQuery,semanticAvailable,optInIdentity]);
+
+  const embedFocusedQuery = semanticIndex?.embedFocusedQuery;
+  useEffect(()=>{
+    if(!isOpen||!semanticOptIn||!semanticAvailable||!compatibleDocumentScope||!embedFocusedQuery||!trimmedQuery){
       cancelInFlightSemanticQuery();
       setEphemeralQueryVector(null);
       setSemanticError(null);
       return;
     }
-
-    const reqId = ++semanticReqIdRef.current;
-    const capturedOpenToken = openTokenRef.current;
-    const capturedQuery = trimmedQuery;
-    const capturedIndexVersion = currentIndexVersion;
-    const capturedSourceGen = currentSourceGeneration;
-    const capturedBackend = activeBackend;
-
-    const controller = new AbortController();
-    semanticAbortRef.current = controller;
-
-    const timer = setTimeout(() => {
-      if (controller.signal.aborted || semanticReqIdRef.current !== reqId) return;
-      setEmbeddingInFlight(true);
-      setSemanticError(null);
-
-      void semanticIndex
-        .embedFocusedQuery(capturedQuery, 'undetermined', controller.signal)
-        .then((record) => {
-          // Strict post-await staleness check
-          if (
-            controller.signal.aborted ||
-            semanticReqIdRef.current !== reqId ||
-            openTokenRef.current !== capturedOpenToken ||
-            record.scope.taskProfile !== 'retrieval-query' ||
-            record.scope.space.backend !== capturedBackend
-          ) {
-            return;
-          }
-          setEphemeralQueryVector({
-            queryText: capturedQuery,
-            record,
-          });
-          setEmbeddingInFlight(false);
-        })
-        .catch((err) => {
-          if (controller.signal.aborted || semanticReqIdRef.current !== reqId) {
-            return;
-          }
-          setEphemeralQueryVector(null);
-          setEmbeddingInFlight(false);
-          setSemanticError(
-            err instanceof Error
-              ? err.message
-              : 'Local semantic query embedding failed; showing exact and lexical matches.',
-          );
-        });
-    }, SEMANTIC_QUERY_DEBOUNCE_MS);
-
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-      if (semanticAbortRef.current === controller) {
-        semanticAbortRef.current = null;
-      }
-      // Keep stale-guard deterministic across version/source shifts
-      void capturedIndexVersion;
-      void capturedSourceGen;
-    };
-  }, [
-    activeBackend,
-    cancelInFlightSemanticQuery,
-    currentIndexVersion,
-    currentSourceGeneration,
-    isOpen,
-    semanticAvailable,
-    semanticIndex,
-    semanticOptIn,
-    trimmedQuery,
-  ]);
+    const reqId=++semanticReqIdRef.current;
+    const openToken=openTokenRef.current;
+    const capturedQuery=trimmedQuery, capturedVersion=currentIndexVersion, capturedGeneration=currentSourceGeneration;
+    const expectedSpace=compatibleDocumentScope.space;
+    const controller=new AbortController();
+    semanticAbortRef.current=controller;
+    setEphemeralQueryVector(null);
+    setEmbeddingInFlight(true);
+    setSemanticError(null);
+    const timer=setTimeout(()=>{
+      if(controller.signal.aborted||semanticReqIdRef.current!==reqId) return;
+      void embedFocusedQuery(capturedQuery,'undetermined',controller.signal).then(record=>{
+        if(controller.signal.aborted||semanticReqIdRef.current!==reqId||openTokenRef.current!==openToken) return;
+        if(record.kind!=='ephemeral-query'||record.surface!==capturedQuery||record.scope.taskProfile!=='retrieval-query'||record.scope.taskType!=='RETRIEVAL_QUERY'||
+          record.freshness.sourceGeneration!==capturedGeneration||!areEmbeddingSpacesCompatible(record.scope.space,expectedSpace)){
+          setSemanticError('Local query vector incompatible.');setEmbeddingInFlight(false);return;
+        }
+        setEphemeralQueryVector({queryText:capturedQuery,record,indexVersion:capturedVersion,sourceGeneration:capturedGeneration});
+        setEmbeddingInFlight(false);
+      }).catch(()=>{
+        if(controller.signal.aborted||semanticReqIdRef.current!==reqId)return;
+        setEphemeralQueryVector(null);setEmbeddingInFlight(false);
+        setSemanticError('Local semantic query failed.');
+      });
+    },SEMANTIC_QUERY_DEBOUNCE_MS);
+    return ()=>{clearTimeout(timer);controller.abort();if(semanticAbortRef.current===controller)semanticAbortRef.current=null;};
+  },[cancelInFlightSemanticQuery,compatibleDocumentScope,currentIndexVersion,currentSourceGeneration,embedFocusedQuery,isOpen,semanticAvailable,semanticOptIn,query,trimmedQuery]);
 
   // Assemble live inventory sources
   const liveSources: GlobalSearchInventorySources = useMemo(() => {
@@ -561,7 +487,7 @@ export function GlobalSearchProvider({
     // Reference sessionStoreVersion so memo updates when RAM run/groups change
     void sessionStoreVersion;
     return {
-      librarySnapshot,
+      librarySnapshot: loadingSources ? null : librarySnapshot,
       libraryError,
       phrasebankRecord,
       phrasebankError,
@@ -580,6 +506,7 @@ export function GlobalSearchProvider({
     discoverSession.sourceTitle,
     libraryError,
     librarySnapshot,
+    loadingSources,
     phrasebankError,
     phrasebankRecord,
     sessionStoreVersion,
@@ -589,20 +516,12 @@ export function GlobalSearchProvider({
   ]);
 
   const activeQueryEmbedding = useMemo(() => {
-    if (!semanticOptIn || !compatibleDocumentScope || !ephemeralQueryVector) {
-      return undefined;
-    }
-    if (ephemeralQueryVector.queryText !== trimmedQuery) {
-      return undefined;
-    }
-    if (
-      ephemeralQueryVector.record.scope.space.backend !==
-      compatibleDocumentScope.space.backend
-    ) {
-      return undefined;
-    }
+    if (!semanticAvailable || !semanticOptIn || !compatibleDocumentScope || !ephemeralQueryVector ||
+        ephemeralQueryVector.queryText !== trimmedQuery || ephemeralQueryVector.indexVersion!==currentIndexVersion ||
+        ephemeralQueryVector.sourceGeneration!==currentSourceGeneration ||
+        !areEmbeddingSpacesCompatible(ephemeralQueryVector.record.scope.space,compatibleDocumentScope.space)) return undefined;
     return ephemeralQueryVector.record;
-  }, [compatibleDocumentScope, ephemeralQueryVector, semanticOptIn, trimmedQuery]);
+  }, [compatibleDocumentScope,currentIndexVersion,currentSourceGeneration,ephemeralQueryVector,semanticAvailable,semanticOptIn,trimmedQuery]);
 
   const response = useMemo<GlobalSearchResponse>(() => {
     return executeGlobalSearch({
@@ -631,14 +550,18 @@ export function GlobalSearchProvider({
   ]);
 
   const setQuery = useCallback((next: string) => {
-    setQueryState(sanitizeGlobalSearchQuery(next));
+    const sanitized = sanitizeGlobalSearchQuery(next);
+    if (sanitized === query) return;
+    cancelInFlightSemanticQuery();
+    setEphemeralQueryVector(null); setSemanticError(null);
+    setQueryState(sanitized);
     setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
     setUnavailableNotice(null);
     setPendingUnsavedConfirmation(null);
-  }, []);
+  }, [cancelInFlightSemanticQuery, query]);
 
   const setCategory = useCallback((next: GlobalSearchCategory) => {
-    setCategoryState(next);
+    setCategoryState(next === 'lexicon' ? 'lexicon' : 'all');
     setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
     setUnavailableNotice(null);
   }, []);
@@ -697,6 +620,26 @@ export function GlobalSearchProvider({
     }
   }, [pathname]);
 
+  const setDirectFocusIntent = useCallback((intent: Extract<GlobalNavigationIntent, { kind: 'workspace-route' }>) => {
+    const next: PendingGlobalFocusIntent | null = intent.writingMode === undefined ? null : {
+      token: ++focusTokenRef.current,
+      issuedAtEpoch: currentDiscoverEpoch,
+      intent,
+    };
+    pendingFocusIntentRef.current = next;
+    setPendingFocusIntent(next);
+  }, [currentDiscoverEpoch]);
+
+  // Discard a Home task intent if navigation lands somewhere other than Home or its target.
+  useEffect(() => {
+    const pending = pendingFocusIntentRef.current;
+    if (pending?.intent.kind === 'workspace-route' && pending.intent.writingMode !== undefined &&
+        pathname !== '/' && pathname !== pending.intent.route) {
+      pendingFocusIntentRef.current = null;
+      setPendingFocusIntent(prev => prev?.token === pending.token ? null : prev);
+    }
+  }, [pathname]);
+
   // Static destinations require no canonical reads. Validate synchronously so
   // a second click or an asynchronous store refresh cannot overwrite a guard.
   const navigateFromShell = useCallback(
@@ -704,6 +647,8 @@ export function GlobalSearchProvider({
       if (isOpen || directRequestRef.current || !invoker.isConnected ||
           intent.kind !== 'workspace-route' ||
           !validateNavigationIntentTarget(intent, liveSources).valid) return false;
+      // Mode-specific entry is Home-only, never a same-route draft reset or a searchable action.
+      if (intent.writingMode !== undefined && pathname !== '/') return false;
       if (pathname === intent.route) return true;
       const summary = checkUnsavedGuardForRouteChange(intent.route);
       if (summary) {
@@ -712,12 +657,11 @@ export function GlobalSearchProvider({
         setDirectRequest(pending);
         return false;
       }
-      pendingFocusIntentRef.current = null;
-      setPendingFocusIntent(null);
+      setDirectFocusIntent(intent);
       router.push(intent.route);
       return true;
     },
-    [checkUnsavedGuardForRouteChange, isOpen, liveSources, pathname, router],
+    [checkUnsavedGuardForRouteChange, isOpen, liveSources, pathname, router, setDirectFocusIntent],
   );
 
   const confirmDirectNavigation = useCallback(() => {
@@ -730,10 +674,9 @@ export function GlobalSearchProvider({
     }
     directRequestRef.current = null;
     setDirectRequest(null);
-    pendingFocusIntentRef.current = null;
-    setPendingFocusIntent(null);
+    setDirectFocusIntent(pending.intent);
     router.push(pending.intent.route);
-  }, [cancelDirectNavigation, liveSources, pathname, router]);
+  }, [cancelDirectNavigation, liveSources, pathname, router, setDirectFocusIntent]);
 
   const buildFreshValidationSources = useCallback(async (): Promise<GlobalSearchInventorySources> => {
     if (sourcesOverride) return sourcesOverride;
@@ -798,7 +741,7 @@ export function GlobalSearchProvider({
 
   const selectIntent = useCallback(
     async (intent: GlobalNavigationIntent): Promise<boolean> => {
-      if (directRequestRef.current) return false;
+      if (directRequestRef.current || (intent.kind === 'workspace-route' && intent.writingMode !== undefined)) return false;
       setUnavailableNotice(null);
 
       // First revalidate target immediately against live canonical/session state
@@ -864,6 +807,7 @@ export function GlobalSearchProvider({
   const semanticStatus = useMemo<GlobalSearchSemanticStatus>(
     () => ({
       available: semanticAvailable,
+      readiness,
       enabled: semanticOptIn && semanticAvailable,
       embeddingInFlight,
       reason: semanticUnavailableReason,
@@ -873,6 +817,7 @@ export function GlobalSearchProvider({
     [
       activeQueryEmbedding,
       embeddingInFlight,
+      readiness,
       semanticAvailable,
       semanticError,
       semanticOptIn,

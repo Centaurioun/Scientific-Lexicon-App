@@ -37,6 +37,9 @@ test('reviewed concept metadata, lexical policy, evidence and Decision Memory pe
   await page.getByLabel('Source label').fill('Synthetic review fixture');
   await page.getByLabel('Claim summary').fill('The English form is treated as invariable for this reviewed fixture.');
   await page.getByRole('button', { name: 'Record reviewed evidence' }).click();
+  await expect(page.getByRole('button', { name: 'Approve and save' })).toBeVisible();
+  await expect(page.getByText('Change prepared for review. Nothing is applied until approval.', { exact:true })).toHaveCount(0);
+  await expect(page.getByTestId('library-revision')).toContainText('Rev 3');
   await page.getByRole('button', { name: 'Approve and save' }).click();
   await expect(page.getByText(/Synthetic review fixture/)).toBeVisible();
 
@@ -106,6 +109,7 @@ test('reviewed concept metadata, lexical policy, evidence and Decision Memory pe
 
   await page.getByRole('link', { name: 'Data Management', exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('data-task-backup').click();
   await page.getByRole('button', { name: /Download complete backup/i }).click();
   const downloadPath = await (await downloadPromise).path();
   const backup = JSON.parse(downloadPath ? await readFile(downloadPath, 'utf8') : '{}');

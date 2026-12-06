@@ -19,7 +19,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     // 2. Navigate to Extraction and paste synthetic English text (session-only default)
     await page.getByRole('link', { name: 'Discover', exact: true }).click();
     await page
-      .getByLabel('English scientific source text')
+      .getByLabel('Scientific source text')
       .fill(
         `Periodontal ligament stem cells express TNF-α and CD4+ markers in ${SYNTHETIC_MARKER}.`,
       );
@@ -41,7 +41,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
 
     // 4. Reload extraction and confirm session-only source text is not persisted
     await page.reload();
-    await expect(page.getByLabel('English scientific source text')).toHaveValue('');
+    await expect(page.getByLabel('Scientific source text')).toHaveValue('');
 
     // 5. Open Library, verify TNF-α persisted, add Turkish expression
     await page.getByRole('link', { name: 'Lexicon', exact: true }).click();
@@ -79,6 +79,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     // 6. Export CSV + download complete backup
     await page.getByRole('link', { name: 'Data Management', exact: true }).click();
     const csvDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-export').click();
     await page.getByRole('button', { name: /Download CSV export/i }).click();
     const csvDownload = await csvDownloadPromise;
     const csvPath = await csvDownload.path();
@@ -87,6 +88,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     expect(csvText).toContain('tümör nekroz faktörü alfa');
 
     const backupPromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-backup').click();
     await page.getByRole('button', { name: /Download complete backup/i }).click();
     const backupDownload = await backupPromise;
     const backupPath = await backupDownload.path();
@@ -100,6 +102,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     const freshContext = await browser.newContext();
     const freshPage = await freshContext.newPage();
     await freshPage.goto('http://127.0.0.1:3100/exchange');
+    await freshPage.getByTestId('data-task-restore').click();
     await expect(freshPage.getByLabel(/Select portable backup file/i)).toBeEnabled();
     await freshPage.getByLabel(/Select portable backup file/i).setInputFiles({
       name: 'termforge-backup.json',
@@ -110,6 +113,7 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     await expect(freshPage.getByText(/Restored validated backup atomically/i)).toBeVisible();
 
     const reBackupPromise = freshPage.waitForEvent('download');
+    await freshPage.getByTestId('data-task-backup').click();
     await freshPage.getByRole('button', { name: /Download complete backup/i }).click();
     const reBackupDownload = await reBackupPromise;
     const reBackupPath = await reBackupDownload.path();

@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -123,6 +125,7 @@ export function CandidateTable({
   onSelectTopNRecommended,
   topNRecommendedCount,
 }: CandidateTableProps) {
+  const {t}=useUiLocale();
   const [selectedLinkConceptId, setSelectedLinkConceptId] = useState<string>('');
   const [resolveTargetByOcc, setResolveTargetByOcc] = useState<Record<string, string>>({});
   const [flatPage, setFlatPage] = useState<number>(1);
@@ -405,8 +408,8 @@ export function CandidateTable({
   if (occurrences.length === 0) {
     return (
       <div className="empty-state">
-        <h3>No occurrences in this filter</h3>
-        <p>Switch filter tabs or analyze another scientific passage to inspect candidates.</p>
+        <h3>{t('candidates.empty')}</h3>
+        <p>{t('candidates.emptyBody')}</p>
       </div>
     );
   }
@@ -544,7 +547,7 @@ export function CandidateTable({
                   }}
                 >
                   <span className="tag tag-amber" style={{ fontSize: '0.68rem' }}>
-                    Pack hint (unverified)
+                    {t('candidates.pack')}
                   </span>{' '}
                   <strong>{sug.packName}</strong> ({sug.authority}, {sug.release}, {sug.license}) ·{' '}
                   <span className="mono">{formatBoundedEntryIds(sug)}</span>
@@ -566,7 +569,7 @@ export function CandidateTable({
                   onCreateConcept(occ);
                 }}
               >
-                Create concept
+                {t('candidates.create')}
               </button>
 
               {onStageCreateConcept && (
@@ -580,7 +583,7 @@ export function CandidateTable({
                     onStageCreateConcept(occ);
                   }}
                 >
-                  Stage concept
+                  {t('candidates.stage')}
                 </button>
               )}
 
@@ -592,7 +595,7 @@ export function CandidateTable({
                   onRejectSession(occ);
                 }}
               >
-                {isRejected ? 'Undo reject' : 'Reject'}
+                {isRejected ? t('candidates.undoReject') : t('candidates.reject')}
               </button>
 
               {snapshot.concepts.length > 0 && (
@@ -606,7 +609,7 @@ export function CandidateTable({
                     onLinkToConcept(occ, effectiveLinkConceptId);
                   }}
                 >
-                  Link form
+                  {t('candidates.link')}
                 </button>
               )}
 
@@ -622,7 +625,7 @@ export function CandidateTable({
                     onStageLinkToConcept(occ, effectiveLinkConceptId);
                   }}
                 >
-                  Stage link
+                  {t('candidates.stageLink')}
                 </button>
               )}
             </div>
@@ -656,7 +659,7 @@ export function CandidateTable({
                     onResolveAmbiguous(occ, defaultResolveConcept);
                   }}
                 >
-                  Resolve in session
+                  {t('candidates.resolve')}
                 </button>
               </div>
             )}
@@ -681,7 +684,7 @@ export function CandidateTable({
         }}
       >
         <label htmlFor="candidate-link-target-select" className="small" style={{ fontWeight: 600 }}>
-          Target concept for &ldquo;Link form&rdquo; actions:
+          {t('closure.candidate.target')}
         </label>
         <select
           id="candidate-link-target-select"
@@ -714,7 +717,7 @@ export function CandidateTable({
       </div>
 
       {onGroupedViewChange && (
-        <div className="tabs" role="group" aria-label="Candidate review display mode">
+        <div className="tabs" role="group" aria-label={t('closure.candidate.display')}>
           <button
             type="button"
             className="tab-btn"
@@ -722,7 +725,7 @@ export function CandidateTable({
             aria-pressed={groupedView}
             onClick={() => onGroupedViewChange(true)}
           >
-            Review groups
+            {t('candidates.groups')}
           </button>
           <button
             type="button"
@@ -731,7 +734,7 @@ export function CandidateTable({
             aria-pressed={!groupedView}
             onClick={() => onGroupedViewChange(false)}
           >
-            Raw occurrences
+            {t('candidates.raw')}
           </button>
         </div>
       )}
@@ -790,7 +793,7 @@ export function CandidateTable({
                   data-testid="bulk-deselect-all-btn"
                   onClick={onDeselectAllGroups}
                 >
-                  Deselect all
+                  {t('candidates.deselect')}
                 </button>
               )}
             </div>
@@ -816,7 +819,7 @@ export function CandidateTable({
                     disabled={staleWarning}
                     onClick={onBulkStageCreateSelected}
                   >
-                    Stage Selected Concepts
+                    {t('candidates.stageSelected')}
                   </button>
                 )}
                 {snapshot.concepts.length > 0 && onBulkLinkSelected && effectiveLinkConceptId && (
@@ -840,7 +843,7 @@ export function CandidateTable({
                       disabled={staleWarning}
                       onClick={() => onBulkStageLinkSelected(effectiveLinkConceptId)}
                     >
-                      Stage Links
+                      {t('candidates.stageLinks')}
                     </button>
                   )}
                 {onBulkRoutePhrasebankSelected && (
@@ -851,7 +854,7 @@ export function CandidateTable({
                     disabled={staleWarning}
                     onClick={onBulkRoutePhrasebankSelected}
                   >
-                    Route to Phrasebank
+                    {t('candidates.route')}
                   </button>
                 )}
                 {onBulkRejectSelected && (
@@ -861,7 +864,7 @@ export function CandidateTable({
                     data-testid="bulk-reject-session-btn"
                     onClick={onBulkRejectSelected}
                   >
-                    Reject Selected (session)
+                    {t('candidates.rejectSelected')}
                   </button>
                 )}
               </div>
@@ -938,10 +941,10 @@ export function CandidateTable({
         <table className="data-table">
           <thead>
             <tr>
-              <th>Surface &amp; Span</th>
-              <th>State</th>
-              <th>Associations</th>
-              <th>Explicit Review Actions</th>
+              <th>{t('candidates.surface')}</th>
+              <th>{t('candidates.state')}</th>
+              <th>{t('candidates.links')}</th>
+              <th>{t('candidates.actions')}</th>
             </tr>
           </thead>
           <tbody>{flatSlice.items.map(renderOccurrenceRow)}</tbody>

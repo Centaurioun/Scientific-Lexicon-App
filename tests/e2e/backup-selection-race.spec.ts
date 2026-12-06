@@ -63,6 +63,7 @@ test('a stale slower backup selection cannot replace or restore over the later s
   const backupB = await backupFor('B-only-marker');
   const expectedDigestB = JSON.parse(backupB).digest as string;
   await page.goto('/exchange');
+  await page.getByTestId('data-task-restore').click();
   const fileInput = page.getByLabel(/Select portable backup file/i);
   // Establish readiness before deliberately racing the two file reads below.
   await expect(fileInput).toBeEnabled();
@@ -75,6 +76,10 @@ test('a stale slower backup selection cannot replace or restore over the later s
   await expect.poll(() => page.evaluate(
     () => (window as unknown as { __slowBackupReadStarted: number }).__slowBackupReadStarted,
   )).toBe(1);
+  await page.getByTestId('data-task-export').click();
+  await expect(fileInput).toBeHidden();
+  await page.getByTestId('data-task-restore').click();
+  await expect(fileInput).toBeVisible();
 
   await fileInput.setInputFiles({
     name: 'fast-B.json',

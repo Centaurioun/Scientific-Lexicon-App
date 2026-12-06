@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   formatCandidateReason,
@@ -40,6 +42,7 @@ export const SourceContext = memo(function SourceContext({
   onSelectOccurrence,
   readingMode = false,
 }: SourceContextProps) {
+  const {t}=useUiLocale();
   const segments = useMemo(
     () => buildDisplaySegments(text, occurrences, selectedOccurrenceId),
     [text, occurrences, selectedOccurrenceId],
@@ -114,21 +117,21 @@ export const SourceContext = memo(function SourceContext({
       <div className="panel-header" style={{ marginBottom: 0 }}>
         <div>
           <p className="status-label">
-            {readingMode ? 'READING PASSAGE (TEMPORARY SESSION)' : 'SOURCE CONTEXT'}
+            {readingMode ? t('source.reading') : t('source.context')}
           </p>
           <h2 id="source-context-heading">
-            {readingMode ? 'Manuscript reading view' : 'Annotated source text'}
+            {readingMode ? t('source.readingView') : t('source.annotated')}
           </h2>
         </div>
         <div className="row-inline small">
-          <span className="tag tag-indigo" title="Known form in Lexicon">
-            known-form
+          <span className="tag tag-indigo" title={t('source.knownHelp')}>
+            {t('source.known')}
           </span>
-          <span className="tag tag-accent" title="New candidate">
-            new-candidate
+          <span className="tag tag-accent" title={t('source.newHelp')}>
+            {t('source.new')}
           </span>
-          <span className="tag tag-amber" title="Ambiguous or possible variant">
-            ambiguous / possible
+          <span className="tag tag-amber" title={t('source.ambiguousHelp')}>
+            {t('source.ambiguous')}
           </span>
         </div>
       </div>
@@ -147,7 +150,7 @@ export const SourceContext = memo(function SourceContext({
         <div className="row-inline small" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
           {parsedDocument && parsedDocument.sections.length > 0 && (
             <select
-              aria-label="Jump to document section"
+              aria-label={t('source.jumpSection')}
               className="select"
               style={{ width: 'auto', minHeight: '2rem', padding: '0.2rem 0.5rem', fontSize: '0.78rem' }}
               defaultValue=""
@@ -157,7 +160,7 @@ export const SourceContext = memo(function SourceContext({
               }}
             >
               <option value="" disabled>
-                Jump to section ({parsedDocument.sections.length})…
+                {t('source.jumpSection')} ({parsedDocument.sections.length})…
               </option>
               {parsedDocument.sections.map((sec, idx) => (
                 <option key={`${sec.kind}-${sec.start}-${idx}`} value={sec.start}>
@@ -186,7 +189,7 @@ export const SourceContext = memo(function SourceContext({
               data-testid="source-prev-occurrence-btn"
               onClick={() => handleStepOccurrence(-1)}
             >
-              Previous occurrence
+              {t('source.previous')}
             </button>
             <button
               type="button"
@@ -194,7 +197,7 @@ export const SourceContext = memo(function SourceContext({
               data-testid="source-next-occurrence-btn"
               onClick={() => handleStepOccurrence(1)}
             >
-              Next occurrence
+              {t('source.next')}
             </button>
           </div>
         )}
@@ -216,7 +219,7 @@ export const SourceContext = memo(function SourceContext({
       {pages.length > 1 && (
         <nav
           className="row-inline"
-          aria-label="Annotated source text windows"
+          aria-label={t('source.windows')}
           data-testid="source-context-pagination"
           style={{
             justifyContent: 'space-between',
@@ -239,7 +242,7 @@ export const SourceContext = memo(function SourceContext({
                 className="btn btn-sm btn-subtle"
                 onClick={() => setChunkPage(activePageNumber)}
               >
-                Jump to selected
+                {t('source.jump')}
               </button>
             )}
             <button
@@ -248,7 +251,7 @@ export const SourceContext = memo(function SourceContext({
               disabled={safeChunkPage <= 1}
               onClick={() => setChunkPage((p) => Math.max(1, p - 1))}
             >
-              Prev window
+              {t('source.prevWindow')}
             </button>
             <button
               type="button"
@@ -256,7 +259,7 @@ export const SourceContext = memo(function SourceContext({
               disabled={safeChunkPage >= pages.length}
               onClick={() => setChunkPage((p) => Math.min(pages.length, p + 1))}
             >
-              Next window
+              {t('source.nextWindow')}
             </button>
           </div>
         </nav>
@@ -295,7 +298,7 @@ export const SourceContext = memo(function SourceContext({
         <div className="banner banner-info" style={{ marginBottom: 0 }}>
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
             <div>
-              <strong>Selected occurrence:</strong> <span className="mono">{active.surface}</span>{' '}
+              <strong>{t('source.selected')}</strong> <span className="mono">{active.surface}</span>{' '}
               <span className="tag tag-mono">
                 UTF-16 [{active.start}, {active.end})
               </span>{' '}
@@ -322,14 +325,14 @@ export const SourceContext = memo(function SourceContext({
           )}
           {activeEvidence?.abbreviationHypothesis && (
             <div className="small" style={{ marginTop: '0.3rem' }}>
-              <strong>Acronym hypothesis (not canonical):</strong>{' '}
+              <strong>{t('source.acronym')}</strong>{' '}
               <span className="mono">{activeEvidence.abbreviationHypothesis.longForm}</span> ↔{' '}
               <span className="mono">{activeEvidence.abbreviationHypothesis.acronym}</span>
             </div>
           )}
           {activePackSuggestions.length > 0 && (
             <div className="small" style={{ marginTop: '0.3rem' }}>
-              <strong>Local pack suggestion (unverified):</strong>{' '}
+              <strong>{t('source.pack')}</strong>{' '}
               {activePackSuggestions
                 .map(
                   (s) =>

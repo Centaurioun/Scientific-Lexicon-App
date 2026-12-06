@@ -16,7 +16,7 @@ test('unified navigation retains direct access to all previous routes', async ({
   for (const [name, href] of [
     ['Discover', '/extraction'],
     ['Lexicon', '/library'],
-    ['Writing Studio', '/writing-qa'],
+    ['Manuscript & Translation Review', '/writing-qa'],
     ['Data Management', '/exchange'],
   ] as const) {
     await expect(page.getByRole('link', { name, exact: true })).toHaveAttribute('href', href);

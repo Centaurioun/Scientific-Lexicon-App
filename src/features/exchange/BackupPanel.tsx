@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import type { DataManagementTask } from './ExportWorkspace';
 import Link from 'next/link';
 import {
   getBrowserLibraryRepository,
@@ -30,10 +32,32 @@ import type { LibrarySnapshot } from '@/domain/schema';
 import type { LibraryStorageInspection } from '@/domain/repository';
 import { serializeBackupV1File } from '@/domain/schema-v1';
 import { WorkspaceBundleInspectorCard } from './BackupRecoverySubPanels';
+import { formatRecoveryNotice, recoveryResultNotice, recoveryValidationNotice, recoveryPreparationNotice, type RecoveryNotice } from './recovery-copy';
 
 const MAX_BACKUP_FILE_MIB = (MAX_BACKUP_FILE_BYTES / (1024 * 1024)).toFixed(0);
 
+const RECOVERY_COUNT_KEYS = {
+  concepts: 'recovery.count.concepts',
+  expressions: 'recovery.count.expressions',
+  assertions: 'recovery.count.assertions',
+  sources: 'recovery.count.sources',
+  runs: 'recovery.count.runs',
+  provenance: 'recovery.count.provenance',
+  evidence: 'recovery.count.evidence',
+  relations: 'recovery.count.relations',
+  domainProfiles: 'recovery.count.domainProfiles',
+  decisions: 'recovery.count.decisions',
+  batches: 'recovery.count.batches',
+  audit: 'recovery.count.audit',
+  recoveryHistory: 'recovery.count.recoveryHistory',
+} as const satisfies Record<keyof ReturnType<typeof recoveryLossCounts>, import('@/features/ui-locale/locale-catalog').UiMessageKey>;
+
+function formatRecoveryCounts(t: (key: import('@/features/ui-locale/locale-catalog').UiMessageKey) => string, counts: ReturnType<typeof recoveryLossCounts>): string {
+  return (Object.keys(counts) as (keyof typeof counts)[]).map(kind => `${counts[kind]} ${t(RECOVERY_COUNT_KEYS[kind])}`).join(' · ');
+}
+
 interface BackupPanelProps {
+  task: DataManagementTask;
   snapshot: LibrarySnapshot | null;
   disabled: boolean;
   onRestored: () => Promise<void>;
@@ -51,25 +75,27 @@ function triggerUtf8Download(filename: string, content: string, mimeType: string
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps) {
+export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPanelProps) {
+  const {t}=useUiLocale();
+  const latestSnapshot=useRef(snapshot);latestSnapshot.current=snapshot;
   const [storageStatus, setStorageStatus] = useState<BrowserStorageStatus | null>(null);
-  const [backupInfo, setBackupInfo] = useState<string | null>(null);
-  const [backupError, setBackupError] = useState<string | null>(null);
+  const [backupInfo, setBackupInfo] = useState<RecoveryNotice | null>(null);
+  const [backupError, setBackupError] = useState<RecoveryNotice | null>(null);
   const [creatingBackup, setCreatingBackup] = useState(false);
   const [migrationInspection, setMigrationInspection] = useState<LibraryStorageInspection | null>(null);
   const [migrationBackupOffered, setMigrationBackupOffered] = useState(false);
   const [migrationConsentChecked, setMigrationConsentChecked] = useState(false);
   const [migrationBusy, setMigrationBusy] = useState(false);
-  const [migrationError, setMigrationError] = useState<string | null>(null);
+  const [migrationError, setMigrationError] = useState<RecoveryNotice | null>(null);
 
   const [validatedRestore, setValidatedRestore] = useState<AnyBackupEnvelope | null>(null);
   const [restoreFilename, setRestoreFilename] = useState<string>('');
   const restoreSelectionGeneration = useRef(0);
   const validatedRestoreGeneration = useRef<number | null>(null);
-  const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [restoreNotice, setRestoreNotice] = useState<string | null>(null);
+  const [restoreError, setRestoreError] = useState<RecoveryNotice | null>(null);
+  const [restoreNotice, setRestoreNotice] = useState<RecoveryNotice | null>(null);
   const [restoring, setRestoring] = useState(false);
-  const [currentRecoveryBackup, setCurrentRecoveryBackup] = useState<{
+  const [recoveryBackupProof, setCurrentRecoveryBackup] = useState<{
     readonly libraryGeneration: string;
     readonly libraryRevision: number;
     readonly digest: string;
@@ -79,6 +105,8 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
   } | null>(null);
   const [currentBackupAcknowledged, setCurrentBackupAcknowledged] = useState(false);
   const [typedRecoveryConfirmation, setTypedRecoveryConfirmation] = useState('');
+  const currentRecoveryBackup=recoveryBackupProof && snapshot && recoveryBackupProof.libraryGeneration===snapshot.libraryGeneration && recoveryBackupProof.libraryRevision===snapshot.libraryRevision ? recoveryBackupProof : null;
+  useEffect(()=>{if(recoveryBackupProof&&!currentRecoveryBackup){setCurrentRecoveryBackup(null);setCurrentBackupAcknowledged(false);setTypedRecoveryConfirmation('');}},[recoveryBackupProof,currentRecoveryBackup]);
 
   useEffect(() => {
     void inspectBrowserStorageStatus(false).then(setStorageStatus);
@@ -114,10 +142,10 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         setMigrationInspection(await getBrowserLibraryRepository().inspectStorageState());
         await onRestored();
       } else {
-        setMigrationError(`${result.status.toUpperCase()}: ${result.reason}`);
+        setMigrationError(recoveryResultNotice(result));
       }
     } catch (error) {
-      setMigrationError(error instanceof Error ? error.message : 'V1 migration failed safely.');
+      setMigrationError({ key: 'recovery.migrationUnconfirmed' });
     } finally {
       setMigrationBusy(false);
     }
@@ -140,10 +168,10 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
       const filename = `termforge-backup-rev${snapshot.libraryRevision}-${stamp}.json`;
       triggerUtf8Download(filename, serialized, 'application/json');
       setBackupInfo(
-        `Backup file "${filename}" offered for download (Rev ${snapshot.libraryRevision}, SHA-256 ${envelope.digest.slice(0, 16)}…). Verify and store this file outside your browser.`,
+        { key: 'recovery.backupOffered', params: { filename, revision: snapshot.libraryRevision, digest: envelope.digest.slice(0, 16) } },
       );
     } catch (error) {
-      setBackupError(error instanceof Error ? error.message : 'Unable to generate portable backup.');
+      setBackupError({ key: 'recovery.backupFailed' });
     } finally {
       setCreatingBackup(false);
     }
@@ -162,15 +190,11 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
       const filename = `termforge-workspace-bundle-rev${bundle.lexiconBackup.snapshot.libraryRevision}-${stamp}.json`;
       triggerUtf8Download(filename, serialized, 'application/json');
       setBackupInfo(
-        `Workspace bundle "${filename}" offered for download (Lexicon Rev ${bundle.lexiconBackup.snapshot.libraryRevision}${
-          phrasebankState === 'present'
-            ? ' + saved Phrasebank'
-            : ' · no saved local Phrasebank'
-        }, Bundle SHA-256 ${bundle.bundleDigest.slice(0, 16)}…).`,
+        { key: phrasebankState === 'present' ? 'recovery.bundleOfferedPresent' : 'recovery.bundleOfferedAbsent', params: { filename, revision: bundle.lexiconBackup.snapshot.libraryRevision, digest: bundle.bundleDigest.slice(0, 16) } },
       );
     } catch (error) {
       setBackupError(
-        error instanceof Error ? error.message : 'Unable to generate workspace bundle archive.',
+        { key: 'recovery.bundleFailed' },
       );
     } finally {
       setCreatingBackup(false);
@@ -197,7 +221,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
 
     if (file.size > MAX_BACKUP_FILE_BYTES) {
       setRestoreError(
-        `Selected backup exceeds the ${(MAX_BACKUP_FILE_BYTES / (1024 * 1024)).toFixed(0)} MiB maximum size and was rejected without reading.`,
+        { key: 'recovery.backupOversize', params: { limit: MAX_BACKUP_FILE_MIB } },
       );
       return;
     }
@@ -212,7 +236,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
     } catch (error) {
       if (selectionGeneration === restoreSelectionGeneration.current) {
         setRestoreError(
-          error instanceof Error ? error.message : 'Selected file failed backup validation.',
+          recoveryValidationNotice(error, 'backup'),
         );
       }
     }
@@ -232,7 +256,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
 
   const handleConfirmRestore = async () => {
     if (
-      !validatedRestore ||
+      disabled || restoring || !snapshot || !validatedRestore ||
       validatedRestoreGeneration.current !== restoreSelectionGeneration.current
     ) return;
     const targetIsEmpty =
@@ -246,7 +270,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         !currentBackupAcknowledged ||
         typedRecoveryConfirmation !== currentRecoveryBackup.confirmation)
     ) {
-      setRestoreError('Offer and acknowledge a fresh current-library backup, then type the exact replacement confirmation.');
+      setRestoreError({ key: 'recovery.freshApproval' });
       return;
     }
     setRestoring(true);
@@ -278,20 +302,20 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         setTypedRecoveryConfirmation('');
         await onRestored();
         setRestoreNotice(
-          `${restoringIntoEmptyLibrary ? 'Restored validated backup' : 'Replaced non-empty library'} atomically (library revision ${result.revision}).`,
+          { key: restoringIntoEmptyLibrary ? 'recovery.restored' : 'recovery.replaced', params: { revision: result.revision } },
         );
       } else {
-        setRestoreError(`${result.status.toUpperCase()}: ${result.reason}`);
+        setRestoreError(recoveryResultNotice(result));
       }
     } catch (error) {
-      setRestoreError(error instanceof Error ? error.message : 'Atomic restore failed.');
+      setRestoreError({ key: 'recovery.restoreUnconfirmed' });
     } finally {
       setRestoring(false);
     }
   };
 
   const handleOfferCurrentBackup = async () => {
-    if (!snapshot) return;
+    if (!snapshot || disabled || restoring) return;
     setRestoring(true);
     setRestoreError(null);
     setRestoreNotice(null);
@@ -308,6 +332,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         throw new Error('Library changed before the recovery backup was prepared. Review the refreshed state and try again.');
       }
       const backup = await createBackup(live);
+      if(latestSnapshot.current?.libraryGeneration!==live.libraryGeneration || latestSnapshot.current?.libraryRevision!==live.libraryRevision)throw new Error('Library changed while preparing the recovery backup. Review the latest state and try again.');
       const serialized = serializeBackupFile(backup);
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const filename = `termforge-pre-recovery-rev${live.libraryRevision}-${stamp}.json`;
@@ -321,10 +346,10 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         counts: recoveryLossCounts(live),
       });
       setRestoreNotice(
-        `Exact current-library backup ${filename} was offered for download (Rev ${live.libraryRevision}, SHA-256 ${backup.digest}). The browser cannot confirm where the file was saved.`,
+        { key: 'recovery.currentOffered', params: { filename, revision: live.libraryRevision, digest: backup.digest } },
       );
     } catch (error) {
-      setRestoreError(error instanceof Error ? error.message : 'Unable to create the current-library recovery backup.');
+      setRestoreError(recoveryPreparationNotice(error));
     } finally {
       setRestoring(false);
     }
@@ -332,7 +357,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
 
   const handleResetLibrary = async () => {
     if (
-      !snapshot ||
+      disabled || restoring || !snapshot ||
       !currentRecoveryBackup ||
       !currentBackupAcknowledged ||
       typedRecoveryConfirmation !== currentRecoveryBackup.resetConfirmation
@@ -358,12 +383,12 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         setCurrentBackupAcknowledged(false);
         setTypedRecoveryConfirmation('');
         await onRestored();
-        setRestoreNotice(`Library reset atomically to a fresh generation (revision ${result.revision}).`);
+        setRestoreNotice({ key: 'recovery.reset', params: { revision: result.revision } });
       } else {
-        setRestoreError(`${result.status.toUpperCase()}: ${result.reason}`);
+        setRestoreError(recoveryResultNotice(result));
       }
     } catch (error) {
-      setRestoreError(error instanceof Error ? error.message : 'Atomic reset failed safely.');
+      setRestoreError({ key: 'recovery.resetUnconfirmed' });
     } finally {
       setRestoring(false);
     }
@@ -375,15 +400,12 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
     Object.values(recoveryLossCounts(snapshot)).every((count) => count === 0);
 
   return (
-    <section className="panel stack-md" aria-labelledby="backup-recovery-heading">
+    <section className="panel stack-md" aria-labelledby="backup-recovery-heading" hidden={task!=='backup'&&task!=='restore'} inert={task!=='backup'&&task!=='restore'} style={task!=='backup'&&task!=='restore'?{display:'none'}:undefined}>
       <div>
-        <p className="status-label">PORTABLE BACKUP &amp; ATOMIC RECOVERY (C2 / C3)</p>
-        <h2 id="backup-recovery-heading">Backup &amp; recovery</h2>
+        <p className="status-label">{t('backup.backupLabel')}</p>
+        <h2 id="backup-recovery-heading">{task==='restore'?t('data.task.restore'):t('data.task.backup')}</h2>
         <p className="muted small">
-          Portable backups use format <span className="mono">termforge-backup</span> with a
-          canonical SHA-256 digest over the complete persisted library snapshot (concepts,
-          expressions, assertions, provenance, retained sources, runs, batches, and audit).
-          Presentation exports are never accepted as backups.
+          {t('backup.body')}
         </p>
       </div>
 
@@ -391,42 +413,40 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
       <div className="banner banner-warning">
         <div className="stack-sm">
           <div>
-            <strong>Browser storage is not a permanent backup:</strong> IndexedDB data is isolated
-            to this exact browser origin and may be evicted by the browser or lost when clearing
-            site data or switching disposable preview origins. Download portable backups regularly.
+            <strong>{t('backup.storageWarning')}</strong> {t('backup.storageBody')}
           </div>
           {storageStatus && (
             <div className="row-inline small" style={{ justifyContent: 'space-between' }}>
               <span>
-                Persistent storage grant:{' '}
+                {t('backup.persistence')}{' '}
                 <strong data-testid="storage-persisted">
                   {storageStatus.persisted === true
-                    ? 'granted (true)'
+                    ? t('backup.granted')
                     : storageStatus.persisted === false
-                      ? 'not granted (false)'
-                      : 'unknown / unsupported'}
+                      ? t('backup.notGranted')
+                      : t('backup.unknownGrant')}
                 </strong>
                 {storageStatus.quotaBytes !== null && (
                   <>
                     {' '}
-                    · Usage:{' '}
+                    · {t('recovery.usage')}{' '}
                     <span className="mono">
-                      {((storageStatus.usageBytes ?? 0) / 1024).toFixed(1)} KiB
+                      {storageStatus.usageBytes===null?t('qa.unavailable'):`${(storageStatus.usageBytes / 1024).toFixed(1)} KiB`}
                     </span>{' '}
-                    / Quota:{' '}
+                    / {t('recovery.quota')}{' '}
                     <span className="mono">
                       {(storageStatus.quotaBytes / (1024 * 1024)).toFixed(0)} MiB
                     </span>
                   </>
                 )}
               </span>
-              {storageStatus.persistenceSupported && storageStatus.persisted !== true && (
+              {task==='backup' && storageStatus.persistenceSupported && storageStatus.persisted !== true && (
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={() => void handleRequestPersistence()}
                 >
-                  Request browser persistence
+                  {t('backup.requestPersistence')}
                 </button>
               )}
             </div>
@@ -434,39 +454,38 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
         </div>
       </div>
 
-      {migrationInspection?.status === 'migration-required-v1' && (
+      {task==='backup' && migrationInspection?.status === 'migration-required-v1' && (
         <div className="setup-card stack-sm" data-testid="v1-migration-preview">
-          <p className="status-label">EXPLICIT V1 → V2 MIGRATION</p>
-          <h3>Review and back up the existing library first</h3>
+          <p className="status-label">{t('closure.backup.migration')}</p>
+          <h3>{t('backup.migrationTitle')}</h3>
           <p className="muted small">
-            The populated v1 database remains read-only until you offer its verified backup and explicitly approve migration.
-            The migration rechecks the exact v1 digest inside the atomic upgrade; stale or blocked requests leave v1 intact.
+            {t('closure.backup.migrationBody')}
           </p>
-          <p className="mono small">V1 digest: {migrationInspection.v1Backup.digest}</p>
-          <p className="small">Backup {migrationInspection.v1SerializedBytes.toLocaleString()} bytes · projected v2 {migrationInspection.estimatedV2Bytes.toLocaleString()} bytes</p>
-          {migrationInspection.blockReason && <p className="banner banner-error">{migrationInspection.blockReason}</p>}
-          {migrationError && <p className="banner banner-error" role="alert">{migrationError}</p>}
+          <p className="mono small">{t('closure.backup.v1Digest')} {migrationInspection.v1Backup.digest}</p>
+          <p className="small">{t('closure.backup.bytes').replace('{backup}', () => String(migrationInspection.v1SerializedBytes.toLocaleString())).replace('{projected}', () => String(migrationInspection.estimatedV2Bytes.toLocaleString()))}</p>
+          {migrationInspection.blockReason && <p className="banner banner-error">{formatRecoveryNotice(t, migrationInspection.blockReason === `Migration backups exceed the ${MAX_BACKUP_FILE_BYTES}-byte file limit.` ? { key: 'recovery.migrationLimit', params: { limit: MAX_BACKUP_FILE_BYTES } } : { key: 'recovery.migrationBlocked' })}</p>}
+          {migrationError && <p className="banner banner-error" role="alert">{formatRecoveryNotice(t, migrationError)}</p>}
           <div className="form-actions">
             <button type="button" className="btn" disabled={!migrationInspection.canSafelyMigrate || migrationBusy} onClick={handleOfferV1MigrationBackup}>
-              Download exact v1 backup
+              {t('backup.v1Download')}
             </button>
           </div>
           {migrationBackupOffered && (
             <label className="row-inline small">
               <input type="checkbox" checked={migrationConsentChecked} onChange={(event) => setMigrationConsentChecked(event.target.checked)} />
-              I saved this v1 backup outside the browser and approve migrating this library to schema v2.
+              {t('backup.migrationConsent')}
             </label>
           )}
           <button type="button" className="btn btn-primary" disabled={!migrationBackupOffered || !migrationConsentChecked || !migrationInspection.canSafelyMigrate || migrationBusy} onClick={() => void handleMigrateV1()}>
-            {migrationBusy ? 'Migrating atomically…' : 'Approve and migrate v1 library'}
+            {migrationBusy?t('backup.migrating'):t('backup.migrate')}
           </button>
         </div>
       )}
 
-      <div className="workbench-grid-equal backup-recovery-grid">
+      <div className="stack-md">
       {/* Generate Backup (Unified Design D Frame 16: Clear backup coverage) */}
-      <div className="panel stack-sm" data-testid="backup-create-panel">
-        <h3>1. Create complete portable backup</h3>
+      <div className="panel stack-sm" role="tabpanel" id="data-panel-backup" aria-labelledby="data-task-backup" hidden={task!=='backup'} inert={task!=='backup'} style={task!=='backup'?{display:'none'}:undefined} data-testid="backup-create-panel">
+        <h3>{t('backup.backupTitle')}</h3>
         <div
           data-testid="backup-coverage-summary"
           style={{
@@ -478,34 +497,30 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
           }}
           className="stack-xs"
         >
-          <strong>What is included in backups (F10 coverage transparency):</strong>
+          <strong>{t('backup.coverage')}</strong>
           <div>
-            &bull; <strong>Canonical Lexicon Backup (<code>termforge-backup</code>):</strong>{' '}
-            Restorable JSON containing all concepts, expressions, relations, assertions, provenance,
-            retained sources, and audit history.
+            &bull; <strong>{t('closure.backup.lexicon')}<code>termforge-backup</code>):</strong>{' '}
+            {t('closure.backup.lexiconBody')}
           </div>
           <div>
-            &bull; <strong>Versioned Workspace Bundle (<code>termforge-workspace-bundle</code> v1):</strong>{' '}
-            Packages the Lexicon backup plus your locally saved Phrasebank snapshot (when present)
-            with independent SHA-256 digests.
+            &bull; <strong>{t('closure.backup.bundle')}<code>termforge-workspace-bundle</code> v1):</strong>{' '}
+            {t('closure.backup.bundleBody')}
           </div>
           <div className="muted">
-            &bull; <strong>Excluded by design:</strong> Temporary session documents, unapproved AI
-            drafts, model files, derived semantic caches, session credentials and presentation exports (which are not restorable backups).
+            &bull; <strong>{t('closure.backup.excluded')}</strong> {t('closure.backup.excludedBody')}
           </div>
         </div>
         <p className="muted small" style={{ margin: 0 }}>
-          Recoverable backups are limited to {MAX_BACKUP_FILE_MIB} MiB. Larger libraries cannot be offered as a backup;
-          the file is never truncated.
+          {t('backup.maxSizePrefix')} {MAX_BACKUP_FILE_MIB} MiB. {t('backup.maxSizeBody')}
         </p>
         {backupError && (
           <div className="banner banner-error" role="alert">
-            {backupError}
+            {formatRecoveryNotice(t, backupError)}
           </div>
         )}
         {backupInfo && (
           <div className="banner banner-success" role="status">
-            {backupInfo}
+            {formatRecoveryNotice(t, backupInfo)}
           </div>
         )}
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -515,7 +530,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             disabled={disabled || !snapshot || creatingBackup}
             onClick={() => void handleDownloadBackup()}
           >
-            {creatingBackup ? 'Generating backup…' : 'Download complete backup (.json)'}
+            {creatingBackup ? t('backup.creating') : t('backup.download')}
           </button>
           <button
             type="button"
@@ -524,49 +539,40 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
             disabled={disabled || !snapshot || creatingBackup}
             onClick={() => void handleDownloadWorkspaceBundle()}
           >
-            {creatingBackup ? 'Packaging bundle…' : 'Download workspace bundle (.json)'}
+            {creatingBackup ? t('backup.packaging') : t('backup.bundle')}
           </button>
           {snapshot && (
             <span className="muted small">
-              Includes Rev {snapshot.libraryRevision} · {snapshot.concepts.length} concepts ·{' '}
-              {snapshot.expressions.length} expressions · {snapshot.documents.length} retained
-              sources
+              {formatRecoveryNotice(t, { key: 'recovery.includes', params: { revision: snapshot.libraryRevision, concepts: snapshot.concepts.length, expressions: snapshot.expressions.length, sources: snapshot.documents.length } })}
             </span>
           )}
         </div>
-        <div className="panel stack-xs"><strong>Phrasebank</strong><p className="small muted">Independent phrase and editorial workspace. Save its portable file in Phrasebank; a workspace bundle includes the locally saved snapshot when present.</p><Link href="/phrasebank" className="btn btn-sm">Open Phrasebank backup controls</Link></div>
-        <WorkspaceBundleInspectorCard disabled={disabled || creatingBackup} />
+        <div className="panel stack-xs"><strong>{t('nav.phrasebank')}</strong><p className="small muted">{t('backup.phrasebankBody')}</p><Link href="/phrasebank" className="btn btn-sm">{t('backup.phrasebankLink')}</Link></div>
       </div>
 
       {/* Validate & Restore */}
-      <div className="panel stack-sm" data-testid="backup-recovery-panel">
-        <h3 id="restore-section-heading">2. Validate &amp; recover a canonical library backup</h3>
-        <div className="small muted" data-testid="backup-recovery-state">{restoring ? 'Recovery operation in progress' : validatedRestore ? 'Backup validated — review impact and confirm before recovery' : restoreFilename ? 'Selected file is not yet validated' : 'No file selected — no restoration started'}</div>
+      <div className="panel stack-sm" role="tabpanel" id="data-panel-restore" aria-labelledby="data-task-restore" hidden={task!=='restore'} inert={task!=='restore'} style={task!=='restore'?{display:'none'}:undefined} data-testid="backup-recovery-panel">
+        <WorkspaceBundleInspectorCard disabled={disabled || creatingBackup || restoring} />
+        <h3 id="restore-section-heading">{t('backup.restoreTitle')}</h3>
+        <div className="small muted" data-testid="backup-recovery-state">{restoring ? t('backup.inProgress') : validatedRestore ? t('backup.validated') : restoreFilename ? t('backup.unvalidated') : t('backup.noFile')}</div>
         <div className="banner banner-info small" data-testid="cross-store-restore-gate-disclosure">
-          <strong>Independent store safety boundary:</strong> Restoring a canonical Lexicon backup
-          validates its SHA-256 digest and preserves your separate Phrasebank store untouched.
-          Combined cross-store destructive restore remains safely gated until atomic cross-store
-          rollback qualification is completed.
+          {t('backup.independent')}
         </div>
         <p className="muted small" style={{ margin: 0 }}>
-          Empty libraries can restore a verified backup directly. Replacing a non-empty library or
-          resetting it requires an exact current-library backup offer, explicit acknowledgment,
-          generation/revision/digest revalidation, and typed confirmation.
+          {t('backup.restoreBody')}
         </p>
         <p className="muted small" style={{ margin: 0 }}>
-          Selected backup file must be {MAX_BACKUP_FILE_MIB} MiB or smaller. Oversized files are rejected before they are read.
+          {t('backup.selectMaxPrefix')} {MAX_BACKUP_FILE_MIB} MiB {t('backup.selectMaxSuffix')} {t('backup.selectMaxBody')}
         </p>
 
         {!targetIsEmpty && snapshot && (
           <div className="banner banner-info">
-            Current library is non-empty (Rev {snapshot.libraryRevision}, {snapshot.concepts.length}{' '}
-            concepts). A validated target file does not overwrite it; replacement and reset remain
-            blocked until the separate current-library backup and confirmation steps are complete.
+            {t('closure.backup.nonempty').replace('{revision}', () => String(snapshot.libraryRevision)).replace('{count}', () => String(snapshot.concepts.length))}
           </div>
         )}
 
         <div className="field">
-          <label htmlFor="backup-file-input">Select portable backup file (.json)</label>
+          <label htmlFor="backup-file-input">{t('backup.restoreSelect')}</label>
           <input
             id="backup-file-input"
             type="file"
@@ -583,71 +589,67 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
               disabled={disabled || restoring}
               onClick={handleClearBackupSelection}
             >
-              Clear selected backup
+              {t('backup.clearBackup')}
             </button>
           )}
         </div>
 
         {restoreError && (
           <div className="banner banner-error" role="alert">
-            <strong>Backup validation / restore error:</strong> {restoreError}
+            <strong>{t('backup.restoreError')}</strong> {formatRecoveryNotice(t, restoreError)}
           </div>
         )}
 
         {restoreNotice && (
           <div className="banner banner-success" role="status">
-            {restoreNotice}
+            {formatRecoveryNotice(t, restoreNotice)}
           </div>
         )}
 
         {validatedRestore && (
           <div className="setup-card" style={{ padding: '1rem' }} data-testid="restore-preview">
-            <p className="status-label">VALIDATED BACKUP PREVIEW</p>
+            <p className="status-label">{t('backup.preview')}</p>
             <h3 style={{ marginBottom: '0.4rem' }}>
-              {restoreFilename || 'Portable backup'} — SHA-256 verified
+              {restoreFilename || t('recovery.portable')} — {t('recovery.verified')}
             </h3>
             <div className="metrics-strip">
               <div className="metric-chip">
-                <span>Revision</span>
+                <span>{t('backup.revision')}</span>
                 <strong>Rev {validatedRestore.snapshot.libraryRevision}</strong>
               </div>
               <div className="metric-chip">
-                <span>Concepts</span>
+                <span>{t('backup.conceptCount')}</span>
                 <strong>{validatedRestore.snapshot.concepts.length}</strong>
               </div>
               <div className="metric-chip">
-                <span>Expressions</span>
+                <span>{t('backup.expressionCount')}</span>
                 <strong>{validatedRestore.snapshot.expressions.length}</strong>
               </div>
               <div className="metric-chip">
-                <span>Assertions</span>
+                <span>{t('backup.assertions')}</span>
                 <strong>{validatedRestore.snapshot.assertions.length}</strong>
               </div>
               <div className="metric-chip">
-                <span>Retained sources</span>
+                <span>{t('backup.sources')}</span>
                 <strong>{validatedRestore.snapshot.documents.length}</strong>
               </div>
               <div className="metric-chip">
-                <span>Audit entries</span>
+                <span>{t('backup.audit')}</span>
                 <strong>{validatedRestore.snapshot.audit.length}</strong>
               </div>
             </div>
             <p className="mono small muted" style={{ wordBreak: 'break-all' }}>
-              Digest: {validatedRestore.digest}
+              {t('recovery.digest')} {validatedRestore.digest}
             </p>
             {!targetIsEmpty && snapshot && (
               <div className="stack-sm" data-testid="nonempty-recovery-preview">
-                <h4>Current data that replacement will remove</h4>
+                <h4>{t('backup.remove')}</h4>
                 <p className="small muted">
-                  {Object.entries(recoveryLossCounts(snapshot))
-                    .map(([kind, count]) => `${count} ${kind}`)
-                    .join(' · ')}
+                  {formatRecoveryCounts(t, recoveryLossCounts(snapshot))}
                 </p>
-                <h4>Incoming data that replacement will retain</h4>
+                <h4>{t('backup.retain')}</h4>
                 <p className="small muted">
-                  {Object.entries(recoveryLossCounts(validatedRestore.snapshot))
-                    .map(([kind, count]) => `${count} ${kind}`)
-                    .join(' · ')}
+                  {formatRecoveryCounts(t, recoveryLossCounts(validatedRestore.snapshot))}
                 </p>
                 <button
                   type="button"
@@ -656,12 +658,12 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
                   onClick={() => void handleOfferCurrentBackup()}
                   data-testid="offer-current-recovery-backup"
                 >
-                  {restoring ? 'Preparing verified backup…' : 'Download exact current-library backup'}
+                  {restoring ? t('backup.preparing') : t('backup.downloadCurrent')}
                 </button>
                 {currentRecoveryBackup && (
                   <>
                     <p className="mono small" data-testid="current-recovery-proof">
-                      Current Rev {currentRecoveryBackup.libraryRevision} · SHA-256 {currentRecoveryBackup.digest}
+                      {t('recovery.currentRevision')} {currentRecoveryBackup.libraryRevision} · SHA-256 {currentRecoveryBackup.digest}
                     </p>
                     <label className="checkbox-row small">
                       <input
@@ -670,16 +672,16 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
                         checked={currentBackupAcknowledged}
                         onChange={(event) => setCurrentBackupAcknowledged(event.target.checked)}
                       />
-                      I acknowledge the exact current-library backup download opportunity. The browser cannot verify whether or where it was saved.
+                      {t('backup.ack')}
                     </label>
                     <p className="small">
-                      To replace, type <span className="mono" data-testid="recovery-replace-phrase">{currentRecoveryBackup.confirmation}</span>.
+                      {t('backup.typeReplace')} <span className="mono" data-testid="recovery-replace-phrase">{currentRecoveryBackup.confirmation}</span>.
                     </p>
                     <p className="small">
-                      To reset, type <span className="mono" data-testid="recovery-reset-phrase">{currentRecoveryBackup.resetConfirmation}</span>.
+                      {t('backup.typeReset')} <span className="mono" data-testid="recovery-reset-phrase">{currentRecoveryBackup.resetConfirmation}</span>.
                     </p>
                     <label className="field">
-                      <span>Typed recovery confirmation</span>
+                      <span>{t('backup.typed')}</span>
                       <input
                         className="input"
                         data-testid="typed-recovery-confirmation"
@@ -706,7 +708,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
                 data-testid={targetIsEmpty ? 'confirm-empty-restore' : 'confirm-nonempty-replacement'}
                 onClick={() => void handleConfirmRestore()}
               >
-                {restoring ? 'Recovering…' : targetIsEmpty ? 'Restore into empty library' : 'Replace non-empty library'}
+                {restoring ? t('backup.recovering') : targetIsEmpty ? t('backup.empty') : t('backup.replace')}
               </button>
               <button
                 type="button"
@@ -714,18 +716,18 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
                 disabled={restoring}
                 onClick={handleClearBackupSelection}
               >
-                Cancel restore
+                {t('backup.cancelRestore')}
               </button>
             </div>
           </div>
         )}
         {!targetIsEmpty && snapshot && (
           <div className="setup-card stack-sm" data-testid="reset-empty-preview">
-            <p className="status-label">GUARDED EMPTY RESET</p>
+            <p className="status-label">{t('backup.resetLabel')}</p>
             <p className="small muted">
-              Reset removes canonical library records atomically, advances to a fresh generation,
-              and preserves the independent Phrasebank workspace. The exact loss counts above apply.
+              {t('backup.resetBody')}
             </p>
+            <p className="small muted">{formatRecoveryCounts(t, recoveryLossCounts(snapshot))}</p>
             <button
               type="button"
               className="btn"
@@ -733,12 +735,12 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
               onClick={() => void handleOfferCurrentBackup()}
               data-testid="offer-reset-backup"
             >
-              {restoring ? 'Preparing verified backup…' : 'Download exact current-library backup for reset'}
+              {restoring ? t('backup.preparing') : t('backup.downloadReset')}
             </button>
             {currentRecoveryBackup && (
               <>
                 <p className="mono small" data-testid="reset-recovery-proof">
-                  Current Rev {currentRecoveryBackup.libraryRevision} · SHA-256 {currentRecoveryBackup.digest}
+                  {t('recovery.currentRevision')} {currentRecoveryBackup.libraryRevision} · SHA-256 {currentRecoveryBackup.digest}
                 </p>
                 <label className="checkbox-row small">
                   <input
@@ -747,13 +749,13 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
                     checked={currentBackupAcknowledged}
                     onChange={(event) => setCurrentBackupAcknowledged(event.target.checked)}
                   />
-                  I acknowledge the current-library backup download opportunity; the browser cannot verify whether or where it was saved.
+                  {t('backup.ack')}
                 </label>
                 <p className="small">
-                  Type <span className="mono" data-testid="reset-panel-confirmation-phrase">{currentRecoveryBackup.resetConfirmation}</span> to reset.
+                  {t('backup.typeReset')} <span className="mono" data-testid="reset-panel-confirmation-phrase">{currentRecoveryBackup.resetConfirmation}</span>.
                 </p>
                 <label className="field">
-                  <span>Typed reset confirmation</span>
+                  <span>{t('backup.typedReset')}</span>
                   <input
                     className="input"
                     data-testid="typed-reset-confirmation"
@@ -773,7 +775,7 @@ export function BackupPanel({ snapshot, disabled, onRestored }: BackupPanelProps
                   onClick={() => void handleResetLibrary()}
                   data-testid="confirm-empty-reset"
                 >
-                  Reset library to empty
+                  {t('backup.reset')}
                 </button>
               </>
             )}

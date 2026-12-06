@@ -1,3 +1,45 @@
+# Current checkpoint — TF-OU-01 B07 visual review corrections (2026-12-06)
+
+Exact `5550d038ae55efcd9e3315ed09725ac7b821c4cb` [run 47655143954](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47655143954) GREEN, 607 unit / 105 E2E / 2 performance / 4 gate. Artifact 15989339261 opened, 210 screenshots and five manifests reviewed. [Integrated evidence](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md) records findings and next presentation-only repair (Lexicon loading, import copy/technical details, backup labels). Verify actual next working head, automatic run and fresh visual evidence before closing B07. Main unchanged; no release/NEW-01. No independent or owner live acceptance.
+
+---
+
+# Current checkpoint — TF-OU-01 B07 visual evidence qualification (2026-12-06)
+
+Automatic push qualification [47652215799](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47652215799) at `8dacd17cc3cb4fcdc9bcb401b22a7ec994b7bac1` GREEN; 607/607 unit, 100/100 E2E, 2/2 performance, 4/4 gate; downloaded archive confirms no skipped/flaky/unexpected, no screenshot PNGs. [Integrated evidence and visual qualification continuation](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md) is active. This next commit adds only five synthetic real-browser capture cases and docs; verify exact new push run, inspect actual images, repair evidenced defects; no merge until native and integrated visual review. Main unchanged. No owner-data, dependency, lock, workflow, product source or gate changes. Historical pointers below are not active tasks.
+
+---
+
+# Current checkpoint — TF-OU-01 B07 automatic qualification admission (2026-12-06)
+
+Native source baseline `c2c7ef4efa3f7aab9bb966e5441620e40f9b6874` passed [run 47650844239](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47650844239): all job steps, 121/121 unit files, 607/607 units, 100/100 E2E, 2/2 performance, audit zero vulnerabilities, lock/source integrity. Owner approved push-trigger qualification on current working branch. [Protocol](../engineering/AUTOMATED-QUALIFICATION-PROTOCOL.md) and [B07 receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md) authoritative. New head with workflow change requires actual automatic push run and exact qualification. B07 integrated acceptance still open; no main merge. Re-read branch/head/runs first, do not repeat previous repair or dispatch old SHA. Main unchanged.
+
+---
+
+# Current checkpoint — TF-OU-01 B07 semantic admission repair (2026-12-06)
+
+[Native qualification receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md), attempt 2 [47648435338](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47648435338) at a05741f0c3107ebaba9c9552ae0cbb2c8e2027d2: 603/603 unit, 99/100 E2E, 2/2 production performance, typecheck/build/lock/dependency/audit/source integrity successful; only third mounted semantic interaction case failed after digest removal (opt-in remained checked despite partial coverage). Bounded membership-bound session authorization repair published next, native GREEN not established. B07 IN PROGRESS; dispatch existing workflow on exact new working-branch head, inspect new run, no main merge until qualification. Main unchanged. No new feature or gate changes. Earlier entries below historical.
+
+---
+
+# Current checkpoint — TF-OU-01 B07 native repair (2026-12-06)
+
+[Native attempt 1 and bounded repair receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md): run [47646128715](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47646128715) at 968e096d6f42053a2cf4516ca1f07ccce0a327d4 failed unit 600/602 and E2E 88/100; typecheck, build, performance 2/2, dependency/lock/audit/source integrity passed. Trace-established causes addressed in next single working-branch commit; native GREEN not established. B07 IN PROGRESS, manual dispatch on exact new ux/tf-owner-usability-01 head required; verify HEAD and run, freeze while active, no main merge. Main unchanged 09f17fd9dd246b80617fcb65bdb530828effd5ed. Source closure and historic handoffs below remain authoritative for architecture, not active task pointers. No new features or gate changes.
+
+---
+
+# Current checkpoint — TF-OU-01 B06B source closure (2026-12-06)
+
+Read [B06B Source Closure Receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B06B-SOURCE-CLOSURE-RECEIPT.md) and the [Slice 28 full continuation](CHATGPT-CONTINUATION-2026-12-06-TF-OU-01-B06B-SLICE28.md) for historical architecture/requirements. Revalidate exact current branch head; branch ux/tf-owner-usability-01 now contains B01–B06A and B06B through Slice 32; source implementation closed for progression, NATIVE QUALIFICATION PENDING, B07 NOT STARTED. Main 09f17fd9dd246b80617fcb65bdb530828effd5ed unchanged; main native run 47514059883 green historically, no active candidate native qualification. Next on explicit Owner continuation: approved B07 integrated verification, exact-head qualification and only qualified single merge, then separate Owner acceptance. No new feature, parallel writer, NEW-01, CodeScene or change to G4/G5/G6, protected contracts, dependencies/lock/CI. Older entries below are historical, not current dispatch.
+
+---
+
+# Current checkpoint — TF-OU-01 (2026-12-05)
+
+[Read the complete continuation handoff](CHATGPT-CONTINUATION-2026-12-05-TF-OU-01.md). Main 7d56063dbb6dc079572bd4da251d4c82a304efbd, tree 759a3d70e21051ddc925c4091f0958567ab3e5a7, [native qualification 47455099636](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47455099636) SUCCESS, 432 unit / 66 E2E / 2 performance / 4 gate, no failed steps. UXP-00–07 merged; Owner live usability acceptance pending. Active ux/tf-owner-usability-01 docs-only: [OWNER-USABILITY-01](../product-design/ux-rethink-2026-12-04/unified/OWNER-USABILITY-01.md) complete requirements, no implementation yet. Next on explicit continuation: implement TF-OU-01 in coherent commits, preserve scientific/data gates, one planned integrated CI, then Owner live acceptance, then separately scoped NEW-01. No more CodeScene work, no repeat FC10 or design contest. Historical entries below preserved; stale pending labels are historical, not current dispatch. Main not changed by this handoff.
+
+---
+
 # Current dispatch — FC-B10 (2026-12-04)
 
 FC09 delivered at aa7ab62364df8d69f8fcc993e9a1db3de4ad7814, 13 changed paths, 415/415 unit tests (99 files), 8 new, 35/35 focused, typecheck/build reported PASS. Native [47348447664](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47348447664) lock/npm ci/gate/typecheck/unit step/build PASS at review; browser pending. FC08A/B runs cancelled during E2E; prior completed 47301260811 41/48 failure queue retained. FC01–09 accepted for progression within measured scope, not full functional acceptance. Active only on Owner prompt: [FC-B10](../overhaul/work-packages/FC-B10-INTEGRATED-VERIFICATION-AND-CLOSURE.md). Evidence reconciliation, targeted residual fixes, final report/ledger and exact-head native qualification handoff. No new features, no self-declared freeze or G4/G5/G6 change. After final Owner sync allow native run to complete without new push/dispatch. CodeScene/optimization and independent qualification only after separate Architect/Owner acceptance. Older checkpoints historical.

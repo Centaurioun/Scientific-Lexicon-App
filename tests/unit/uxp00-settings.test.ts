@@ -21,36 +21,18 @@ const unavailableSources: GlobalSearchInventorySources = {
 };
 
 describe('UXP-00 direct Settings navigation contract', () => {
-  it('offers Settings as an independent workspace even if both stores are unavailable', () => {
-    const result = executeGlobalSearch({ query: '', sources: unavailableSources });
-    const routes = result.items
-      .map(item => item.intent)
-      .filter(intent => intent.kind === 'workspace-route')
-      .map(intent => intent.route);
-    expect(routes).toContain('/settings');
-    for (const previous of ['/', '/extraction', '/library', '/enrichment',
-      '/phrasebank', '/writing-qa', '/turkish', '/exchange']) {
-      expect(routes).toContain(previous);
+  it('keeps direct workspace routes available even if both stores are unavailable, without returning them in terminology search', () => {
+    for (const route of ['/', '/extraction', '/library', '/enrichment','/phrasebank','/writing-qa','/turkish','/exchange','/settings'] as const) {
+      expect(validateNavigationIntentTarget({kind:'workspace-route',route,label:route},unavailableSources).valid).toBe(true);
     }
+    expect(executeGlobalSearch({query:'Settings',sources:unavailableSources}).items).toEqual([]);
   });
 
-  it('routes all seven Settings search actions to their dedicated sections', () => {
-    const result = executeGlobalSearch({ query: '', sources: unavailableSources });
-    const settings = result.items.map(item => item.intent)
-      .filter(intent => intent.kind === 'settings-panel');
-    expect(settings).toHaveLength(7);
-    expect(settings.map(intent => [intent.panel, intent.route]).sort()).toEqual([
-      ['advanced-diagnostics', '/settings'],
-      ['ai-connection-settings', '/settings'],
-      ['general', '/settings'],
-      ['local-model-settings', '/settings'],
-      ['privacy-storage', '/settings'],
-      ['search-preferences', '/settings'],
-      ['semantic-index', '/settings'],
-    ]);
-    for (const intent of settings) {
-      expect(validateNavigationIntentTarget(intent, unavailableSources).valid).toBe(true);
+  it('validates all seven internal Settings intents without exposing search results', () => {
+    for(const panel of ['advanced-diagnostics','ai-connection-settings','general','local-model-settings','privacy-storage','search-preferences','semantic-index'] as const) {
+      expect(validateNavigationIntentTarget({kind:'settings-panel',route:'/settings',panel,label:panel},unavailableSources).valid).toBe(true);
     }
+    expect(executeGlobalSearch({query:'',sources:unavailableSources}).items).toEqual([]);
   });
 
   it('rejects a Settings intent addressed to a different workspace', () => {

@@ -1,11 +1,12 @@
 'use client';
 
-import Link from 'next/link';
+import { ContextualHelp } from '@/components/ContextualHelp';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
 import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import type { LibrarySnapshot } from '@/domain/schema';
 import {
@@ -18,27 +19,28 @@ import {
   type TurkishControllerState,
 } from './turkish-controller';
 import { TurkishResultsSection, type TurkishResultTab } from './TurkishResultsPanels';
+import { formatTurkishResultCopy } from './turkish-result-copy';
+import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 
-type UiLocale = 'tr' | 'en';
 type ResultTab = TurkishResultTab;
 
 const PAGE_SIZE = 25;
 
 const COPY = {
   tr: {
-    eyebrow: 'TÜRKÇE VE KARMA TERMİNOLOJİ ANALİZİ (WP07 · B1-05)',
-    title: 'Türkçe Analiz ve Aday Keşfi Çalışma Alanı',
+    eyebrow: 'TÜRKÇE SÖZCÜK ANALİZİ',
+    title: 'Türkçe Sözcük Analizi',
     subtitle:
       'Tarayıcı içi deterministik Türkçe/karma kesin terim eşleştirme, gözden geçirilmiş sözlüksel sınıflandırma gerektiren sınırlı ek hipotezleri (tr-morph-v3) ve boş sözlükle çalışan aday keşfi. Tüm analizler oturum içi ve salt okunurdur.',
     backExchange: 'Dışa Aktarım & Kurtarma (/exchange)',
     openLibrary: 'Kanonik Kütüphane (/library)',
     bannerTitle: 'Oturum İçi Danışma Analizi — Kanonik Yazma Yok:',
     bannerBody:
-      'Gözden geçirilmiş sözlüksel sınıflandırma gerektiren sınırlı ek tablosu (tr-morph-v3; 3. tekil iyelik tamlaması ekleri, korumalı terim salt okunur tanıma ve doğrulanmış ünsüz yumuşaması dahil) tam Türkçe biçimbirim çözümleyici (Zemberek/TRmorph) veya POS etiketleyici değildir. Kök tahmini otomatik kütüphaneye yazılmaz ve yenilemede temizlenir (G4 NOT READY · G5 NOT ESTABLISHED · DOCX Dışlandı).',
-    termbaseHeading: 'Kanonik Terim Kaynağı (Salt Okunur)',
-    useDemo: 'Sentetik TR/Karma Terimbank Yükle (Oturum)',
-    useBrowserLib: 'Tarayıcı Kütüphanesine Dön',
-    loadFixture: 'Sentetik TR/Karma Fikstür Yükle',
+      'Yalnızca test örnekleri. Tam Türkçe biçimbirim çözümleyici veya sözcük türü etiketleyici değildir. Ek hipotezleri incelenmiş sözcüksel sınıflandırma gerektirir. Kök tahminleri otomatik kaydedilmez; sayfa yenilendiğinde temizlenir. DOCX desteklenmiyor.',
+    termbaseHeading: 'Terminoloji kaynağı',
+    useDemo: 'Örnek terminolojiyi kullan',
+    useBrowserLib: 'Kayıtlı terimlere dön',
+    loadFixture: 'Örnek metin yükle',
     modeLabel: 'Dil Modu',
     modeTr: 'Yalnızca Türkçe (tr + ortak)',
     modeMixed: 'Karma (TR + EN + Bilimsel Semboller)',
@@ -46,8 +48,8 @@ const COPY = {
     formatMd: 'Markdown (.md — kod/URL dışlanır)',
     formatTxt: 'Düz Metin (.txt)',
     textLabel: 'Türkçe veya Karma Bilimsel Metin (Oturum İçi)',
-    morphToggle: 'Gözden geçirilmiş sınıflandırmayla sınırlı ek hipotezleri üret (tr-morph-v3)',
-    unknownToggle: 'Bilinmeyen yüzey aday keşfini çalıştır (≤5 belirteç, boş sözlükle uyumlu)',
+    morphToggle: 'Sınırlı ek hipotezlerini göster',
+    unknownToggle: 'Kayıtlı olmayan ifade adaylarını göster',
     mixedEnToggle: 'Karma modda İngilizce kesin eşleşmeleri tara',
     runBtn: 'Türkçe Analizi Çalıştır',
     runningBtn: 'Analiz Çalışıyor…',
@@ -59,19 +61,19 @@ const COPY = {
       'Türkçe veya karma bir bilimsel metin yapıştırın ya da sentetik fikstürü yükleyip analizi çalıştırın. Kesin eşleşmeler, ek hipotezleri ve yeni adaylar ayrı katmanlar halinde sunulur.',
   },
   en: {
-    eyebrow: 'TURKISH & MIXED TERMINOLOGY ANALYSIS (WP07 · B1-05)',
-    title: 'Turkish Analysis & Candidate Discovery Workspace',
+    eyebrow: 'TURKISH WORD ANALYSIS',
+    title: 'Turkish Word Analysis',
     subtitle:
       'Browser-local deterministic Turkish/mixed exact term matching, bounded suffix hypotheses gated by reviewed lexical classification (tr-morph-v3), and empty-lexicon candidate discovery. Session-only and read-only.',
     backExchange: 'Export & Recovery (/exchange)',
     openLibrary: 'Canonical Library (/library)',
     bannerTitle: 'Session-Only Advisory Analysis — Zero Canonical Writes:',
     bannerBody:
-      'The bounded suffix table (tr-morph-v3; reviewed lexical classification is required for morphology hypotheses, with protected-term read-only recognition and validated consonant softening) is NOT a full Turkish morphological analyzer (Zemberek/TRmorph) or POS tagger. Guessed stems never write to IndexedDB and clear on reload (G4 NOT READY · G5 NOT ESTABLISHED · DOCX Excluded).',
-    termbaseHeading: 'Canonical Termbase Source (Read-Only)',
-    useDemo: 'Load Synthetic TR/Mixed Termbase (Session)',
-    useBrowserLib: 'Use Browser Canonical Library',
-    loadFixture: 'Load Synthetic TR/Mixed Fixture',
+      'Test examples only. This is not a full Turkish morphological analyzer or POS tagger. Suffix hypotheses require reviewed lexical classification. Guessed stems are never saved automatically and clear on reload. DOCX is not supported.',
+    termbaseHeading: 'Terminology source',
+    useDemo: 'Use example terminology',
+    useBrowserLib: 'Use your saved terms',
+    loadFixture: 'Load example text',
     modeLabel: 'Language Mode',
     modeTr: 'Turkish Only (tr + shared)',
     modeMixed: 'Mixed (TR + EN + Scientific Symbols)',
@@ -79,8 +81,8 @@ const COPY = {
     formatMd: 'Markdown (.md — excludes code/URLs)',
     formatTxt: 'Plain Text (.txt)',
     textLabel: 'Turkish or Mixed Scientific Text (Session-Only)',
-    morphToggle: 'Generate bounded suffix hypotheses with reviewed classification (tr-morph-v3)',
-    unknownToggle: 'Run unknown surface candidate discovery (≤5 tokens, empty-lexicon safe)',
+    morphToggle: 'Show bounded suffix hypotheses',
+    unknownToggle: 'Show unregistered surface candidates',
     mixedEnToggle: 'Scan English exact registered expressions in Mixed mode',
     runBtn: 'Run Turkish Analysis',
     runningBtn: 'Analyzing…',
@@ -113,7 +115,7 @@ export function TurkishWorkspace() {
   }
   const controller = controllerRef.current;
 
-  const [locale, setLocale] = useState<UiLocale>('tr');
+  const { locale,t:ui } = useUiLocale();
   const [state, setState] = useState<TurkishControllerState>(() => controller.getState());
   const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
@@ -124,8 +126,8 @@ export function TurkishWorkspace() {
 
   const [includeExcerpts, setIncludeExcerpts] = useState(false);
   const [excerptConsent, setExcerptConsent] = useState(false);
-  const [exportNotice, setExportNotice] = useState<string | null>(null);
-  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<{ filename: string; byteLength: number } | null>(null);
+  const [exportError, setExportError] = useState<UiMessageKey | null>(null);
 
   const t = COPY[locale];
 
@@ -203,13 +205,16 @@ export function TurkishWorkspace() {
     try {
       const report = controller.buildExport(format, includeExcerpts, excerptConsent);
       triggerDownload(report.content, report.filename, report.mimeType);
-      setExportNotice(
-        locale === 'tr'
-          ? `"${report.filename}" tarayıcı indirmesi için hazırlandı (${report.byteLength.toLocaleString('en-US')} bayt).`
-          : `Prepared "${report.filename}" for download (${report.byteLength.toLocaleString('en-US')} bytes).`,
-      );
+      setExportNotice({ filename: report.filename, byteLength: report.byteLength });
     } catch (err) {
-      setExportError(err instanceof Error ? err.message : 'Rapor dışa aktarılamadı.');
+      const message = err instanceof Error ? err.message : '';
+      setExportError(message === 'Dışa aktarılacak güncel bir analiz sonucu yok. Önce analizi çalıştırın.'
+        ? 'trResult.exportNoResult'
+        : message === 'Rapor içerisine sınırlı bağlam kesitleri eklemek için açık sentetik veri onayı gereklidir.'
+          ? 'trResult.exportConsent'
+          : message.startsWith('Eksik (incomplete) analiz raporu dışa aktarılamaz (')
+            ? 'trResult.exportIncomplete'
+            : 'trResult.exportFailed');
     }
   };
 
@@ -223,40 +228,11 @@ export function TurkishWorkspace() {
             <h1>{t.title}</h1>
             <p className="muted small">{t.subtitle}</p>
           </div>
-          <div className="row-inline">
-            <div className="tabs" role="tablist" aria-label="Workspace language toggle">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={locale === 'tr'}
-                className="tab-btn"
-                data-testid="tr-locale-tr"
-                onClick={() => setLocale('tr')}
-              >
-                Türkçe (TR)
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={locale === 'en'}
-                className="tab-btn"
-                data-testid="tr-locale-en"
-                onClick={() => setLocale('en')}
-              >
-                English (EN)
-              </button>
-            </div>
-            <Link href="/library" className="btn" data-testid="tr-nav-library-link">
-              {t.openLibrary}
-            </Link>
-            <Link href="/exchange" className="btn" data-testid="tr-nav-exchange-link">
-              {t.backExchange}
-            </Link>
-          </div>
         </div>
 
         <div className="banner banner-warning" role="note" data-testid="tr-boundary-banner">
           <strong>{t.bannerTitle}</strong> {t.bannerBody}
+          <details><summary>{ui('shell.details')}</summary>G4 NOT READY · G5 NOT ESTABLISHED · tr-morph-v3</details>
         </div>
 
         {libraryError && (
@@ -276,17 +252,12 @@ export function TurkishWorkspace() {
                 <p className="status-label">1. {t.termbaseHeading}</p>
                 <h2>
                   {state.usingSyntheticDemoSnapshot
-                    ? locale === 'tr'
-                      ? 'Sentetik TR/Karma Terimbank (Oturum)'
-                      : 'Synthetic TR/Mixed Termbase (Session)'
-                    : locale === 'tr'
-                      ? `Tarayıcı Kütüphanesi (Rev ${state.canonicalSnapshot?.libraryRevision ?? 0})`
-                      : `Browser Canonical Library (Rev ${state.canonicalSnapshot?.libraryRevision ?? 0})`}
+                    ? ui('qa.exampleTerms')
+                    : ui('qa.savedTerms')}
                 </h2>
               </div>
               <span className="tag tag-mono" data-testid="tr-expr-count-tag">
-                {state.canonicalSnapshot?.expressions.length ?? 0}{' '}
-                {locale === 'tr' ? 'ifade' : 'expr'}
+                {state.canonicalSnapshot?state.canonicalSnapshot.expressions.length+' '+(locale==='tr'?'ifade':'expr'):ui('qa.unavailable')}
               </span>
             </div>
 
@@ -314,7 +285,7 @@ export function TurkishWorkspace() {
                 type="button"
                 className="btn btn-subtle"
                 data-testid="tr-load-fixture-btn"
-                onClick={() => controller.loadSyntheticMarkdownFixture()}
+                onClick={() => {if(state.text.trim()&&!window.confirm(ui('qa.replaceSingle')))return;controller.loadSyntheticMarkdownFixture();}}
               >
                 {t.loadFixture}
               </button>
@@ -356,6 +327,7 @@ export function TurkishWorkspace() {
                 />
                 <span>{t.morphToggle}</span>
               </label>
+              <ContextualHelp label={ui('tr.suffixHelp')} description={ui('tr.suffixBody')} example={ui('tr.suffixExample')}/>
               <label className="checkbox-row">
                 <input
                   type="checkbox"
@@ -364,6 +336,7 @@ export function TurkishWorkspace() {
                 />
                 <span>{t.unknownToggle}</span>
               </label>
+              <ContextualHelp label={ui('tr.unknownHelp')} description={ui('tr.unknownBody')} example={ui('tr.unknownExample')}/>
               {state.mode === 'mixed' && (
                 <label className="checkbox-row">
                   <input
@@ -396,9 +369,9 @@ export function TurkishWorkspace() {
             {documentContext.source && (
               <div className="row-inline">
                 <button type="button" className="button button-secondary" onClick={() => { controller.setFormat(documentContext.source!.parsedDocument.format as TurkishDocumentFormat); controller.setText(documentContext.source!.parsedDocument.text); }}>
-                  Use shared document ({documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16 chars)
+                  {ui('closure.turkish.shared').replace('{count}', String(documentContext.source.parsedDocument.text.length.toLocaleString(locale)))}
                 </button>
-                <button type="button" className="button button-ghost" onClick={() => documentContext.clear('source')}>Clear shared context</button>
+                <button type="button" className="button button-ghost" onClick={() => documentContext.clear('source')}>{ui('closure.turkish.clear')}</button>
               </div>
             )}
             <div className="field">
@@ -410,7 +383,7 @@ export function TurkishWorkspace() {
                 data-testid="tr-text-input"
                 value={state.text}
                 onChange={(e) => controller.setText(e.target.value)}
-                placeholder="Örn: periodontal bağın, CD4+ ve p53 değerlendirildi..."
+                placeholder={ui('closure.turkish.example')}
               />
             </div>
 
@@ -490,8 +463,8 @@ export function TurkishWorkspace() {
             onToggleIncludeExcerpts={setIncludeExcerpts}
             excerptConsent={excerptConsent}
             onToggleExcerptConsent={setExcerptConsent}
-            exportError={exportError}
-            exportNotice={exportNotice}
+            exportError={exportError ? ui(exportError) : null}
+            exportNotice={exportNotice ? formatTurkishResultCopy(locale, 'trResult.exportPrepared', { filename: exportNotice.filename, bytes: exportNotice.byteLength.toLocaleString(locale) }) : null}
             onExport={handleExport}
           />
         )}

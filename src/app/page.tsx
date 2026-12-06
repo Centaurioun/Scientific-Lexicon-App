@@ -1,102 +1,109 @@
+'use client';
+
 import Link from 'next/link';
 import { AppHeader } from '@/components/AppHeader';
+import { ContextualHelp } from '@/components/ContextualHelp';
+import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import type { AllowedWorkspaceRoute, WorkspaceWritingMode } from '@/features/global-search/global-search-types';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
+function HomeAction({ href, label, primary = false }: {
+  readonly href: AllowedWorkspaceRoute;
+  readonly label: string;
+  readonly primary?: boolean;
+}) {
+  const navigation = useGlobalSearch();
+  return <Link href={href} className={primary ? 'btn btn-primary' : 'btn btn-subtle'}
+    onClick={event => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
+          event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      navigation.navigateFromShell({ kind: 'workspace-route', route: href, label }, event.currentTarget);
+    }}>{label}</Link>;
+}
+
+function WritingAction({ mode, label }: {
+  readonly mode: WorkspaceWritingMode;
+  readonly label: string;
+}) {
+  const navigation = useGlobalSearch();
+  return <button type="button" className="btn btn-subtle" onClick={event => {
+    navigation.navigateFromShell({ kind: 'workspace-route', route: '/writing-qa',
+      label, writingMode: mode }, event.currentTarget);
+  }}>{label}</button>;
+}
 
 export default function HomePage() {
+  const { t } = useUiLocale();
   return (
     <>
       <AppHeader />
       <main className="shell">
         <header className="masthead">
-          <p className="eyebrow">YOUR RESEARCH WORKSPACE</p>
-          <h1>Work with scientific language</h1>
-          <p className="lede">
-            Find, organize and review scientific terminology without a mandatory document project.
-            <span className="sr-only">TermForge</span>
-          </p>
+          <p className="eyebrow">{t('home.eyebrow')}</p>
+          <h1>{t('home.title')}</h1>
+          <p className="lede">{t('home.intro')}<span className="sr-only">TermForge</span></p>
         </header>
-
-        <section className="overview-grid-d" aria-label="TermForge task hubs">
+        <section className="overview-grid-d" aria-label={t('home.tasks')}>
           <article className="overview-card" data-testid="home-card-discover">
             <div>
-              <p className="status-label">01 / DISCOVER</p>
-              <h2>Find scientific terms</h2>
-              <p>
-                Load a document, discover candidates and review suggestions before adding terms to
-                your library.
-              </p>
+              <p className="status-label">{t('nav.discover')}</p>
+              <h2>{t('home.discoverTitle')}</h2>
+              <p>{t('home.discoverBody')}</p>
+              <ContextualHelp label={t('home.documentHelp')} description={t('home.documentHelpBody')}
+                example={t('home.documentHelpExample')} testId="home-document-language-help" />
             </div>
             <div className="hub-actions">
-              <Link href="/extraction" className="btn btn-primary">
-                Start an analysis
-              </Link>
-              <Link href="/turkish" className="btn btn-subtle">
-                Turkish analysis
-              </Link>
+              <HomeAction href="/extraction" label={t('home.start')} primary />
             </div>
           </article>
-
           <article className="overview-card" data-testid="home-card-lexicon">
             <div>
-              <p className="status-label">02 / LEXICON</p>
-              <h2>Manage your terminology</h2>
-              <p>
-                Find meanings, translations, variants and relations. Import a terminology list.
-              </p>
+              <p className="status-label">{t('nav.lexicon')}</p>
+              <h2>{t('home.lexiconTitle')}</h2>
+              <p>{t('home.lexiconBody')}</p>
             </div>
-            <div className="hub-actions">
-              <Link href="/library" className="btn btn-subtle">
-                Open Lexicon
-              </Link>
-              <Link href="/enrichment" className="btn btn-subtle">
-                Source enrichment
-              </Link>
-            </div>
+            <div className="hub-actions"><HomeAction href="/library" label={t('home.manageTerms')} /></div>
           </article>
-
+          <article className="overview-card" data-testid="home-card-review">
+            <div>
+              <p className="status-label">{t('nav.review')}</p>
+              <h2>{t('home.reviewTitle')}</h2>
+              <p>{t('home.reviewBody')}</p>
+            </div>
+            <div className="hub-actions"><HomeAction href="/enrichment" label={t('home.reviewTerms')} /></div>
+          </article>
           <article className="overview-card" data-testid="home-card-studio">
             <div>
-              <p className="status-label">03 / ACADEMIC STUDIO</p>
-              <h2>Review a manuscript or translation</h2>
-              <p>
-                Check your terminology, compare English and Turkish texts and manage academic
-                phrases.
-              </p>
+              <p className="status-label">{t('nav.writing')}</p>
+              <h2>{t('home.writingTitle')}</h2>
+              <p>{t('home.writingBody')}</p>
             </div>
             <div className="hub-actions">
-              <Link href="/writing-qa" className="btn btn-subtle">
-                Open Studio
-              </Link>
-              <Link href="/phrasebank" className="btn btn-subtle">
-                Phrasebank
-              </Link>
+              <WritingAction mode="single-document" label={t('home.checkManuscript')} />
+              <WritingAction mode="bilingual-pair" label={t('home.compareTranslations')} />
             </div>
           </article>
-
+          <article className="overview-card" data-testid="home-card-phrasebank">
+            <div>
+              <p className="status-label">{t('nav.phrasebank')}</p>
+              <h2>{t('home.phraseTitle')}</h2>
+              <p>{t('home.phraseBody')}</p>
+            </div>
+            <div className="hub-actions"><HomeAction href="/phrasebank" label={t('home.managePhrases')} /></div>
+          </article>
           <article className="overview-card" data-testid="home-card-data">
             <div>
-              <p className="status-label">04 / DATA MANAGEMENT</p>
-              <h2>Manage your data</h2>
-              <p>
-                Import, export and back up your library. Review recovery options separately.
-              </p>
+              <p className="status-label">{t('nav.data')}</p>
+              <h2>{t('home.dataTitle')}</h2>
+              <p>{t('home.dataBody')}</p>
             </div>
-            <div className="hub-actions">
-              <Link href="/exchange" className="btn btn-subtle">
-                Manage data
-              </Link>
-            </div>
+            <div className="hub-actions"><HomeAction href="/exchange" label={t('home.manageData')} /></div>
           </article>
         </section>
-
         <footer className="stack-sm">
-          <div>
-            Local by default. External AI is optional and requires a separate review of what will be
-            sent.
-          </div>
-          <div className="small muted">
-            The production library starts empty. Synthetic fixtures only until G4 real-data
-            readiness and S3 intake safeguards are satisfied.
-          </div>
+          <div>{t('home.privacy')}</div>
+          <div className="small muted">{t('home.testBoundary')}</div>
         </footer>
       </main>
     </>

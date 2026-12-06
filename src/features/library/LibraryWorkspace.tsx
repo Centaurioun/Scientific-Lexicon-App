@@ -1,6 +1,9 @@
 'use client';
 
-import Link from 'next/link';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentStorageNotice } from '@/features/ui-locale/controller-notice-copy';
+import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
+
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
@@ -53,6 +56,7 @@ import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticInde
 type LanguageFilter = LibraryLanguageFilter;
 
 export function LibraryWorkspace() {
+  const { t, locale } = useUiLocale();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -566,27 +570,20 @@ export function LibraryWorkspace() {
       <main className="workspace-container-wide lexicon-workspace">
         <div className="workspace-header">
           <div>
-            <p className="eyebrow">LEXICON</p>
-            <h1>Terminology library</h1>
+            <p className="eyebrow">{t('lexicon.eyebrow')}</p>
+            <h1>{t('nav.lexicon')}</h1>
             <p className="muted small">
-              A concept is a scientific meaning. Add translations, abbreviations and variants to the
-              same meaning.
+              {t('lexicon.b03.aConceptIsAScientificMeaning')}
             </p>
           </div>
           <div className="row-inline">
-            <Link href="/exchange" className="btn" data-testid="nav-import-terms-link">
-              Import terms
-            </Link>
-            <Link href="/enrichment" className="btn" data-testid="nav-enrichment-link">
-              Source Enrichment
-            </Link>
             <button
               type="button"
               className="btn"
               onClick={() => void loadSnapshot()}
               disabled={loading}
             >
-              Refresh snapshot
+              {t('lexicon.b03.refreshSavedTerminology')}
             </button>
             <button
               type="button"
@@ -599,15 +596,14 @@ export function LibraryWorkspace() {
                 setEditorKey((k) => k + 1);
               }}
             >
-              New concept
+              {t('lexicon.b03.newConcept')}
             </button>
           </div>
         </div>
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>Local storage unavailable:</strong> {storageError}. TermForge never silently
-            falls back to in-memory storage; resolve browser storage permissions before saving.
+            <strong>{t('closure.storageUnavailable')}</strong> {presentStorageNotice(locale, storageError)} {t('closure.library.noFallback')}
           </div>
         )}
 
@@ -615,7 +611,7 @@ export function LibraryWorkspace() {
           <div className="banner banner-error" role="alert">
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
               <span>
-                <strong>Write rejected:</strong> {actionError}
+                <strong>{t('closure.library.rejected')}</strong> {presentScientificWorkflowError(locale, actionError)}
               </span>
               <button
                 type="button"
@@ -625,7 +621,7 @@ export function LibraryWorkspace() {
                   void loadSnapshot();
                 }}
               >
-                Reload latest revision
+                {t('lexicon.reloadRevision')}
               </button>
             </div>
           </div>
@@ -633,7 +629,7 @@ export function LibraryWorkspace() {
 
         {statusNotice && (
           <div className="banner banner-success" role="status">
-            {statusNotice}
+            {presentScientificWorkflowNotice(locale, statusNotice)}
           </div>
         )}
 
@@ -644,7 +640,7 @@ export function LibraryWorkspace() {
 
 
 
-        <section className="panel lexicon-lookup-panel" aria-label="Direct lookup filters">
+        <section className="panel lexicon-lookup-panel" aria-label={t('lexicon.directFilters')}>
               <LibrarySearchToolbar
                 lookupMode={lookupMode} setLookupMode={setLookupMode}
                 searchQuery={searchQuery} setSearchQuery={setSearchQuery}
@@ -658,17 +654,17 @@ export function LibraryWorkspace() {
         </section>
         <div className="lexicon-split-grid">
           <div className="stack-md">
-            <section className="panel" aria-label="Library records">
+            <section className="panel" aria-label={t('lexicon.records')}>
 
 
               {loading ? (
                 <div className="empty-state">
-                  <p>Loading local IndexedDB snapshot…</p>
+                  <p>{t('lexicon.b03.loadingSavedTerminology')}</p>
                 </div>
               ) : !snapshot ? (
                 <div className="empty-state">
-                  <h3>Library inaccessible</h3>
-                  <p>Local IndexedDB could not be opened.</p>
+                  <h3>{t('lexicon.b03.libraryInaccessible')}</h3>
+                  <p>{t('lexicon.b03.localIndexeddbCouldNotBeOpened')}</p>
                 </div>
               ) : viewMode === 'duplicates' ? (
                 <DuplicateReviewPanel
@@ -683,23 +679,25 @@ export function LibraryWorkspace() {
                   onSelectConcept={(conceptId) => setSelectedConceptId(conceptId)}
                   onPropose={handlePropose}
                 />
+              ) : viewMode === 'graph' && snapshot.concepts.length === 0 ? (
+                <div className="empty-state" data-testid="lexicon-empty-graph">
+                  <h3>{t('lexicon.b03.noActiveConceptsToConnect')}</h3>
+                  <p>{t('lexicon.b03.addOrRestoreActiveConceptsBefore')}</p>
+                </div>
               ) : viewMode === 'graph' ? (
                 <div className="stack-md">
                   <div className="collapsible-drawer stack-sm">
                     <div className="collapsible-drawer-header">
                       <div>
                         <strong className="small">
-                          Local Semantic Neighbor Advisory (
+                          {t('lexicon.neighborAdvisory')} (
                           {semanticIdx && semanticIdx.state.stsSummary.indexedCount > 0
-                            ? `STS Vectors Ready: ${semanticIdx.state.stsSummary.indexedCount} concepts`
-                            : 'Deterministic Lexical Active'}
+                            ? t('lexicon.stsReady') + ' ' + semanticIdx.state.stsSummary.indexedCount + ' ' + t('lexicon.b03.concepts')
+                            : t('lexicon.lexicalActive')}
                           )
                         </strong>
                         <p className="muted small" style={{ margin: 0 }}>
-                          Concept Graph comparisons use compatible local EmbeddingGemma 2{' '}
-                          <span className="mono">sts-similarity</span> vectors when computed for
-                          this bounded scope, and fall back to deterministic lexical similarity
-                          otherwise (never mixing retrieval vectors or paid remote APIs).
+                          {t('lexicon.stsBody')}
                         </p>
                       </div>
                       {semanticIdx && (
@@ -710,20 +708,20 @@ export function LibraryWorkspace() {
                           disabled={
                             !localRuntimeReady ||
                             semanticIdx.state.stsSummary.runningCount > 0 ||
-                            snapshot.concepts.length === 0
+                            !snapshot.concepts.some(c=>c.lifecycleStatus==='active')
                           }
                           onClick={() =>
                             void semanticIdx.buildBoundedStsVectors({ maxConcepts: 80 })
                           }
                           title={
                             localRuntimeReady
-                              ? 'Compute bounded symmetric sts-similarity vectors for active concepts (max 80)'
-                              : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                              ? t('lexicon.stsHelp')
+                              : t('retrieval.loadHelp')
                           }
                         >
                           {semanticIdx.state.stsSummary.runningCount > 0
-                            ? 'Computing STS…'
-                            : 'Compute bounded STS vectors'}
+                            ? t('lexicon.stsComputing')
+                            : t('lexicon.stsCompute')}
                         </button>
                       )}
                     </div>
@@ -741,10 +739,9 @@ export function LibraryWorkspace() {
                 </div>
               ) : snapshot.concepts.length === 0 ? (
                 <div className="empty-state">
-                  <h3>Your terminology library is empty</h3>
+                  <h3>{t('lexicon.b03.yourTerminologyLibraryIsEmpty')}</h3>
                   <p>
-                    No concepts or expressions are stored in this browser origin yet. Create your
-                    first concept manually or review candidates from local scientific text.
+                    {t('lexicon.b03.noConceptsOrExpressionsAreSaved')}
                   </p>
                   <button
                     type="button"
@@ -756,17 +753,17 @@ export function LibraryWorkspace() {
                       setEditorKey((k) => k + 1);
                     }}
                   >
-                    Create first concept
+                    {t('lexicon.b03.createFirstConcept')}
                   </button>
                 </div>
               ) : (
                 <div className="stack-md">
                   <div className="row-inline lexicon-view-heading">
-                    <div><h2>Direct matches</h2><p className="small muted">Only expressions matching the selected lookup and filters are counted.</p></div>
+                    <div><h2>{t('lexicon.b03.directMatches')}</h2><p className="small muted">{t('lexicon.b03.onlyExpressionsMatchingTheSelectedLookup')}</p></div>
                     {viewMode === 'concepts' && <button type="button" className="btn btn-sm"
                       data-testid="lexicon-detailed-view" aria-pressed={detailedCards}
                       onClick={() => setDetailedCards(value => !value)}>
-                      {detailedCards ? 'Compact register' : 'Detailed cards'}
+                      {detailedCards ? (t('lexicon.b03.compactRegister')) : (t('lexicon.b03.detailedCards'))}
                     </button>}
                   </div>
                   {viewMode === 'concepts' && !detailedCards ? (
@@ -872,10 +869,12 @@ export function LibraryWorkspace() {
               }}
             />
           ) : !snapshot ? (
-            <section className="panel">
-              <p className="status-label">EDITOR PANEL</p>
-              <h2>Storage required</h2>
-              <p className="muted small">Editing is disabled until IndexedDB is accessible.</p>
+            <section className="panel" data-testid="lexicon-editor-availability"
+              data-editor-availability={loading ? 'loading' : 'unavailable'}
+              aria-busy={loading}>
+              <p className="status-label">{t('lexicon.editorPanel')}</p>
+              <h2>{t(loading ? 'lexicon.loadingEditorTitle' : 'lexicon.storageRequired')}</h2>
+              <p className="muted small">{t(loading ? 'lexicon.loadingEditorBody' : 'lexicon.storageEditor')}</p>
             </section>
           ) : null}
         {selectedConceptDetails && (
@@ -929,7 +928,7 @@ export function LibraryWorkspace() {
             >
               <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
                 <span>
-                  <strong>Focused Expression (read-only):</strong>{' '}
+                  <strong>{t('lexicon.focusedReadOnly')}</strong>{' '}
                   <span className="mono">{focusedExpr.text}</span>{' '}
                   <span className="tag">{focusedExpr.role}</span>{' '}
                   <span className="tag tag-mono">{formatLanguageUse(focusedExpr.language)}</span>
@@ -939,7 +938,7 @@ export function LibraryWorkspace() {
                   className="btn btn-secondary btn-sm"
                   onClick={() => setFocusedExpressionId(null)}
                 >
-                  Clear highlight
+                  {t('lexicon.clearHighlight')}
                 </button>
               </div>
             </div>

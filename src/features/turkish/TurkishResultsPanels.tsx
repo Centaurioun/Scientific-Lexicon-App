@@ -1,5 +1,9 @@
 'use client';
 
+import { useMemo } from 'react';
+import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
+import { createTurkishResultPresenter } from './turkish-result-copy';
+
 import type { TurkishExportFormat } from '@/application/turkish-export';
 import type {
   TurkishAnalysisResult,
@@ -7,7 +11,6 @@ import type {
   TurkishCombinedSpanItem,
 } from '@/domain/turkish-analysis';
 
-type UiLocale = 'tr' | 'en';
 export type TurkishResultTab =
   | 'combined'
   | 'exact'
@@ -111,6 +114,7 @@ export function TurkishResultsSection({
   readonly exportNotice: string | null;
   readonly onExport: (format: TurkishExportFormat) => void;
 }) {
+  const presenter = useMemo(() => createTurkishResultPresenter(locale, result), [locale, result]);
   return (
     <section className="stack-md" data-testid="tr-results-section">
       {result.incomplete && (
@@ -118,7 +122,7 @@ export function TurkishResultsSection({
           <strong>
             {locale === 'tr' ? 'Eksik Analiz (Üst Sınır):' : 'Incomplete Analysis (Cap Reached):'}
           </strong>{' '}
-          {result.incompleteReason}{' '}
+          {presenter.reason(result.incompleteReason)}{' '}
           {locale === 'tr'
             ? 'Eksik sonuçlar dışa aktarılamaz.'
             : 'Incomplete results cannot be exported.'}
@@ -191,7 +195,7 @@ export function TurkishResultsSection({
                 )}
               </div>
               <p className="small" style={{ margin: 0 }}>
-                {selectedItem.rationale}
+                {presenter.combined(selectedItem)}
               </p>
               <p className="muted small" style={{ margin: 0 }}>
                 {locale === 'tr'
@@ -207,7 +211,7 @@ export function TurkishResultsSection({
         </div>
       </div>
 
-      <div className="tabs" role="tablist" aria-label="Turkish analysis views">
+      <div className="tabs" role="tablist" aria-label={translate(locale, 'trResult.views')}>
         {(
           [
             [
@@ -268,7 +272,7 @@ export function TurkishResultsSection({
                 className="input"
                 value={surfaceFilter}
                 onChange={(e) => onChangeSurfaceFilter(e.target.value)}
-                placeholder="Örn: periodontal, p53, CD4+"
+                placeholder={translate(locale, 'trResult.searchPlaceholder')}
               />
             </div>
             <div className="row-inline">
@@ -337,7 +341,7 @@ export function TurkishResultsSection({
                         [{item.start}, {item.end})
                       </td>
                       <td className="mono small">{item.occurrenceCountInDoc}×</td>
-                      <td className="small">{item.rationale}</td>
+                      <td className="small">{presenter.combined(item)}</td>
                     </tr>
                   );
                 })}
@@ -369,7 +373,7 @@ export function TurkishResultsSection({
                     <td className="mono small">
                       [{m.start}, {m.end})
                     </td>
-                    <td className="small">{m.rationale}</td>
+                    <td className="small">{presenter.exact(m)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -404,7 +408,7 @@ export function TurkishResultsSection({
                         .join(' · ')}
                     </td>
                     <td className="mono small">
-                      {h.analyses.map((a) => `${a.ruleId} [${a.harmonyCheck}]`).join('; ')}
+                      {h.analyses.map((a) => `${a.ruleId} [${translate(locale, `trResult.harmony.${a.harmonyCheck}`)}]`).join('; ')}
                     </td>
                     <td className="small">
                       {h.exactRegisteredOverlap
@@ -451,7 +455,7 @@ export function TurkishResultsSection({
                           ? 'Hayır'
                           : 'No'}
                     </td>
-                    <td className="small">{u.rationale}</td>
+                    <td className="small">{presenter.unknown(u)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -489,7 +493,7 @@ export function TurkishResultsSection({
                   <ul className="preview-list">
                     {g.expressions.map((e) => (
                       <li key={e.expressionId} className="small">
-                        <strong>{e.text}</strong> ({e.languageLabel} · {e.role})
+                        <strong>{e.text}</strong> ({e.languageLabel} · {translate(locale, `termRole.${e.role}`)})
                         {e.protectedByAssertion
                           ? locale === 'tr'
                             ? ' [Korumalı]'
@@ -521,10 +525,10 @@ export function TurkishResultsSection({
               <tbody>
                 {result.coverage.map((c) => (
                   <tr key={c.stage}>
-                    <td className="mono small">{c.stage}</td>
-                    <td className="mono small">{c.status}</td>
+                    <td className="mono small">{translate(locale, `trResult.stage.${c.stage}`)}</td>
+                    <td className="mono small">{translate(locale, `trResult.status.${c.status}`)}</td>
                     <td className="mono small">{c.itemCount}</td>
-                    <td className="small">{c.summary}</td>
+                    <td className="small">{presenter.coverage(c)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -541,9 +545,9 @@ export function TurkishResultsSection({
               <ul className="preview-list">
                 {result.unsupportedNotices.map((n, idx) => (
                   <li key={`${n.reason}-${idx}`} className="small">
-                    <span className="mono">[{n.reason}]</span>{' '}
+                    <span className="mono">[{translate(locale, `trResult.notice.${n.reason}`)}]</span>{' '}
                     {n.surface ? `"${n.surface}": ` : ''}
-                    {n.message}
+                    {presenter.notice(n)}
                   </li>
                 ))}
               </ul>
@@ -554,7 +558,7 @@ export function TurkishResultsSection({
           <ul className="preview-list">
             {result.limitations.map((lim, idx) => (
               <li key={idx} className="small">
-                {lim}
+                {presenter.limitation(lim)}
               </li>
             ))}
           </ul>

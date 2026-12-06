@@ -28,7 +28,7 @@ test('session-only extraction leaks no raw marker, explicit consent retains sour
 
   await page.goto('/extraction');
   await page
-    .getByLabel('English scientific source text')
+    .getByLabel('Scientific source text')
     .fill(`Patient note ${MARKER} reports elevated TNF-α levels.`);
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await expect(
@@ -44,7 +44,7 @@ test('session-only extraction leaks no raw marker, explicit consent retains sour
 
   // Reload clears session-only input
   await page.reload();
-  await expect(page.getByLabel('English scientific source text')).toHaveValue('');
+  await expect(page.getByLabel('Scientific source text')).toHaveValue('');
 
   // Verify zero leakage of MARKER in console or network
   expect(networkPayloads.some((p) => p.includes(MARKER))).toBe(false);
@@ -52,7 +52,7 @@ test('session-only extraction leaks no raw marker, explicit consent retains sour
 
   // Explicit opt-in retention
   await page
-    .getByLabel('English scientific source text')
+    .getByLabel('Scientific source text')
     .fill(`Retained note ${MARKER} confirms TNF-α signal.`);
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await page.getByLabel('Source title for local retention').fill('Synthetic Retain Case');

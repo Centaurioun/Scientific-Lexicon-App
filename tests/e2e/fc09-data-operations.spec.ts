@@ -76,6 +76,7 @@ test.describe('FC-B09: Controlled synthetic multi-batch import and independent w
 
     // 5. Download workspace bundle, inspect it non-destructively, and extract verified Lexicon backup
     const bundlePromise = page.waitForEvent('download');
+    await page.getByTestId('data-task-backup').click();
     await page.getByRole('button', { name: /Download workspace bundle/i }).click();
     const bundleDownload = await bundlePromise;
     const bundlePath = await bundleDownload.path();
@@ -83,6 +84,7 @@ test.describe('FC-B09: Controlled synthetic multi-batch import and independent w
     expect(bundleText).toContain('termforge-workspace-bundle');
     expect(bundleText).toContain('"combinedCrossStoreDestructiveRestoreEnabled": false');
 
+    await page.getByTestId('data-task-restore').click();
     await page.getByTestId('workspace-bundle-file-input').setInputFiles({
       name: 'fc09-verified-bundle.json',
       mimeType: 'application/json',

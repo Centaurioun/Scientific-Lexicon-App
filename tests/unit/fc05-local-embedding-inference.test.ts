@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { NextRequest } from 'next/server';
 import { describe, expect, it } from 'vitest';
 import {
@@ -797,19 +798,19 @@ describe('FC-B05 (FC05) — Exact @huggingface/transformers@4.3.2 admission, ORT
     expect(failedState.errorCode).toBe('NO_SUPPORTED_BACKEND');
 
     const html = renderToStaticMarkup(
-      React.createElement(AiSessionProvider, {
+      React.createElement(UiLocaleProvider,null,React.createElement(AiSessionProvider, {
         children: React.createElement(LocalModelProvider, {
           controller,
           inferenceController: unsupportedInfCtrl,
           children: React.createElement(AiConnectionSettingsPanel, null),
         }),
-      }),
+      })),
     );
 
     expect(html).toContain('Files installed');
-    expect(html).toContain('Inference failed');
+    expect(html).toContain('Runtime failed');
     expect(html).toContain('Retry load &amp; test');
-    expect(html).toContain('Deterministic lexical similarity remains available offline');
+    expect(html).toContain('use lexical search without the model');
     expect(html).not.toContain('AI ready');
     expect(html).not.toContain('Semantic search active');
     expect(SYNTHETIC_EN_TR_DIAGNOSTIC_PAIR).toHaveLength(2);

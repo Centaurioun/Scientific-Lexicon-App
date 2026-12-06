@@ -1,12 +1,14 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 export function DirectNavigationConfirmation({ summary, onStay, onLeave }: {
   readonly summary: string;
   readonly onStay: () => void;
   readonly onLeave: () => void;
 }) {
+  const { t } = useUiLocale();
   const ref = useRef<HTMLDialogElement>(null);
   const stayRef = useRef<HTMLButtonElement>(null);
 
@@ -28,16 +30,16 @@ export function DirectNavigationConfirmation({ summary, onStay, onLeave }: {
       aria-modal="true"
       onCancel={(event) => { event.preventDefault(); onStay(); }}
     >
-      <h2 id="direct-navigation-title">Leave this workspace?</h2>
+      <h2 id="direct-navigation-title">{t('navigation.leaveTitle')}</h2>
       <p id="direct-navigation-summary">{summary}</p>
       <p className="muted small">
-        Stay to finish your work, or leave without saving the open draft.
+        {t('navigation.leaveBody')}
       </p>
       <div className="row-inline">
         <button ref={stayRef} type="button" className="btn btn-primary"
-          data-testid="direct-navigation-stay" onClick={onStay}>Stay here</button>
+          data-testid="direct-navigation-stay" onClick={onStay}>{t('navigation.stay')}</button>
         <button type="button" className="btn"
-          data-testid="direct-navigation-leave" onClick={onLeave}>Leave without saving</button>
+          data-testid="direct-navigation-leave" onClick={onLeave}>{t('navigation.leave')}</button>
       </div>
     </dialog>
   );

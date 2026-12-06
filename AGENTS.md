@@ -1,3 +1,33 @@
+# CURRENT PRINCIPAL ARCHITECT CONTINUATION — TF-OU-01 B07 visual review corrections (2026-12-06)
+
+Read [integrated evidence](docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md), [native receipt](docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md), [current state](docs/handoffs/CURRENT-STATE.md), [automatic protocol](docs/engineering/AUTOMATED-QUALIFICATION-PROTOCOL.md). Exact prior head 5550d038ae55efcd9e3315ed09725ac7b821c4cb auto run 47655143954 green, 607 units, 105 E2E, 2 performance, 4 gate; 210 actual PNGs reviewed. This commit corrects evidenced presentation defects only. Verify actual head and push run, re-inspect repaired views; remaining B07 integrated acceptance before one qualified merge and main run. No data/schema/dependency/workflow/safety gate changes, no NEW-01, no owner acceptance claim. Older checkpoints historical; maintain one writer and freeze running candidate.
+
+---
+
+# CURRENT PRINCIPAL ARCHITECT CONTINUATION — TF-OU-01 B07 visual qualification (2026-12-06)
+
+Read [Current state](docs/handoffs/CURRENT-STATE.md), [integrated evidence](docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md) and [automatic qualification protocol](docs/engineering/AUTOMATED-QUALIFICATION-PROTOCOL.md). Prior exact automatic run 47652215799 at 8dacd17cc3cb4fcdc9bcb401b22a7ec994b7bac1 green (607 unit/100 E2E/2 performance/4 gate). New candidate adds synthetic actual browser visual capture tests only; re-read actual head and push run, inspect PNGs and manifests, no merge until remaining B07 visual review and native exact head. Do not repeat prior repairs. Keep existing one-writer, no new feature/CodeScene/NEW-01, scientific/privacy/storage/G4/G5/G6 boundaries and permanent methodology. Older dispatches historical.
+
+---
+
+# CURRENT PRINCIPAL ARCHITECT CONTINUATION — TF-OU-01 B07 / automatic qualification (2026-12-06)
+
+Read [Automated Qualification Protocol](docs/engineering/AUTOMATED-QUALIFICATION-PROTOCOL.md), [B07 native qualification receipt](docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md), [current state](docs/handoffs/CURRENT-STATE.md), and approved plan. Exact source `c2c7ef4efa3f7aab9bb966e5441620e40f9b6874` passed native run [47650844239](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47650844239), 607/607 unit, 100/100 E2E, 2/2 performance and all other steps green. Owner explicitly approves automatic qualification trigger; this commit adds only current branch to existing workflow push allowlist plus durable documentation. Verify new head and actual push-triggered run. Freeze candidate while running, keep all test gates unchanged, no main merge until exact new-head qualification and remaining B07 A–G integrated acceptance. No autonomous background writer or automatic release. All earlier dispatch headings are historical. Permanent methodology and scientific/privacy/lock/schema/G4/G5/G6 constraints remain. No NEW-01 or CodeScene until separate authorization.
+
+---
+
+# CURRENT PRINCIPAL ARCHITECT CONTINUATION — TF-OU-01 B06B source closure (2026-12-06)
+
+Read [B06B Source Closure Receipt](docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B06B-SOURCE-CLOSURE-RECEIPT.md) first, then [the full Slice 28 historical continuation](docs/handoffs/CHATGPT-CONTINUATION-2026-12-06-TF-OU-01-B06B-SLICE28.md) and approved plan. Revalidate exact current GitHub branch head. Main 09f17fd9dd246b80617fcb65bdb530828effd5ed unchanged; working branch ux/tf-owner-usability-01 through Slice 32: B01–B06A source implemented, B06B SOURCE IMPLEMENTATION CLOSED FOR PROGRESSION / NATIVE QUALIFICATION PENDING, B07 NOT STARTED. No runtime localization or scientific/release qualification. Only on next explicit Owner continuation execute approved B07 integrated verification; one writer, no speculative broad refactor, no new feature or CodeScene/NEW-01. Preserve all scientific, privacy, schema, lock and G4/G5/G6 constraints, Superpowers and Six-Cycle permanent methodology. Historical green main native results do not qualify this candidate. Freeze exact candidate during qualification; no main merge until exact gate. Older ACTIVE OWNER DISPATCH headings below are historical, not active tasks. No automatic agent dispatch or release.
+
+---
+
+# CURRENT PRINCIPAL ARCHITECT CONTINUATION — TF-OU-01 (2026-12-05)
+
+Read [the full current handoff](docs/handoffs/CHATGPT-CONTINUATION-2026-12-05-TF-OU-01.md) first. Production main 7d56063dbb6dc079572bd4da251d4c82a304efbd native [run 47455099636](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47455099636) green: 432 unit, 66 E2E, 2 performance, 4 gate. UXP-00–07 merged; FC01–10 delivered. Current branch ux/tf-owner-usability-01 contains documentation only; [latest owner requirements](docs/product-design/ux-rethink-2026-12-04/unified/OWNER-USABILITY-01.md) reconciled with two transcriptions of the same walkthrough. TF-OU-01 implementation not started; continue only on Owner direction. Older ACTIVE OWNER DISPATCH headings below are historical, not active FC tasks. Preserve all scientific, privacy, schema, lock and G4/G5/G6 constraints. Permanent project methodology and integrated delivery cadence in handoff. No automatic agent dispatch or release. Main remains unchanged by this documentation task.
+
+---
+
 # ACTIVE OWNER DISPATCH — FC-B10 only (2026-12-04)
 
 On explicit Owner prompt execute [FC-B10-INTEGRATED-VERIFICATION-AND-CLOSURE.md](docs/overhaul/work-packages/FC-B10-INTEGRATED-VERIFICATION-AND-CLOSURE.md) ONLY. Baseline aa7ab62364df8d69f8fcc993e9a1db3de4ad7814; FC01–09 delivered, 415/415 units reported; native 47348447664 lock/gate/typecheck/unit step/build PASS at review, browser pending. Reconcile original H/TF/F/CI/EV and frame IDs, fix only evidenced functional/integrity residuals, preserve all 415 units and expected 51 E2E, D, 16 pins/qualified lock, v2/v1, explicit consent/backup/CAS/privacy and all gates. Deliver FINAL-FUNCTIONAL-REPORT.md and ledger; no new features, broad refactor, CodeScene, desktop, release or self-declared freeze. Owner syncs; allow exact-head native run to complete before new dispatch. Architect/Owner decide acceptance separately. Older dispatch headings historical; permanent methodology remains.

@@ -1,5 +1,9 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentRetrievalRejection } from '@/features/ui-locale/retrieval-copy';
+import { ContextualHelp } from '@/components/ContextualHelp';
+
 import type { Dispatch, SetStateAction } from 'react';
 import type { LibraryLanguageFilter, LookupMode } from '@/application/library';
 import type { TerminologyRetrievalReport } from '@/application/semantic-similarity';
@@ -12,36 +16,37 @@ export function LibraryMetrics({ snapshot, duplicateClusterCount }: {
   snapshot: LibrarySnapshot;
   duplicateClusterCount: number;
 }) {
+  const { t } = useUiLocale();
   return (
     <div className="metrics-strip">
       <div className="metric-chip" data-testid="library-revision">
-        <span>Revision</span>
+        <span>{t('lexicon.b03.revision')}</span>
         <strong>Rev {snapshot.libraryRevision}</strong>
       </div>
       <div className="metric-chip">
-        <span>Concepts</span>
+        <span>{t('lexicon.b03.concepts')}</span>
         <strong>{snapshot.concepts.length}</strong>
       </div>
       <div className="metric-chip">
-        <span>Expressions</span>
+        <span>{t('lexicon.b03.expressions')}</span>
         <strong>{snapshot.expressions.length}</strong>
       </div>
       <div className="metric-chip">
-        <span>Relations</span>
+        <span>{t('lexicon.b03.relations')}</span>
         <strong>{snapshot.relations.length}</strong>
       </div>
       <div className="metric-chip">
-        <span>Duplicate clusters</span>
+        <span>{t('lexicon.b03.duplicateClusters')}</span>
         <strong data-testid="duplicate-cluster-count">
           {duplicateClusterCount}
         </strong>
       </div>
       <div className="metric-chip">
-        <span>User-confirmed</span>
+        <span>{t('lexicon.b03.userConfirmed')}</span>
         <strong>{snapshot.assertions.length}</strong>
       </div>
       <div className="metric-chip">
-        <span>Retained sources</span>
+        <span>{t('lexicon.b03.retainedSources')}</span>
         <strong>{snapshot.documents.length}</strong>
       </div>
     </div>
@@ -68,15 +73,19 @@ export function LibrarySearchToolbar({
   duplicateClusterCount: number;
   relationCount: number;
 }) {
+  const { t } = useUiLocale();
   return (
     <div className="toolbar" style={{ alignItems: 'flex-end' }}>
       <div className="field field-grow">
         <div className="row-inline" style={{ justifyContent: 'space-between' }}>
           <label htmlFor="library-search">
             {lookupMode === 'case-insensitive-view'
-              ? 'Find a term (ordinary word search · case-insensitive)'
-              : 'Find a term (case & symbols preserved)'}
+              ? (t('lexicon.b03.findATermOrdinaryWordSearch'))
+              : (t('lexicon.b03.findATermCaseSymbolsPreserved'))}
           </label>
+          <ContextualHelp label={t('lexicon.b03.aboutScientificLookup')}
+            description={t('lexicon.b03.exactScientificLookupPreservesCaseAnd')}
+            example={t('lexicon.b03.p53AndP53OrCd4And')}/>
           <button
             type="button"
             className="btn btn-sm btn-subtle"
@@ -89,8 +98,8 @@ export function LibrarySearchToolbar({
             }
           >
             {lookupMode === 'case-insensitive-view'
-              ? 'Switch to case-sensitive scientific lookup'
-              : 'Switch to Ordinary word search (case-insensitive)'}
+              ? (t('lexicon.b03.switchToCaseSensitiveScientificLookup'))
+              : (t('lexicon.b03.switchToOrdinaryWordSearchCase'))}
           </button>
         </div>
         <input
@@ -99,13 +108,13 @@ export function LibrarySearchToolbar({
           className="input"
           value={searchQuery}
           onChange={(event) => setSearchQuery(event.target.value)}
-          placeholder="Search preferred terms and variants, e.g., TNF-α, p53, PD..."
+          placeholder={t('lexicon.b03.searchPreferredTermsAndVariantsE')}
           disabled={storageUnavailable}
         />
       </div>
     
       <div className="field">
-        <label htmlFor="library-lookup-mode">Lookup mode</label>
+        <label htmlFor="library-lookup-mode">{t('lexicon.b03.lookupMode')}</label>
         <select
           id="library-lookup-mode"
           className="select"
@@ -113,17 +122,17 @@ export function LibrarySearchToolbar({
           onChange={(event) => setLookupMode(event.target.value as LookupMode)}
           disabled={storageUnavailable}
         >
-          <option value="substring">Literal substring (case-sensitive)</option>
-          <option value="exact">Exact surface (case-sensitive)</option>
-          <option value="prefix">Prefix (case-sensitive)</option>
+          <option value="substring">{t('lexicon.b03.literalSubstringCaseSensitive')}</option>
+          <option value="exact">{t('lexicon.b03.exactSurfaceCaseSensitive')}</option>
+          <option value="prefix">{t('lexicon.b03.prefixCaseSensitive')}</option>
           <option value="case-insensitive-view">
-            Case-insensitive view (search-only)
+            {t('lexicon.b03.caseInsensitiveViewSearchOnly')}
           </option>
         </select>
       </div>
     
       <div className="field">
-        <label htmlFor="library-lang-filter">Language filter</label>
+        <label htmlFor="library-lang-filter">{t('lexicon.b03.languageFilter')}</label>
         <select
           id="library-lang-filter"
           className="select"
@@ -131,16 +140,16 @@ export function LibrarySearchToolbar({
           onChange={(event) => setLanguageFilter(event.target.value as LibraryLanguageFilter)}
           disabled={storageUnavailable}
         >
-          <option value="all">All languages</option>
-          <option value="en">English (en / US / GB)</option>
-          <option value="tr">Turkish (tr)</option>
-          <option value="shared">Shared</option>
-          <option value="undetermined">Undetermined</option>
+          <option value="all">{t('lexicon.b03.allLanguages')}</option>
+          <option value="en">{t('lexicon.b03.englishEnUsGb')}</option>
+          <option value="tr">{t('lexicon.b03.turkishTr')}</option>
+          <option value="shared">{t('lexicon.b03.shared')}</option>
+          <option value="undetermined">{t('lexicon.b03.undetermined')}</option>
         </select>
       </div>
     
       <div className="field">
-        <label htmlFor="library-role-filter">Role filter</label>
+        <label htmlFor="library-role-filter">{t('lexicon.b03.roleFilter')}</label>
         <select
           id="library-role-filter"
           className="select"
@@ -148,16 +157,16 @@ export function LibrarySearchToolbar({
           onChange={(event) => setRoleFilter(event.target.value as 'all' | ExpressionRole)}
           disabled={storageUnavailable}
         >
-          <option value="all">All roles</option>
+          <option value="all">{t('lexicon.b03.allRoles')}</option>
           {EXPRESSION_ROLES.map((role) => (
             <option key={role} value={role}>
-              {role}
+              {t(`termRole.${role}`)}
             </option>
           ))}
         </select>
       </div>
     
-      <div className="tabs" role="tablist" aria-label="Library view mode">
+      <div className="tabs" role="tablist" aria-label={t('lexicon.b03.libraryViewMode')}>
         <button
           type="button"
           role="tab"
@@ -165,7 +174,7 @@ export function LibrarySearchToolbar({
           className="tab-btn"
           onClick={() => setViewMode('concepts')}
         >
-          Concepts
+          {t('lexicon.b03.concepts')}
         </button>
         <button
           type="button"
@@ -174,7 +183,7 @@ export function LibrarySearchToolbar({
           className="tab-btn"
           onClick={() => setViewMode('expressions')}
         >
-          Expressions
+          {t('lexicon.b03.expressions')}
         </button>
         <button
           type="button"
@@ -184,7 +193,7 @@ export function LibrarySearchToolbar({
           className="tab-btn"
           onClick={() => setViewMode('duplicates')}
         >
-          Duplicates ({duplicateClusterCount})
+          {t('lexicon.b03.duplicates')} ({duplicateClusterCount})
         </button>
         <button
           type="button"
@@ -194,7 +203,7 @@ export function LibrarySearchToolbar({
           className="tab-btn"
           onClick={() => setViewMode('graph')}
         >
-          Relations ({relationCount})
+          {t('lexicon.b03.relations')} ({relationCount})
         </button>
       </div>
     </div>
@@ -219,6 +228,7 @@ export function LibraryContextualResults({
   onCancelSemanticSearch: () => void;
   onInspectConcept: (conceptId: string, expressionId: string | null | undefined) => void;
 }) {
+  const { t, locale } = useUiLocale();
   return (
     <div
       className="collapsible-drawer stack-sm"
@@ -233,25 +243,25 @@ export function LibraryContextualResults({
         }}
       >
         <div>
-          <h3>Related concepts — advisory</h3>
-          <p className="small muted">{searchQueryLoading ? 'Requested: combined search — computing local query vector.' : hasEphemeralSearchQueryRecord ? 'Requested: combined search.' : 'Contextual lexical search by default.'}</p>
-          {!localRuntimeReady && <p className="small muted">Load the local model in Settings → Local Models to request similarity assistance.</p>}
-          <p className="small muted">Contextual matches in domain, definition or local similarity; never included in direct-match counts or automatically linked.</p>
+          <h3>{t('lexicon.b03.relatedConceptsAdvisory')}</h3>
+          <p className="small muted">{searchQueryLoading ? t('retrieval.requestedComputing') : hasEphemeralSearchQueryRecord ? t('retrieval.requestedCombined') : t('retrieval.defaultContextual')}</p>
+          {!localRuntimeReady && <p className="small muted">{t('retrieval.loadModelBody')}</p>}
+          <p className="small muted">{t('retrieval.contextBody')}</p>
           <div
             className="muted small"
             data-testid="lexicon-contextual-retrieval-coverage"
           >
             {contextualSearchReport.mode === 'hybrid-rrf'
-              ? `Actual: Hybrid RRF (k=60) active: ${contextualSearchReport.coverage.denseIndexedCount}/${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts dense-indexed (${contextualSearchReport.coverage.denseMissingCount} lexical-only).`
-              : `Actual: Exact & deterministic contextual lexical retrieval active across ${contextualSearchReport.coverage.totalEligibleCount} filter-eligible active concepts (direct lookup mode "${lookupMode}" above remains strict).`}
+              ? t('retrieval.contextHybrid').replace('{indexed}', String(contextualSearchReport.coverage.denseIndexedCount)).replace('{total}', String(contextualSearchReport.coverage.totalEligibleCount)).replace('{missing}', String(contextualSearchReport.coverage.denseMissingCount))
+              : t('retrieval.contextLexical').replace('{total}', String(contextualSearchReport.coverage.totalEligibleCount)).replace('{mode}', String(lookupMode))}
             {contextualSearchReport.denseRejectionReason && (
               <span style={{ color: 'var(--d-warning)', marginLeft: '0.35rem' }}>
-                ({contextualSearchReport.denseRejectionReason})
+                ({presentRetrievalRejection(locale, contextualSearchReport.denseRejectionReason)})
               </span>
             )}
           </div>
         </div>
-        {searchQueryLoading && <button type="button" className="btn btn-sm" data-testid="lexicon-cancel-semantic-search-btn" onClick={onCancelSemanticSearch}>Cancel local similarity</button>}
+        {searchQueryLoading && <button type="button" className="btn btn-sm" data-testid="lexicon-cancel-semantic-search-btn" onClick={onCancelSemanticSearch}>{t('retrieval.cancel')}</button>}
         {canEmbedFocusedQuery && (
           <button
             type="button"
@@ -265,15 +275,15 @@ export function LibraryContextualResults({
             onClick={() => void onRunSemanticSearch()}
             title={
               localRuntimeReady
-                ? 'Compute an ephemeral local query vector for RRF hybrid retrieval over filter-eligible Lexicon concepts'
-                : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                ? t('retrieval.contextHelp')
+                : t('retrieval.loadHelp')
             }
           >
             {searchQueryLoading
-              ? 'Embedding query…'
+              ? t('retrieval.embedding')
               : hasEphemeralSearchQueryRecord
-                ? 'Re-run local semantic RRF'
-                : 'Run local semantic RRF'}
+                ? t('retrieval.rerunSemantic')
+                : t('retrieval.runSemantic')}
           </button>
         )}
       </div>
@@ -283,14 +293,13 @@ export function LibraryContextualResults({
           className="small"
           style={{ color: 'var(--danger)', margin: 0 }}
         >
-          {searchQueryError}
+          {searchQueryError === 'Local similarity request cancelled; contextual lexical results remain.' ? t('notice.search.cancelled') : t('retrieval.queryFailed')}
         </p>
       )}
     
       {contextualSearchReport.suggestions.length === 0 ? (
         <p className="muted small" style={{ margin: 0 }}>
-          No contextual or semantic concept matches above threshold for active
-          language/role filters.
+          {t('retrieval.noneFiltered')}
         </p>
       ) : (
         <div className="stack-xs">
@@ -338,25 +347,25 @@ export function LibraryContextualResults({
                       }
                     >
                       {sug.exactCaseMatched
-                        ? 'Exact scientific match'
+                        ? t('retrieval.exact')
                         : isExactTier
-                          ? `Surface tier: ${sug.exactMatchTier}`
-                          : 'Contextual / related advisory'}
+                          ? t('retrieval.surfaceTier') + ' ' + t(`retrieval.tier.${sug.exactMatchTier}`)
+                          : t('retrieval.contextAdvisory')}
                     </span>
                     {sug.matchedField && (
                       <span className="tag tag-mono">
-                        Matched field: {sug.matchedField}
+                        {t('retrieval.field')} {t(`retrieval.fieldLabel.${sug.matchedField}`)}
                       </span>
                     )}
                     <span className="tag">
                       {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
-                        ? `RRF ${sug.rrfScore.toFixed(4)} · Local EmbeddingGemma 2`
-                        : `Lexical ${sug.similarity.toFixed(3)} · Advisory`}
+                        ? `RRF ${sug.rrfScore.toFixed(4)} · ${t('retrieval.localModelLabel')}`
+                        : `${t('retrieval.lexical')} ${sug.similarity.toFixed(3)} · ${t('retrieval.lexicalAdvisory')}`}
                     </span>
                   </div>
                   {sug.definitionText && (
                     <div className="small muted">
-                      <strong>Definition:</strong>{' '}
+                      <strong>{t('lexicon.storedDefinition')}:</strong>{' '}
                       {sug.definitionText.length > 150
                         ? `${sug.definitionText.slice(0, 150)}…`
                         : sug.definitionText}
@@ -370,7 +379,7 @@ export function LibraryContextualResults({
                     data-testid={`lexicon-contextual-inspect-${sug.conceptId}`}
                     onClick={() => onInspectConcept(sug.conceptId, sug.expressionId)}
                   >
-                    Inspect concept
+                    {t('retrieval.inspect')}
                   </button>
                 </div>
               </div>

@@ -30,10 +30,10 @@ test.describe('WP07 S7 — Turkish & Mixed Analysis Workspace E2E', () => {
     await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
 
     // Toggle EN and back to TR
-    await page.getByTestId('tr-locale-en').click();
-    await expect(page.getByRole('heading', { level: 1, name: /Turkish Analysis/i })).toBeVisible();
-    await page.getByTestId('tr-locale-tr').click();
-    await expect(page.getByRole('heading', { level: 1, name: /Türkçe Analiz/i })).toBeVisible();
+    await page.getByTestId('ui-locale-en').click();
+    await expect(page.getByRole('heading', { level: 1, name: /Turkish Word Analysis/i })).toBeVisible();
+    await page.getByTestId('ui-locale-tr').click();
+    await expect(page.getByRole('heading', { level: 1, name: /Türkçe Sözcük Analizi/i })).toBeVisible();
 
     // 2. Empty-lexicon unknown discovery
     await page.getByTestId('tr-text-input').fill('Sentetik iskele matrisi ve CD4+ yanıt profili tekrar incelendi.');
@@ -45,10 +45,17 @@ test.describe('WP07 S7 — Turkish & Mixed Analysis Workspace E2E', () => {
     // 3. Load synthetic TR/mixed termbase + fixture + sentinel, verify exact + morphology + export privacy
     await page.getByTestId('tr-enable-demo-btn').click();
     await expect(page.getByTestId('tr-expr-count-tag')).toContainText('12 ifade');
-    await page.getByTestId('tr-load-fixture-btn').click();
+    const replaceDraft = page.waitForEvent('dialog');
+    const clickExample = page.getByTestId('tr-load-fixture-btn').click();
+    const confirmation = await replaceDraft;
+    expect(confirmation.type()).toBe('confirm');
+    expect(confirmation.message()).toContain('değiştirilsin mi');
+    await confirmation.accept();
+    await clickExample;
 
     const rawSentinel = 'GIZLI_E2E_SENTINEL_CUMLE_7788';
     const currentText = await page.getByTestId('tr-text-input').inputValue();
+    expect(currentText).toContain('periodontal bağ');
     await page.getByTestId('tr-text-input').fill(`${currentText}\n${rawSentinel}.`);
 
     await page.getByTestId('tr-run-btn').click();

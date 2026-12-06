@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
@@ -23,6 +22,9 @@ import {
   type SemanticRequestIdentity,
 } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentStorageNotice, presentRejectedResponse } from '@/features/ui-locale/controller-notice-copy';
+import { presentScientificWorkflowNotice, presentEnrichmentWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 import {
   formatLanguageUse,
   type Expression,
@@ -57,6 +59,7 @@ function downloadBlobFile(filename: string, content: string, mimeType: string): 
 const COMPARISON_PAGE_SIZE = 25;
 
 export function EnrichmentWorkspace() {
+  const { t, locale } = useUiLocale();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -505,29 +508,20 @@ export function EnrichmentWorkspace() {
       <main className="workspace-container stack-md review-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">LEXICON / CONCEPT INTELLIGENCE &amp; SOURCE ENRICHMENT</p>
-            <h1>Review &amp; Improve</h1>
+            <p className="eyebrow">{t('review.b03.reviewSavedTerminology')}</p>
+            <h1>{t('nav.review')}</h1>
             <p className="muted small">
-              Discover incomplete terminology records, inspect offline synthetic source suggestions,
-              export scoped external review packets, compare blind reviewer slots, and commit
-              reviewed additive expressions with mandatory pre-commit backup &amp; H1/H2 guards.
-              Unverified proposals never overwrite approved Lexicon entries.
+              {t('review.b03.chooseWhatInformationToReviewInspect')}
             </p>
           </div>
           <div className="row-inline">
-            <Link href="/library" className="btn">
-              Back to Library
-            </Link>
-            <Link href="/exchange" className="btn">
-              Export &amp; Data Ops
-            </Link>
             <button
               type="button"
               className="btn"
               disabled={loading}
               onClick={() => void loadSnapshot()}
             >
-              Refresh library
+              {t('review.b03.refreshLibrary')}
             </button>
             <button
               type="button"
@@ -538,32 +532,27 @@ export function EnrichmentWorkspace() {
                 controller.clearSession();
               }}
             >
-              Clear session
+              {t('discover.b03.clearSession')}
             </button>
           </div>
         </div>
 
         <div className="banner banner-warning" data-testid="wp04-synthetic-gate-banner" role="note">
-          <strong>SYNTHETIC-ONLY WORKFLOW (G4 NOT READY / G5 NOT ESTABLISHED):</strong> No real
-          terminology, no remote HTTP API requests, no API keys, and no external AI invocation. Live
-          sources (MeSH, SPECIALIST, OBO, UMLS, PubTator 3, TDK, TÜBA, TBT) and arbitrary external
-          JSON uploads are disabled. Approved changes commit with{' '}
-          <code>kind: &quot;manual&quot;, source: null</code> only.
+          <strong>{t('review.b03.testExamplesOnlyRealTerminologyNot')}</strong> <details className="small"><summary>{t('shell.details')}</summary>G4 NOT READY / G5 NOT ESTABLISHED</details> {t('review.b03.noRealTerminologyRemoteRequestsApi')}
         </div>
 
         {!freshnessConfirmed && (
           <div className="banner banner-error" role="alert" data-testid="enrichment-freshness-banner">
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
               <span>
-                <strong>Revision freshness unconfirmed:</strong> Concurrent library updates exceeded
-                automatic drain bounds. Refresh before committing enrichment changes.
+                <strong>{t('review.freshness')}</strong> {t('review.freshnessBody')}
               </span>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={() => void handleConfirmFreshnessManual()}
               >
-                Confirm latest revision
+                {t('review.confirmFreshness')}
               </button>
             </div>
           </div>
@@ -571,55 +560,66 @@ export function EnrichmentWorkspace() {
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>Local storage unavailable:</strong> {storageError}
+            <strong>{t('closure.storageUnavailable')}</strong> {presentStorageNotice(locale, storageError)}
           </div>
         )}
 
         {viewState.actionError && (
           <div className="banner banner-error" data-testid="enrichment-error-banner" role="alert">
-            <strong>Action blocked:</strong> {viewState.actionError}
+            <strong>{t('closure.review.blocked')}</strong> {presentEnrichmentWorkflowError(locale, viewState.actionError)}
           </div>
         )}
 
         {viewState.statusNotice && (
           <div className="banner banner-success" data-testid="enrichment-status-banner" role="status">
-            {viewState.statusNotice}
+            {presentScientificWorkflowNotice(locale, viewState.statusNotice)}
           </div>
         )}
 
-        <nav className="panel task-navigation" aria-label="Review workflow sections" data-testid="review-workflow-navigation">
+        <nav className="panel task-navigation" aria-label={t('review.b03.reviewWorkflowSections')} data-testid="review-workflow-navigation">
           <div className="task-anchor-grid">
-            <a href="#f2-discovery-heading">1 · Select records</a>
-            <a href="#f3-source-heading">2 · Evidence &amp; packet</a>
-            <a href="#f5-f6-heading">3 · Compare responses</a>
-            <a href="#f7-commit-heading">4 · Preview &amp; approve</a>
+            <a href="#f2-discovery-heading">{t('review.b03.1SelectRecords')}</a>
+            <a href="#f3-source-heading">{t('review.b03.2EvidencePacket')}</a>
+            <a href="#f5-f6-heading">{t('review.b03.3CompareResponses')}</a>
+            <a href="#f7-commit-heading">{t('review.b03.4PreviewApprove')}</a>
           </div>
-          <p className="small muted">Synthetic qualification only · maximum 50 targets · no network. Whole-library AI review is not available.</p>
+          <p className="small muted">{t('review.b03.testExamplesOnlyMaximum50Targets')}</p>
         </nav>
         {/* Step 1: F2 Missing-field Task Discovery & Explicit Selection */}
         <section className="panel stack-md" aria-labelledby="f2-discovery-heading">
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
             <div>
-              <p className="status-label">STEP 1 · MISSING-FIELD TASK DISCOVERY (F2)</p>
-              <h2 id="f2-discovery-heading">Select incomplete concepts (max 50 targets)</h2>
+              <p className="status-label">{t('review.b03.step1ChooseAReviewTask')}</p>
+              <h2 id="f2-discovery-heading">{t('review.b03.selectIncompleteConceptsMax50Targets')}</h2>
             </div>
             <div className="row-inline">
               <span className="tag" data-testid="selected-targets-count">
-                {viewState.selectedTargets.length} selected
+                {viewState.selectedTargets.length} {t('discover.b03.selected')}
               </span>
             </div>
           </div>
 
-          <div className="task-filter-strip" role="group" aria-label="Find missing information">
+          <div className="task-filter-strip" role="group" aria-label={t('review.b03.findMissingInformation')}>
             {([
-              ['all','All eligible tasks'], ['missing-tr','Missing Turkish'], ['missing-en','Missing English'],
-              ['unspecified-role','Unspecified role'], ['undetermined-language','Undetermined language'], ['candidate-review','Candidate review / unasserted'],
+              ['all',t('review.b03.allEligibleTasks')], ['missing-tr',t('review.b03.missingTurkish')], ['missing-en',t('review.b03.missingEnglish')],
+              ['unspecified-role',t('review.b03.unspecifiedRole')], ['undetermined-language',t('review.b03.undeterminedLanguage')], ['candidate-review',t('review.b03.candidateReviewUnasserted')],
             ] as const).map(([kind,label]) => <button type="button" key={kind} className="btn btn-sm" aria-pressed={viewState.taskKindFilter === kind} onClick={() => controller.setTaskKindFilter(kind)}>{label}</button>)}
           </div>
-          <p className="small muted">No records are selected automatically. Choosing a specific task type also changes the packet objective and invalidates dependent evidence, packets and previews when that objective changes.</p>
-          <div className="form-grid">
+          <p className="small muted">{t('review.b03.noRecordsAreSelectedAutomaticallyChoosing')}</p>
+          <p className="small" data-testid="review-current-objective">
+            {t('review.b03.reviewObjective')} {({
+              'missing-tr': t('review.b03.missingTurkish'),
+              'missing-en': t('review.b03.missingEnglish'),
+              'unspecified-role': t('review.b03.unspecifiedRole'),
+              'undetermined-language': t('review.b03.undeterminedLanguage'),
+              'candidate-review': t('review.b03.candidateReviewUnasserted'),
+            } as const)[viewState.activeTaskKind]}
+          </p>
+          <details data-testid="review-advanced-selection">
+            <summary>{t('review.b03.advancedReviewSelection')}</summary>
+            <div className="form-grid" style={{marginTop:'0.75rem'}}>
             <div className="field">
-              <label htmlFor="f2-task-filter">Discovery filter</label>
+              <label htmlFor="f2-task-filter">{t('review.b03.discoveryFilter')}</label>
               <select
                 id="f2-task-filter"
                 className="select"
@@ -629,17 +629,17 @@ export function EnrichmentWorkspace() {
                   controller.setTaskKindFilter(e.target.value as EnrichmentTaskFilterKind)
                 }
               >
-                <option value="all">All eligible tasks</option>
-                <option value="missing-tr">Missing Turkish (missing-tr)</option>
-                <option value="missing-en">Missing English (missing-en)</option>
-                <option value="unspecified-role">Unspecified role</option>
-                <option value="undetermined-language">Undetermined language</option>
-                <option value="candidate-review">Candidate review / unasserted</option>
+                <option value="all">{t('review.b03.allEligibleTasks')}</option>
+                <option value="missing-tr">{t('review.b03.missingTurkish')}</option>
+                <option value="missing-en">{t('review.b03.missingEnglish')}</option>
+                <option value="unspecified-role">{t('review.b03.unspecifiedRole')}</option>
+                <option value="undetermined-language">{t('review.b03.undeterminedLanguage')}</option>
+                <option value="candidate-review">{t('review.b03.candidateReviewUnasserted')}</option>
               </select>
             </div>
 
             <div className="field">
-              <label htmlFor="f2-active-task-kind">Outgoing ReviewTaskPacket kind</label>
+              <label htmlFor="f2-active-task-kind">{t('review.b03.reviewObjective2')}</label>
               <select
                 id="f2-active-task-kind"
                 className="select"
@@ -649,42 +649,35 @@ export function EnrichmentWorkspace() {
                   controller.setActiveTaskKind(e.target.value as EnrichmentTaskKind)
                 }
               >
-                <option value="missing-tr">missing-tr</option>
-                <option value="missing-en">missing-en</option>
-                <option value="unspecified-role">unspecified-role</option>
-                <option value="undetermined-language">undetermined-language</option>
-                <option value="candidate-review">candidate-review</option>
+                <option value="missing-tr">{t('review.b03.missingTurkish')}</option>
+                <option value="missing-en">{t('review.b03.missingEnglish')}</option>
+                <option value="unspecified-role">{t('review.b03.unspecifiedRole')}</option>
+                <option value="undetermined-language">{t('review.b03.undeterminedLanguage')}</option>
+                <option value="candidate-review">{t('review.b03.candidateReviewUnasserted')}</option>
               </select>
             </div>
 
-            <div className="field">
-              <label htmlFor="f2-search-query">Search concept ID or form</label>
+            </div>
+          </details>
+          <p className="small muted">{t('review.b03.inspectDefinitionsAndPossibleDuplicatesIn')}</p>
+          <div className="field">
+              <label htmlFor="f2-search-query">{t('review.b03.searchConceptIdOrForm')}</label>
               <input
                 id="f2-search-query"
                 className="input"
                 type="search"
                 value={viewState.searchQuery}
-                placeholder="Case-sensitive filter…"
+                placeholder={t('review.caseFilter')}
                 onChange={(e) => controller.setSearchQuery(e.target.value)}
               />
-            </div>
           </div>
 
           {!discoveryPage || discoveryPage.items.length === 0 ? (
             <div className="empty-state" data-testid="f2-empty-state">
-              <h3>No eligible missing-field concepts found</h3>
+              <h3>{t('review.b03.noEligibleMissingFieldConceptsFound')}</h3>
               <p>
-                Stage a synthetic CSV fixture in Export &amp; Recovery or add concepts in Library
-                to inspect missing EN/TR forms and candidate reviews.
+                {t('review.b03.addTestConceptsInLexiconOr')}
               </p>
-              <div className="row-inline" style={{ justifyContent: 'center' }}>
-                <Link href="/library" className="btn btn-primary">
-                  Open Library
-                </Link>
-                <Link href="/exchange" className="btn">
-                  Open Export &amp; Data Ops
-                </Link>
-              </div>
             </div>
           ) : (
             <>
@@ -692,11 +685,11 @@ export function EnrichmentWorkspace() {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Select</th>
-                      <th>Record details</th>
-                      <th>Current Expressions</th>
-                      <th>Eligible Needs</th>
-                      <th>Status</th>
+                      <th>{t('review.select')}</th>
+                      <th>{t('review.recordDetails')}</th>
+                      <th>{t('review.currentExpressions')}</th>
+                      <th>{t('review.eligibleNeeds')}</th>
+                      <th>{t('review.status')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -712,7 +705,7 @@ export function EnrichmentWorkspace() {
                           <td>
                             <input
                               type="checkbox"
-                              aria-label={`Select concept ${item.conceptId}`}
+                              aria-label={`${t('review.selectConcept')} ${item.conceptId}`}
                               data-testid={`select-target-${item.conceptId}`}
                               checked={isSelected}
                               disabled={storageUnavailable}
@@ -731,9 +724,9 @@ export function EnrichmentWorkspace() {
                                 <div key={expr.id}>
                                   <strong>{expr.text}</strong>{' '}
                                   <span className="tag">{formatLanguageUse(expr.language)}</span>{' '}
-                                  <span className="tag">{expr.role}</span>
+                                  <span className="tag">{t(`termRole.${expr.role}`)}</span>
                                   {expr.protected && (
-                                    <span className="tag tag-amber">Protected</span>
+                                    <span className="tag tag-amber">{t('review.protected')}</span>
                                   )}
                                 </div>
                               ))}
@@ -743,7 +736,7 @@ export function EnrichmentWorkspace() {
                             <div className="row-inline">
                               {item.eligibleKinds.map((kind) => (
                                 <span key={kind} className="tag tag-indigo">
-                                  {kind}
+                                  {({ 'missing-tr': t('review.b03.missingTurkish'), 'missing-en': t('review.b03.missingEnglish'), 'unspecified-role': t('review.b03.unspecifiedRole'), 'undetermined-language': t('review.b03.undeterminedLanguage'), 'candidate-review': t('review.b03.candidateReviewUnasserted') } as const)[kind]}
                                 </span>
                               ))}
                             </div>
@@ -751,10 +744,10 @@ export function EnrichmentWorkspace() {
                           <td className="small muted">
                             {item.homonymSiblingCount > 0 && (
                               <span className="tag tag-amber">
-                                {item.homonymSiblingCount} homonym sibling(s)
+                                {item.homonymSiblingCount} {t('review.homonymCount')}
                               </span>
                             )}
-                            <div>Absence is open scope, not error.</div>
+                            <div>{t('review.missingNotError')}</div>
                             <div style={{ marginTop: '0.25rem' }}>
                               <button
                                 type="button"
@@ -763,8 +756,8 @@ export function EnrichmentWorkspace() {
                                 onClick={() => setRelatedFocusConceptId(item.conceptId)}
                               >
                                 {effectiveRelatedConcept?.id === item.conceptId
-                                  ? 'Inspecting related terms'
-                                  : 'Inspect related terms'}
+                                  ? t('review.inspectingRelated')
+                                  : t('review.inspectRelated')}
                               </button>
                             </div>
                           </td>
@@ -777,8 +770,8 @@ export function EnrichmentWorkspace() {
 
               <div className="row-inline" style={{ justifyContent: 'space-between' }}>
                 <span className="muted small">
-                  Page {discoveryPage.page} of {discoveryPage.totalPages} ({discoveryPage.totalItems}{' '}
-                  concept(s))
+                  {t('lexicon.b03.page')} {discoveryPage.page} {t('lexicon.b03.of')} {discoveryPage.totalPages} ({discoveryPage.totalItems}{' '}
+                  {t('lexicon.b03.concepts')})
                 </span>
                 <div className="row-inline">
                   <button
@@ -787,7 +780,7 @@ export function EnrichmentWorkspace() {
                     disabled={discoveryPage.page <= 1}
                     onClick={() => controller.setPage(discoveryPage.page - 1)}
                   >
-                    Previous page
+                    {t('review.previousPage')}
                   </button>
                   <button
                     type="button"
@@ -795,7 +788,7 @@ export function EnrichmentWorkspace() {
                     disabled={discoveryPage.page >= discoveryPage.totalPages}
                     onClick={() => controller.setPage(discoveryPage.page + 1)}
                   >
-                    Next page
+                    {t('review.nextPage')}
                   </button>
                 </div>
               </div>
@@ -821,9 +814,7 @@ export function EnrichmentWorkspace() {
                     Related Existing Lexicon Terms (Read-Only Local Context · Zero External Fetch)
                   </strong>
                   <p className="muted small" style={{ margin: 0 }}>
-                    Inspect related approved Lexicon concepts before preparing missing-field tasks.
-                    Read-only inspection never alters target selection, evidence, provenance, or
-                    canonical records.
+                    {t('closure.review.relatedBody')}
                   </p>
                 </div>
                 <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
@@ -831,7 +822,7 @@ export function EnrichmentWorkspace() {
                     Focused concept:{' '}
                     <select
                       className="select"
-                      aria-label="Focused concept for related Lexicon term inspection"
+                      aria-label={t('review.relatedFocus')}
                       data-testid="enrichment-related-focus-select"
                       value={effectiveRelatedConcept.id}
                       onChange={(e) => setRelatedFocusConceptId(e.target.value)}
@@ -896,7 +887,7 @@ export function EnrichmentWorkspace() {
 
               {relatedQueryError && (
                 <p className="small" style={{ color: 'var(--danger)', margin: 0 }}>
-                  {relatedQueryError}
+                  {t('retrieval.queryFailed')}
                 </p>
               )}
 
@@ -921,14 +912,14 @@ export function EnrichmentWorkspace() {
                   </span>
                 </div>
                 <div className="small muted" style={{ marginTop: '0.15rem' }}>
-                  <strong>Approved forms:</strong>{' '}
+                  <strong>{t('review.savedForms')}</strong>{' '}
                   {(activeExpressionsByConcept.get(effectiveRelatedConcept.id) ?? [])
                     .map((e) => `${e.text} (${formatLanguageUse(e.language)} · ${e.role})`)
                     .join(', ')}
                 </div>
                 {(activeDefinitionsByConcept.get(effectiveRelatedConcept.id) ?? [])[0] && (
                   <div className="small muted" style={{ marginTop: '0.15rem' }}>
-                    <strong>Approved definition:</strong>{' '}
+                    <strong>{t('lexicon.storedDefinition')}:</strong>{' '}
                     {(activeDefinitionsByConcept.get(effectiveRelatedConcept.id) ?? [])[0]}
                   </div>
                 )}
@@ -936,7 +927,7 @@ export function EnrichmentWorkspace() {
 
               {!relatedRetrievalReport || relatedRetrievalReport.suggestions.length === 0 ? (
                 <p className="muted small" style={{ margin: 0 }}>
-                  No related active Lexicon concepts above similarity threshold.
+                  {t('closure.review.noRelated')}
                 </p>
               ) : (
                 <div className="stack-xs">
@@ -1003,14 +994,14 @@ export function EnrichmentWorkspace() {
                         </div>
                         {sug.definitionText && (
                           <div className="small muted" style={{ marginTop: '0.15rem' }}>
-                            <strong>Approved definition:</strong>{' '}
+                            <strong>{t('lexicon.storedDefinition')}:</strong>{' '}
                             {sug.definitionText.length > 150
                               ? `${sug.definitionText.slice(0, 150)}…`
                               : sug.definitionText}
                           </div>
                         )}
                         <div className="small muted" style={{ marginTop: '0.15rem' }}>
-                          <strong>Approved forms:</strong>{' '}
+                          <strong>{t('review.savedForms')}</strong>{' '}
                           {peerExprs
                             .slice(0, 6)
                             .map((e) => `${e.text} (${formatLanguageUse(e.language)} · ${e.role})`)
@@ -1029,12 +1020,12 @@ export function EnrichmentWorkspace() {
           {/* Step 2: F3 Typed Source Registry & Offline Synthetic Lookup */}
           <section className="panel stack-md" aria-labelledby="f3-source-heading">
             <div>
-              <p className="status-label">STEP 2 · SOURCE REGISTRY &amp; OFFLINE ADAPTER (F3)</p>
-              <h2 id="f3-source-heading">Synthetic evidence lookup (zero network)</h2>
+              <p className="status-label">{t('review.sourceStep')}</p>
+              <h2 id="f3-source-heading">{t('review.b03.exampleEvidenceLookupOffline')}</h2>
             </div>
 
             <div className="field">
-              <label htmlFor="f3-source-select">Source registry entry</label>
+              <label htmlFor="f3-source-select">{t('review.sourceRegistry')}</label>
               <select
                 id="f3-source-select"
                 className="select"
@@ -1045,7 +1036,7 @@ export function EnrichmentWorkspace() {
                 {sourceRegistry.map((entry) => (
                   <option key={entry.sourceId} value={entry.sourceId}>
                     {entry.displayName} —{' '}
-                    {entry.enabled ? 'ENABLED (Synthetic Offline)' : 'DISABLED (Conditional/G4)'}
+                    {entry.enabled ? t('review.sourceEnabled') : t('review.sourceDisabled')}
                   </option>
                 ))}
               </select>
@@ -1053,12 +1044,12 @@ export function EnrichmentWorkspace() {
 
             <div className="banner banner-info small" data-testid="f3-source-policy-card">
               <div>
-                <strong>Release:</strong> {selectedRegistryEntry.sourceRelease} ·{' '}
-                <strong>Rights verified:</strong>{' '}
-                {selectedRegistryEntry.rightsVerified ? 'yes' : 'NO (metadata only)'}
+                <strong>{t('review.sourceRelease')}</strong> {selectedRegistryEntry.sourceRelease} ·{' '}
+                <strong>{t('review.rightsVerified')}</strong>{' '}
+                {selectedRegistryEntry.rightsVerified ? t('review.rightsYes') : t('review.rightsNo')}
               </div>
               <div>
-                <strong>License label:</strong> {selectedRegistryEntry.licenseLabel}
+                <strong>{t('review.licenseLabel')}</strong> {selectedRegistryEntry.licenseLabel}
               </div>
               {!selectedRegistryEntry.enabled && (
                 <div className="tag tag-danger" style={{ marginTop: '0.35rem' }}>
@@ -1074,7 +1065,7 @@ export function EnrichmentWorkspace() {
               disabled={storageUnavailable || viewState.selectedTargets.length === 0}
               onClick={() => void controller.lookupSyntheticEvidence(selectedSourceId)}
             >
-              Lookup offline source evidence
+              {t('review.lookupEvidence')}
             </button>
 
             {viewState.sourceLookup && (
@@ -1083,12 +1074,12 @@ export function EnrichmentWorkspace() {
                   Fixture SHA-256: <span className="mono">{viewState.sourceLookup.fixtureDigest.slice(0, 16)}…</span>
                   {viewState.sourceLookup.ambiguousTargetConceptIds.length > 0 && (
                     <span className="tag tag-amber" style={{ marginLeft: '0.5rem' }}>
-                      Ambiguous multiple matches preserved separately
+                      {t('review.ambiguousEvidence')}
                     </span>
                   )}
                 </p>
                 {viewState.sourceLookup.candidates.length === 0 ? (
-                  <p className="muted small">No exact case/Unicode matches in synthetic fixture.</p>
+                  <p className="muted small">{t('review.sourceNoMatch')}</p>
                 ) : (
                   viewState.sourceLookup.candidates.map((cand) => (
                     <div key={cand.evidenceId} className="concept-card small">
@@ -1113,12 +1104,12 @@ export function EnrichmentWorkspace() {
           {/* Step 3: F4 External-Review Task Packet Export */}
           <section className="panel stack-md" aria-labelledby="f4-packet-heading">
             <div>
-              <p className="status-label">STEP 3 · REVIEW TASK PACKET v1 EXPORT (F4)</p>
-              <h2 id="f4-packet-heading">Prepare scoped external review packet</h2>
+              <p className="status-label">{t('review.packetStep')}</p>
+              <h2 id="f4-packet-heading">{t('review.b03.prepareScopedExternalReviewPacket')}</h2>
             </div>
 
             <div className="field">
-              <label htmlFor="f4-context-mode">Optional context mode (default none)</label>
+              <label htmlFor="f4-context-mode">{t('review.contextMode')}</label>
               <select
                 id="f4-context-mode"
                 className="select"
@@ -1127,16 +1118,16 @@ export function EnrichmentWorkspace() {
                   controller.setContextMode(e.target.value as 'none' | 'explicit-scoped-note')
                 }
               >
-                <option value="none">none (zero manuscript or note text)</option>
+                <option value="none">{t('review.noContext')}</option>
                 <option value="explicit-scoped-note">
-                  explicit-scoped-note (max 4,096 UTF-16 chars)
+                  {t('review.contextScoped')}
                 </option>
               </select>
             </div>
 
             {viewState.contextMode === 'explicit-scoped-note' && (
               <div className="field">
-                <label htmlFor="f4-context-note">Explicit scoped context note</label>
+                <label htmlFor="f4-context-note">{t('review.contextNote')}</label>
                 <textarea
                   id="f4-context-note"
                   className="textarea"
@@ -1154,17 +1145,17 @@ export function EnrichmentWorkspace() {
               disabled={storageUnavailable || viewState.selectedTargets.length === 0}
               onClick={() => void controller.buildPacket(3)}
             >
-              Build ReviewTaskPacket v1 (3 blind slots)
+              {t('review.buildPacket')}
             </button>
 
             {viewState.packet && (
               <div className="stack-sm" data-testid="f4-packet-preview">
                 <div className="banner banner-info small">
                   <div>
-                    <strong>Task ID:</strong> <span className="mono">{viewState.packet.taskId}</span> ·{' '}
-                    <strong>Digest:</strong>{' '}
+                    <strong>{t('closure.review.taskId')}</strong> <span className="mono">{viewState.packet.taskId}</span> ·{' '}
+                    <strong>{t('closure.review.digest')}</strong>{' '}
                     <span className="mono">{viewState.packet.taskDigest.slice(0, 16)}…</span> ·{' '}
-                    <strong>Size:</strong> {viewState.packetByteLength} bytes
+                    {t('closure.review.size').replace('{count}', () => String(viewState.packetByteLength))}
                   </div>
                   <div style={{ marginTop: '0.25rem' }}>
                     {viewState.packet.externalUsageInstructions}
@@ -1179,8 +1170,7 @@ export function EnrichmentWorkspace() {
                     onChange={(e) => controller.setPacketConsentChecked(e.target.checked)}
                   />
                   <span>
-                    I confirm this export contains synthetic-only scoped fields and consent to local
-                    download (no remote transfer performed).
+                    {t('review.packetConsent')}
                   </span>
                 </label>
 
@@ -1191,7 +1181,7 @@ export function EnrichmentWorkspace() {
                   disabled={!viewState.packetConsentChecked}
                   onClick={() => controller.downloadPacket()}
                 >
-                  Download ReviewTaskPacket JSON
+                  {t('review.downloadPacket')}
                 </button>
 
                 <pre className="code-preview" style={{ maxHeight: '12rem' }}>
@@ -1206,9 +1196,9 @@ export function EnrichmentWorkspace() {
         <section className="panel stack-md" aria-labelledby="f5-f6-heading">
           <div>
             <p className="status-label">
-              STEP 4 &amp; 5 · STRUCTURED RESPONSE STAGING (F5) &amp; SLOT COMPARISON (F6)
+              {t('review.responseStep')}
             </p>
-            <h2 id="f5-f6-heading">Verify synthetic responses &amp; compare independent slots</h2>
+            <h2 id="f5-f6-heading">{t('review.b03.verifyExampleResponsesAndCompareIndependent')}</h2>
             <p className="muted small" data-testid="unsupported-live-provider-notice">
               {REVIEW_RESPONSE_WORKFLOW_DISCLOSURE}
             </p>
@@ -1217,7 +1207,7 @@ export function EnrichmentWorkspace() {
           <div className="workbench-grid-equal">
             <div className="stack-sm">
               <div className="field">
-                <label htmlFor="f5-sim-scenario">Local deterministic synthetic scenario</label>
+                <label htmlFor="f5-sim-scenario">{t('review.scenario')}</label>
                 <select
                   id="f5-sim-scenario"
                   className="select"
@@ -1226,13 +1216,13 @@ export function EnrichmentWorkspace() {
                   onChange={(e) => setScenario(e.target.value as SyntheticSimulationScenario)}
                 >
                   <option value="consensus-with-source">
-                    3/3 synthetic consensus (with allowlisted source)
+                    {t('review.scenarioConsensus')}
                   </option>
                   <option value="disagreement-with-abstain">
-                    Contradiction + slot-3 abstain
+                    {t('review.scenarioDisagree')}
                   </option>
                   <option value="unsupported-evidence-claim">
-                    3/3 agreement citing unverified external claim
+                    {t('review.scenarioClaim')}
                   </option>
                 </select>
               </div>
@@ -1243,15 +1233,14 @@ export function EnrichmentWorkspace() {
                 disabled={!viewState.packet}
                 onClick={() => void controller.simulateResponses(scenario)}
               >
-                Generate &amp; verify synthetic slot responses
+                {t('review.generateResponses')}
               </button>
             </div>
 
             <div className="stack-sm">
               <div className="field">
                 <label htmlFor="f5-upload-response">
-                  Stage allowlisted synthetic ReviewResponse JSON (&le; 256 KiB; real uploads
-                  blocked)
+                  {t('review.uploadResponse')}
                 </label>
                 <input
                   id="f5-upload-response"
@@ -1264,8 +1253,8 @@ export function EnrichmentWorkspace() {
               </div>
               {viewState.rejectedResponseErrors.length > 0 && (
                 <div className="banner banner-error small" data-testid="f5-rejected-summary">
-                  <strong>Rejected responses ({viewState.rejectedResponseErrors.length}):</strong>{' '}
-                  {viewState.rejectedResponseErrors[viewState.rejectedResponseErrors.length - 1]}
+                  <strong>{t('notice.review.rejectedCount').replace('{count}', String(viewState.rejectedResponseErrors.length))}</strong>{' '}
+                  {presentRejectedResponse(locale, viewState.rejectedResponseErrors[viewState.rejectedResponseErrors.length - 1])}
                 </div>
               )}
             </div>
@@ -1297,12 +1286,12 @@ export function EnrichmentWorkspace() {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Select to propose</th>
-                      <th>Target Concept</th>
-                      <th>Proposed Expression / Action</th>
-                      <th>Synthetic Slot Votes</th>
-                      <th>Evidence Validity (Separate)</th>
-                      <th>Inert Claimed Details</th>
+                      <th>{t('review.selectProposal')}</th>
+                      <th>{t('review.targetConcept')}</th>
+                      <th>{t('review.proposedExpression')}</th>
+                      <th>{t('review.slotVotes')}</th>
+                      <th>{t('review.evidenceValidity')}</th>
+                      <th>{t('review.claimedDetails')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1350,9 +1339,9 @@ export function EnrichmentWorkspace() {
                               {group.voteSummaryLabel}
                             </span>
                             {group.disagreementDetected && (
-                              <div className="small muted">Disagreement across slots</div>
+                              <div className="small muted">{t('review.disagreement')}</div>
                             )}
-                            <div className="small muted">Auto-accept: disabled</div>
+                            <div className="small muted">{t('review.noAutoAccept')}</div>
                           </td>
                           <td>
                             <span
@@ -1401,7 +1390,7 @@ export function EnrichmentWorkspace() {
                       disabled={safeComparisonPage <= 1}
                       onClick={() => setComparisonPage(safeComparisonPage - 1)}
                     >
-                      Previous comparison page
+                      {t('closure.review.prev')}
                     </button>
                     <button
                       type="button"
@@ -1409,7 +1398,7 @@ export function EnrichmentWorkspace() {
                       disabled={safeComparisonPage >= comparisonTotalPages}
                       onClick={() => setComparisonPage(safeComparisonPage + 1)}
                     >
-                      Next comparison page
+                      {t('closure.review.next')}
                     </button>
                   </div>
                 </div>
@@ -1423,9 +1412,9 @@ export function EnrichmentWorkspace() {
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
             <div>
               <p className="status-label">
-                STEP 6 · EXPLICIT PROPOSAL, H1 BACKUP GATE &amp; ATOMIC COMMIT (F7)
+                {t('review.commitStep')}
               </p>
-              <h2 id="f7-commit-heading">Review before/after changes &amp; commit manually</h2>
+              <h2 id="f7-commit-heading">{t('review.b03.reviewBeforeAfterChangesCommitManually')}</h2>
             </div>
             <div className="row-inline">
               <button
@@ -1435,7 +1424,7 @@ export function EnrichmentWorkspace() {
                 disabled={!viewState.packet}
                 onClick={() => controller.downloadSessionEvidenceReport()}
               >
-                Download Non-Canonical Session Report
+                {t('review.downloadReport')}
               </button>
               <button
                 type="button"
@@ -1444,7 +1433,7 @@ export function EnrichmentWorkspace() {
                 disabled={viewState.selectedGroupKeys.length === 0 || !viewState.packet}
                 onClick={() => void controller.buildEnrichmentProposal()}
               >
-                Build enrichment proposal ({viewState.selectedGroupKeys.length} selected)
+                {t('review.buildProposal')} ({viewState.selectedGroupKeys.length} {t('discover.b03.selected')})
               </button>
             </div>
           </div>
@@ -1459,9 +1448,9 @@ export function EnrichmentWorkspace() {
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th>Target Concept</th>
-                      <th>Before Expressions</th>
-                      <th>After Addition (kind: manual, source: null)</th>
+                      <th>{t('review.targetConcept')}</th>
+                      <th>{t('review.beforeExpressions')}</th>
+                      <th>{t('review.afterAddition')}</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1491,10 +1480,8 @@ export function EnrichmentWorkspace() {
                   className="banner banner-warning small"
                   data-testid="enrichment-backup-required-banner"
                 >
-                  <strong>Pre-commit backup required (H1 guard):</strong> Offer a validated portable
-                  backup bound to this exact proposal and library Rev{' '}
-                  {viewState.plannedEnrichment.proposal.payload.baseLibraryRevision} before
-                  acknowledgment or commit.
+                  <strong>{t('review.backupRequired')}</strong> {t('review.backupBody')}{' '}
+                  {viewState.plannedEnrichment.proposal.payload.baseLibraryRevision} {t('review.beforeCommit')}
                 </div>
               )}
 
@@ -1503,7 +1490,7 @@ export function EnrichmentWorkspace() {
                   className="banner banner-info small"
                   data-testid="enrichment-backup-notice"
                 >
-                  {viewState.preCommitBackupNotice}
+                  {presentScientificWorkflowNotice(locale, viewState.preCommitBackupNotice)}
                 </div>
               )}
 
@@ -1517,8 +1504,8 @@ export function EnrichmentWorkspace() {
                     onChange={(e) => controller.setPreCommitAckChecked(e.target.checked)}
                   />
                   <span>
-                    I acknowledge the pre-commit backup offer and that canonical v1 saves{' '}
-                    <code>manual / source: null</code> without external AI/source metadata.
+                    {t('review.backupAck')}{' '}
+                    <code>manual / source: null</code> {t('review.noExternalMetadata')}
                   </span>
                 </label>
 
@@ -1530,7 +1517,7 @@ export function EnrichmentWorkspace() {
                     disabled={viewState.applyingCommit || !freshnessConfirmed}
                     onClick={() => void controller.offerPreCommitBackup()}
                   >
-                    Offer pre-commit portable backup (mandatory)
+                    {t('review.backupOffer')}
                   </button>
 
                   <div className="row-inline">
@@ -1541,7 +1528,7 @@ export function EnrichmentWorkspace() {
                       disabled={viewState.applyingCommit}
                       onClick={() => controller.cancelProposal()}
                     >
-                      Cancel proposal
+                      {t('review.cancelProposal')}
                     </button>
 
                     <button
@@ -1557,8 +1544,8 @@ export function EnrichmentWorkspace() {
                       onClick={() => void controller.approveAndApplyCommit()}
                     >
                       {viewState.applyingCommit
-                        ? 'Applying atomically…'
-                        : 'Approve & Commit Enrichment'}
+                        ? t('review.applying')
+                        : t('review.commit')}
                     </button>
                   </div>
                 </div>

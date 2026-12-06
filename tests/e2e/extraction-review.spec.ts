@@ -6,7 +6,7 @@ test('extraction review discovers unknown candidates on empty library, supports 
   await page.goto('/extraction');
 
   await page
-    .getByLabel('English scientific source text')
+    .getByLabel('Scientific source text')
     .fill('Periodontal ligament stem cells express TNF-α and CD4+ markers.');
   await page.getByRole('button', { name: 'Analyze locally' }).click();
 
@@ -50,7 +50,7 @@ test('extraction review discovers unknown candidates on empty library, supports 
 
 test('changing source text clears previous run results and disables old candidate actions', async ({ page }) => {
   await page.goto('/extraction');
-  const source = page.getByLabel('English scientific source text');
+  const source = page.getByLabel('Scientific source text');
   await source.fill('Synthetic source A contains TNF-α.');
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   const oldGroup = page.getByTestId('review-group-card').filter({
@@ -69,7 +69,7 @@ test('stages multiple candidates into the session curation cart with optional re
 }) => {
   await page.goto('/extraction');
   await page
-    .getByLabel('English scientific source text')
+    .getByLabel('Scientific source text')
     .fill('Periodontal ligament stem cells express TNF-α and CD4+ markers.');
   await page.getByRole('button', { name: 'Analyze locally' }).click();
 
@@ -123,7 +123,7 @@ test('PR01: collapses 100 identical occurrences into one compact review group wi
   page,
 }) => {
   await page.goto('/extraction');
-  await page.getByLabel('English scientific source text').fill('CD4+. '.repeat(100));
+  await page.getByLabel('Scientific source text').fill('CD4+. '.repeat(100));
   await page.getByRole('button', { name: 'Analyze locally' }).click();
 
   await expect(page.getByTestId('review-group-total')).toHaveText('1');
@@ -169,7 +169,7 @@ test('PR02: reviewing candidates on page >= 2 retains active page anchor across 
 
   // 28 distinct symbol candidates -> 28 compact review groups (25 on Page 1, 3 on Page 2: SYM26+, SYM27+, SYM28+)
   const symbols28 = Array.from({ length: 28 }, (_, i) => `SYM${i + 1}+.`).join(' ');
-  await page.getByLabel('English scientific source text').fill(symbols28);
+  await page.getByLabel('Scientific source text').fill(symbols28);
   await page.getByRole('button', { name: 'Analyze locally' }).click();
 
   await expect(page.getByTestId('review-group-total')).toHaveText('28');

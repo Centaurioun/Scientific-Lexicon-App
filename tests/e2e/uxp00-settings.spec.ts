@@ -12,6 +12,8 @@ test.describe('UXP-00 centralized Settings pilot', () => {
     await page.getByTestId('settings-nav-trigger').click({ timeout: 8_000 });
     await expect(page).toHaveURL(/\/settings$/);
     await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(page.getByTestId('global-search-settings-panel')).toHaveAttribute('data-settings-panel-kind','general');
+    await page.getByTestId('settings-section-local-model-settings').click();
     await expect(page.getByTestId('local-model-install-card')).toBeVisible();
     await expect(page.getByTestId('semantic-index-panel')).toBeHidden();
     await page.getByRole('button', { name: 'Semantic Index', exact: true }).click();
@@ -29,23 +31,17 @@ test.describe('UXP-00 centralized Settings pilot', () => {
     expect(external).toEqual([]);
   });
 
-  test('both fixed Settings search results reach their intended section', async ({ page }) => {
+  test('local and AI Settings remain reachable by direct categories, not terminology search', async ({ page }) => {
     await page.goto('/');
-    for (const [query, heading, expected] of [
-      ['Local EmbeddingGemma 2 & Semantic Index Settings',
-       'Local Models', 'local-model-install-card'],
-      ['AI Provider Connection Settings',
-       'AI Connections', 'ai-caller-access-token-input'],
-    ]) {
-      await page.getByTestId('global-search-trigger').click();
-      await page.getByTestId('global-search-input').fill(query);
-      const option = page.getByTestId('global-search-option').filter({ hasText: query });
-      await expect(option).toBeVisible();
-      await option.click();
-      await expect(page).toHaveURL(/\/settings$/);
+    await page.getByTestId('settings-nav-trigger').click();
+    for (const [heading, expected] of [['Local Models','local-model-install-card'],['AI Connections','ai-caller-access-token-input']]) {
+      await page.getByRole('navigation',{name:'Settings sections'}).getByRole('button',{name:heading,exact:true}).click();
       await expect(page.getByTestId(expected)).toBeVisible();
-      await expect(page.getByTestId('global-search-dialog')).toBeHidden();
-      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeFocused();
+      await page.getByTestId('global-search-trigger').click();
+      await page.getByTestId('global-search-input').fill(heading);
+      await expect(page.getByTestId('global-search-option')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('heading',{name:heading,exact:true})).toBeVisible();
     }
   });
 

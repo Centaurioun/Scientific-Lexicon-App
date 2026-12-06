@@ -1,5 +1,6 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_DERIVED_SEMANTIC_DB_NAME,
@@ -1314,7 +1315,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
 
     // (d) Real React consumer wiring via SemanticIndexProvider (LocalModelInstallCard + DiscoverInspector + ConceptGraphPanel)
     const cardHtml = renderToStaticMarkup(
-      React.createElement(
+      React.createElement(UiLocaleProvider,null,React.createElement(
         LocalModelProvider,
         null,
         React.createElement(
@@ -1325,11 +1326,11 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
             children: React.createElement(LocalModelInstallCard),
           }),
         ),
-      ),
+      )),
     );
     expect(cardHtml).toContain('data-testid="semantic-index-panel"');
     expect(cardHtml).toContain('data-testid="semantic-index-status-badge"');
-    expect(cardHtml).toContain('Indexed (28/28)');
+    expect(cardHtml).toContain('28/28 eligible records indexed');
     expect(cardHtml).toContain('data-testid="semantic-index-persist-checkbox"');
     expect(cardHtml).toContain('data-testid="semantic-index-coverage"');
     expect(cardHtml).toContain('data-testid="semantic-index-build-btn"');
@@ -1339,7 +1340,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
 
     const selectedGroup = discoverGroups[0]!;
     const inspectorHtml = renderToStaticMarkup(
-      React.createElement(DiscoverInspector, {
+      React.createElement(UiLocaleProvider,null,React.createElement(DiscoverInspector, {
         selectedGroup,
         selectedOccurrence: selectedGroup.occurrences[0]!,
         selectedRanked: null,
@@ -1358,14 +1359,14 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
         onLinkToExistingConcept: () => undefined,
         onStageCandidate: () => undefined,
         onRejectOccurrence: () => undefined,
-      }),
+      })),
     );
     expect(inspectorHtml).toContain('data-testid="inspector-run-hybrid-btn"');
     expect(inspectorHtml).toContain('data-testid="inspector-semantic-coverage"');
     expect(inspectorHtml).toContain('RRF');
 
     const graphHtml = renderToStaticMarkup(
-      React.createElement(ConceptGraphPanel, {
+      React.createElement(UiLocaleProvider, null, React.createElement(ConceptGraphPanel, {
         snapshot: library,
         selectedConceptId: 'c-0001',
         onSelectConcept: () => undefined,
@@ -1373,7 +1374,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
         embeddingIndex: coord.getIndex(),
         indexVersion: coord.getState().indexVersion,
         stsScope: coord.getState().stsSummary.scope,
-      }),
+      })),
     );
     expect(graphHtml).toContain('Local EmbeddingGemma 2 STS');
 

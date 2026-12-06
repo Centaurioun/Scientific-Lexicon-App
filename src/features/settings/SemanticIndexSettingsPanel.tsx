@@ -1,5 +1,7 @@
 'use client';
 
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+
 import { useRef, useState } from 'react';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
@@ -26,21 +28,22 @@ function resolveSemanticIndexStatusTagClass(status: SemanticIndexStatus): string
 
 /** Existing coordinator actions, shared across Settings and legacy in-workspace controls. */
 export function SemanticIndexSettingsPanel() {
+  const {t,locale}=useUiLocale();
   const { runtimeState } = useLocalModel();
   const semanticIdx = useOptionalSemanticIndex();
   const [confirmClearIndexOpen, setConfirmClearIndexOpen] = useState(false);
   const [checkingInventory, setCheckingInventory] = useState(false);
   const checkingRef = useRef(false);
   const [inventoryCheckFailed, setInventoryCheckFailed] = useState(false);
-  if (!semanticIdx) return <p role="status">Semantic index provider unavailable; exact and lexical retrieval remain available.</p>;
-  const { status: inventoryStatus, label: inventoryLabel } = getInventoryPresentation(semanticIdx.state);
+  if (!semanticIdx) return <p role="status">{t('index.unavailable')}</p>;
+  const { status: inventoryStatus, label: inventoryLabel } = getInventoryPresentation(semanticIdx.state,locale);
   const indexBusy = ['building', 'checking', 'reconciling'].includes(semanticIdx.state.status);
   async function checkInventory() {
     if (!semanticIdx || indexBusy || checkingRef.current) return;
     checkingRef.current = true;
     setCheckingInventory(true);
     setInventoryCheckFailed(false);
-    try { await semanticIdx.reconcileNow(); }
+    try { const result=await semanticIdx.reconcileNow();if(result.status==='error')setInventoryCheckFailed(true); }
     catch { setInventoryCheckFailed(true); }
     finally { checkingRef.current = false; setCheckingInventory(false); }
   }
@@ -60,7 +63,7 @@ export function SemanticIndexSettingsPanel() {
             style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
           >
             <span className="small" style={{ fontWeight: 600 }}>
-              Local Semantic Index (Rebuildable Derived Cache)
+              {t('index.title')}
             </span>
             <span
               className={resolveSemanticIndexStatusTagClass(semanticIdx.state.status)}
@@ -68,10 +71,11 @@ export function SemanticIndexSettingsPanel() {
               role="status"
               aria-live="polite"
             >
-              {semanticIdx.state.statusLabel}
+              {semanticIdx.state.status==='ready'?t('index.readyCoverage'):t(`index.status.${semanticIdx.state.status}`)}
             </span>
           </div>
 
+          <p className="small muted">{t('index.purpose')}</p>
           <label className="checkbox-row small">
             <input
               type="checkbox"
@@ -84,34 +88,34 @@ export function SemanticIndexSettingsPanel() {
               onChange={(e) => void semanticIdx.setPersistenceEnabled(e.target.checked)}
             />
             <span>
-              Persist approved Lexicon &amp; Phrasebank vectors locally (separate
-              IndexedDB cache · Discover candidates &amp; queries stay RAM-only)
+              {t('index.persist')}
             </span>
           </label>
 
+          <p className="small muted">{t('index.persistBody')}</p>
           <div className="settings-index-coverage stack-sm" data-testid="semantic-index-coverage">
             <p className="small muted" role="status" data-testid="semantic-index-inventory-status">
-              {inventoryCheckFailed ? 'Inventory check failed; retry before relying on counts.' : inventoryLabel}
+              {inventoryCheckFailed ? t('index.checkFailed') : inventoryLabel}
             </p>
             {inventoryStatus === 'known' && !inventoryCheckFailed && (
               <>
-                <p className="small muted">Last inventory reconciliation: {semanticIdx.state.lastReconciledIso}</p>
+                <p className="small muted">{t('index.last')} {semanticIdx.state.lastReconciledIso}</p>
                 {[
-                  ['Concepts', semanticIdx.state.collections.lexiconConcepts],
-                  ['Expressions', semanticIdx.state.collections.lexiconExpressions],
-                  ['Phrases', semanticIdx.state.collections.phrasebankEntries],
-                  ['Editorial rules', semanticIdx.state.collections.phrasebankRules],
+                  [t('backup.conceptCount'), semanticIdx.state.collections.lexiconConcepts],
+                  [t('backup.expressionCount'), semanticIdx.state.collections.lexiconExpressions],
+                  [t('index.phrases'), semanticIdx.state.collections.phrasebankEntries],
+                  [t('index.rules'), semanticIdx.state.collections.phrasebankRules],
                 ].map(([label, counts]) => {
                   const item = counts as SemanticCollectionCounts;
                   return (
                     <div className="settings-index-row" key={String(label)}>
                       <strong>{String(label)}</strong>
-                      <span className="mono">{item.indexed}/{item.eligible}</span>
+                      <span className="mono">{item.eligible>0?`${item.indexed}/${item.eligible}`:t('index.noEligible')}</span>
                       {item.eligible > 0 ? (
-                        <progress aria-label={String(label) + ' index coverage'} value={item.indexed} max={item.eligible} />
-                      ) : <span className="muted small">No eligible records</span>}
+                        <progress aria-label={String(label) + ' · ' + t('settings.coverage')} value={item.indexed} max={item.eligible} />
+                      ) : null}
                       <span className="muted small settings-index-detail">
-                        {item.pending} pending · {item.running} running · {item.skipped} skipped · {item.failed} failed · {item.cancelled} cancelled
+                        {item.pending} {t('index.count.pending')} · {item.running} {t('index.count.running')} · {item.skipped} {t('index.count.skipped')} · {item.failed} {t('index.count.failed')} · {item.cancelled} {t('index.count.cancelled')}
                       </span>
                       {Object.keys(item.skippedReasons).length > 0 && (
                         <span className="muted small settings-index-detail">
@@ -122,17 +126,17 @@ export function SemanticIndexSettingsPanel() {
                   );
                 })}
                 <p className="small muted">
-                  Reused: {semanticIdx.state.durableTotals.validReused} · Newly indexed: {semanticIdx.state.durableTotals.newlyIndexed}
+                  {t('index.reused')} {semanticIdx.state.durableTotals.validReused} · {t('index.new')} {semanticIdx.state.durableTotals.newlyIndexed}
                 </p>
               </>
             )}
             <p className="small muted">
-              Discover (RAM): {semanticIdx.state.discoverSessionContext?.sessionRunId
-                ? semanticIdx.state.collections.discoverGroups.indexed + '/' + semanticIdx.state.collections.discoverGroups.eligible + ' tracked groups (index accounting only)'
-                : 'No active indexed run'} · Query vectors remain in memory only.
+              {t('index.discover')} {semanticIdx.state.discoverSessionContext?.sessionRunId
+                ? semanticIdx.state.collections.discoverGroups.indexed + '/' + semanticIdx.state.collections.discoverGroups.eligible + t('index.tracked')
+                : t('index.noRun')} · {t('index.queryRam')}
             </p>
             {semanticIdx.state.status === 'partial' && (
-              <div className="banner banner-warning small">Partial index — only compatible valid vectors contribute to combined search.</div>
+              <div className="banner banner-warning small">{t('index.partial')}</div>
             )}
           </div>
 
@@ -142,7 +146,7 @@ export function SemanticIndexSettingsPanel() {
               style={{ color: 'var(--amber)' }}
               data-testid="semantic-index-storage-error"
             >
-              {semanticIdx.state.storageError}
+              {t('index.storageError')}
             </div>
           )}
 
@@ -152,7 +156,7 @@ export function SemanticIndexSettingsPanel() {
               style={{ color: 'var(--danger)' }}
               data-testid="semantic-index-error"
             >
-              {semanticIdx.state.errorMessage}
+              {t('index.error')}
             </div>
           )}
 
@@ -160,7 +164,7 @@ export function SemanticIndexSettingsPanel() {
             <button type="button" className="btn btn-sm" data-testid="semantic-index-check-inventory-btn"
               disabled={indexBusy || confirmClearIndexOpen || checkingInventory}
               onClick={() => void checkInventory()}>
-              {checkingInventory ? 'Checking inventory…' : 'Check eligible records'}
+              {checkingInventory ? t('index.checking') : t('index.check')}
             </button>
             {semanticIdx.state.status !== 'building' ? (
               <button
@@ -171,8 +175,8 @@ export function SemanticIndexSettingsPanel() {
                 onClick={() => void semanticIdx.buildOrUpdateIndex()}
               >
                 {semanticIdx.state.durableTotals.indexed > 0
-                  ? 'Update semantic index'
-                  : 'Build semantic index'}
+                  ? t('index.update')
+                  : t('index.build')}
               </button>
             ) : (
               <button
@@ -181,7 +185,7 @@ export function SemanticIndexSettingsPanel() {
                 data-testid="semantic-index-cancel-btn"
                 onClick={() => semanticIdx.cancelJob()}
               >
-                Cancel indexing
+                {t('index.cancel')}
               </button>
             )}
 
@@ -196,7 +200,7 @@ export function SemanticIndexSettingsPanel() {
                   data-testid="semantic-index-retry-btn"
                   onClick={() => void semanticIdx.retryFailedOrMissing()}
                 >
-                  Retry missing / failed
+                  {t('index.retry')}
                 </button>
               )}
 
@@ -211,7 +215,7 @@ export function SemanticIndexSettingsPanel() {
                   data-testid="semantic-index-clear-btn"
                   onClick={() => setConfirmClearIndexOpen(true)}
                 >
-                  Clear derived index
+                  {t('index.clear')}
                 </button>
               )}
 
@@ -222,7 +226,7 @@ export function SemanticIndexSettingsPanel() {
                 data-testid="semantic-index-clear-confirmation"
               >
                 <span className="small" style={{ color: 'var(--danger)' }}>
-                  Clear derived vectors only (model files &amp; canonical Lexicon/Phrasebank untouched)?
+                  {t('index.clearBody')}
                 </span>
                 <button
                   type="button"
@@ -233,7 +237,7 @@ export function SemanticIndexSettingsPanel() {
                     await semanticIdx.clearDerivedIndex(true);
                   }}
                 >
-                  Confirm clear
+                  {t('index.confirm')}
                 </button>
                 <button
                   type="button"
@@ -241,16 +245,14 @@ export function SemanticIndexSettingsPanel() {
                   data-testid="semantic-index-cancel-clear-btn"
                   onClick={() => setConfirmClearIndexOpen(false)}
                 >
-                  Keep index
+                  {t('index.keep')}
                 </button>
               </div>
             )}
           </div>
 
           <div className="muted" style={{ fontSize: '0.72rem' }}>
-            {runtimeState.status !== 'ready'
-              ? 'Load the local runtime in Local Models to build/update vectors. Deterministic exact & lexical retrieval remains active offline.'
-              : `Ready on ${runtimeState.backend.toUpperCase()} · Unchanged valid vectors can be reused; cross-reload reuse requires opted-in persistence.`}
+            {runtimeState.status!=='ready'?t('index.loadNeeded'):runtimeState.backend.toUpperCase()+' · '+t('index.reuseBody')}
           </div>
         </div>
   );

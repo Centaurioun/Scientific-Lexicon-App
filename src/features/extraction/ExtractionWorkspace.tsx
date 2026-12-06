@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentStorageNotice } from '@/features/ui-locale/controller-notice-copy';
+import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-matcher';
 import { BrowserLocalNlpEngine } from '@/adapters/nlp/wink-engine';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -153,6 +155,7 @@ const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
 ];
 
 export function ExtractionWorkspace() {
+  const { t, locale } = useUiLocale();
   const documentContext = useDocumentContext();
   const globalSearch = useOptionalGlobalSearch();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
@@ -168,7 +171,7 @@ export function ExtractionWorkspace() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [processingLimits, setProcessingLimits] = useState<ProcessingLimits>(DEFAULT_PROCESSING_LIMITS);
   const [processingLimitsReady, setProcessingLimitsReady] = useState(false);
-  const [processingLimitsNotice, setProcessingLimitsNotice] = useState<string | null>(null);
+  const [processingLimitsNotice, setProcessingLimitsNotice] = useState<import('@/features/ui-locale/locale-catalog').UiMessageKey | null>(null);
 
   // UXP-04: advanced analysis controls are explicit and initially collapsed.
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
@@ -354,9 +357,9 @@ export function ExtractionWorkspace() {
     setProcessingLimits(result.limits);
     setProcessingLimitsNotice(
       result.status === 'invalid'
-        ? 'Saved processing preferences were invalid; authorized defaults are active.'
+        ? 'limits.savedInvalid'
         : result.status === 'unavailable'
-          ? 'Browser preference storage is unavailable; authorized defaults are active for this page.'
+          ? 'limits.storageUnavailable'
           : null,
     );
     setProcessingLimitsReady(true);
@@ -426,7 +429,7 @@ export function ExtractionWorkspace() {
     clearActiveRunForPolicyChange();
     setProcessingLimits(saved);
     setStatusNotice(null);
-    setProcessingLimitsNotice('Processing limits saved for this browser only.');
+    setProcessingLimitsNotice('limits.saved');
   };
 
   const handleGrammarModeChange = (nextMode: CandidateGrammarMode) => {
@@ -509,6 +512,12 @@ export function ExtractionWorkspace() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    // File chooser accept is only a hint; enforce the admitted extensions before
+    // invalidating the existing document, run or draft. DOCX remains unsupported.
+    if (!/\.(txt|md|markdown)$/i.test(file.name)) {
+      setAnalysisError('Unsupported source document format. Select UTF-8 TXT or Markdown (.md or .markdown).');
+      return;
+    }
 
     abortRef.current?.abort();
     abortRef.current = null;
@@ -1901,98 +1910,50 @@ export function ExtractionWorkspace() {
       <main className="workspace-container-wide stack-md discover-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
-            <p className="eyebrow">LOCAL SCIENTIFIC TERMINOLOGY DISCOVERY</p>
-            <h1>Discover terminology</h1>
+            <p className="eyebrow">{t('discover.b03.localScientificTerminologyDiscovery')}</p>
+            <h1>{t('nav.discover')}</h1>
             <p className="muted small">
-              Analyze locally, inspect occurrences in context, and review terminology before saving.
-              Temporary source by default; no external transfer without explicit opt-in consent.
+              {t('discover.b03.analyzeLocallyInspectOccurrencesInContext')}
             </p>
-          </div>
-          <div className="row-inline">
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="toggle-advanced-settings-btn"
-              aria-expanded={showAdvancedSettings}
-              onClick={() => setShowAdvancedSettings((v) => !v)}
-            >
-              {showAdvancedSettings
-                ? 'Hide Processing Limits & Grammar Settings'
-                : 'Show Processing Limits & Grammar Settings'}
-            </button>
-            <span className="tag">Session-only default</span>
-            <span className="tag tag-amber">Unvalidated ATE (pre-G5)</span>
           </div>
         </div>
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>Local storage unavailable:</strong> {storageError}
+            <strong>{t('closure.storageUnavailable')}</strong> {presentStorageNotice(locale, storageError)}
           </div>
         )}
 
         {analysisError && (
           <div className="banner banner-error" role="alert">
-            {analysisError}
+            {presentScientificWorkflowError(locale, analysisError)}
           </div>
         )}
 
         {statusNotice && (
           <div className="banner banner-success" role="status">
-            {statusNotice}
+            {presentScientificWorkflowNotice(locale, statusNotice)}
           </div>
         )}
 
         {runIsStale && (
           <div className="banner banner-warning" role="alert">
-            <strong>Library revision changed:</strong> This extraction run reflects Rev{' '}
-            {run?.libraryRevision}, while your library is now at Rev {snapshot?.libraryRevision}.
-            Re-analyze locally before proposing new library writes so matched states stay current.
+            <strong>{t('closure.discover.revision')}</strong> {t('closure.discover.revisionBody').replace('{run}', String(run?.libraryRevision ?? '—')).replace('{current}', String(snapshot?.libraryRevision ?? '—'))}
           </div>
         )}
 
-        {run && <div className="banner banner-warning small" role="note" data-testid="discover-invalidation-warning">Editing the source or analysis policy invalidates this run and can discard unsaved selections and staged review. Finish reviewing changes first. Switching Research / Reading or changing display filters does not clear the run.</div>}
+        {run && <div className="banner banner-warning small" role="note" data-testid="discover-invalidation-warning">{t('discover.b03.editingTheSourceOrAnalysisPolicy')}</div>}
 
-        {showAdvancedSettings && (
-          <>
-            <ProcessingLimitsPanel
-              limits={processingLimits}
-              disabled={!processingLimitsReady || analyzing || applying}
-              notice={processingLimitsNotice}
-              onSave={handleSaveProcessingLimits}
-            />
-
-            <RankingControls
-              grammarMode={grammarMode}
-              inputFormat={inputFormat}
-              rankMode={rankMode}
-              groupedView={groupedView}
-              enableEnglishAdvisoryMorphology={enableEnglishAdvisoryMorphology}
-              enableAcademicMarkupExclusion={enableAcademicMarkupExclusion}
-              dictionaryPack={dictionaryPack}
-              usePackAsHints={usePackAsHints}
-              packError={packError}
-              disabled={!processingLimitsReady || analyzing || applying}
-              onGrammarModeChange={handleGrammarModeChange}
-              onInputFormatChange={handleInputFormatChange}
-              onRankModeChange={(nextRank) => setRankMode(nextRank)}
-              onGroupedViewChange={(grouped) => setGroupedView(grouped)}
-              onEnableEnglishAdvisoryMorphologyChange={handleEnableEnglishAdvisoryMorphologyChange}
-              onEnableAcademicMarkupExclusionChange={handleEnableAcademicMarkupExclusionChange}
-              onDictionaryPackUpload={(file) => void handleDictionaryPackUpload(file)}
-              onClearDictionaryPack={handleClearDictionaryPack}
-              onUsePackAsHintsChange={handleUsePackAsHintsChange}
-            />
-          </>
-        )}
 
         {run && <div className="row-inline" style={{justifyContent:'space-between'}}>
-          <button type="button" className="btn btn-sm" data-testid="discover-toggle-source-setup" aria-expanded={!sourceSetupCollapsed} aria-controls="discover-source-setup" onClick={() => setSourceSetupCollapsed(value => !value)}>{sourceSetupCollapsed ? 'Show source setup' : 'Collapse source setup'}</button>
+          <button type="button" className="btn btn-sm" data-testid="discover-toggle-source-setup" aria-expanded={!sourceSetupCollapsed} aria-controls="discover-source-setup" onClick={() => setSourceSetupCollapsed(value => !value)}>{sourceSetupCollapsed ? (t('discover.b03.showSourceSetup')) : (t('discover.b03.collapseSourceSetup'))}</button>
           <span className="small muted">{run.text.length.toLocaleString('en-US')} UTF-16 chars · existing analysis</span>
         </div>}
         <div id="discover-source-setup" hidden={Boolean(run && sourceSetupCollapsed)}>
         <DiscoverDocumentSetup
           processingLimits={processingLimits}
+          inputFormat={inputFormat}
+          onInputFormatChange={handleInputFormatChange}
           sourceLanguage={sourceLanguage}
           researchField={researchField}
           documentScope={documentScope}
@@ -2043,6 +2004,44 @@ export function ExtractionWorkspace() {
           onClearSession={handleClearSession}
         />
         </div>
+        <div className="row-inline" style={{flexWrap:'wrap'}}>
+          <button type="button" className="btn btn-sm" data-testid="toggle-advanced-settings-btn"
+            aria-expanded={showAdvancedSettings} onClick={()=>setShowAdvancedSettings(v=>!v)}>
+            {showAdvancedSettings ? (t('discover.b03.hideAdvancedAnalysisSettings')) : (t('discover.b03.advancedAnalysisSettings'))}
+          </button>
+          <span className="small muted">{t('discover.b03.termSuggestionsRequireScientificReviewAccuracy')}</span>
+        </div>
+        {showAdvancedSettings && (
+          <>
+            <ProcessingLimitsPanel
+              limits={processingLimits}
+              disabled={!processingLimitsReady || analyzing || applying}
+              notice={processingLimitsNotice}
+              onSave={handleSaveProcessingLimits}
+            />
+
+            <RankingControls
+              grammarMode={grammarMode}
+              inputFormat={inputFormat}
+              rankMode={rankMode}
+              groupedView={groupedView}
+              enableEnglishAdvisoryMorphology={enableEnglishAdvisoryMorphology}
+              enableAcademicMarkupExclusion={enableAcademicMarkupExclusion}
+              dictionaryPack={dictionaryPack}
+              usePackAsHints={usePackAsHints}
+              packError={packError}
+              disabled={!processingLimitsReady || analyzing || applying}
+              onGrammarModeChange={handleGrammarModeChange}
+              onRankModeChange={(nextRank) => setRankMode(nextRank)}
+              onGroupedViewChange={(grouped) => setGroupedView(grouped)}
+              onEnableEnglishAdvisoryMorphologyChange={handleEnableEnglishAdvisoryMorphologyChange}
+              onEnableAcademicMarkupExclusionChange={handleEnableAcademicMarkupExclusionChange}
+              onDictionaryPackUpload={(file) => void handleDictionaryPackUpload(file)}
+              onClearDictionaryPack={handleClearDictionaryPack}
+              onUsePackAsHintsChange={handleUsePackAsHintsChange}
+            />
+          </>
+        )}
 
         {/* Results full-width 3-pane scientific workspace */}
         {run && snapshot && (
@@ -2069,7 +2068,7 @@ export function ExtractionWorkspace() {
               <div className="collapsible-drawer-header">
                 <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
                   <label htmlFor="scientific-quality-filter-select" className="small">
-                    <strong>Scientific candidate filter:</strong>
+                    <strong>{t('discover.qualityFilter')}</strong>
                   </label>
                   <select
                     id="scientific-quality-filter-select"
@@ -2081,18 +2080,18 @@ export function ExtractionWorkspace() {
                       setQualityFilter(e.target.value as ScientificQualityFilterMode)
                     }
                   >
-                    <option value="all">All extracted candidates (unfiltered)</option>
+                    <option value="all">{t('discover.allCandidates')}</option>
                     <option value="hide-low-priority-noise">
-                      Hide low-priority generic prose noise
+                      {t('discover.hideNoise')}
                     </option>
                     <option value="scientific-and-symbols-only">
-                      Scientific terms &amp; symbols/formulas only
+                      {t('discover.scientificOnly')}
                     </option>
                     <option value="academic-phrases-only">
-                      Academic phrase candidates only
+                      {t('discover.phrasesOnly')}
                     </option>
                     <option value="low-priority-noise-only">
-                      Inspect low-priority generic noise only
+                      {t('discover.noiseOnly')}
                     </option>
                   </select>
 
@@ -2103,7 +2102,7 @@ export function ExtractionWorkspace() {
                       checked={prioritizeScientificQuality}
                       onChange={(e) => setPrioritizeScientificQuality(e.target.checked)}
                     />
-                    <span>Prioritize scientific specificity &amp; technical symbols</span>
+                    <span>{t('discover.priority')}</span>
                   </label>
                 </div>
 
@@ -2114,7 +2113,7 @@ export function ExtractionWorkspace() {
                   <span className="small muted" data-testid="discover-semantic-status">
                     {semanticIdx
                       ? `Local retrieval: Lexicon ${semanticIdx.state.collections.lexiconConcepts.indexed}/${semanticIdx.state.collections.lexiconConcepts.eligible} concepts · Discover (RAM) ${semanticIdx.state.collections.discoverGroups.indexed}/${allRunReviewGroups.length} groups`
-                      : 'Exact & deterministic lexical retrieval active locally (paid remote embeddings retired).'}
+                      : t('discover.lexicalOnly')}
                   </span>
                   {semanticIdx && (
                     <button
@@ -2145,11 +2144,11 @@ export function ExtractionWorkspace() {
                       }
                       title={
                         localRuntimeReady
-                          ? 'Index all eligible candidate groups from this Discover run into RAM only (never persisted)'
-                          : 'Load the local EmbeddingGemma 2 runtime in AI Settings first'
+                          ? t('discover.indexRunHelp')
+                          : t('retrieval.loadHelp')
                       }
                     >
-                      Index active run locally (RAM only)
+                      {t('discover.indexRun')}
                     </button>
                   )}
                 </div>
@@ -2173,17 +2172,17 @@ export function ExtractionWorkspace() {
                   <div>
                     <p className="status-label">
                       {primaryLayout === 'reading'
-                        ? 'READING MODE · SYNCHRONIZED SHORTLIST'
-                        : 'CANDIDATE & AI REVIEW WORKSPACE'}
+                        ? t('discover.readingShortlist')
+                        : t('discover.reviewWorkspace')}
                     </p>
                     <h2 id="candidate-review-heading">
                       {groupedView
-                        ? 'Compact review groups'
-                        : 'Discovered & matched occurrences'}
+                        ? t('discover.compactGroups')
+                        : t('discover.matchedOccurrences')}
                     </h2>
                   </div>
                   <div className="row-inline">
-                    <div className="tabs" role="group" aria-label="Discover center workspace mode">
+                    <div className="tabs" role="group" aria-label={t('discover.centerMode')}>
                       <button
                         type="button"
                         className="tab-btn"
@@ -2191,7 +2190,7 @@ export function ExtractionWorkspace() {
                         aria-pressed={!aiAssistanceOpen}
                         onClick={() => setCenterViewMode('candidates')}
                       >
-                        Manual &amp; Bulk Review
+                        {t('discover.manualBulk')}
                       </button>
                       <button
                         type="button"
@@ -2200,10 +2199,10 @@ export function ExtractionWorkspace() {
                         aria-pressed={aiAssistanceOpen}
                         onClick={() => setCenterViewMode(aiAssistanceOpen ? 'candidates' : 'ai-review')}
                       >
-                        AI Review
+                        {t('discover.aiReview')}
                       </button>
                     </div>
-                    <span className="tag tag-mono">{run.algorithmVersion}</span>
+                    <details className="small"><summary>{t('shell.details')}</summary><span className="mono">{run.algorithmVersion}</span></details>
                   </div>
                 </div>
 
@@ -2222,7 +2221,7 @@ export function ExtractionWorkspace() {
                         )
                       }
                     >
-                      Select as source document for Academic Studio
+                      {t('discover.shareSource')}
                     </button>
                     <button
                       type="button"
@@ -2237,14 +2236,8 @@ export function ExtractionWorkspace() {
                         )
                       }
                     >
-                      Select as target document for Academic Studio
+                      {t('discover.shareTarget')}
                     </button>
-                    <Link className="button button-ghost" href="/turkish">
-                      Open Turkish analysis
-                    </Link>
-                    <Link className="button button-ghost" href="/writing-qa">
-                      Open Writing QA &amp; alignment
-                    </Link>
                   </div>
                 )}
 
@@ -2287,14 +2280,14 @@ export function ExtractionWorkspace() {
                   />
                 </div>
 
-                <div className="tabs" role="tablist" aria-label="Candidate state filter">
+                <div className="tabs" role="tablist" aria-label={t('discover.stateFilter')}>
                   {(
                     [
-                      ['all', `All (${run.occurrences.length})`],
-                      ['new-candidate', `New candidates (${counts.newCand})`],
-                      ['known-form', `Known forms (${counts.known})`],
-                      ['ambiguous', 'Ambiguous'],
-                      ['possible-new-form', 'Possible new'],
+                      ['all', `${t('discover.topAll')} (${run.occurrences.length})`],
+                      ['new-candidate', `${t('discover.b03.newCandidates')} (${counts.newCand})`],
+                      ['known-form', `${t('discover.b03.knownForms')} (${counts.known})`],
+                      ['ambiguous', t('discover.ambiguousTab')],
+                      ['possible-new-form', t('discover.possibleNewTab')],
                     ] as const
                   ).map(([value, label], index) => (
                     <button
@@ -2318,7 +2311,7 @@ export function ExtractionWorkspace() {
                 {rankingError ? (
                   <div className="banner banner-error stack-sm" role="alert">
                     <div>
-                      <strong>Ranking bound exceeded:</strong> {rankingError}
+                      <strong>{t('discover.rankingBound')}</strong> {presentScientificWorkflowError(locale, rankingError)}
                     </div>
                     <div className="row-inline">
                       <button
@@ -2326,14 +2319,14 @@ export function ExtractionWorkspace() {
                         className="btn btn-sm"
                         onClick={() => setRankMode('source-order')}
                       >
-                        Switch to source-order
+                        {t('discover.switchSourceOrder')}
                       </button>
                       <button
                         type="button"
                         className="btn btn-sm"
                         onClick={() => setRankMode('frequency')}
                       >
-                        Switch to frequency
+                        {t('discover.switchFrequency')}
                       </button>
                     </div>
                   </div>
