@@ -558,13 +558,13 @@ export function EnrichmentWorkspace() {
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>Local storage unavailable:</strong> {storageError}
+            <strong>{t('closure.storageUnavailable')}</strong> {storageError}
           </div>
         )}
 
         {viewState.actionError && (
           <div className="banner banner-error" data-testid="enrichment-error-banner" role="alert">
-            <strong>Action blocked:</strong> {viewState.actionError}
+            <strong>{t('closure.review.blocked')}</strong> {viewState.actionError}
           </div>
         )}
 
@@ -812,9 +812,7 @@ export function EnrichmentWorkspace() {
                     Related Existing Lexicon Terms (Read-Only Local Context · Zero External Fetch)
                   </strong>
                   <p className="muted small" style={{ margin: 0 }}>
-                    Inspect related approved Lexicon concepts before preparing missing-field tasks.
-                    Read-only inspection never alters target selection, evidence, provenance, or
-                    canonical records.
+                    {t('closure.review.relatedBody')}
                   </p>
                 </div>
                 <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
@@ -927,7 +925,7 @@ export function EnrichmentWorkspace() {
 
               {!relatedRetrievalReport || relatedRetrievalReport.suggestions.length === 0 ? (
                 <p className="muted small" style={{ margin: 0 }}>
-                  No related active Lexicon concepts above similarity threshold.
+                  {t('closure.review.noRelated')}
                 </p>
               ) : (
                 <div className="stack-xs">
@@ -1152,10 +1150,10 @@ export function EnrichmentWorkspace() {
               <div className="stack-sm" data-testid="f4-packet-preview">
                 <div className="banner banner-info small">
                   <div>
-                    <strong>Task ID:</strong> <span className="mono">{viewState.packet.taskId}</span> ·{' '}
-                    <strong>Digest:</strong>{' '}
+                    <strong>{t('closure.review.taskId')}</strong> <span className="mono">{viewState.packet.taskId}</span> ·{' '}
+                    <strong>{t('closure.review.digest')}</strong>{' '}
                     <span className="mono">{viewState.packet.taskDigest.slice(0, 16)}…</span> ·{' '}
-                    <strong>Size:</strong> {viewState.packetByteLength} bytes
+                    {t('closure.review.size').replace('{count}', () => String(viewState.packetByteLength))}
                   </div>
                   <div style={{ marginTop: '0.25rem' }}>
                     {viewState.packet.externalUsageInstructions}
@@ -1390,7 +1388,7 @@ export function EnrichmentWorkspace() {
                       disabled={safeComparisonPage <= 1}
                       onClick={() => setComparisonPage(safeComparisonPage - 1)}
                     >
-                      Previous comparison page
+                      {t('closure.review.prev')}
                     </button>
                     <button
                       type="button"
@@ -1398,7 +1396,7 @@ export function EnrichmentWorkspace() {
                       disabled={safeComparisonPage >= comparisonTotalPages}
                       onClick={() => setComparisonPage(safeComparisonPage + 1)}
                     >
-                      Next comparison page
+                      {t('closure.review.next')}
                     </button>
                   </div>
                 </div>

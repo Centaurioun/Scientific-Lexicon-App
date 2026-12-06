@@ -439,14 +439,13 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
 
       {task==='backup' && migrationInspection?.status === 'migration-required-v1' && (
         <div className="setup-card stack-sm" data-testid="v1-migration-preview">
-          <p className="status-label">EXPLICIT V1 → V2 MIGRATION</p>
+          <p className="status-label">{t('closure.backup.migration')}</p>
           <h3>{t('backup.migrationTitle')}</h3>
           <p className="muted small">
-            The populated v1 database remains read-only until you offer its verified backup and explicitly approve migration.
-            The migration rechecks the exact v1 digest inside the atomic upgrade; stale or blocked requests leave v1 intact.
+            {t('closure.backup.migrationBody')}
           </p>
-          <p className="mono small">V1 digest: {migrationInspection.v1Backup.digest}</p>
-          <p className="small">Backup {migrationInspection.v1SerializedBytes.toLocaleString()} bytes · projected v2 {migrationInspection.estimatedV2Bytes.toLocaleString()} bytes</p>
+          <p className="mono small">{t('closure.backup.v1Digest')} {migrationInspection.v1Backup.digest}</p>
+          <p className="small">{t('closure.backup.bytes').replace('{backup}', () => String(migrationInspection.v1SerializedBytes.toLocaleString())).replace('{projected}', () => String(migrationInspection.estimatedV2Bytes.toLocaleString()))}</p>
           {migrationInspection.blockReason && <p className="banner banner-error">{migrationInspection.blockReason}</p>}
           {migrationError && <p className="banner banner-error" role="alert">{migrationError}</p>}
           <div className="form-actions">
@@ -483,18 +482,15 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
         >
           <strong>{t('backup.coverage')}</strong>
           <div>
-            &bull; <strong>Canonical Lexicon Backup (<code>termforge-backup</code>):</strong>{' '}
-            Restorable JSON containing all concepts, expressions, relations, assertions, provenance,
-            retained sources, and audit history.
+            &bull; <strong>{t('closure.backup.lexicon')}<code>termforge-backup</code>):</strong>{' '}
+            {t('closure.backup.lexiconBody')}
           </div>
           <div>
-            &bull; <strong>Versioned Workspace Bundle (<code>termforge-workspace-bundle</code> v1):</strong>{' '}
-            Packages the Lexicon backup plus your locally saved Phrasebank snapshot (when present)
-            with independent SHA-256 digests.
+            &bull; <strong>{t('closure.backup.bundle')}<code>termforge-workspace-bundle</code> v1):</strong>{' '}
+            {t('closure.backup.bundleBody')}
           </div>
           <div className="muted">
-            &bull; <strong>Excluded by design:</strong> Temporary session documents, unapproved AI
-            drafts, model files, derived semantic caches, session credentials and presentation exports (which are not restorable backups).
+            &bull; <strong>{t('closure.backup.excluded')}</strong> {t('closure.backup.excludedBody')}
           </div>
         </div>
         <p className="muted small" style={{ margin: 0 }}>
@@ -556,9 +552,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
 
         {!targetIsEmpty && snapshot && (
           <div className="banner banner-info">
-            Current library is non-empty (Rev {snapshot.libraryRevision}, {snapshot.concepts.length}{' '}
-            concepts). A validated target file does not overwrite it; replacement and reset remain
-            blocked until the separate current-library backup and confirmation steps are complete.
+            {t('closure.backup.nonempty').replace('{revision}', () => String(snapshot.libraryRevision)).replace('{count}', () => String(snapshot.concepts.length))}
           </div>
         )}
 

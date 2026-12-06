@@ -70,7 +70,7 @@ export function StagedCurationCartPanel({
           </span>
           {retainedRunLink && retainedRunLink.forRunId === run.id && (
             <span className="tag tag-indigo" data-testid="active-retained-link-badge">
-              Linked to retained source {retainedRunLink.documentId.slice(0, 8)}
+              {t('closure.cart.retained')} {retainedRunLink.documentId.slice(0, 8)}
             </span>
           )}
         </div>

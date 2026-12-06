@@ -369,9 +369,9 @@ export function TurkishWorkspace() {
             {documentContext.source && (
               <div className="row-inline">
                 <button type="button" className="button button-secondary" onClick={() => { controller.setFormat(documentContext.source!.parsedDocument.format as TurkishDocumentFormat); controller.setText(documentContext.source!.parsedDocument.text); }}>
-                  Use shared document ({documentContext.source.parsedDocument.text.length.toLocaleString('en-US')} UTF-16 chars)
+                  {ui('closure.turkish.shared').replace('{count}', String(documentContext.source.parsedDocument.text.length.toLocaleString(locale)))}
                 </button>
-                <button type="button" className="button button-ghost" onClick={() => documentContext.clear('source')}>Clear shared context</button>
+                <button type="button" className="button button-ghost" onClick={() => documentContext.clear('source')}>{ui('closure.turkish.clear')}</button>
               </div>
             )}
             <div className="field">
@@ -383,7 +383,7 @@ export function TurkishWorkspace() {
                 data-testid="tr-text-input"
                 value={state.text}
                 onChange={(e) => controller.setText(e.target.value)}
-                placeholder="Örn: periodontal bağın, CD4+ ve p53 değerlendirildi..."
+                placeholder={ui('closure.turkish.example')}
               />
             </div>
 

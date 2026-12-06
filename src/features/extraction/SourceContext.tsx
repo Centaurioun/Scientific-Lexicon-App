@@ -160,7 +160,7 @@ export const SourceContext = memo(function SourceContext({
               }}
             >
               <option value="" disabled>
-                Jump to section ({parsedDocument.sections.length})…
+                {t('source.jumpSection')} ({parsedDocument.sections.length})…
               </option>
               {parsedDocument.sections.map((sec, idx) => (
                 <option key={`${sec.kind}-${sec.start}-${idx}`} value={sec.start}>

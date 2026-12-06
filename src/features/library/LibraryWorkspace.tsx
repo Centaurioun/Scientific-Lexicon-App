@@ -601,8 +601,7 @@ export function LibraryWorkspace() {
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>Local storage unavailable:</strong> {storageError}. TermForge never silently
-            falls back to in-memory storage; resolve browser storage permissions before saving.
+            <strong>{t('closure.storageUnavailable')}</strong> {storageError}. {t('closure.library.noFallback')}
           </div>
         )}
 
@@ -610,7 +609,7 @@ export function LibraryWorkspace() {
           <div className="banner banner-error" role="alert">
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
               <span>
-                <strong>Write rejected:</strong> {actionError}
+                <strong>{t('closure.library.rejected')}</strong> {actionError}
               </span>
               <button
                 type="button"

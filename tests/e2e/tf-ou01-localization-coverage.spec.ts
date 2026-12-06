@@ -182,3 +182,20 @@ test('Phrasebank filter labels switch without changing selected enum or literal 
   await expect(register).toHaveValue('technical-methods');
   await expect(page.getByTestId('phrase-search-input')).toHaveValue('p53 P53 İ');
 });
+
+test('Backup coverage disclosure follows locale and preserves contract tags without a recovery action', async ({ page }) => {
+  await page.goto('/exchange');
+  await page.getByTestId('ui-locale-en').click();
+  await page.locator('#data-task-backup').click();
+  const coverage = page.getByTestId('backup-coverage-summary');
+  await expect(coverage).toContainText('Canonical Lexicon Backup');
+  await expect(coverage).toContainText('termforge-backup');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(coverage).toContainText('Kanonik Terim Sözlüğü yedeği');
+  await expect(coverage).toContainText('termforge-backup');
+  await expect(coverage).toContainText('termforge-workspace-bundle');
+  await expect(coverage).toContainText('geri yüklenebilir yedek değildir');
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(coverage).toContainText('Canonical Lexicon Backup');
+});

@@ -31,3 +31,20 @@ Audited baseline: `e0e0b9b4e5769a21e7764c903b23e787da6fbdf5`. All 65 src/**/*.ts
 - src/features/library/DuplicateReviewPanel.tsx: 12 → 0 candidate lines under same heuristic.
 
 All other 45 TSX files had zero candidates under this limited heuristic, not proof of complete translation. Preserve exact IDs, raw user/source/scientific text, provider output, immutable export/backup tags and digests. Known residuals also include QA morphology/abbreviation/cross-segment rationale variants, unrecognized engine messages, controller error paths, and positive browser semantic opt-in/invalidation checks. Native verification and independent review NOT RUN. This inventory is a working audit, not a closure receipt.
+
+## Slice 21 — remaining prioritized static presentation copy
+Base 80c5e1baf5dab582681efff67cd9adf88aa6bbeb.
+- src/components/LocalModelInstallCard.tsx: 3 → 0 candidate lines under same heuristic.
+- src/features/exchange/BackupPanel.tsx: 7 → 0 candidate lines under same heuristic.
+- src/features/extraction/CandidateTable.tsx: 2 → 0 candidate lines under same heuristic.
+- src/features/extraction/SourceContext.tsx: 1 → 0 candidate lines under same heuristic.
+- src/features/extraction/StagedCurationCartPanel.tsx: 1 → 0 candidate lines under same heuristic.
+- src/features/enrichment/EnrichmentWorkspace.tsx: 10 → 0 candidate lines under same heuristic.
+- src/features/extraction/ExtractionWorkspace.tsx: 3 → 0 candidate lines under same heuristic.
+- src/features/library/LibraryWorkspace.tsx: 2 → 0 candidate lines under same heuristic.
+- src/features/library/ConceptEditor.tsx: 5 → 0 candidate lines under same heuristic.
+- src/features/library/CurationPanel.tsx: 2 → 0 candidate lines under same heuristic.
+- src/features/turkish/TurkishWorkspace.tsx: 4 → 1 candidate lines under same heuristic.
+- src/features/phrasebank/PhrasebankWorkspacePanels.tsx: 7 → 0 candidate lines under same heuristic.
+- src/features/extraction/AiReviewPanel.tsx: 3 → 0 candidate lines under same heuristic.
+Fixed labels and bounded numeric summaries in these files; exact backup contract tags, scientific sample literals, raw packet instructions, identifiers and state transitions preserved. Explicit residuals: dynamic error and controller notices (including migration blocking reason, enrichment action errors, storage errors); source section fallback labels; phrasebank contextual and focus metadata; data intake synthetic fixture disclosure; curation decision labels; QA rationale residual variants; full dynamic family audit and native event-driven tests. No closure claim.

@@ -1912,7 +1912,7 @@ export function ExtractionWorkspace() {
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>Local storage unavailable:</strong> {storageError}
+            <strong>{t('closure.storageUnavailable')}</strong> {storageError}
           </div>
         )}
 
@@ -1930,9 +1930,7 @@ export function ExtractionWorkspace() {
 
         {runIsStale && (
           <div className="banner banner-warning" role="alert">
-            <strong>Library revision changed:</strong> This extraction run reflects Rev{' '}
-            {run?.libraryRevision}, while your library is now at Rev {snapshot?.libraryRevision}.
-            Re-analyze locally before proposing new library writes so matched states stay current.
+            <strong>{t('closure.discover.revision')}</strong> {t('closure.discover.revisionBody').replace('{run}', String(run?.libraryRevision ?? '—')).replace('{current}', String(snapshot?.libraryRevision ?? '—'))}
           </div>
         )}
 

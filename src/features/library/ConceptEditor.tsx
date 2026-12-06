@@ -198,7 +198,7 @@ export function ConceptEditor({
     };
     return (
       <section className="panel sticky-panel" aria-labelledby="metadata-editor-heading">
-        <p className="status-label">REVIEWED METADATA</p>
+        <p className="status-label">{t('closure.editor.metadata')}</p>
         <h2 id="metadata-editor-heading">{isConcept ? t('editor.editConcept')+' '+mode.concept.id.slice(0,8) : t('editor.editLexical')+' “'+mode.expression.text+'”'}</h2>
         {localError && <div className="banner banner-warning" role="alert">{localError}</div>}
         <form className="stack-md" onSubmit={(event) => void submitMetadata(event)}>
@@ -216,7 +216,7 @@ export function ConceptEditor({
               <label>{t('editor.alternates')}<textarea className="input" rows={3} value={alternateForms} onChange={(e) => setAlternateForms(e.target.value)} disabled={disabled} /></label>
               <label>{t('editor.blocked')}<textarea className="input" rows={3} value={blockedForms} onChange={(e) => setBlockedForms(e.target.value)} disabled={disabled} /></label>
               <label>{t('editor.reviewNote')}<textarea className="input" rows={3} value={lexicalNote} onChange={(e) => setLexicalNote(e.target.value)} disabled={disabled} /></label>
-              <p className="muted small">Classifications guide bounded advisory recognition only; they do not validate scientific meaning.</p>
+              <p className="muted small">{t('closure.editor.classification')}</p>
             </>
           )}
           <div className="form-actions"><button type="submit" className="btn btn-primary" disabled={disabled}>{t('editor.preview')}</button><button type="button" className="btn" onClick={onCancel} disabled={disabled}>{t('editor.close')}</button></div>
@@ -444,7 +444,7 @@ export function ConceptEditor({
                         data-testid={`switch-to-link-concept-${mc.conceptId.slice(0, 8)}`}
                         onClick={() => onSwitchToAddExpression(targetConcept)}
                       >
-                        Link to existing concept {mc.conceptId.slice(0, 8)} instead
+                        {t('closure.editor.link').replace('{id}', () => String(mc.conceptId.slice(0, 8)))}
                       </button>
                     )}
                   </div>
@@ -465,7 +465,7 @@ export function ConceptEditor({
                 data-testid="editor-homonym-override-input"
                 value={homonymOverrideReason}
                 onChange={(e) => setHomonymOverrideReason(e.target.value)}
-                placeholder="e.g., Distinct scientific meaning (Probing Depth vs Parkinson Disease)"
+                placeholder={t('closure.editor.homonym')}
                 disabled={disabled}
               />
             </div>
@@ -490,7 +490,7 @@ export function ConceptEditor({
             value={text}
             onChange={(event) => setText(event.target.value)}
             disabled={disabled}
-            placeholder="e.g., TNF-α, tümör nekroz faktörü alfa, CD4+, PD"
+            placeholder={t('closure.editor.example')}
             autoComplete="off"
           />
         </div>

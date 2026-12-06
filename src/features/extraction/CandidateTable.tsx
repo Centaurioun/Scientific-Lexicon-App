@@ -684,7 +684,7 @@ export function CandidateTable({
         }}
       >
         <label htmlFor="candidate-link-target-select" className="small" style={{ fontWeight: 600 }}>
-          Target concept for &ldquo;Link form&rdquo; actions:
+          {t('closure.candidate.target')}
         </label>
         <select
           id="candidate-link-target-select"
@@ -717,7 +717,7 @@ export function CandidateTable({
       </div>
 
       {onGroupedViewChange && (
-        <div className="tabs" role="group" aria-label="Candidate review display mode">
+        <div className="tabs" role="group" aria-label={t('closure.candidate.display')}>
           <button
             type="button"
             className="tab-btn"

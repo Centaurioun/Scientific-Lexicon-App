@@ -190,17 +190,13 @@ export function PhrasebankMetricsPanel({
         >
           <strong>
             {state.portableBudget.portableSaveable
-              ? 'Approaching portable save limit:'
-              : 'Portable JSON save limit exceeded (fail-closed):'}
+              ? t('closure.pb.approaching')
+              : t('closure.pb.exceeded')}
           </strong>{' '}
-          In-session state permits up to {PHRASEBANK_LIMITS.maxPhrases.toLocaleString('en-US')}{' '}
-          phrases / {PHRASEBANK_LIMITS.maxVariants.toLocaleString('en-US')} variants, whereas
-          portable workspace JSON files are capped at{' '}
-          {state.portableBudget.maxPortableChars.toLocaleString('en-US')} UTF-16 chars / 2 MiB
-          (current estimate: {state.portableBudget.estimatedChars.toLocaleString('en-US')} chars).{' '}
+          {t('closure.pb.budget').replace('{phrases}', String(PHRASEBANK_LIMITS.maxPhrases.toLocaleString('en-US'))).replace('{variants}', String(PHRASEBANK_LIMITS.maxVariants.toLocaleString('en-US'))).replace('{limit}', String(state.portableBudget.maxPortableChars.toLocaleString('en-US'))).replace('{estimate}', String(state.portableBudget.estimatedChars.toLocaleString('en-US')))}{' '}
           {state.portableBudget.portableSaveable
-            ? 'Save a portable workspace JSON or trim/archive entries before crossing 200,000 chars.'
-            : 'Portable JSON saving is blocked to prevent oversized files; CSV/Markdown/TXT presentation export and session clearing remain available.'}
+            ? t('closure.pb.trim')
+            : t('closure.pb.blocked')}
         </div>
       )}
     </>
@@ -230,8 +226,7 @@ export function PhrasebankProposalPreview({
             <div>
               <p className="status-label">{t('pb.previewLabel')}</p>
               <h2 id="proposal-preview-heading">
-                Confirm before applying to session workspace (Rev {workspace.workspaceRevision}{' '}
-                &rarr; Rev {workspace.workspaceRevision + 1})
+                {t('closure.pb.preview').replace('{before}', () => String(workspace.workspaceRevision)).replace('{after}', () => String(workspace.workspaceRevision + 1))}
               </h2>
             </div>
             <span className="tag tag-mono">
@@ -289,27 +284,23 @@ export function PhrasebankCanonicalLookup({
     <>
       {/* Read-only Canonical Library Lookup */}
       <section className="panel stack-sm" aria-labelledby="canonical-lookup-heading">
-        <p className="status-label">READ-ONLY CANONICAL CROSS-REFERENCE</p>
+        <p className="status-label">{t('closure.pb.lookupLabel')}</p>
         <h3 id="canonical-lookup-heading">{t('pb.lookup')}</h3>
         <p className="muted small" style={{ margin: 0 }}>
-          Inspect existing canonical library expressions read-only (
-          {canonicalSnapshot
-            ? `${canonicalSnapshot.concepts.length} concepts, ${canonicalSnapshot.expressions.length} expressions`
-            : 'unavailable'}
-          ). Phrases remain strictly separate from scientific concepts.
+          {t('closure.pb.lookupBody').replace('{scope}', () => canonicalSnapshot ? t('closure.pb.lookupCounts').replace('{concepts}', String(canonicalSnapshot.concepts.length)).replace('{expressions}', String(canonicalSnapshot.expressions.length)) : t('closure.pb.unavailable'))}
         </p>
         <input
           type="text"
           className="input"
-          aria-label="Read-only canonical expression lookup"
-          placeholder="Exact search canonical expressions..."
+          aria-label={t('closure.pb.lookupAria')}
+          placeholder={t('closure.pb.lookupPlaceholder')}
           value={canonicalLookupQuery}
           onChange={(event) => setCanonicalLookupQuery(event.target.value)}
         />
         {canonicalLookupQuery.trim().length > 0 && (
           <div className="small">
             {canonicalLookupMatches.length === 0 ? (
-              <span className="muted">No exact canonical expressions match.</span>
+              <span className="muted">{t('closure.pb.lookupEmpty')}</span>
             ) : (
               <ul style={{ margin: '0.25rem 0 0', paddingLeft: '1.1rem' }}>
                 {canonicalLookupMatches.map((expr) => (

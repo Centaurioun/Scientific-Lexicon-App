@@ -213,7 +213,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
           !isLocalDirActive && (
             <>
               {' '}
-              Available browser quota:{' '}
+              {t('closure.model.quota')}{' '}
               <span className="mono">
                 {formatBytesCompact(state.quotaEstimate.availableBytes)}
               </span>
@@ -601,10 +601,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
       </div>
 
       <details><summary>{t('shell.details')}</summary><div className="muted" style={{ fontSize: '0.72rem' }}>
-        To reuse an existing local directory (<span className="mono">~/embeddinggemma-2-onnx</span>{' '}
-        or <span className="mono">TERMFORGE_LOCAL_MODEL_DIR</span>), launch locally with{' '}
-        <span className="mono">node scripts/local-model-dev.mjs</span> on{' '}
-        <span className="mono">127.0.0.1</span>.
+        {t('closure.model.localGuide')}
       </div>
       <div className="muted" style={{ fontSize: '0.72rem' }}>
         {state.memoryBoundNote} {state.crossTabCoordinationNote}

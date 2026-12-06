@@ -1462,8 +1462,7 @@ export function AiReviewPanel({
               }}
             >
               <span>
-                <strong>Candidate groups</strong> ({packetPlan?.totalEligibleGroups ?? 0}{' '}
-                groups across {packetPlan?.packets.length ?? 1} packet(s))
+                <strong>{t('closure.ai.groups')}</strong> {t('closure.ai.groupCounts').replace('{groups}', String(packetPlan?.totalEligibleGroups ?? 0)).replace('{packets}', String(packetPlan?.packets.length ?? 1))}
               </span>
               <span className="tag tag-green">{t('aiReview.included')}</span>
             </div>
@@ -1478,8 +1477,7 @@ export function AiReviewPanel({
               }}
             >
               <span>
-                <strong>Relevant Lexicon entries</strong> (full active library searched; top{' '}
-                {activePacket?.lexiconConcepts.length ?? 0} attached)
+                <strong>{t('closure.ai.lexicon')}</strong> {t('closure.ai.lexiconCounts').replace('{count}', String(activePacket?.lexiconConcepts.length ?? 0))}
               </span>
               <span className="tag tag-green">{t('aiReview.included')}</span>
             </div>
@@ -1754,10 +1752,9 @@ export function AiReviewPanel({
             }}
           >
             <div className="small">
-              <strong>Selected for Approval:</strong> {selectedGroupKeys.size} candidate group
-              recommendation(s)
+              <strong>{t('closure.ai.approval')}</strong> {t('closure.ai.approvalCount').replace('{count}', String(selectedGroupKeys.size))}
               {selectedMissingIds.size > 0
-                ? `, ${selectedMissingIds.size} grounded missing term(s)`
+                ? ', ' + t('closure.ai.missingCount').replace('{count}', String(selectedMissingIds.size))
                 : ''}
               {coverageSummary.isPartial && (
                 <span className="tag tag-amber" style={{ marginLeft: '0.5rem' }}>
