@@ -1,3 +1,9 @@
+# CURRENT PRINCIPAL ARCHITECT CONTINUATION — TF-OU-01 B07 visual review corrections (2026-12-06)
+
+Read [integrated evidence](docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md), [native receipt](docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md), [current state](docs/handoffs/CURRENT-STATE.md), [automatic protocol](docs/engineering/AUTOMATED-QUALIFICATION-PROTOCOL.md). Exact prior head 5550d038ae55efcd9e3315ed09725ac7b821c4cb auto run 47655143954 green, 607 units, 105 E2E, 2 performance, 4 gate; 210 actual PNGs reviewed. This commit corrects evidenced presentation defects only. Verify actual head and push run, re-inspect repaired views; remaining B07 integrated acceptance before one qualified merge and main run. No data/schema/dependency/workflow/safety gate changes, no NEW-01, no owner acceptance claim. Older checkpoints historical; maintain one writer and freeze running candidate.
+
+---
+
 # CURRENT PRINCIPAL ARCHITECT CONTINUATION — TF-OU-01 B07 visual qualification (2026-12-06)
 
 Read [Current state](docs/handoffs/CURRENT-STATE.md), [integrated evidence](docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md) and [automatic qualification protocol](docs/engineering/AUTOMATED-QUALIFICATION-PROTOCOL.md). Prior exact automatic run 47652215799 at 8dacd17cc3cb4fcdc9bcb401b22a7ec994b7bac1 green (607 unit/100 E2E/2 performance/4 gate). New candidate adds synthetic actual browser visual capture tests only; re-read actual head and push run, inspect PNGs and manifests, no merge until remaining B07 visual review and native exact head. Do not repeat prior repairs. Keep existing one-writer, no new feature/CodeScene/NEW-01, scientific/privacy/storage/G4/G5/G6 boundaries and permanent methodology. Older dispatches historical.

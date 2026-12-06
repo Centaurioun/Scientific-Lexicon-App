@@ -600,12 +600,14 @@ export function DataOperationsPanel({
           <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <div>
               <p className="status-label">{t('import.generated')}</p>
-              <p className="muted small" style={{ margin: 0 }}>
-                Application-generated deterministic synthetic CSV/TSV tables for multi-batch
-                (&gt;250 ops) and formula-prefix qualification. Public file uploads remain strictly
-                gated behind the SHA-256 fixture allowlist (
-                <span className="mono">GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED = false</span>).
+              <p className="muted small" style={{ margin: 0 }} data-testid="generated-test-data-description">
+                {t('import.generatedBody')}
               </p>
+              <details className="muted small" data-testid="generated-test-data-details">
+                <summary>{t('shell.details')}</summary>
+                <p>{t('import.generatedTechnical')}</p>
+                <code>FC-B09 · GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED = false</code>
+              </details>
             </div>
             {intakeMode === 'bounded-general-synthetic-qualification' && (
               <span className="tag tag-teal mono" data-testid="controlled-synthetic-active-badge">

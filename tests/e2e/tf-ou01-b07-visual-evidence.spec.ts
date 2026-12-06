@@ -11,7 +11,7 @@ const locales: readonly Locale[] = ['en', 'tr'];
 type Scene = {
   name: string;
   anchor: (locale: Locale) => Locator;
-  prepare?: () => Promise<void>;
+  prepare?: (locale: Locale) => Promise<void>;
   cleanup?: () => Promise<void>;
 };
 
@@ -40,7 +40,7 @@ async function visualJourney(page: Page, info: TestInfo, body: (capture: (scene:
       await page.setViewportSize({ width, height: 900 });
       for (const locale of locales) {
         await setLocale(locale);
-        await scene.prepare?.();
+        await scene.prepare?.(locale);
         const anchor = scene.anchor(locale);
         await expect(anchor).toBeVisible();
         await page.evaluate(async () => { await document.fonts.ready; window.scrollTo({ top: 0, left: 0, behavior: 'instant' }); });
@@ -92,7 +92,7 @@ async function visualJourney(page: Page, info: TestInfo, body: (capture: (scene:
 
 test('B07 visual evidence: all nine default workspaces in EN/TR at three widths', async ({ page }, info) => {
   await visualJourney(page, info, async capture => {
-    const scenes: { route: string; name: string; anchor: Scene['anchor'] }[] = [
+    const scenes: (Scene & { route: string })[] = [
       { route: '/', name: 'home-default', anchor: () => page.getByTestId('home-card-discover') },
       { route: '/extraction', name: 'discover-input', anchor: () => page.locator('#source-text-area') },
       { route: '/library', name: 'lexicon-empty', anchor: locale => locale === 'en'
@@ -102,7 +102,24 @@ test('B07 visual evidence: all nine default workspaces in EN/TR at three widths'
       { route: '/writing-qa', name: 'manuscript-input', anchor: () => page.getByTestId('qa-single-textarea') },
       { route: '/phrasebank', name: 'phrasebank-empty', anchor: () => page.getByTestId('phrasebank-empty-state') },
       { route: '/turkish', name: 'turkish-input', anchor: () => page.getByTestId('tr-text-input') },
-      { route: '/exchange', name: 'data-import-default', anchor: () => page.getByTestId('data-operations-panel') },
+      { route: '/exchange', name: 'data-import-default',
+        anchor: () => page.getByTestId('data-operations-panel'),
+        prepare: async locale => {
+          const panel = page.getByTestId('data-operations-panel');
+          await expect(page.getByTestId('g4-synthetic-gate-badge')).toHaveText(
+            locale === 'en' ? 'Approved test examples only' : 'Yalnızca onaylı test örnekleri');
+          await expect(page.getByTestId('generated-test-data-description')).toContainText(
+            locale === 'en' ? 'Uploads remain limited to approved test files.' : 'Yüklemeler yalnızca onaylı test dosyalarıyla sınırlıdır.');
+          const upload = page.getByTestId('synthetic-delimited-file-input');
+          await expect(upload).toHaveAccessibleName(locale === 'en'
+            ? 'Upload approved test file (.csv / .tsv, max. 2 MiB)'
+            : 'Onaylı test dosyasını yükle (.csv / .tsv, en fazla 2 MiB)');
+          const details = page.getByTestId('generated-test-data-details');
+          await expect(details).not.toHaveAttribute('open', '');
+          await expect(details).toContainText('GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED = false');
+          await expect(page.getByTestId('wp03-synthetic-only-banner')).toContainText('G4 NOT READY');
+          expect(await panel.innerText()).not.toMatch(/WP03 E2|FC-B09|G4 NOT READY|GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED|&lt;=/);
+        } },
       { route: '/settings', name: 'settings-general', anchor: () => page.getByTestId('global-search-settings-panel') },
     ];
     for (const scene of scenes) {
@@ -262,7 +279,15 @@ test('B07 visual evidence: actual Lexicon loading UI during a blocked native Ind
       await page.goto('/library');
       await capture({ name: 'lexicon-native-loading', anchor: locale => page.getByText(
         locale === 'en' ? 'Loading saved terminology…' : 'Kayıtlı terimler okunuyor…', { exact: true },
-      ) });
+      ), prepare: async locale => {
+        const editor = page.getByTestId('lexicon-editor-availability');
+        await expect(editor).toHaveAttribute('data-editor-availability', 'loading');
+        await expect(editor).toHaveAttribute('aria-busy', 'true');
+        await expect(editor.getByRole('heading')).toHaveText(locale === 'en'
+          ? 'Preparing terminology editor' : 'Terim düzenleyici hazırlanıyor');
+        await expect(editor).not.toContainText(locale === 'en' ? 'Storage required' : 'Yerel depo gerekli');
+        await expect(page.getByRole('button', { name: locale === 'en' ? 'New concept' : 'Yeni kavram', exact: true })).toBeDisabled();
+      } });
       await expect(page.getByRole('button', { name: 'New concept', exact: true })).toBeDisabled();
     });
   } finally {

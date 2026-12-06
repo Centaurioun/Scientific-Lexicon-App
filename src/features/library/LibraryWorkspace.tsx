@@ -869,10 +869,12 @@ export function LibraryWorkspace() {
               }}
             />
           ) : !snapshot ? (
-            <section className="panel">
+            <section className="panel" data-testid="lexicon-editor-availability"
+              data-editor-availability={loading ? 'loading' : 'unavailable'}
+              aria-busy={loading}>
               <p className="status-label">{t('lexicon.editorPanel')}</p>
-              <h2>{t('lexicon.storageRequired')}</h2>
-              <p className="muted small">{t('lexicon.storageEditor')}</p>
+              <h2>{t(loading ? 'lexicon.loadingEditorTitle' : 'lexicon.storageRequired')}</h2>
+              <p className="muted small">{t(loading ? 'lexicon.loadingEditorBody' : 'lexicon.storageEditor')}</p>
             </section>
           ) : null}
         {selectedConceptDetails && (

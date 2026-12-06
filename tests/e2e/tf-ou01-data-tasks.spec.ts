@@ -16,7 +16,7 @@ test('B05 task selection is real, keyboard accessible and does not execute opera
   await expect(select('export')).toHaveAttribute('aria-selected','true');
   await expect(page.getByTestId('export-preview')).toBeVisible();
   await expect(page.getByTestId('data-operations-panel')).toBeHidden();
-  await expect(page.getByRole('button',{name:'Stage selected synthetic fixture',exact:true})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Stage selected test example',exact:true})).toHaveCount(0);
   await page.keyboard.press('Tab');
   await expect(page.locator('#export-scope')).toBeFocused();
   await page.locator('#export-format').selectOption('json');

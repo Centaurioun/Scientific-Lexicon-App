@@ -93,7 +93,7 @@ test.describe('WP03 S3: Reviewed synthetic data operations, quality inspector, a
     );
 
     // 5. Stage primary 12-row dirty bilingual CSV fixture (includes PD homonyms across GRP-PD-1 and GRP-PD-2)
-    await page.getByLabel('Approved synthetic fixture').selectOption('synth-bilingual-dirty-csv-v1');
+    await page.getByLabel('Approved test example').selectOption('synth-bilingual-dirty-csv-v1');
     await page.getByTestId('stage-builtin-fixture-btn').click();
     await expect(page.getByTestId('staged-total-rows')).toHaveText('12');
 

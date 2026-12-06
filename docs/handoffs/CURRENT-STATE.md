@@ -1,3 +1,9 @@
+# Current checkpoint — TF-OU-01 B07 visual review corrections (2026-12-06)
+
+Exact `5550d038ae55efcd9e3315ed09725ac7b821c4cb` [run 47655143954](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47655143954) GREEN, 607 unit / 105 E2E / 2 performance / 4 gate. Artifact 15989339261 opened, 210 screenshots and five manifests reviewed. [Integrated evidence](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md) records findings and next presentation-only repair (Lexicon loading, import copy/technical details, backup labels). Verify actual next working head, automatic run and fresh visual evidence before closing B07. Main unchanged; no release/NEW-01. No independent or owner live acceptance.
+
+---
+
 # Current checkpoint — TF-OU-01 B07 visual evidence qualification (2026-12-06)
 
 Automatic push qualification [47652215799](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47652215799) at `8dacd17cc3cb4fcdc9bcb401b22a7ec994b7bac1` GREEN; 607/607 unit, 100/100 E2E, 2/2 performance, 4/4 gate; downloaded archive confirms no skipped/flaky/unexpected, no screenshot PNGs. [Integrated evidence and visual qualification continuation](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md) is active. This next commit adds only five synthetic real-browser capture cases and docs; verify exact new push run, inspect actual images, repair evidenced defects; no merge until native and integrated visual review. Main unchanged. No owner-data, dependency, lock, workflow, product source or gate changes. Historical pointers below are not active tasks.
