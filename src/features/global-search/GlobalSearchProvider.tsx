@@ -16,7 +16,7 @@ import {
 } from '@/adapters/storage/dexie-library';
 import type { PhrasebankWorkspaceRecord } from '@/domain/phrasebank-persistence';
 import type { LibrarySnapshot } from '@/domain/schema';
-import { areEmbeddingSpacesCompatible, formatEmbeddingScopeKey, type ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
+import { areEmbeddingSpacesCompatible, type ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 import { collectTerminologyReadinessEvidence, deriveTerminologySearchReadiness, type TerminologySearchReadiness } from './terminology-search-readiness';
 import { readinessMessage } from './terminology-search-copy';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
@@ -134,7 +134,7 @@ export function GlobalSearchProvider({
   const [category, setCategoryState] = useState<GlobalSearchCategory>('all');
   const [includeArchived, setIncludeArchivedState] = useState(false);
   const [pageLimit, setPageLimit] = useState<number>(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
-  const [semanticOptIn, setSemanticOptInState] = useState(false);
+  const [acceptedSemanticIdentity, setAcceptedSemanticIdentity] = useState<string|null>(null);
 
   // Authoritative canonical reads (kept in RAM only while provider lives)
   const [librarySnapshot, setLibrarySnapshot] = useState<LibrarySnapshot | null>(null);
@@ -420,17 +420,19 @@ export function GlobalSearchProvider({
   const semanticAvailable = readiness.available;
   const compatibleDocumentScope = semanticAvailable ? readinessEvidence.scope : null;
   const semanticUnavailableReason = semanticAvailable ? null : readinessMessage('en',readiness.reason);
-  const scopeKey = compatibleDocumentScope ? formatEmbeddingScopeKey(compatibleDocumentScope) : null;
-  const optInIdentity = scopeKey ? scopeKey + ':' + currentSourceGeneration : null;
+  const optInIdentity = readinessEvidence.optInIdentity;
+  // Check authorization in the render itself, before a passive effect can run.
+  const semanticOptIn = semanticAvailable && optInIdentity!==null && acceptedSemanticIdentity===optInIdentity;
   const previousIdentity = useRef(optInIdentity);
 
   const setSemanticOptIn = useCallback((next:boolean)=>{
-    if (semanticOptIn === (next && semanticAvailable)) return;
+    const nextIdentity = next && semanticAvailable ? optInIdentity : null;
+    if (acceptedSemanticIdentity === nextIdentity) return;
     cancelInFlightSemanticQuery();
     setEphemeralQueryVector(null);
     setSemanticError(null);
-    setSemanticOptInState(next && semanticAvailable);
-  },[cancelInFlightSemanticQuery,semanticAvailable,semanticOptIn]);
+    setAcceptedSemanticIdentity(nextIdentity);
+  },[cancelInFlightSemanticQuery,semanticAvailable,optInIdentity,acceptedSemanticIdentity]);
 
   useEffect(()=>{
     const changed = previousIdentity.current !== optInIdentity;
@@ -438,7 +440,7 @@ export function GlobalSearchProvider({
     if(!semanticAvailable||changed){
       cancelInFlightSemanticQuery();
       setEphemeralQueryVector(null);
-      setSemanticOptInState(false);
+      setAcceptedSemanticIdentity(null);
       setSemanticError(null);
     }
   },[cancelInFlightSemanticQuery,semanticAvailable,optInIdentity]);

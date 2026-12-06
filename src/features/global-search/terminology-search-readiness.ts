@@ -1,5 +1,5 @@
 import { buildRetrievalCandidatesFromLibrarySnapshot, type ScopedSemanticEmbeddingIndex } from '@/application/hybrid-retrieval';
-import { areEmbeddingSpacesCompatible, createLocalEmbeddingSpaceIdentity, LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION, type EmbeddingIndexScopeKey } from '@/domain/semantic-embeddings';
+import { areEmbeddingSpacesCompatible, createLocalEmbeddingSpaceIdentity, formatEmbeddingScopeKey, LOCAL_EMBEDDING_INPUT_SERIALIZATION_VERSION, type EmbeddingIndexScopeKey } from '@/domain/semantic-embeddings';
 import type { LibrarySnapshot } from '@/domain/schema';
 import type { LocalModelInstallState, LocalModelRuntimeState, LocalModelInstallStatus, LocalModelRuntimeStatus, LocalModelInstallSourceKind, LocalInferenceBackend } from '@/features/local-model/local-model-types';
 import type { SemanticIndexState, SemanticIndexStatus } from '@/features/semantic-index/semantic-index-types';
@@ -76,6 +76,28 @@ export function deriveTerminologySearchReadiness(e: TerminologyReadinessEvidence
   return make(e.validIndexed===e.eligible?'ready':'partial');
 }
 
+/**
+ * Session consent is scoped to the verified Lexicon subset and its canonical/runtime
+ * identity. A quick reconciliation may remove a corrupt vector without React ever
+ * rendering an intermediate unavailable state. Binding only to the model scope
+ * would silently carry the old opt-in across that change.
+ *
+ * RAM-only identity; never stored, logged, or transmitted. Order-independent and
+ * collision-free for these JSON tuples. Phrasebank/Discover/STS are excluded.
+ */
+export function createTerminologyOptInIdentity(
+  evidence: TerminologyReadinessEvidence,
+  scope: EmbeddingIndexScopeKey|null,
+  members: readonly {readonly recordKey:string; readonly contentDigest:string}[],
+): string|null {
+  if (!scope || !deriveTerminologySearchReadiness(evidence).available ||
+      members.length!==evidence.validIndexed ||
+      new Set(members.map(member=>member.recordKey)).size!==members.length) return null;
+  const identities=members.map(member=>JSON.stringify([member.recordKey,member.contentDigest])).sort();
+  return JSON.stringify([formatEmbeddingScopeKey(scope),evidence.sourceGeneration,
+    evidence.generation,evidence.revision,identities]);
+}
+
 /** Coordinator reconciles content digests and rebinds library revision. Independently
  * verify membership, scope, serialization and freshness of actual in-memory Lexicon records.
  * Reusable documents may originate in an older file source generation when their space
@@ -89,7 +111,7 @@ export function collectTerminologyReadinessEvidence(params:{
   readonly libraryError:string|null;
   readonly indexState:Pick<SemanticIndexState,'status'|'activeSpace'|'activeDocumentScope'|'lastReconciledIso'|'lastLibraryGeneration'|'lastLibraryRevision'|'collections'>|null;
   readonly index:ScopedSemanticEmbeddingIndex|null;
-}):{evidence:TerminologyReadinessEvidence;scope:EmbeddingIndexScopeKey|null} {
+}):{evidence:TerminologyReadinessEvidence;scope:EmbeddingIndexScopeKey|null;optInIdentity:string|null} {
   const {install,runtime,snapshot,indexState:s,index}=params;
   const libraryStatus=params.libraryLoading?'loading':params.libraryError||!snapshot?'unavailable':'ready';
   const scope=s?.activeDocumentScope??null;
@@ -101,6 +123,7 @@ export function collectTerminologyReadinessEvidence(params:{
   const eligible=known&&s?s.collections.lexiconConcepts.eligible+s.collections.lexiconExpressions.eligible:null;
   const countedIndexed=known&&s?s.collections.lexiconConcepts.indexed+s.collections.lexiconExpressions.indexed:null;
   let validIndexed=0,staleRecords=0;
+  const members: {recordKey:string;contentDigest:string}[]=[];
   // Membership and counts must agree even when the model is not loaded or no scope exists.
   const keys = snapshot&&known ? new Set([
     ...buildRetrievalCandidatesFromLibrarySnapshot(snapshot,{mode:'concept'}),
@@ -117,15 +140,18 @@ export function collectTerminologyReadinessEvidence(params:{
         staleRecords++;continue;
       }
       validIndexed++;
+      members.push({recordKey:rec.recordKey,contentDigest:rec.contentDigest});
       if(rec.kind==='lexicon-concept') concepts++; else expressions++;
     }
     if(s&&(concepts!==s.collections.lexiconConcepts.indexed||expressions!==s.collections.lexiconExpressions.indexed)) staleRecords++;
   }
-  return {scope:scopeCompatible?scope:null,evidence:{
+  const evidence:TerminologyReadinessEvidence={
     installStatus:install.status,manifestAdmitted:install.manifestAdmitted,installSource:install.installSourceKind,sourceGeneration:install.sourceGeneration,
     runtimeStatus:runtime.status,runtimeBackend:runtime.backend,loadedSource:runtime.loadedSourceKind,loadedSourceGeneration:runtime.loadedSourceGeneration,
     libraryStatus,generation:snapshot?.libraryGeneration??null,revision:snapshot?.libraryRevision??null,
     indexStatus:s?.status??null,reconciled:known,indexGeneration:s?.lastLibraryGeneration??null,indexRevision:s?.lastLibraryRevision??null,
     eligible,countedIndexed,validIndexed,scopeCompatible,staleRecords,
-  }};
+  };
+  const verifiedScope=scopeCompatible?scope:null;
+  return {scope:verifiedScope,evidence,optInIdentity:createTerminologyOptInIdentity(evidence,verifiedScope,members)};
 }

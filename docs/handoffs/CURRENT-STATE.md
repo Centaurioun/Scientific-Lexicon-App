@@ -1,3 +1,9 @@
+# Current checkpoint — TF-OU-01 B07 semantic admission repair (2026-12-06)
+
+[Native qualification receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md), attempt 2 [47648435338](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47648435338) at a05741f0c3107ebaba9c9552ae0cbb2c8e2027d2: 603/603 unit, 99/100 E2E, 2/2 production performance, typecheck/build/lock/dependency/audit/source integrity successful; only third mounted semantic interaction case failed after digest removal (opt-in remained checked despite partial coverage). Bounded membership-bound session authorization repair published next, native GREEN not established. B07 IN PROGRESS; dispatch existing workflow on exact new working-branch head, inspect new run, no main merge until qualification. Main unchanged. No new feature or gate changes. Earlier entries below historical.
+
+---
+
 # Current checkpoint — TF-OU-01 B07 native repair (2026-12-06)
 
 [Native attempt 1 and bounded repair receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md): run [47646128715](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47646128715) at 968e096d6f42053a2cf4516ca1f07ccce0a327d4 failed unit 600/602 and E2E 88/100; typecheck, build, performance 2/2, dependency/lock/audit/source integrity passed. Trace-established causes addressed in next single working-branch commit; native GREEN not established. B07 IN PROGRESS, manual dispatch on exact new ux/tf-owner-usability-01 head required; verify HEAD and run, freeze while active, no main merge. Main unchanged 09f17fd9dd246b80617fcb65bdb530828effd5ed. Source closure and historic handoffs below remain authoritative for architecture, not active task pointers. No new features or gate changes.

@@ -287,16 +287,36 @@ test('Slice 29 integrity: source identity, digest, membership and Phrasebank-onl
   await close(page);
   expect(await inspect(page)).toMatchObject({docCalls:baseline.docCalls,derivedWrites:baseline.derivedWrites,storedKeys:baseline.storedKeys,snapshotUnchanged:true});
 
+  // Hold a real in-flight query while reconciliation removes one corrupt member.
+  // The final ready -> partial transition can be batched into a single React render.
+  await open(page);
+  await input(page).fill('saline digest change');
+  await waitQuery(page,'saline digest change');
+  await expect(headerToggle(page)).toBeChecked();
   const badKey = await page.evaluate(() => window.slice29.tamperDigest());
+  await expect(page.getByTestId('global-search-readiness')).toHaveAttribute('data-readiness','partial');
+  await expect(headerToggle(page)).toBeEnabled();
+  await expect(headerToggle(page)).not.toBeChecked();
+  expect((await inspect(page)).queries.find(q => q.text === 'saline digest change')?.aborted).toBe(true);
+  await release(page,'saline digest change');
+  await expect(mode(page)).toContainText('Exact & lexical search');
+  expect((await probe(page)).status.activeQueryMatchedVector).toBe(false);
+  await close(page);
   await expect(readiness(page)).toHaveAttribute('data-readiness','partial');
   await expect(settingsToggle(page)).not.toBeChecked();
   const afterDigest = await inspect(page);
   expect(afterDigest.storedKeys).toHaveLength(5);
+  expect(afterDigest.lexiconIndexed).toBe(5);
   expect(afterDigest.storedKeys).not.toContain(badKey);
   expect(afterDigest.orphanedRowsDeleted).toBeGreaterThan(0);
   expect(afterDigest.docCalls).toBe(baseline.docCalls);
   await settingsToggle(page).check();
   await open(page);
+  await input(page).fill('saline after reviewed partial coverage');
+  await waitQuery(page,'saline after reviewed partial coverage');
+  await release(page,'saline after reviewed partial coverage');
+  await expect(mode(page)).toContainText('Exact, lexical & semantic assistance');
+  expect((await probe(page)).coverage.denseIndexedCount).toBe(5);
   await input(page).fill('saline membership change');
   await waitQuery(page,'saline membership change');
   await page.evaluate(() => window.slice29.removeRamMember());
