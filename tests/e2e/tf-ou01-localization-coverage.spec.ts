@@ -199,3 +199,26 @@ test('Backup coverage disclosure follows locale and preserves contract tags with
   await page.getByTestId('ui-locale-en').click();
   await expect(coverage).toContainText('Canonical Lexicon Backup');
 });
+
+test('Invalid backup and bundle notices follow locale without reselecting files or restoring', async ({ page }) => {
+  await page.goto('/exchange');
+  await page.getByTestId('ui-locale-en').click();
+  await page.locator('#data-task-restore').click();
+  const panel = page.getByTestId('backup-recovery-panel');
+  const input = page.locator('#backup-file-input');
+  await expect(input).toBeEnabled();
+  await input.setInputFiles({ name: 'synthetic-invalid-backup.json', mimeType: 'application/json', buffer: Buffer.from('SYNTH_PRIVATE_INVALID_JSON') });
+  await expect(panel.getByRole('alert').filter({ hasText: 'Backup file is not valid JSON' })).toBeVisible();
+  await page.getByTestId('workspace-bundle-file-input').setInputFiles({ name: 'synthetic-invalid-bundle.json', mimeType: 'application/json', buffer: Buffer.from('SYNTH_PRIVATE_INVALID_JSON') });
+  await expect(page.getByTestId('workspace-bundle-error')).toContainText('Workspace bundle is not valid JSON');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(panel.getByRole('alert').filter({ hasText: 'Yedek dosyası geçerli JSON değil' })).toBeVisible();
+  await expect(page.getByTestId('workspace-bundle-error')).toContainText('Çalışma alanı paketi geçerli JSON değil');
+  await expect(panel).not.toContainText('SYNTH_PRIVATE_INVALID_JSON');
+  await expect(page.getByTestId('restore-preview')).toHaveCount(0);
+  await expect(page.getByTestId('workspace-bundle-verified-preview')).toHaveCount(0);
+  await expect(page.getByTestId('confirm-empty-restore')).toHaveCount(0);
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(panel.getByRole('alert').filter({ hasText: 'Backup file is not valid JSON' })).toBeVisible();
+});

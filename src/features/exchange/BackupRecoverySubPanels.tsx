@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { formatRecoveryNotice, recoveryValidationNotice, type RecoveryNotice } from './recovery-copy';
 
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -33,7 +34,7 @@ function triggerDownload(filename: string, content: string): void {
 export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: boolean }) {
   const {t}=useUiLocale();
   const [bundleFileName, setBundleFileName] = useState('');
-  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [bundleError, setBundleError] = useState<RecoveryNotice | null>(null);
   const [extracted, setExtracted] = useState<{
     readonly bundleDigest: string;
     readonly lexiconRevision: number;
@@ -70,7 +71,7 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
     setBundleFileName(file.name);
     if (file.size > MAX_WORKSPACE_BUNDLE_BYTES) {
       setBundleError(
-        `Selected bundle (${file.size.toLocaleString('en-US')} bytes) exceeds the ${(MAX_WORKSPACE_BUNDLE_BYTES / (1024 * 1024)).toFixed(0)} MiB maximum limit and was rejected before reading.`,
+        { key: 'recovery.bundleOversize', params: { bytes: file.size.toLocaleString('en-US'), limit: (MAX_WORKSPACE_BUNDLE_BYTES / (1024 * 1024)).toFixed(0) } },
       );
       return;
     }
@@ -90,7 +91,7 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
     } catch (err) {
       if (capturedGen !== selectionGenRef.current) return;
       setBundleError(
-        err instanceof Error ? err.message : 'Workspace bundle failed SHA-256 digest verification.',
+        recoveryValidationNotice(err, 'bundle'),
       );
     }
   };
@@ -139,7 +140,7 @@ export function WorkspaceBundleInspectorCard({ disabled }: { readonly disabled: 
 
       {bundleError && (
         <div className="banner banner-error small" role="alert" data-testid="workspace-bundle-error">
-          <strong>{t('bundle.error')}</strong> {bundleError}
+          <strong>{t('bundle.error')}</strong> {formatRecoveryNotice(t, bundleError)}
         </div>
       )}
 
