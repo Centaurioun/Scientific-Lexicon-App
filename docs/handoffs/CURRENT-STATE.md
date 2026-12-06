@@ -1,3 +1,9 @@
+# Current checkpoint — TF-OU-01 B07 visual evidence qualification (2026-12-06)
+
+Automatic push qualification [47652215799](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47652215799) at `8dacd17cc3cb4fcdc9bcb401b22a7ec994b7bac1` GREEN; 607/607 unit, 100/100 E2E, 2/2 performance, 4/4 gate; downloaded archive confirms no skipped/flaky/unexpected, no screenshot PNGs. [Integrated evidence and visual qualification continuation](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-INTEGRATED-EVIDENCE.md) is active. This next commit adds only five synthetic real-browser capture cases and docs; verify exact new push run, inspect actual images, repair evidenced defects; no merge until native and integrated visual review. Main unchanged. No owner-data, dependency, lock, workflow, product source or gate changes. Historical pointers below are not active tasks.
+
+---
+
 # Current checkpoint — TF-OU-01 B07 automatic qualification admission (2026-12-06)
 
 Native source baseline `c2c7ef4efa3f7aab9bb966e5441620e40f9b6874` passed [run 47650844239](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47650844239): all job steps, 121/121 unit files, 607/607 units, 100/100 E2E, 2/2 performance, audit zero vulnerabilities, lock/source integrity. Owner approved push-trigger qualification on current working branch. [Protocol](../engineering/AUTOMATED-QUALIFICATION-PROTOCOL.md) and [B07 receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md) authoritative. New head with workflow change requires actual automatic push run and exact qualification. B07 integrated acceptance still open; no main merge. Re-read branch/head/runs first, do not repeat previous repair or dispatch old SHA. Main unchanged.
