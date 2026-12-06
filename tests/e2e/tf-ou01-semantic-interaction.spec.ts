@@ -80,6 +80,7 @@ test('Slice 29 mounted shared preference, partial/ready retrieval and exact scie
   await settingsToggle(page).check();
   await open(page);
   await expect(headerToggle(page)).toBeChecked();
+  await expect(page.getByTestId('global-search-live-status')).toHaveText('Enter a scientific term, translation or abbreviation.');
   await expect(page.getByTestId('global-search-readiness')).toHaveAttribute('data-readiness', 'partial');
   expect((await inspect(page)).queries).toEqual([]);
   await headerToggle(page).uncheck();
@@ -99,6 +100,8 @@ test('Slice 29 mounted shared preference, partial/ready retrieval and exact scie
   await input(page).fill('saline cellular dehydration response');
   await waitQuery(page, 'saline cellular dehydration response');
   await expect(mode(page)).toContainText('Tam ve sözcüksel arama');
+  await expect(page.getByTestId('global-search-live-status')).toContainText('eşleşmeden');
+  await expect(page.getByTestId('global-search-live-status')).toContainText('Tam ve sözcüksel arama');
   await expect(page.getByTestId('global-search-fallback-reason')).toContainText('Yerel sorgu hazırlanıyor');
   // Programmatic click on actual locale control in this unstyled fixture, not
   // a claim that the production modal permits clicking outside its boundary.
@@ -108,6 +111,7 @@ test('Slice 29 mounted shared preference, partial/ready retrieval and exact scie
   await release(page, 'saline cellular dehydration response');
   await expect(mode(page)).toContainText('Exact, lexical & semantic assistance');
   await expect.poll(async () => (await probe(page)).mode).toBe('hybrid-rrf');
+  await expect(page.getByTestId('global-search-live-status')).toContainText('Exact, lexical & semantic assistance');
   expect((await probe(page)).coverage.denseIndexedCount).toBe(5);
   expect((await probe(page)).items.some((item: {title:string;denseRank:number|null}) =>
     item.title.includes('osmotic stress') && item.denseRank !== null)).toBe(true);
@@ -241,6 +245,92 @@ test('Slice 29 mounted stale completion, incompatible query and unavailable fall
   await page.evaluate(() => window.slice29.unload());
   await expect(readiness(page)).toHaveAttribute('data-readiness','load-required');
   expect(await inspect(page)).toMatchObject({unexpectedModelActions:0,revision:9});
+  expect(evidence.unexpected).toEqual([]);
+  expect(evidence.errors).toEqual([]);
+  await page.evaluate(() => window.slice29.dispose());
+});
+
+test('Slice 29 integrity: source identity, digest, membership and Phrasebank-only coverage (synthetic runtime)', async ({page}) => {
+  test.setTimeout(120_000);
+  const evidence = await setup(page);
+  await expect(readiness(page)).toHaveAttribute('data-readiness','partial');
+  await page.evaluate(() => window.slice29.retry());
+  await expect(readiness(page)).toHaveAttribute('data-readiness','ready');
+  const baseline = await inspect(page);
+  expect(baseline.storedKeys).toHaveLength(6);
+  await settingsToggle(page).check();
+  await open(page);
+  await input(page).fill('saline source generation');
+  await waitQuery(page,'saline source generation');
+  await page.evaluate(() => window.slice29.changeModelSource());
+  await expect(page.getByTestId('global-search-readiness')).toHaveAttribute('data-readiness','runtime-stale');
+  await expect(headerToggle(page)).toBeDisabled();
+  await expect(headerToggle(page)).not.toBeChecked();
+  expect((await inspect(page)).queries.find(q => q.text === 'saline source generation')?.aborted).toBe(true);
+  await release(page,'saline source generation');
+  await expect(mode(page)).toContainText('Exact & lexical search');
+  expect((await probe(page)).status.activeQueryMatchedVector).toBe(false);
+  // Explicit synthetic reload: compatible document vectors may be reused across
+  // source generation changes. User opt-in must not be silently restored.
+  await page.evaluate(() => window.slice29.reloadModelSource());
+  await expect(headerToggle(page)).toBeEnabled();
+  await expect(headerToggle(page)).not.toBeChecked();
+  expect((await inspect(page)).queryInvocations).toBe(1);
+  await headerToggle(page).check();
+  await waitQuery(page,'saline source generation');
+  await release(page,'saline source generation');
+  await expect(mode(page)).toContainText('Exact, lexical & semantic assistance');
+  await close(page);
+  expect(await inspect(page)).toMatchObject({docCalls:baseline.docCalls,derivedWrites:baseline.derivedWrites,storedKeys:baseline.storedKeys,snapshotUnchanged:true});
+
+  const badKey = await page.evaluate(() => window.slice29.tamperDigest());
+  await expect(readiness(page)).toHaveAttribute('data-readiness','partial');
+  await expect(settingsToggle(page)).not.toBeChecked();
+  const afterDigest = await inspect(page);
+  expect(afterDigest.storedKeys).toHaveLength(5);
+  expect(afterDigest.storedKeys).not.toContain(badKey);
+  expect(afterDigest.orphanedRowsDeleted).toBeGreaterThan(0);
+  expect(afterDigest.docCalls).toBe(baseline.docCalls);
+  await settingsToggle(page).check();
+  await open(page);
+  await input(page).fill('saline membership change');
+  await waitQuery(page,'saline membership change');
+  await page.evaluate(() => window.slice29.removeRamMember());
+  await expect(page.getByTestId('global-search-readiness')).toHaveAttribute('data-readiness','index-stale');
+  await expect(headerToggle(page)).toBeDisabled();
+  await release(page,'saline membership change');
+  await expect(mode(page)).toContainText('Exact & lexical search');
+  expect((await probe(page)).status.activeQueryMatchedVector).toBe(false);
+  await close(page);
+  await page.evaluate(() => window.slice29.reconcile());
+  await expect(readiness(page)).toHaveAttribute('data-readiness','partial');
+  await expect(settingsToggle(page)).not.toBeChecked();
+
+  await page.evaluate(() => window.slice29.buildPhrasebankOnly());
+  await expect(readiness(page)).toHaveAttribute('data-readiness','index-required');
+  const phraseOnly = await inspect(page);
+  expect(phraseOnly.lexiconIndexed).toBe(0);
+  expect(phraseOnly.phrasebankIndexed).toBe(1);
+  expect(phraseOnly.storedKeys).toHaveLength(1);
+  await expect(settingsToggle(page)).toBeDisabled();
+  await open(page);
+  await expect(headerToggle(page)).toBeDisabled();
+  await input(page).fill('p53');
+  await expect(page.getByTestId('global-search-option').first()).toContainText('p53');
+  await expect(mode(page)).toContainText('Exact & lexical search');
+  await input(page).fill('Samples were equilibrated prior to spectral quantification');
+  await expect(page.getByTestId('global-search-option')).toHaveCount(0);
+  await close(page);
+  expect((await inspect(page)).queryInvocations).toBe(phraseOnly.queryInvocations);
+  await page.evaluate(() => window.slice29.makeLibraryUnavailable());
+  await expect(readiness(page)).toHaveAttribute('data-readiness','library-unavailable');
+  await expect(settingsToggle(page)).toBeDisabled();
+  await open(page);
+  await input(page).fill('p53');
+  await expect(page.getByTestId('global-search-availability-notice')).toBeVisible();
+  await expect(page.getByTestId('global-search-option')).toHaveCount(0);
+  await close(page);
+  expect(await inspect(page)).toMatchObject({snapshotUnchanged:true,unexpectedModelActions:0});
   expect(evidence.unexpected).toEqual([]);
   expect(evidence.errors).toEqual([]);
   await page.evaluate(() => window.slice29.dispose());

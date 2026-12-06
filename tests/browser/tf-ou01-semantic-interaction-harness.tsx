@@ -19,6 +19,7 @@ import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { InMemoryDerivedSemanticIndexStore } from '@/adapters/storage/derived-semantic-index';
 import { PINNED_EMBEDDING_DIMENSION, PINNED_EMBEDDING_MODEL_ID, PINNED_EMBEDDING_REPO_ID, PINNED_EMBEDDING_REVISION } from '@/domain/local-model-manifest';
 import type { LibrarySnapshot } from '@/domain/schema';
+import { createPhrasebankWorkspaceRecord, type PhrasebankWorkspaceRecord } from '@/domain/phrasebank-persistence';
 import { conceptFixture, expressionFixture, snapshotFixture } from '../fixtures/canonical-v2';
 
 type Outcome = 'ok' | 'fail' | 'wrong-backend' | 'wrong-task';
@@ -71,7 +72,7 @@ export async function mount() {
   const initialSnapshot = JSON.stringify(snapshot);
   const installer = new LocalModelInstallationController({ localHostBridge: null });
   const inference = new LocalModelInferenceController(installer);
-  const install = {
+  let install = {
     ...installer.getInstallState(), status: 'files-installed' as const,
     manifestAdmitted: true, installSourceKind: 'configured-local-dir' as const, sourceGeneration: 1,
   };
@@ -79,8 +80,13 @@ export async function mount() {
     ...inference.getRuntimeState(), status: 'ready', backend: 'webgpu',
     loadedSourceKind: 'configured-local-dir', loadedSourceGeneration: 1,
   };
+  const installListeners = new Set<(state: typeof install) => void>();
   const runtimeListeners = new Set<(state: LocalModelRuntimeState) => void>();
   installer.getInstallState = () => install;
+  installer.subscribe = fn => { installListeners.add(fn); return () => { installListeners.delete(fn); }; };
+  // Synthetic controller seam: deliberately retain the stale loaded runtime until
+  // the test explicitly reloads it, so the actual readiness guard is exercised.
+  inference.handleSourceChanged = async () => runtime;
   inference.getRuntimeState = () => runtime;
   inference.subscribe = fn => { runtimeListeners.add(fn); return () => { runtimeListeners.delete(fn); }; };
   let unexpectedModelActions = 0;
@@ -102,6 +108,9 @@ export async function mount() {
   let docCalls = 0;
   let failFirstDocument = true;
   let failRead = false;
+  let libraryUnavailable = false;
+  let phrasebankOnly = false;
+  let phrasebank: PhrasebankWorkspaceRecord | null = null;
   let heldRead: ReturnType<typeof deferred<void>> | null = null;
   const requests: Array<{
     text: string; signal?: AbortSignal; gate: ReturnType<typeof deferred<Outcome>>;
@@ -113,6 +122,7 @@ export async function mount() {
     const texts = inputs.map(input => typeof input === 'string' ? input : input.text);
     let outcome: Outcome = 'ok';
     const backend = runtime.backend === 'wasm' ? 'wasm' : 'webgpu';
+    const sourceGeneration = install.sourceGeneration;
     if (taskProfile === 'retrieval-query') {
       const entry = { text: texts[0]!, signal, gate: deferred<Outcome>(), completed: deferred<void>(), settled: false };
       requests.push(entry);
@@ -121,6 +131,9 @@ export async function mount() {
       outcome = await entry.gate.promise;
     } else {
       docCalls++;
+      if (phrasebankOnly && texts.some(text => /p53|osmotic/i.test(text))) {
+        throw new Error('Synthetic Lexicon document failure');
+      }
       if (failFirstDocument) {
         failFirstDocument = false;
         throw new Error('Synthetic first document batch failure');
@@ -140,7 +153,7 @@ export async function mount() {
         taskType: outcome === 'wrong-task' ? 'SEMANTIC_SIMILARITY' : taskType, taskProfileVersion: 'embeddinggemma2-prompts-v1',
         dimension: PINNED_EMBEDDING_DIMENSION, normalization: 'l2-unit-v1',
         executionIsolation: 'main-thread-bounded-async', sourceKind: 'local-directory',
-        sourceGeneration: 1, durationMs: 1, tokenCounts: texts.map(() => 12),
+        sourceGeneration, durationMs: 1, tokenCounts: texts.map(() => 12),
         totalPaddedTokensProcessed: texts.length * 12,
       },
     };
@@ -151,7 +164,7 @@ export async function mount() {
       if (failRead) throw new Error('Synthetic read failure');
       return snapshot;
     },
-    readCanonicalPhrasebank: async () => null,
+    readCanonicalPhrasebank: async () => phrasebank,
     getRuntimeState: () => runtime, getInstallState: () => install,
     embedTextBatch: embed, derivedStore: store, batchSize: 1,
     yieldBetweenBatches: async () => undefined, createBroadcastChannel: () => null,
@@ -172,7 +185,9 @@ export async function mount() {
   const root = createRoot(document.getElementById('fixture-root')!);
   function render() {
     const sources: GlobalSearchInventorySources = {
-      librarySnapshot: snapshot, phrasebankRecord: null, activeRun: null,
+      librarySnapshot: libraryUnavailable ? null : snapshot,
+      libraryError: libraryUnavailable ? 'Synthetic canonical access failure' : null,
+      phrasebankRecord: phrasebank, activeRun: null,
       discoverGroups: [], discoverEpoch: 0, sharedSource: null, sharedTarget: null,
     };
     root.render(<UiLocaleProvider>
@@ -192,6 +207,9 @@ export async function mount() {
     inspect: () => ({
       docCalls, queryInvocations, derivedWrites, unexpectedModelActions, indexStatus: coordinator.getState().status,
       revision: snapshot.libraryRevision, generation: snapshot.libraryGeneration,
+      orphanedRowsDeleted: coordinator.getState().orphanedRowsDeleted,
+      lexiconIndexed: coordinator.getState().collections.lexiconConcepts.indexed + coordinator.getState().collections.lexiconExpressions.indexed,
+      phrasebankIndexed: coordinator.getState().collections.phrasebankEntries.indexed + coordinator.getState().collections.phrasebankRules.indexed,
       snapshotUnchanged: JSON.stringify(snapshot) === initialSnapshot,
       storedKeys: [...store.inspectRawRowsForTest().keys()].sort(),
       queries: requests.map(r => ({ text: r.text, aborted: r.signal?.aborted === true, settled: r.settled })),
@@ -217,6 +235,53 @@ export async function mount() {
       await coordinator.reconcileWithCanonical();
       failRead = false;
     },
+    changeModelSource() {
+      install = { ...install, sourceGeneration: install.sourceGeneration + 1 };
+      installListeners.forEach(fn => fn(install));
+    },
+    reloadModelSource() {
+      runtime = { ...runtime, loadedSourceGeneration: install.sourceGeneration };
+      runtimeListeners.forEach(fn => fn(runtime));
+    },
+    async tamperDigest() {
+      const entry = [...store.inspectRawRowsForTest().entries()].find(([,row]) =>
+        typeof row === 'object' && row !== null && 'kind' in row && row.kind === 'lexicon-concept');
+      if (!entry) throw new Error('Expected a stored concept vector');
+      const [key, raw] = entry;
+      const row = raw as { contentDigest: string };
+      const changed = (row.contentDigest[0] === 'a' ? 'b' : 'a') + row.contentDigest.slice(1);
+      store.injectRawRowForTest(key, { ...row, contentDigest: changed });
+      await coordinator.reconcileWithCanonical();
+      return key;
+    },
+    removeRamMember() {
+      const scope = coordinator.getState().activeDocumentScope;
+      if (!scope) throw new Error('Expected document scope');
+      const member = coordinator.getIndex().getRecordsByScope(scope).find(r => r.kind === 'lexicon-expression');
+      if (!member || !coordinator.getIndex().removeRecord(scope, member.kind, member.itemId)) throw new Error('Expected a removable indexed expression');
+      // Re-evaluate real provider membership checks against unchanged coordinator counts.
+      render();
+    },
+    async buildPhrasebankOnly() {
+      await coordinator.clearDerivedIndex(true);
+      const ts = '2026-12-03T14:00:00.000Z';
+      phrasebank = await createPhrasebankWorkspaceRecord({
+        schemaVersion: 1, workspaceRevision: 3, appliedBatchIds: [],
+        phrases: [{ id: 'slice29-phrase', revision: 1, kind: 'phrase', section: 'methods',
+          rhetoricalFunction: 'methods-procedure', register: 'formal-academic', equivalenceKind: 'unpaired',
+          grammaticalPattern: 'Samples were equilibrated prior to spectral quantification',
+          relatedCanonicalConceptIds: [], sourceMarker: 'synthetic-sample', archived: false,
+          createdAt: ts, updatedAt: ts }],
+        variants: [{ id: 'slice29-variant', phraseId: 'slice29-phrase', revision: 1,
+          text: 'Samples were equilibrated prior to spectral quantification',
+          language: { kind: 'language', tag: 'en' }, role: 'preferred', createdAt: ts, updatedAt: ts }],
+        rules: [], profiles: [],
+      }, ts, 'slice29-phrase-generation');
+      phrasebankOnly = true;
+      await coordinator.buildOrUpdateDurableIndex();
+      render();
+    },
+    makeLibraryUnavailable() { libraryUnavailable = true; render(); },
     switchBackend() {
       runtime = { ...runtime, backend: 'wasm' };
       runtimeListeners.forEach(fn => fn(runtime));

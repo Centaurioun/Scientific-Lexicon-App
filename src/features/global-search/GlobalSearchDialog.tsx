@@ -173,28 +173,9 @@ export function GlobalSearchDialog() {
     if (ctx.pendingUnsavedConfirmation) return copy.unsaved;
     if (ctx.loadingSources) return copy.loading;
     if (ctx.response.isEmptyQuery) return copy.prompt;
-    return copy.count(ctx.response.items.length,ctx.response.totalMatchedCount);
+    const actualMethod = ctx.response.mode === 'hybrid-rrf' ? copy.combined : copy.lexical;
+    return copy.count(ctx.response.items.length,ctx.response.totalMatchedCount) + ' — ' + actualMethod;
   }, [ctx,isOpen,copy]);
-
-  if (!ctx || !isOpen) return '';
-    if (ctx.unavailableNotice) {
-      return `Target unavailable: ${ctx.unavailableNotice}`;
-    }
-    if (ctx.pendingUnsavedConfirmation) {
-      return `Unsaved changes warning: ${ctx.pendingUnsavedConfirmation.summary}`;
-    }
-    if (ctx.loadingSources) {
-      return 'Reading local Lexicon and Phrasebank collections.';
-    }
-    if (ctx.response.isEmptyQuery) {
-      return `Showing ${ctx.response.items.length} workspace navigation actions. Type to search records locally.`;
-    }
-    const modeLabel =
-      ctx.response.mode === 'hybrid-rrf'
-        ? 'exact, lexical, and local semantic RRF'
-        : 'exact and lexical only';
-    return `Showing ${ctx.response.items.length} of ${ctx.response.totalMatchedCount} matches (${modeLabel}).`;
-  }, [ctx, isOpen]);
 
   if (!ctx || !isOpen) {
     return null;
