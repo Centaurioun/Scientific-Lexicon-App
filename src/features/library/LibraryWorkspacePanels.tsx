@@ -293,7 +293,7 @@ export function LibraryContextualResults({
           className="small"
           style={{ color: 'var(--danger)', margin: 0 }}
         >
-          {t('retrieval.queryFailed')}
+          {searchQueryError === 'Local similarity request cancelled; contextual lexical results remain.' ? t('notice.search.cancelled') : t('retrieval.queryFailed')}
         </p>
       )}
     

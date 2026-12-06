@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentDictionaryPackError } from '@/features/ui-locale/controller-notice-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 
 import type { CandidateGrammarMode } from '@/domain/candidate-evidence';
@@ -49,7 +50,7 @@ export function RankingControls({
   onClearDictionaryPack,
   onUsePackAsHintsChange,
 }: RankingControlsProps) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <section className="panel stack-sm" aria-labelledby="scientific-controls-heading">
       <div className="panel-header" style={{ marginBottom: 0 }}>
@@ -220,7 +221,7 @@ export function RankingControls({
 
         {packError && (
           <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
-            {packError}
+            {presentDictionaryPackError(locale, packError)}
           </div>
         )}
       </div>

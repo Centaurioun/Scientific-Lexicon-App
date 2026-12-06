@@ -23,6 +23,7 @@ import {
 } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentStorageNotice, presentKnownControllerNotice, presentReviewError, presentRejectedResponse } from '@/features/ui-locale/controller-notice-copy';
 import {
   formatLanguageUse,
   type Expression,
@@ -57,7 +58,7 @@ function downloadBlobFile(filename: string, content: string, mimeType: string): 
 const COMPARISON_PAGE_SIZE = 25;
 
 export function EnrichmentWorkspace() {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -558,19 +559,19 @@ export function EnrichmentWorkspace() {
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>{t('closure.storageUnavailable')}</strong> {storageError}
+            <strong>{t('closure.storageUnavailable')}</strong> {presentStorageNotice(locale, storageError)}
           </div>
         )}
 
         {viewState.actionError && (
           <div className="banner banner-error" data-testid="enrichment-error-banner" role="alert">
-            <strong>{t('closure.review.blocked')}</strong> {viewState.actionError}
+            <strong>{t('closure.review.blocked')}</strong> {presentReviewError(locale, viewState.actionError)}
           </div>
         )}
 
         {viewState.statusNotice && (
           <div className="banner banner-success" data-testid="enrichment-status-banner" role="status">
-            {viewState.statusNotice}
+            {presentKnownControllerNotice(locale, viewState.statusNotice)}
           </div>
         )}
 
@@ -885,7 +886,7 @@ export function EnrichmentWorkspace() {
 
               {relatedQueryError && (
                 <p className="small" style={{ color: 'var(--danger)', margin: 0 }}>
-                  {relatedQueryError}
+                  {t('retrieval.queryFailed')}
                 </p>
               )}
 
@@ -1251,8 +1252,8 @@ export function EnrichmentWorkspace() {
               </div>
               {viewState.rejectedResponseErrors.length > 0 && (
                 <div className="banner banner-error small" data-testid="f5-rejected-summary">
-                  <strong>Rejected responses ({viewState.rejectedResponseErrors.length}):</strong>{' '}
-                  {viewState.rejectedResponseErrors[viewState.rejectedResponseErrors.length - 1]}
+                  <strong>{t('notice.review.rejectedCount').replace('{count}', String(viewState.rejectedResponseErrors.length))}</strong>{' '}
+                  {presentRejectedResponse(locale, viewState.rejectedResponseErrors[viewState.rejectedResponseErrors.length - 1])}
                 </div>
               )}
             </div>

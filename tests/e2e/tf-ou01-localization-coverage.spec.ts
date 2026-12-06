@@ -222,3 +222,21 @@ test('Invalid backup and bundle notices follow locale without reselecting files 
   await page.getByTestId('ui-locale-en').click();
   await expect(panel.getByRole('alert').filter({ hasText: 'Backup file is not valid JSON' })).toBeVisible();
 });
+
+test('Dictionary pack rejection follows UI locale without activating a pack or changing the draft', async ({ page }) => {
+  await page.goto('/extraction');
+  await page.getByTestId('ui-locale-en').click();
+  await page.getByTestId('toggle-advanced-settings-btn').click();
+  const draft = page.locator('#source-text-area');
+  await draft.fill('SYNTHETIC_CD4+ p53');
+  await page.locator('#dictionary-pack-input').setInputFiles({ name: 'invalid-pack.json', mimeType: 'application/json', buffer: Buffer.from('SYNTH_PRIVATE_INVALID_JSON') });
+  const alert = page.locator('main').getByRole('alert').filter({ hasText: 'Dictionary pack file is not valid JSON' });
+  await expect(alert).toBeVisible();
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(page.locator('main').getByRole('alert').filter({ hasText: 'Sözlük paketi dosyası geçerli JSON değil' })).toBeVisible();
+  await expect(draft).toHaveValue('SYNTHETIC_CD4+ p53');
+  await expect(page.locator('#pack-discovery-hints-toggle')).toHaveCount(0);
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(alert).toBeVisible();
+});

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentStorageNotice, presentKnownControllerNotice } from '@/features/ui-locale/controller-notice-copy';
 import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-matcher';
 import { BrowserLocalNlpEngine } from '@/adapters/nlp/wink-engine';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -153,7 +154,7 @@ const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
 ];
 
 export function ExtractionWorkspace() {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   const documentContext = useDocumentContext();
   const globalSearch = useOptionalGlobalSearch();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
@@ -1912,19 +1913,19 @@ export function ExtractionWorkspace() {
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>{t('closure.storageUnavailable')}</strong> {storageError}
+            <strong>{t('closure.storageUnavailable')}</strong> {presentStorageNotice(locale, storageError)}
           </div>
         )}
 
         {analysisError && (
           <div className="banner banner-error" role="alert">
-            {analysisError}
+            {presentKnownControllerNotice(locale, analysisError)}
           </div>
         )}
 
         {statusNotice && (
           <div className="banner banner-success" role="status">
-            {statusNotice}
+            {presentKnownControllerNotice(locale, statusNotice)}
           </div>
         )}
 

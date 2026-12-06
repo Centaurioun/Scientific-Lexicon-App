@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentStorageNotice, presentKnownControllerNotice } from '@/features/ui-locale/controller-notice-copy';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -54,7 +55,7 @@ import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticInde
 type LanguageFilter = LibraryLanguageFilter;
 
 export function LibraryWorkspace() {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -601,7 +602,7 @@ export function LibraryWorkspace() {
 
         {storageError && (
           <div className="banner banner-error" role="alert">
-            <strong>{t('closure.storageUnavailable')}</strong> {storageError}. {t('closure.library.noFallback')}
+            <strong>{t('closure.storageUnavailable')}</strong> {presentStorageNotice(locale, storageError)} {t('closure.library.noFallback')}
           </div>
         )}
 
@@ -609,7 +610,7 @@ export function LibraryWorkspace() {
           <div className="banner banner-error" role="alert">
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
               <span>
-                <strong>{t('closure.library.rejected')}</strong> {actionError}
+                <strong>{t('closure.library.rejected')}</strong> {presentKnownControllerNotice(locale, actionError)}
               </span>
               <button
                 type="button"
@@ -627,7 +628,7 @@ export function LibraryWorkspace() {
 
         {statusNotice && (
           <div className="banner banner-success" role="status">
-            {statusNotice}
+            {presentKnownControllerNotice(locale, statusNotice)}
           </div>
         )}
 
