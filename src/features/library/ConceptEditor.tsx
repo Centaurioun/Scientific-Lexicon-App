@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 
 import { useMemo, useRef, useState } from 'react';
 import {
@@ -65,7 +66,7 @@ export function ConceptEditor({
   onValidationError,
   onSwitchToAddExpression,
 }: ConceptEditorProps) {
-  const {t}=useUiLocale();
+  const {locale,t}=useUiLocale();
   const initialText = mode.kind === 'edit-expression' ? mode.expression.text : '';
   const initialLang: LanguageOptionValue =
     mode.kind === 'edit-expression' ? toLanguageOption(mode.expression.language) : 'en';
@@ -200,7 +201,7 @@ export function ConceptEditor({
       <section className="panel sticky-panel" aria-labelledby="metadata-editor-heading">
         <p className="status-label">{t('closure.editor.metadata')}</p>
         <h2 id="metadata-editor-heading">{isConcept ? t('editor.editConcept')+' '+mode.concept.id.slice(0,8) : t('editor.editLexical')+' “'+mode.expression.text+'”'}</h2>
-        {localError && <div className="banner banner-warning" role="alert">{localError}</div>}
+        {localError && <div className="banner banner-warning" role="alert">{presentScientificWorkflowError(locale,localError)}</div>}
         <form className="stack-md" onSubmit={(event) => void submitMetadata(event)}>
           {isConcept ? (
             <>
@@ -424,8 +425,9 @@ export function ConceptEditor({
           data-testid="editor-duplicate-preflight-panel"
         >
           <div>
-            <strong>{t('editor.preflight')} ({duplicatePreflight.status}):</strong>{' '}
-            {duplicatePreflight.message}
+            <strong>{t('editor.preflight')}:</strong>{' '}
+            {locale === 'en' ? duplicatePreflight.message : t(`preflight.${duplicatePreflight.status}`)}
+            {locale === 'tr' && <details><summary>{t('shell.details')}</summary><p>{duplicatePreflight.message}</p></details>}
           </div>
           {duplicatePreflight.matchingConcepts.length > 0 && (
             <div className="row-inline small" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -475,7 +477,7 @@ export function ConceptEditor({
 
       {localError && (
         <div className="banner banner-error" role="alert">
-          {localError}
+          {presentScientificWorkflowError(locale,localError)}
         </div>
       )}
 

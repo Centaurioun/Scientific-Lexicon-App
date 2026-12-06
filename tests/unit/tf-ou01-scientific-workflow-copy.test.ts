@@ -122,3 +122,119 @@ describe('Discover bounded source notice presentation', () => {
     expect(presentScientificWorkflowError('tr', 'SYNTHETIC β-catenin p53/P53')).toBe('SYNTHETIC β-catenin p53/P53');
   });
 });
+
+describe('Closure: curation, generation and ranking recovery', () => {
+  const cases = [
+  [
+    "Staged curation cart exceeds the 250-operation batch limit. Propose and commit the current batch before staging additional items.",
+    "Staged curation cart exceeds the 250-operation batch limit. Propose and commit the current batch before staging additional items.",
+    "Hazırlanan kayıt grubu 250 işlem sınırını aşıyor. Yeni öğe eklemeden önce mevcut grubu inceleyip onaylayarak kaydedin."
+  ],
+  [
+    "Staged curation cart does not belong to the active extraction run. Clear or re-stage items for the current run.",
+    "Staged curation cart does not belong to the active extraction run. Clear or re-stage items for the current run.",
+    "Hazırlanan kayıt grubu etkin analize ait değil. Grubu temizleyin veya mevcut analiz için öğeleri yeniden hazırlayın."
+  ],
+  [
+    "Staged curation cart reflects library revision 7, but library is at revision 9.",
+    "Staged curation cart reflects library revision 7, but library is at revision 9.",
+    "Hazırlanan kayıt grubu sözlüğün 7 numaralı sürümüne ait; güncel sürüm 9. Güncel kayıtlarla yeniden hazırlayın."
+  ],
+  [
+    "Staged batch requires 252 operations, which exceeds the 250-operation batch limit. Remove at least 2 item(s) before proposing.",
+    "Staged batch requires 252 operations; the limit is 250. Reduce the required operations by at least 2 before preparing a proposal.",
+    "Hazırlanan grup 252 işlem gerektiriyor; sınır 250. Öneri hazırlamadan önce gereken işlem sayısını en az 2 azaltın."
+  ],
+  [
+    "Explicit local retention consent is required when including source retention in a staged curation batch.",
+    "Explicit local retention consent is required when including source retention in a staged curation batch.",
+    "Hazırlanan kayıt grubuna kaynak metnin yerel saklanmasını eklemek için açık saklama onayı gereklidir."
+  ],
+  [
+    "Provide a non-empty source title when including local source retention in a staged curation batch.",
+    "Provide a non-empty source title when including local source retention in a staged curation batch.",
+    "Hazırlanan kayıt grubuna yerel kaynak saklamasını eklerken boş olmayan bir kaynak başlığı girin."
+  ],
+  [
+    "Library generation changed (gen-a -> gen-b) after committing 1 batch(es). Remaining 2 uncommitted batch(es) were stopped.",
+    "Library generation changed (gen-a -> gen-b) after committing 1 batch(es). Remaining 2 uncommitted batch(es) were stopped.",
+    "1 grup kaydedildikten sonra sözlük nesli değişti (gen-a -> gen-b). Henüz kaydedilmemiş 2 grup durduruldu."
+  ],
+  [
+    "STALE_GENERATION: Cannot build batch proposal across library generation mismatch (gen-a vs gen-b).",
+    "STALE_GENERATION: Cannot build batch proposal across library generation mismatch (gen-a vs gen-b).",
+    "Sözlük nesilleri uyuşmuyor (gen-a ve gen-b). Güncel sözlüğü yükleyin ve öneriyi yeniden hazırlayın."
+  ],
+  [
+    "C-value nested-container indexing exceeded the safe work bound (10,000 length-weighted work units). Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality.",
+    "C-value nested-container indexing exceeded the safe work bound (10,000 length-weighted work units). Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality.",
+    "C-value kapsayıcı indeksleme güvenli iş yükü sınırını (10,000 uzunluk ağırlıklı iş birimi) aştı. Kısmi sonuç üretilmeden sıralama durduruldu. Kaynak sırasına veya sıklık sıralamasına geçin ya da aday sayısını azaltın."
+  ],
+  [
+    "C-value nested-container indexing exceeded the safe work bound (10,000 containment edges). Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality.",
+    "C-value nested-container indexing exceeded the safe work bound (10,000 containment edges). Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality.",
+    "C-value kapsayıcı indeksleme güvenli iş yükü sınırını (10,000 kapsama bağlantısı) aştı. Kısmi sonuç üretilmeden sıralama durduruldu. Kaynak sırasına veya sıklık sıralamasına geçin ya da aday sayısını azaltın."
+  ],
+  [
+    "C-value nested-container indexing exceeded the safe work bound (10,000 subsequence probes). Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality.",
+    "C-value nested-container indexing exceeded the safe work bound (10,000 subsequence probes). Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality.",
+    "C-value kapsayıcı indeksleme güvenli iş yükü sınırını (10,000 alt dizi sorgusu) aştı. Kısmi sonuç üretilmeden sıralama durduruldu. Kaynak sırasına veya sıklık sıralamasına geçin ya da aday sayısını azaltın."
+  ],
+  [
+    "Candidate ranking failed closed for this workload.",
+    "Candidate ranking failed closed for this workload.",
+    "Bu iş yükünde aday sıralaması güvenlik nedeniyle tamamlanamadı. Farklı sıralama seçin veya aday sayısını azaltın."
+  ],
+  [
+    "Unable to prepare reviewed change.",
+    "Unable to prepare reviewed change.",
+    "İncelenecek değişiklik önerisi hazırlanamadı."
+  ],
+  [
+    "Unable to construct change proposal.",
+    "Unable to construct change proposal.",
+    "Değişiklik önerisi oluşturulamadı."
+  ],
+  [
+    "Invalid metadata. Check JSON fields.",
+    "Invalid metadata. Check JSON fields.",
+    "Üst veri geçersiz. JSON alanlarını kontrol edin."
+  ],
+  [
+    "Distinct homonym override requires an explicit non-empty review reason (at least 3 characters).",
+    "Distinct homonym override requires an explicit non-empty review reason (at least 3 characters).",
+    "Ayrı eş yazımlı kavram onayı için en az 3 karakterden oluşan açık inceleme gerekçesi gereklidir."
+  ],
+  [
+    "Target concept ID is required when staging a linked form.",
+    "Target concept ID is required when staging a linked form.",
+    "Bağlanacak ifade hazırlanırken hedef kavram seçilmelidir."
+  ],
+  [
+    "Staged curation cart is empty.",
+    "Staged curation cart is empty.",
+    "Hazırlanan kayıt grubu boş."
+  ],
+  [
+    "Staged curation item surface must not be empty.",
+    "Staged curation item surface must not be empty.",
+    "Hazırlanan kayıt öğesinin ifade metni boş olamaz."
+  ],
+  [
+    "Concept abcdef12 already contains the active expression \"p53\" (en). Same-concept exact duplicates are not permitted.",
+    "Concept abcdef12 already contains the active expression \"p53\" (en). Same-concept exact duplicates are not permitted.",
+    "abcdef12 kavramı etkin \"p53\" ifadesini (en) zaten içeriyor. Aynı kavramda tam tekrar kaydı yapılamaz."
+  ],
+  [
+    "Duplicate prevention: \"p53\" matches existing active Lexicon record(s): p53 (abcdef12: \"p53\" [en · preferred]). Link to the existing concept instead, or explicitly confirm a distinct homonym concept with a reviewed reason.",
+    "Duplicate prevention: \"p53\" matches existing active Lexicon record(s): p53 (abcdef12: \"p53\" [en · preferred]). Link to the existing concept instead, or explicitly confirm a distinct homonym concept with a reviewed reason.",
+    "Tekrar önleme: \"p53\" etkin sözlük kayıtlarıyla eşleşiyor: p53 (abcdef12: \"p53\" [en · preferred]). Mevcut kavrama bağlayın veya incelenmiş gerekçeyle ayrı eş yazımlı kavramı açıkça doğrulayın."
+  ]
+] as const;
+  for (const [source, en, tr] of cases) {
+    it('presents ' + source, () => {
+      expect(presentScientificWorkflowError('en', source)).toBe(en);
+      expect(presentScientificWorkflowError('tr', source)).toBe(tr);
+    });
+  }
+});

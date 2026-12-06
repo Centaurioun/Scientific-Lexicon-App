@@ -8,6 +8,22 @@ function render(locale: UiLocale, key: UiMessageKey, params: Readonly<Record<str
 }
 
 const TEMPLATES: readonly (readonly [UiMessageKey, RegExp])[] = [
+  ['closure32.phrasebank.recordRevision', /^(?<kind>Phrase|Parent phrase|Variant|Rule|Profile) "(?<id>[\s\S]*)" revision drifted \(expected (?<expected>\d+), current (?<current>\d+)\)\.$/],
+  ['closure32.phrasebank.recordMissing', /^(?<kind>Phrase|Parent phrase|Variant|Rule|Profile) "(?<id>[\s\S]*)" does not exist\.$/],
+  ['closure32.phrasebank.recordExists', /^(?<kind>Phrase|Variant|Rule|Profile) "(?<id>[\s\S]*)" already exists\.$/],
+  ['closure32.phrasebank.recordMissingSession', /^(?<kind>Phrase|Editorial rule) "(?<id>[\s\S]*)" does not exist in current session\.$/],
+  ['closure32.phrasebank.portableFormat', /^Unsupported portable workspace format "[\s\S]*"; expected "termforge-phrase-editorial-workspace" v1\.$/],
+  ['closure32.phrasebank.exportChars', /^Portable phrase\/editorial workspace length \((?<size>\d+) UTF-16 chars\) exceeds maximum (?<limit>\d+) characters\.$/],
+  ['closure32.phrasebank.exportBytes', /^Portable phrase\/editorial workspace size \((?<size>\d+) bytes\) exceeds 2 MiB \((?<limit>\d+) bytes\)\.$/],
+  ['closure32.phrasebank.savedDigest', /^Saved Phrasebank workspace digest mismatch\.$/],
+  ['closure32.phrasebank.proposalDigest', /^Proposal payload digest mismatch \(proposal appears tampered\)\.$/],
+  ['closure32.phrasebank.approvalDigest', /^Approval does not match exact reviewed proposal digest or batchId\.$/],
+  ['closure32.phrasebank.revision', /^Stale phrase\/editorial workspace revision: proposal targets Rev (?<old>\d+), current is Rev (?<current>\d+)\.$/],
+  ['closure32.phrasebank.portableDepth', /^Portable phrase\/editorial file JSON nesting depth exceeds maximum \((?<limit>\d+) levels\)\.$/],
+  ['closure32.phrasebank.portableBytes', /^Portable phrase\/editorial file \((?<bytes>\d+) bytes\) exceeds 2 MiB maximum \((?<limit>\d+) bytes\) and was rejected before parsing\.$/],
+  ['closure32.phrasebank.portableChars', /^Portable phrase\/editorial file \((?<size>\d+) UTF-16 chars\) exceeds maximum (?<limit>\d+) characters\.$/],
+  ['closure32.phrasebank.portableKey', /^Portable phrase\/editorial file contains forbidden prototype (?:key|property) "(?<key>__proto__|prototype|constructor)"\.$/],
+  ['closure32.phrasebank.portableNonfinite', /^Portable phrase\/editorial file contains non-finite number\.$/],
   ['closure26.pb.savedEnabled', /^Local Phrasebank saving is enabled for this browser\. The saved copy is separate from canonical library backups\.$/],
   ['closure26.pb.openSaved', /^Opened saved local Phrasebank Rev (?<revision>\d+); reviewed edits will use generation-bound compare-and-swap\.$/],
   ['closure26.pb.stopSaving', /^Further edits are session-only; the existing saved local copy remains available\.$/],
@@ -60,7 +76,7 @@ function present(locale: UiLocale, message: string): string {
     if (match) {
       // The legacy applied notice incorrectly implied that durable saving was never active.
       // Use neutral copy in both locales; do not infer historical persistence from current UI state.
-      return locale === 'en' && key !== 'closure26.pb.applied' ? message : render(locale, key, match.groups ?? {});
+      return locale === 'en' && key !== 'closure26.pb.applied' && key !== 'closure32.phrasebank.portableFormat' ? message : render(locale, key, match.groups ?? {});
     }
   }
   return message;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 import { resolvePreferredConceptLabel } from '@/application/semantic-similarity';
 
 import { useEffect, useMemo, useState } from 'react';
@@ -14,11 +15,10 @@ interface CurationPanelProps {
 }
 
 export function CurationPanel({ snapshot, disabled, onPropose }: CurationPanelProps) {
-  const {t}=useUiLocale();
+  const {locale,t}=useUiLocale();
   const [conceptId, setConceptId] = useState(snapshot.concepts[0]?.id ?? '');
   const [expressionId, setExpressionId] = useState(snapshot.expressions[0]?.id ?? '');
   const [targetConceptId, setTargetConceptId] = useState(snapshot.concepts[1]?.id ?? '');
-  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [decisionMemoryEnabled, setDecisionMemoryEnabled] = useState(false);
   const [decisionQuery, setDecisionQuery] = useState('');
@@ -95,7 +95,6 @@ export function CurationPanel({ snapshot, disabled, onPropose }: CurationPanelPr
 
   const propose = async (ops: ChangePayload['ops']) => {
     setError('');
-    setNotice('');
     try {
       await onPropose({
         schemaVersion: 2,
@@ -104,7 +103,8 @@ export function CurationPanel({ snapshot, disabled, onPropose }: CurationPanelPr
         baseLibraryRevision: snapshot.libraryRevision,
         ops,
       });
-      setNotice('Change prepared for review. Nothing is applied until approval.');
+      // Only the parent owns the accepted proposal and opens its review dialog.
+      // A resolved promise may represent a stale or superseded request.
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Unable to prepare reviewed change.');
     }
@@ -117,8 +117,7 @@ export function CurationPanel({ snapshot, disabled, onPropose }: CurationPanelPr
       <p className="status-label">{t('curation.label')}</p>
       <h2 id="curation-panel-heading">{t('curation.title')}</h2>
       <p className="muted small">{t('curation.body')}</p>
-      {error && <div className="banner banner-warning" role="alert">{error}</div>}
-      {notice && <div className="banner" role="status">{notice}</div>}
+      {error && <div className="banner banner-warning" role="alert">{presentScientificWorkflowError(locale,error)}</div>}
       <div className="grid-two">
         <label>{t('curation.concept')}<select className="select" value={conceptId} onChange={(e) => { const id = e.target.value; setConceptId(id); setExpressionId(snapshot.expressions.find((expr) => expr.conceptId === id)?.id ?? ''); }} disabled={disabled}>{concepts.map((c) => <option key={c.id} value={c.id}>{conceptLabels.get(c.id)??c.id} · {c.lifecycleStatus}</option>)}</select></label>
         <label>{t('curation.expression')}<select className="select" value={expressionId} onChange={(e) => setExpressionId(e.target.value)} disabled={disabled}>{expressions.map((e) => <option key={e.id} value={e.id}>{e.text} · {e.lifecycleStatus}</option>)}</select></label>

@@ -14,6 +14,27 @@ function format(locale: UiLocale, key: UiMessageKey, params: Readonly<Record<str
 
 // Exact producer templates; do not alter controller state or reinterpret user scientific text.
 const TEMPLATES: readonly (readonly [UiMessageKey, RegExp])[] = [
+  ['closure32.workflow.homonymReason', /^Distinct homonym override requires an explicit non-empty review reason \(at least 3 characters\)\.$/],
+  ['closure32.workflow.cartMissingTarget', /^Target concept ID is required when staging a linked form\.$/],
+  ['closure32.workflow.cartEmpty', /^Staged curation cart is empty\.$/],
+  ['closure32.workflow.cartEmptySurface', /^Staged curation item surface must not be empty\.$/],
+  ['closure32.workflow.sameConceptExact', /^Concept (?<id>[A-Za-z0-9_-]{1,8}) already contains the active expression "(?<surface>[\s\S]*)" \((?<language>[A-Za-z0-9_-]+)\)\. Same-concept exact duplicates are not permitted\.$/],
+  ['closure32.workflow.collision', /^Duplicate prevention: "(?<surface>[\s\S]*)" matches existing active Lexicon record\(s\): (?<evidence>[\s\S]*)\. Link to the existing concept instead, or explicitly confirm a distinct homonym concept with a reviewed reason\.$/],
+  ['closure32.workflow.cartLimit', /^Staged curation cart exceeds the (?<limit>\d+)-operation batch limit\. Propose and commit the current batch before staging additional items\.$/],
+  ['closure32.workflow.cartRun', /^Staged curation cart does not belong to the active extraction run\. Clear or re-stage items for the current run\.$/],
+  ['closure32.workflow.cartRevision', /^Staged curation cart reflects library revision (?<old>\d+), but library is at revision (?<current>\d+)\.$/],
+  ['closure32.workflow.cartOps', /^Staged batch requires (?<total>\d+) operations, which exceeds the (?<limit>\d+)-operation batch limit\. Remove at least (?<excess>\d+) item\(s\) before proposing\.$/],
+  ['closure32.workflow.cartConsent', /^Explicit local retention consent is required when including source retention in a staged curation batch\.$/],
+  ['closure32.workflow.cartTitle', /^Provide a non-empty source title when including local source retention in a staged curation batch\.$/],
+  ['closure32.workflow.bulkGeneration', /^Library generation changed \((?<old>[A-Za-z0-9_-]+) -> (?<current>[A-Za-z0-9_-]+)\) after committing (?<saved>\d+) batch\(es\)\. Remaining (?<remaining>\d+) uncommitted batch\(es\) were stopped\.$/],
+  ['closure32.workflow.batchGeneration', /^STALE_GENERATION: Cannot build batch proposal across library generation mismatch \((?<old>[A-Za-z0-9_-]+) vs (?<current>[A-Za-z0-9_-]+)\)\.$/],
+  ['closure32.workflow.rankWork', /^C-value nested-container indexing exceeded the safe work bound \((?<limit>[0-9,]+) length-weighted work units\)\. Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality\.$/],
+  ['closure32.workflow.rankEdges', /^C-value nested-container indexing exceeded the safe work bound \((?<limit>[0-9,]+) containment edges\)\. Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality\.$/],
+  ['closure32.workflow.rankProbes', /^C-value nested-container indexing exceeded the safe work bound \((?<limit>[0-9,]+) subsequence probes\)\. Ranking was aborted without partial results; switch to source-order or frequency ranking or reduce candidate cardinality\.$/],
+  ['closure32.workflow.rankFailed', /^Candidate ranking failed closed for this workload\.$/],
+  ['closure32.workflow.curationPrepare', /^Unable to prepare reviewed change\.$/],
+  ['closure32.workflow.editorPrepare', /^Unable to construct change proposal\.$/],
+  ['closure32.workflow.editorMetadata', /^Invalid metadata\. Check JSON fields\.$/],
   ['workflow.notice.input.format', /^Unsupported source document format\. Select UTF-8 TXT or Markdown \(\.md or \.markdown\)\.$/],
   ['workflow.notice.input.emptyFile', /^Selected (?<format>TXT|MARKDOWN) file is empty\.$/],
   ['workflow.notice.input.preRead', /^File exceeds the (?<limit>[0-9,]+) byte size limit \((?<bytes>[0-9,]+) bytes\)\. File rejected without truncation\.$/],
@@ -94,13 +115,13 @@ const TEMPLATES: readonly (readonly [UiMessageKey, RegExp])[] = [
 function knownWorkflowNotice(locale: UiLocale, reason: string): string | undefined {
   for (const [key, pattern] of TEMPLATES) {
     const match = pattern.exec(reason);
-    if (match) return locale === 'en' ? reason : format(locale, key, match.groups ?? {});
+    if (match) return locale === 'en' && key !== 'closure32.workflow.cartOps' ? reason : format(locale, key, match.groups ?? {});
   }
   return undefined;
 }
 
 export function presentScientificWorkflowNotice(locale: UiLocale, reason: string): string {
-  if (locale === 'en') return reason;
+  if (locale === 'en') return knownWorkflowNotice(locale, reason) ?? reason;
   const known = knownWorkflowNotice(locale, reason);
   if (known !== undefined) return known;
   // Reconciliation can append a multi-batch stop suffix to a known underlying reason.
@@ -127,8 +148,9 @@ function resultStatus(locale: UiLocale, reason: string): string | undefined {
 }
 
 export function presentScientificWorkflowError(locale: UiLocale, reason: string): string {
-  // Preserve exact English diagnostics and unclassified mixed scientific evidence.
-  if (locale === 'en') return reason;
+  // Preserve exact English diagnostics except explicitly corrected misleading copy;
+  // unclassified mixed scientific evidence remains literal.
+  if (locale === 'en') return knownWorkflowNotice(locale, reason) ?? reason;
   const known = presentScientificWorkflowNotice(locale, reason);
   if (known !== reason) return known;
   return resultStatus(locale, reason) ?? reason;

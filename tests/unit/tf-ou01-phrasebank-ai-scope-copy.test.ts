@@ -74,3 +74,94 @@ describe('AI scope preview', () => {
     expect(known.consent).toContain('Provider A');
   });
 });
+
+describe('Closure: Phrasebank approval and portable integrity', () => {
+  const cases = [
+  [
+    "Saved Phrasebank workspace digest mismatch.",
+    "Saved Phrasebank workspace digest mismatch.",
+    "Kayıtlı Akademik İfadeler çalışma alanının bütünlük özeti eşleşmiyor. Doğrulanmamış kaydı açmayın; doğrulanmış taşınabilir kopyayı kontrol edin."
+  ],
+  [
+    "Proposal payload digest mismatch (proposal appears tampered).",
+    "Proposal payload digest mismatch (proposal appears tampered).",
+    "Öneri içeriğinin bütünlük özeti eşleşmiyor; öneri değiştirilmiş olabilir. Yeniden hazırlayın ve inceleyin."
+  ],
+  [
+    "Approval does not match exact reviewed proposal digest or batchId.",
+    "Approval does not match exact reviewed proposal digest or batchId.",
+    "Onay, incelenen önerinin tam özetiyle veya batchId ile eşleşmiyor. Güncel öneriyi yeniden inceleyip onaylayın."
+  ],
+  [
+    "Stale phrase/editorial workspace revision: proposal targets Rev 7, current is Rev 9.",
+    "Stale phrase/editorial workspace revision: proposal targets Rev 7, current is Rev 9.",
+    "Akademik İfadeler çalışma alanı güncel değil: öneri Rev 7, mevcut sürüm Rev 9. Güncel sürümle yeniden inceleyin."
+  ],
+  [
+    "Portable phrase/editorial file JSON nesting depth exceeds maximum (64 levels).",
+    "Portable phrase/editorial file JSON nesting depth exceeds maximum (64 levels).",
+    "Taşınabilir akademik ifade/editoryal dosyasının JSON iç içe geçme derinliği 64 düzey sınırını aşıyor."
+  ],
+  [
+    "Portable phrase/editorial file (2097153 bytes) exceeds 2 MiB maximum (2097152 bytes) and was rejected before parsing.",
+    "Portable phrase/editorial file (2097153 bytes) exceeds 2 MiB maximum (2097152 bytes) and was rejected before parsing.",
+    "Taşınabilir akademik ifade/editoryal dosyası (2097153 bayt), 2 MiB (2097152 bayt) sınırını aştığı için ayrıştırılmadan reddedildi."
+  ],
+  [
+    "Portable phrase/editorial file (200001 UTF-16 chars) exceeds maximum 200000 characters.",
+    "Portable phrase/editorial file (200001 UTF-16 chars) exceeds maximum 200000 characters.",
+    "Taşınabilir akademik ifade/editoryal dosyası (200001 UTF-16 kod birimi), 200000 kod birimi sınırını aşıyor."
+  ],
+  [
+    "Portable phrase/editorial file contains forbidden prototype property \"__proto__\".",
+    "Portable phrase/editorial file contains forbidden prototype property \"__proto__\".",
+    "Taşınabilir akademik ifade/editoryal dosyası yasaklı prototip alanı \"__proto__\" içeriyor."
+  ],
+  [
+    "Portable phrase/editorial file contains non-finite number.",
+    "Portable phrase/editorial file contains non-finite number.",
+    "Taşınabilir akademik ifade/editoryal dosyası sonlu olmayan bir sayı içeriyor."
+  ],
+  [
+    "Variant \"var-01\" revision drifted (expected 3, current 4).",
+    "Variant \"var-01\" revision drifted (expected 3, current 4).",
+    "\"var-01\" kaydı (Variant) güncel değil (beklenen sürüm 3, mevcut sürüm 4). Güncel çalışma alanını açıp yeniden inceleyin."
+  ],
+  [
+    "Parent phrase \"phrase-01\" does not exist.",
+    "Parent phrase \"phrase-01\" does not exist.",
+    "\"phrase-01\" kaydı (Parent phrase) mevcut değil. Güncel çalışma alanını kontrol edip öneriyi yeniden hazırlayın."
+  ],
+  [
+    "Rule \"rule-01\" already exists.",
+    "Rule \"rule-01\" already exists.",
+    "\"rule-01\" kaydı (Rule) zaten var. Mevcut kaydı inceleyip öneriyi yeniden hazırlayın."
+  ],
+  [
+    "Editorial rule \"rule-01\" does not exist in current session.",
+    "Editorial rule \"rule-01\" does not exist in current session.",
+    "\"rule-01\" kaydı (Editorial rule) mevcut oturumda bulunmuyor. Güncel seçimi kontrol edin."
+  ],
+  [
+    "Unsupported portable workspace format \"SYNTHETIC_UNKNOWN\"; expected \"termforge-phrase-editorial-workspace\" v1.",
+    "Unsupported portable workspace format; expected \"termforge-phrase-editorial-workspace\" v1.",
+    "Taşınabilir çalışma alanı biçimi desteklenmiyor. \"termforge-phrase-editorial-workspace\" v1 biçiminde doğrulanabilir bir dosya seçin."
+  ],
+  [
+    "Portable phrase/editorial workspace length (200001 UTF-16 chars) exceeds maximum 200000 characters.",
+    "Portable phrase/editorial workspace length (200001 UTF-16 chars) exceeds maximum 200000 characters.",
+    "Taşınabilir akademik ifade/editoryal çalışma alanı (200001 UTF-16 kod birimi), 200000 kod birimi sınırını aşıyor."
+  ],
+  [
+    "Portable phrase/editorial workspace size (2097153 bytes) exceeds 2 MiB (2097152 bytes).",
+    "Portable phrase/editorial workspace size (2097153 bytes) exceeds 2 MiB (2097152 bytes).",
+    "Taşınabilir akademik ifade/editoryal çalışma alanının boyutu (2097153 bayt), 2 MiB (2097152 bayt) sınırını aşıyor."
+  ]
+] as const;
+  for (const [source, en, tr] of cases) {
+    it('presents ' + source, () => {
+      expect(presentPhrasebankError('en', source)).toBe(en);
+      expect(presentPhrasebankError('tr', source)).toBe(tr);
+    });
+  }
+});

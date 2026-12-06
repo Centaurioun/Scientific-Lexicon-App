@@ -2311,7 +2311,7 @@ export function ExtractionWorkspace() {
                 {rankingError ? (
                   <div className="banner banner-error stack-sm" role="alert">
                     <div>
-                      <strong>{t('discover.rankingBound')}</strong> {rankingError}
+                      <strong>{t('discover.rankingBound')}</strong> {presentScientificWorkflowError(locale, rankingError)}
                     </div>
                     <div className="row-inline">
                       <button
