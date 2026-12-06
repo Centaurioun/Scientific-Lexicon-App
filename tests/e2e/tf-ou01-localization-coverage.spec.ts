@@ -271,3 +271,24 @@ test('Synthetic intake preserves staging decisions and current backup proof acro
   await page.getByTestId('ui-locale-en').click();
   await expect(page.getByTestId('precommit-backup-notice')).toContainText('browser download initiation cannot verify');
 });
+
+test('Discover local analysis notice follows locale without restarting the run or changing the source', async ({ page }) => {
+  await page.goto('/extraction');
+  await page.getByTestId('ui-locale-en').click();
+  const source = 'Periodontal ligament cells express TNF-α and CD4+.';
+  await page.getByLabel('Scientific source text').fill(source);
+  await page.getByRole('button', { name: 'Analyze locally' }).click();
+  const total = page.getByTestId('occurrence-total');
+  await expect(total).toBeVisible();
+  const count = await total.innerText();
+  const status = page.locator('main').getByRole('status').filter({ hasText: 'Analyzed locally' });
+  await expect(status).toBeVisible();
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(page.locator('main').getByRole('status').filter({ hasText: 'Yerel analiz tamamlandı' })).toContainText('kalıcı olarak kaydedilmedi');
+  await expect(total).toHaveText(count);
+  await expect(page.locator('#source-text-area')).toHaveValue(source);
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(status).toBeVisible();
+  await expect(total).toHaveText(count);
+});

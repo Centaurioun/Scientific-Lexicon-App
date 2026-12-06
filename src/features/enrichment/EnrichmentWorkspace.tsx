@@ -23,7 +23,8 @@ import {
 } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import { presentStorageNotice, presentKnownControllerNotice, presentReviewError, presentRejectedResponse } from '@/features/ui-locale/controller-notice-copy';
+import { presentStorageNotice, presentRejectedResponse } from '@/features/ui-locale/controller-notice-copy';
+import { presentScientificWorkflowNotice, presentEnrichmentWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 import {
   formatLanguageUse,
   type Expression,
@@ -565,13 +566,13 @@ export function EnrichmentWorkspace() {
 
         {viewState.actionError && (
           <div className="banner banner-error" data-testid="enrichment-error-banner" role="alert">
-            <strong>{t('closure.review.blocked')}</strong> {presentReviewError(locale, viewState.actionError)}
+            <strong>{t('closure.review.blocked')}</strong> {presentEnrichmentWorkflowError(locale, viewState.actionError)}
           </div>
         )}
 
         {viewState.statusNotice && (
           <div className="banner banner-success" data-testid="enrichment-status-banner" role="status">
-            {presentKnownControllerNotice(locale, viewState.statusNotice)}
+            {presentScientificWorkflowNotice(locale, viewState.statusNotice)}
           </div>
         )}
 
@@ -1489,7 +1490,7 @@ export function EnrichmentWorkspace() {
                   className="banner banner-info small"
                   data-testid="enrichment-backup-notice"
                 >
-                  {viewState.preCommitBackupNotice}
+                  {presentScientificWorkflowNotice(locale, viewState.preCommitBackupNotice)}
                 </div>
               )}
 

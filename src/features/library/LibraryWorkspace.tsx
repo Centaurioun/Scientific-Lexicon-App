@@ -1,7 +1,8 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import { presentStorageNotice, presentKnownControllerNotice } from '@/features/ui-locale/controller-notice-copy';
+import { presentStorageNotice } from '@/features/ui-locale/controller-notice-copy';
+import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -610,7 +611,7 @@ export function LibraryWorkspace() {
           <div className="banner banner-error" role="alert">
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
               <span>
-                <strong>{t('closure.library.rejected')}</strong> {presentKnownControllerNotice(locale, actionError)}
+                <strong>{t('closure.library.rejected')}</strong> {presentScientificWorkflowError(locale, actionError)}
               </span>
               <button
                 type="button"
@@ -628,7 +629,7 @@ export function LibraryWorkspace() {
 
         {statusNotice && (
           <div className="banner banner-success" role="status">
-            {presentKnownControllerNotice(locale, statusNotice)}
+            {presentScientificWorkflowNotice(locale, statusNotice)}
           </div>
         )}
 
