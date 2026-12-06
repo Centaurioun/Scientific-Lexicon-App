@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentDataIntakeError, presentDataNotice, presentStagingBlockingReason, presentStagingClassification, presentStagingFlag, presentStagingIssue, presentStagingIssueLabel, presentFixtureName } from './data-intake-copy';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -104,7 +105,7 @@ export function DataOperationsPanel({
   disabled,
   onSnapshotChanged,
 }: DataOperationsPanelProps) {
-  const {t}=useUiLocale();
+  const {t,locale}=useUiLocale();
   const [selectedFixtureId, setSelectedFixtureId] = useState<string>(
     APPROVED_SYNTHETIC_IMPORT_FIXTURES[0].id
   );
@@ -502,7 +503,7 @@ export function DataOperationsPanel({
             >
               {APPROVED_SYNTHETIC_IMPORT_FIXTURES.map((fixture) => (
                 <option key={fixture.id} value={fixture.id}>
-                  {fixture.name} ({fixture.filename})
+                  {presentFixtureName(locale, fixture.id, fixture.name)} ({fixture.filename})
                 </option>
               ))}
             </select>
@@ -637,7 +638,7 @@ export function DataOperationsPanel({
               >
                 {CONTROLLED_SYNTHETIC_QUALIFICATION_PRESETS.map((preset) => (
                   <option key={preset.id} value={preset.id}>
-                    {preset.name}
+                    {presentFixtureName(locale, preset.id, preset.name)}
                   </option>
                 ))}
               </select>
@@ -656,19 +657,19 @@ export function DataOperationsPanel({
 
         {intakeError && (
           <div className="banner banner-error" role="alert" data-testid="delimited-intake-error">
-            <strong>{t('intake.audit.rejected')}</strong> {intakeError}
+            <strong>{t('intake.audit.rejected')}</strong> {presentDataIntakeError(locale, intakeError)}
           </div>
         )}
 
         {intakeNotice && (
           <div className="banner banner-success" role="status" data-testid="delimited-intake-notice">
-            {intakeNotice}
+            {presentDataNotice(locale, intakeNotice)}
           </div>
         )}
 
         {commitNotice && (
           <div className="banner banner-success" role="status" data-testid="import-commit-notice">
-            {commitNotice}
+            {presentDataNotice(locale, commitNotice)}
           </div>
         )}
       </div>
@@ -788,7 +789,7 @@ export function DataOperationsPanel({
                 <ul style={{ margin: '0.35rem 0 0 1.2rem', padding: 0 }}>
                   {reviewEvaluation.blockingReasons.map((reason) => (
                     <li key={reason} className="small">
-                      {reason}
+                      {presentStagingBlockingReason(locale, reason)}
                     </li>
                   ))}
                 </ul>
@@ -839,7 +840,7 @@ export function DataOperationsPanel({
                               className="tag tag-teal mono"
                               data-testid={`staged-row-committed-badge-${row.rowNumber}`}
                             >
-                              committed
+                              {t('intake.statusCommitted')}
                             </span>
                           )}
                         </td>
@@ -847,16 +848,16 @@ export function DataOperationsPanel({
                           {row.wasTransformed ? (
                             <div className="stack-sm" style={{ gap: '0.15rem' }}>
                               <div className="mono small muted">
-                                Raw: <code>{JSON.stringify(row.rawTermText)}</code>
+                                {t('intake.dynamic.row.raw')} <code>{JSON.stringify(row.rawTermText)}</code>
                               </div>
                               <div className="mono">
-                                <strong>{row.stagedTermText || '(empty)'}</strong>{' '}
-                                <span className="tag tag-teal">transformed</span>
+                                <strong>{row.stagedTermText || t('intake.dynamic.row.empty')}</strong>{' '}
+                                <span className="tag tag-teal">{t('intake.dynamic.row.transformed')}</span>
                               </div>
                             </div>
                           ) : (
                             <div className="mono">
-                              <strong>{row.stagedTermText || '(empty)'}</strong>
+                              <strong>{row.stagedTermText || t('intake.dynamic.row.empty')}</strong>
                             </div>
                           )}
                           {row.issues.length > 0 && (
@@ -872,9 +873,9 @@ export function DataOperationsPanel({
                                       ? 'tag tag-amber mono'
                                       : 'tag tag-mono'
                                   }
-                                  title={iss.message}
+                                  title={presentStagingIssue(locale, iss)}
                                 >
-                                  {iss.code}
+                                  {presentStagingIssueLabel(locale, iss.code)}
                                 </span>
                               ))}
                             </div>
@@ -882,24 +883,24 @@ export function DataOperationsPanel({
                         </td>
                         <td className="small">
                           <div>
-                            Lang:{' '}
+                            {t('intake.dynamic.row.lang')}{' '}
                             <strong>
                               {row.stagedLanguage
                                 ? formatLanguageUse(row.stagedLanguage)
-                                : 'INVALID'}
+                                : t('intake.dynamic.row.invalid')}
                             </strong>
                           </div>
                           <div>
-                            Role: <strong>{row.stagedRole ?? 'INVALID'}</strong>
+                            {t('intake.dynamic.row.role')} <strong>{row.stagedRole ?? t('intake.dynamic.row.invalid')}</strong>
                           </div>
                         </td>
                         <td className="mono small">{row.groupKey ?? '—'}</td>
                         <td>
                           <div className="stack-sm" style={{ gap: '0.25rem' }}>
-                            <span className="tag tag-mono">{item.classification}</span>
+                            <span className="tag tag-mono">{presentStagingClassification(locale, item.classification)}</span>
                             {item.matchingExistingConceptIds.length > 0 && (
                               <span className="small muted mono">
-                                Existing:{' '}
+                                {t('intake.dynamic.row.existing')}{' '}
                                 {item.matchingExistingConceptIds
                                   .map((id) => id.slice(0, 8))
                                   .join(', ')}
@@ -907,7 +908,7 @@ export function DataOperationsPanel({
                             )}
                             {item.conflictFlags.map((flag) => (
                               <span key={flag} className="tag tag-amber mono">
-                                {flag}
+                                {presentStagingFlag(locale, flag)}
                               </span>
                             ))}
                           </div>
@@ -915,7 +916,7 @@ export function DataOperationsPanel({
                         <td>
                           <div className="stack-sm" style={{ gap: '0.35rem' }}>
                             <select
-                              aria-label={`Decision for row ${row.rowNumber}`}
+                              aria-label={t('intake.dynamic.row.decision').replace('{row}', String(row.rowNumber))}
                               className="select"
                               disabled={applyingImport || isRowCommitted}
                               value={item.decision.action}
@@ -968,7 +969,7 @@ export function DataOperationsPanel({
 
                             {item.decision.action === 'link-existing-concept' && (
                               <select
-                                aria-label={`Target concept for row ${row.rowNumber}`}
+                                aria-label={t('intake.dynamic.row.target').replace('{row}', String(row.rowNumber))}
                                 className="select"
                                 disabled={applyingImport}
                                 value={item.decision.targetConceptId}
@@ -980,7 +981,7 @@ export function DataOperationsPanel({
                                   })
                                 }
                               >
-                                <option value="">-- Select target concept --</option>
+                                <option value="">{t('intake.dynamic.row.selectTarget')}</option>
                                 {snapshot.concepts.map((c) => {
                                   const exprPreview = snapshot.expressions
                                     .filter((ex) => ex.conceptId === c.id)
@@ -989,7 +990,7 @@ export function DataOperationsPanel({
                                     .join(' / ');
                                   return (
                                     <option key={c.id} value={c.id}>
-                                      {c.id.slice(0, 8)} ({exprPreview || 'no expressions'})
+                                      {c.id.slice(0, 8)} ({exprPreview || t('intake.dynamic.row.noExpressions')})
                                     </option>
                                   );
                                 })}
@@ -1011,8 +1012,7 @@ export function DataOperationsPanel({
                 data-testid="staging-pagination"
               >
                 <span className="muted small">
-                  Page {safePage} of {totalPages} ({filteredReviewedRows.length} rows,{' '}
-                  {STAGING_PAGE_SIZE} per page)
+                  {t('intake.dynamic.row.page').replace('{page}', String(safePage)).replace('{total}', String(totalPages)).replace('{rows}', String(filteredReviewedRows.length)).replace('{size}', String(STAGING_PAGE_SIZE))}
                 </span>
                 <div className="row-inline">
                   <button

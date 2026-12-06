@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentDataPlanningError, presentDataNotice, presentBatchStatus } from './data-intake-copy';
 
 import { PROVENANCE_LIMITATION_DISCLOSURE } from '@/application/import-planner';
 import type { PlannedAdditiveImport } from '@/application/import-planner';
@@ -473,9 +474,9 @@ export function ImportProposalCard({
                   key={slot.batchIndex}
                   className={badgeClass}
                   data-testid={`multibatch-slot-${slot.batchIndex + 1}`}
-                  title={slot.error ?? undefined}
+                  title={slot.error ? presentDataPlanningError(locale, slot.error) : undefined}
                 >
-                  {t('intake.batch')} {slot.batchIndex + 1}/{slot.totalBatches}: {slot.status === 'committed' ? t('intake.statusCommitted') : slot.status === 'failed' ? t('intake.statusFailed') : slot.status} (
+                  {t('intake.batch')} {slot.batchIndex + 1}/{slot.totalBatches}: {presentBatchStatus(locale, slot.status)} (
                   {slot.actualOperationCount} {t('intake.operations')}
                   {slot.appliedRevision !== null ? ` · Rev ${slot.appliedRevision}` : ''})
                 </span>
@@ -493,7 +494,7 @@ export function ImportProposalCard({
         >
           <div>
             <strong>{t('intake.rereview')}</strong>{' '}
-            {multiBatchReReviewRequiredReason}
+            {presentDataPlanningError(locale, multiBatchReReviewRequiredReason)}
           </div>
           {onConfirmRemainingMultiBatchDecisions && (
             <div>
@@ -513,7 +514,7 @@ export function ImportProposalCard({
 
       {planningError && (
         <div className="banner banner-error" role="alert" data-testid="import-planning-error">
-          <strong>{t('intake.proposalError')}</strong> {planningError}
+          <strong>{t('intake.proposalError')}</strong> {presentDataPlanningError(locale, planningError)}
         </div>
       )}
 
@@ -610,7 +611,7 @@ export function ImportProposalCard({
               role="status"
               data-testid="precommit-backup-notice"
             >
-              {preCommitBackupNotice}
+              {presentDataNotice(locale, preCommitBackupNotice)}
             </div>
           )}
 

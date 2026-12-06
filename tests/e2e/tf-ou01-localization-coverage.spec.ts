@@ -240,3 +240,34 @@ test('Dictionary pack rejection follows UI locale without activating a pack or c
   await page.getByTestId('ui-locale-en').click();
   await expect(alert).toBeVisible();
 });
+
+test('Synthetic intake preserves staging decisions and current backup proof across locale changes', async ({ page }) => {
+  await page.goto('/exchange');
+  await page.getByTestId('ui-locale-en').click();
+  await page.getByTestId('data-task-import').click();
+  await page.getByTestId('synthetic-delimited-file-input').setInputFiles({ name: 'unapproved.csv', mimeType: 'text/csv', buffer: Buffer.from('term,language\nSYNTH_PRIVATE_ROW,en') });
+  await expect(page.getByTestId('delimited-intake-error')).toContainText('not in the approved WP03 synthetic fixture allowlist');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(page.getByTestId('delimited-intake-error')).toContainText('onaylı sentetik test örnekleri listesinde değil');
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
+  await page.getByTestId('ui-locale-en').click();
+  await page.getByTestId('controlled-synthetic-preset-select').selectOption('synth-qual-multibatch-160groups-csv-v1');
+  await page.getByTestId('stage-controlled-synthetic-preset-btn').click();
+  await expect(page.getByTestId('staged-total-rows')).toHaveText('320');
+  await page.getByTestId('build-import-proposal-btn').click();
+  await expect(page.getByTestId('planned-import-preview')).toBeVisible();
+  const download = page.waitForEvent('download');
+  await page.getByTestId('offer-precommit-backup-btn').click();
+  await download;
+  await page.getByTestId('precommit-ack-checkbox').check();
+  const decision = await page.getByTestId('decision-select-row-1').inputValue();
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(page.getByTestId('delimited-intake-notice')).toContainText('320 satır');
+  await expect(page.getByTestId('precommit-backup-notice')).toContainText('diske kaydedildiğini doğrulamaz');
+  await expect(page.getByTestId('decision-select-row-1')).toHaveValue(decision);
+  await expect(page.getByTestId('precommit-ack-checkbox')).toBeChecked();
+  await expect(page.getByTestId('approve-apply-import-btn')).toBeEnabled();
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(page.getByTestId('precommit-backup-notice')).toContainText('browser download initiation cannot verify');
+});
