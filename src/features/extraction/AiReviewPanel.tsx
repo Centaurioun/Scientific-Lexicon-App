@@ -3,6 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentProviderBadge, presentProviderSetup, presentProviderBilling } from '@/features/ui-locale/ai-connection-copy';
 import { presentDiscoverReviewNotice } from './ai-review-copy';
+import { presentAiScopePreview } from './ai-scope-copy';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
@@ -472,6 +473,8 @@ export function AiReviewPanel({
   const packetByteLength = useMemo(() => {
     return packetPlan?.totalByteLength ?? 0;
   }, [packetPlan]);
+
+  const scopePreview = presentAiScopePreview(locale, packetPlan, activePacket?.lexiconConcepts.length ?? null, activeProviderMeta?.displayName ?? selectedProvider);
 
   const coverageSummary: DiscoverAiCoverageSummary = useMemo(() => {
     if (reviewOriginMode === 'local' && evaluatedReview) {
@@ -1060,19 +1063,19 @@ export function AiReviewPanel({
               style={{ flexWrap: 'wrap', gap: '0.45rem' }}
             >
               <span className="tag">
-                Groups: <strong>{packetPlan.totalEligibleGroups}</strong>
+                {t('closure26.ai.summaryGroups')} <strong>{packetPlan.totalEligibleGroups}</strong>
               </span>
               <span className="tag">
-                Packets: <strong>{packetPlan.packets.length}</strong>
+                {t('closure26.ai.summaryPackets')} <strong>{packetPlan.packets.length}</strong>
               </span>
               <span className="tag">
-                Lexicon Context: <strong>{activePacket.lexiconConcepts.length}</strong>
+                {t('closure26.ai.summaryLexicon')} <strong>{activePacket.lexiconConcepts.length}</strong>
               </span>
               <span className="tag">
-                Payload: <strong>{(packetByteLength / 1024).toFixed(1)} KiB</strong>
+                {t('closure26.ai.summaryPayload')} <strong>{(packetByteLength / 1024).toFixed(1)} KiB</strong>
               </span>
               <span className="tag tag-mono">
-                Digest: {activePacket.packetDigest.slice(0, 12)}
+                {t('closure26.ai.summaryDigest')} {activePacket.packetDigest.slice(0, 12)}
               </span>
             </div>
           )}
@@ -1150,15 +1153,11 @@ export function AiReviewPanel({
           }}
         >
           <strong style={{ fontSize: '0.95rem' }} data-testid="ai-review-scope-total">
-            {coverageSummary.totalEligibleGroups} candidate groups
+            {t('closure26.ai.scopeTotal').replace('{count}', String(coverageSummary.totalEligibleGroups))}
             {coverageSummary.scopeMode === 'selected-subset'
-              ? ` in selected subset (of ${coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups} total in run${
-                  (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0
-                    ? `; ${coverageSummary.excludedBySessionRejectionCount ?? 0} session-rejected`
-                    : ''
-                })`
+              ? t('closure26.ai.scopeSubset').replace('{total}', String(coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups)).replace('{rejected}', (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0 ? t('closure26.ai.scopeRejectedSuffix').replace('{count}', String(coverageSummary.excludedBySessionRejectionCount)) : '')
               : (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0
-                ? ` eligible (${coverageSummary.excludedBySessionRejectionCount ?? 0} session-rejected of ${coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups} total in run)`
+                ? t('closure26.ai.scopeEligible').replace('{count}', String(coverageSummary.excludedBySessionRejectionCount)).replace('{total}', String(coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups))
                 : ''}
           </strong>
           <span
@@ -1169,10 +1168,10 @@ export function AiReviewPanel({
                 coverageSummary.reviewedCount > 0 ? 'var(--d-primary)' : 'var(--d-muted)',
             }}
           >
-            {coverageSummary.reviewedCount} reviewed
+            {t('closure26.ai.reviewed').replace('{count}', String(coverageSummary.reviewedCount))}
           </span>
           <span style={{ fontSize: '0.85rem', color: 'var(--d-text)' }}>
-            {coverageSummary.pendingCount + coverageSummary.runningCount} pending
+            {t('closure26.ai.pending').replace('{count}', String(coverageSummary.pendingCount + coverageSummary.runningCount))}
           </span>
           <span
             style={{
@@ -1182,10 +1181,10 @@ export function AiReviewPanel({
                 coverageSummary.failedCount > 0 ? 'var(--d-warning)' : 'var(--d-muted)',
             }}
           >
-            {coverageSummary.failedCount} failed
+            {t('closure26.ai.failed').replace('{count}', String(coverageSummary.failedCount))}
           </span>
           <span style={{ fontSize: '0.85rem', color: 'var(--d-muted)' }}>
-            {coverageSummary.excludedOrCancelledCount} excluded / cancelled
+            {t('closure26.ai.excluded').replace('{count}', String(coverageSummary.excludedOrCancelledCount))}
           </span>
         </div>
 
@@ -1247,23 +1246,20 @@ export function AiReviewPanel({
             {coverageSummary.reviewedCount} +{' '}
             {coverageSummary.pendingCount + coverageSummary.runningCount} +{' '}
             {coverageSummary.failedCount} + {coverageSummary.excludedOrCancelledCount} ={' '}
-            {coverageSummary.totalEligibleGroups}. Counts refer to candidate groups, not
-            occurrences.
+            {coverageSummary.totalEligibleGroups}. {t('closure26.ai.countNote')}
             {resolvedScope.visibleFilteredGroupCount !== resolvedScope.fullRunGroupCount && (
               <>
                 {' '}
-                (Table filter shows {resolvedScope.visibleFilteredGroupCount} of{' '}
-                {resolvedScope.fullRunGroupCount} groups; table filters do not reduce AI review
-                coverage.)
+                {t('closure26.ai.filterNote').replace('{visible}', String(resolvedScope.visibleFilteredGroupCount)).replace('{total}', String(resolvedScope.fullRunGroupCount))}
               </>
             )}
           </span>
           <span>
             {coverageSummary.isComplete
-              ? 'Complete coverage across active scope'
+              ? t('closure26.ai.complete')
               : coverageSummary.isPartial
-                ? 'Partial review only — unreviewed or failed groups remain visible'
-                : 'Ready to review'}
+                ? t('closure26.ai.partial')
+                : t('closure26.ai.ready')}
           </span>
         </div>
       </div>
@@ -1462,9 +1458,9 @@ export function AiReviewPanel({
               }}
             >
               <span>
-                <strong>{t('closure.ai.groups')}</strong> {t('closure.ai.groupCounts').replace('{groups}', String(packetPlan?.totalEligibleGroups ?? 0)).replace('{packets}', String(packetPlan?.packets.length ?? 1))}
+                <strong>{t('closure.ai.groups')}</strong> {scopePreview.groups}
               </span>
-              <span className="tag tag-green">{t('aiReview.included')}</span>
+              <span className={scopePreview.planKnown ? 'tag tag-green' : 'tag'}>{scopePreview.planKnown ? t('aiReview.included') : t('closure26.ai.unknown')}</span>
             </div>
             <div
               className="row-inline"
@@ -1477,9 +1473,9 @@ export function AiReviewPanel({
               }}
             >
               <span>
-                <strong>{t('closure.ai.lexicon')}</strong> {t('closure.ai.lexiconCounts').replace('{count}', String(activePacket?.lexiconConcepts.length ?? 0))}
+                <strong>{t('closure.ai.lexicon')}</strong> {scopePreview.lexicon}
               </span>
-              <span className="tag tag-green">{t('aiReview.included')}</span>
+              <span className={scopePreview.contextKnown ? 'tag tag-green' : 'tag'}>{scopePreview.contextKnown ? t('aiReview.included') : t('closure26.ai.unknown')}</span>
             </div>
             <div
               className="row-inline"
@@ -1515,11 +1511,12 @@ export function AiReviewPanel({
                 type="checkbox"
                 data-testid="ai-review-consent-checkbox"
                 checked={userConsented}
+                disabled={!scopePreview.planKnown}
                 onChange={(e) => setUserConsented(e.target.checked)}
               />
               <span>
                 <strong>{t('aiReview.consentTitle')}</strong>{' '}
-                {locale==='tr'?`${packetPlan?.totalEligibleGroups??0} aday grubunun ${packetPlan?.packets.length??1} sınırlı paket halinde (toplam ${(packetByteLength/1024).toFixed(1)} KiB) ${activeProviderMeta?.displayName??selectedProvider} hedefine gönderilmesine onay veriyorum. Kapsam, talimatlar veya terim sözlüğü değişirse yeniden onay gerekir.`:`I consent to sending ${packetPlan?.totalEligibleGroups??0} candidate groups in ${packetPlan?.packets.length??1} bounded packet(s) (${(packetByteLength/1024).toFixed(1)} KiB total) to ${activeProviderMeta?.displayName??selectedProvider}. Changing scope, instructions, or Lexicon state requires re-consent.`}
+                {scopePreview.consent}
               </span>
             </label>
           )}
@@ -1535,7 +1532,7 @@ export function AiReviewPanel({
               >
                 {isRunningProvider
                   ? t('aiReview.request')
-                  : (locale==='tr'?`${packetPlan?.packets.length??1} paketi incelemeye gönder`:`Send ${packetPlan?.packets.length??1} packet(s) for review`)}
+                  : scopePreview.send}
               </button>
             )}
 

@@ -1,6 +1,8 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentPhrasebankNotice, presentPhrasebankError, presentPhrasebankContext, presentPhrasebankDenseBlock } from './phrasebank-copy';
+import { presentRetrievalAdvisoryLabel } from '@/features/ui-locale/retrieval-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -86,7 +88,7 @@ function triggerBrowserDownload(content: string, filename: string, mimeType: str
 }
 
 export function PhrasebankWorkspace() {
-  const {t}=useUiLocale();
+  const {t,locale}=useUiLocale();
   const controllerRef = useRef<PhrasebankSessionController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new PhrasebankSessionController();
@@ -830,13 +832,13 @@ export function PhrasebankWorkspace() {
 
         {state.error && (
           <div className="banner banner-error" role="alert" data-testid="phrasebank-error">
-            <strong>{t('pb.audit.blocked')}</strong> {state.error}
+            <strong>{t('pb.audit.blocked')}</strong> {presentPhrasebankError(locale, state.error)}
           </div>
         )}
 
         {state.notice && (
           <div className="banner banner-info" role="status" data-testid="phrasebank-notice">
-            {state.notice}
+            {presentPhrasebankNotice(locale, state.notice)}
           </div>
         )}
 
@@ -1181,13 +1183,10 @@ export function PhrasebankWorkspace() {
                   >
                     <div>
                       <span className="status-label">
-                        CONTEXTUAL &amp; RELATED PHRASEBANK DISCOVERY (FC-B08B)
+                        {t('closure26.context.title')} (FC-B08B)
                       </span>
                       <h3 style={{ margin: '0.15rem 0 0' }}>
-                        Ranked Related Phrases ({contextualReport.phraseMatches.length} /{' '}
-                        {contextualReport.totalEligiblePhrases} eligible) &amp; Scoped Rules (
-                        {contextualReport.ruleMatches.length} / {contextualReport.totalEligibleRules}{' '}
-                        eligible)
+                        {t('closure26.context.ranked').replace('{matched}', String(contextualReport.phraseMatches.length)).replace('{eligible}', String(contextualReport.totalEligiblePhrases)).replace('{rules}', String(contextualReport.ruleMatches.length)).replace('{total}', String(contextualReport.totalEligibleRules))}
                       </h3>
                     </div>
                     <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -1196,8 +1195,8 @@ export function PhrasebankWorkspace() {
                         data-testid="phrasebank-contextual-mode-badge"
                       >
                         {contextualReport.mode === 'hybrid-rrf'
-                          ? 'Hybrid RRF (Exact + Lexical + Local EmbeddingGemma 2)'
-                          : 'Exact + Deterministic Lexical Trigram'}
+                          ? t('closure26.context.hybrid')
+                          : t('closure26.context.lexical')}
                       </span>
                       {localRuntimeReady &&
                         !contextualReport.denseBlockedReason && (
@@ -1209,10 +1208,10 @@ export function PhrasebankWorkspace() {
                             onClick={() => void handleRunPhrasebankSemanticRrf()}
                           >
                             {contextualQueryBusy
-                              ? 'Embedding query…'
+                              ? t('closure26.context.embedding')
                               : contextualQueryEmbedding
-                                ? 'Re-run local semantic RRF'
-                                : 'Run local semantic RRF'}
+                                ? t('retrieval.rerunSemantic')
+                                : t('retrieval.runSemantic')}
                           </button>
                         )}
                       {contextualQueryBusy && (
@@ -1222,7 +1221,7 @@ export function PhrasebankWorkspace() {
                           data-testid="phrasebank-cancel-semantic-rrf-btn"
                           onClick={handleCancelPhrasebankSemanticRrf}
                         >
-                          Cancel
+                          {t('closure26.context.cancel')}
                         </button>
                       )}
                     </div>
@@ -1260,17 +1259,15 @@ export function PhrasebankWorkspace() {
                     className="small muted"
                     data-testid="phrasebank-contextual-coverage-note"
                   >
-                    <span>{contextualReport.ruleScopeDisclosure}</span>
+                    <span>{presentPhrasebankContext(locale, contextualReport.ruleScopeDisclosure)}</span>
                     {contextualReport.projectionNarrowedPhraseCount > 0 && (
                       <span>
                         {' '}
-                        · {contextualReport.projectionNarrowedPhraseCount} phrase(s) had variants
-                        filtered by active language/role facets (dense vector conservatively omitted
-                        for narrowed variant projections).
+                        · {t('closure26.context.narrow').replace('{count}', String(contextualReport.projectionNarrowedPhraseCount))}
                       </span>
                     )}
                     {contextualReport.denseBlockedReason && (
-                      <span> · {contextualReport.denseBlockedReason}</span>
+                      <span> · {presentPhrasebankDenseBlock(locale, contextualReport.denseBlockedReason)}</span>
                     )}
                   </div>
 
@@ -1281,14 +1278,14 @@ export function PhrasebankWorkspace() {
                       data-testid="phrasebank-contextual-error"
                       style={{ marginBottom: 0 }}
                     >
-                      {contextualQueryError}
+                      {locale === 'en' ? contextualQueryError : t('retrieval.queryFailed')}
                     </div>
                   )}
 
                   {contextualReport.phraseMatches.length > 0 && (
                     <div className="stack-xs" data-testid="phrasebank-contextual-phrases-list">
                       <strong className="small">
-                        Contextual Phrase &amp; Collocation Matches ({contextualReport.phraseMatches.length})
+                        {t('closure26.context.matches').replace('{count}', String(contextualReport.phraseMatches.length))}
                       </strong>
                       {contextualReport.phraseMatches.slice(0, 8).map((item) => (
                         <div
@@ -1309,15 +1306,15 @@ export function PhrasebankWorkspace() {
                               <span className="tag">
                                 {t(`studio.rhetorical.${item.phrase.rhetoricalFunction}`)}
                               </span>
-                              <span className="tag">{item.hit.advisoryStatusLabel}</span>
+                              <span className="tag">{presentRetrievalAdvisoryLabel(locale, item.hit.advisoryStatusLabel)}</span>
                               {item.hit.matchedField && item.hit.matchedField !== 'surface' && (
                                 <span className="tag tag-amber">
-                                  via {item.hit.matchedField}: {item.hit.matchedSurface}
+                                  {t('closure26.context.via').replace(/\{(field|surface)\}/g, (_, name) => name === 'field' ? item.hit.matchedField ?? '' : item.hit.matchedSurface ?? '')}
                                 </span>
                               )}
                               {item.denseOmittedByFacetProjection && (
                                 <span className="tag">
-                                  Lexical only (facet-filtered variant projection)
+                                  {t('closure26.context.lexicalOnly')}
                                 </span>
                               )}
                             </div>
@@ -1333,7 +1330,7 @@ export function PhrasebankWorkspace() {
                                 })
                               }
                             >
-                              Focus entry
+                              {t('closure26.context.focus')}
                             </button>
                           </div>
                         </div>
@@ -1344,8 +1341,7 @@ export function PhrasebankWorkspace() {
                   {contextualReport.ruleMatches.length > 0 && (
                     <div className="stack-xs" data-testid="phrasebank-contextual-rules-list">
                       <strong className="small">
-                        Separately Scoped Declarative Editorial Rule Matches (
-                        {contextualReport.ruleMatches.length})
+                        {t('closure26.context.rules').replace('{count}', String(contextualReport.ruleMatches.length))}
                       </strong>
                       {contextualReport.ruleMatches.slice(0, 6).map((item) => (
                         <div
@@ -1365,7 +1361,7 @@ export function PhrasebankWorkspace() {
                                   &rarr; {item.rule.preferredReplacement}
                                 </span>
                               )}
-                              <span className="tag">scope: {item.rule.scopeSection}</span>
+                              <span className="tag">{t('closure26.context.ruleScope').replace('{scope}', () => item.rule.scopeSection)}</span>
                               <span className="tag tag-mono">
                                 {formatLanguageUse(item.rule.language)}
                               </span>
@@ -1861,12 +1857,12 @@ function PhrasebankEntryInspector({ entry, onClear }: { entry: PhraseSearchEntry
         <h2>{entry.primaryText}</h2>
         <button className="btn btn-sm" type="button" onClick={onClear}>{t('pb.clearInspection')}</button>
       </div>
-      <p className="small muted">{entry.phrase.archived ? 'Archived' : 'Active'} · {entry.phrase.kind === 'phrase' ? t('pb.phrase') : t('pb.collocation')} · {entry.phrase.sourceMarker}</p>
+      <p className="small muted">{entry.phrase.archived ? t('closure26.context.archived') : t('closure26.context.active')} · {entry.phrase.kind === 'phrase' ? t('pb.phrase') : t('pb.collocation')} · {entry.phrase.sourceMarker}</p>
       <dl className="settings-status-list">
         <dt>{t('pb.inspectorSection')}</dt><dd>{t(`pb.section.${entry.phrase.section}`)}</dd>
         <dt>{t('pb.inspectorFunction')}</dt><dd>{t(`studio.rhetorical.${entry.phrase.rhetoricalFunction}`)}</dd>
         <dt>{t('pb.register')}</dt><dd>{t(`pb.registerLabel.${entry.phrase.register}`)}</dd>
-        <dt>{t('pb.inspectorUsage')}</dt><dd>{entry.phrase.usageRestrictions || 'No stored usage note'}</dd>
+        <dt>{t('pb.inspectorUsage')}</dt><dd>{entry.phrase.usageRestrictions || t('closure26.context.noUsage')}</dd>
         <dt>{t('pb.inspectorEquivalence')}</dt><dd>{t(`pb.equivalenceLabel.${entry.phrase.equivalenceKind}`)} · {entry.phrase.equivalenceNote || t('pb.audit.noNote')}</dd>
       </dl>
       <h3>{t('pb.inspectorVariants')}</h3>

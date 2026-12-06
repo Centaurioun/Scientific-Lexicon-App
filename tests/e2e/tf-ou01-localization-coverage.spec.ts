@@ -292,3 +292,23 @@ test('Discover local analysis notice follows locale without restarting the run o
   await expect(status).toBeVisible();
   await expect(total).toHaveText(count);
 });
+
+test('Phrasebank session notice follows locale without reloading or saving the sample', async ({ page }) => {
+  await page.goto('/phrasebank');
+  await page.getByTestId('ui-locale-en').click();
+  await page.getByTestId('load-synthetic-sample-btn').click();
+  await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 1');
+  const notice = page.getByTestId('phrasebank-notice');
+  await expect(notice).toContainText('Loaded project-authored synthetic EN/TR IMRaD sample');
+  const list = page.getByTestId('phrase-list');
+  await expect(list).toBeVisible();
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(notice).toContainText('sentetik EN/TR IMRaD');
+  await expect(notice).toContainText('yalnızca oturum');
+  await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 1');
+  await expect(list).toBeVisible();
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(notice).toContainText('Loaded project-authored synthetic EN/TR IMRaD sample');
+  await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 1');
+});
