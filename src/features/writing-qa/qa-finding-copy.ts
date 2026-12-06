@@ -26,7 +26,9 @@ export function presentQaFindingRationale(locale: UiLocale, finding: QaFinding):
     case 'protected-expression-review':
       add('qa.rationale.protected'); break;
     case 'ambiguous-homonym':
-      add('qa.rationale.homonym'); break;
+      add('qa.rationale.homonym');
+      if (finding.conceptIds.length > 1 && finding.suggestedForm === null) add('qa.rationale.englishAmbiguous');
+      break;
     case 'editorial-conflict-suppressed':
       add('qa.rationale.conflict'); break;
     case 'bilingual-cannot-assess':
@@ -90,6 +92,74 @@ export function presentQaFindingRationale(locale: UiLocale, finding: QaFinding):
       add('qa.rationale.possibleMismatch', { sourceId, targetId, sourceSurface: finding.sourceSpan.surface, targetSurface: finding.targetSpan.surface });
     }
   }
+  // Some residual templates include engine-owned detail not duplicated in QaFinding.
+  // Keep the captured detail literal; verify the complete wrapper against typed evidence.
+  if (finding.conceptIds.length === 1 &&
+      (finding.kind === 'inconsistent-concept-variants' || finding.kind === 'bilingual-variant-inconsistency')) {
+    const paired = finding.kind === 'bilingual-variant-inconsistency';
+    const side = finding.side;
+    if (!paired || side === 'source' || side === 'target') {
+      const prefix = paired ? `Across paired segments, concept ${values.id} appears under ` : `Concept ${values.id} appears under `;
+      if (finding.rationale.startsWith(prefix)) {
+        const remainder = finding.rationale.slice(prefix.length);
+        const m = /^(\d+) distinct (?:surfaces in the same text|(?:source|target)-side variants) \(([\s\S]*)\)\.$/.exec(remainder);
+        if (m && Number.isSafeInteger(Number(m[1])) && Number(m[1]) >= 2 &&
+            m[2].startsWith('"') && m[2].endsWith('"') && m[2].includes(`"${finding.observedSurface}"`)) {
+          const key = paired ? 'qa.rationale.pairedVariants' : 'qa.rationale.variants';
+          add(key, { count: m[1], surfaces: m[2], side });
+        }
+      }
+    }
+  }
+  if (finding.kind === 'abbreviation-used-before-expansion' && finding.suggestedForm === null) {
+    const span = finding.side === 'target' ? finding.targetSpan : finding.sourceSpan;
+    if (span && span.surface === finding.observedSurface) {
+      const prefix = `Abbreviation/acronym "${finding.observedSurface}" (offset ${span.start}) appears before the first occurrence of its preferred full form "`;
+      if (finding.rationale.startsWith(prefix)) {
+        const m = /^([\s\S]+)" \(offset (\d+)\) in the same document\.$/.exec(finding.rationale.slice(prefix.length));
+        if (m && Number.isSafeInteger(Number(m[2])) && Number(m[2]) > span.start) add('qa.rationale.abbreviation', { start: span.start, full: m[1], end: m[2] });
+      }
+    }
+  }
+  if (finding.category === 'editorial' && finding.ruleIds.length === 1 && !finding.protectedOverlap) {
+    for (const kind of ['preferred-form', 'avoid-form', 'case-policy', 'abbreviation-policy'] as const) {
+      if (finding.kind !== `editorial-${kind}`) continue;
+      const prefix = 'Editorial profile "';
+      const marker = `" (${kind}): `;
+      const at = finding.rationale.indexOf(marker, prefix.length);
+      if (!finding.rationale.startsWith(prefix) || at < 0 || finding.rationale.indexOf(marker, at + marker.length) >= 0) continue;
+      const profile = finding.rationale.slice(prefix.length, at);
+      const detail = finding.rationale.slice(at + marker.length);
+      if (finding.suggestedForm !== null) {
+        const suffix = ` Advisory preference: "${finding.suggestedForm}".`;
+        if (detail.endsWith(suffix)) add('qa.rationale.editorialNamedPreferred', { kind, profile, detail: detail.slice(0, -suffix.length) });
+      } else if (!detail.includes(' Advisory preference: "')) {
+        add('qa.rationale.editorialNamed', { kind, profile, detail });
+      }
+    }
+  }
+  if (finding.kind === 'bilingual-possible-inflected-target' && finding.side === 'pair' &&
+      finding.conceptIds.length === 1 && finding.sourceSpan && finding.targetSpan && finding.suggestedForm === null) {
+    const sourceSurface = finding.sourceSpan.surface, targetSurface = finding.targetSpan.surface;
+    const prefix = `Source concept ${values.id} ("${sourceSurface}") aligns with inflected target surface "${targetSurface}" via read-only advisory morphology (`;
+    if (finding.rationale.startsWith(prefix) && finding.rationale.endsWith(').')) {
+      add('qa.rationale.inflectedTarget', { sourceSurface, targetSurface, detail: finding.rationale.slice(prefix.length, -2) });
+    }
+  }
+  if (finding.suggestedForm === null && (finding.kind === 'english-morphology-advisory' || finding.kind === 'turkish-morphology-advisory')) {
+    const prefixes = finding.kind === 'english-morphology-advisory'
+      ? [{ key: 'qa.rationale.englishBase' as const, prefix: `Advisory English inflection/capitalization hypothesis (en-morph-v1): "${finding.observedSurface}" aligns with registered base `, suffix: '.' }]
+      : [
+        { key: 'qa.rationale.turkishBase' as const, prefix: `Conservative advisory suffix hypothesis: "${finding.observedSurface}" aligns with registered base `, suffix: '.' },
+        { key: 'qa.rationale.turkishProtected' as const, prefix: `Conservative advisory suffix hypothesis: "${finding.observedSurface}" aligns with protected user-confirmed base `, suffix: ' (read-only recognition; protected base is never auto-rewritten).' },
+      ];
+    for (const item of prefixes) {
+      if (finding.rationale.startsWith(item.prefix) && finding.rationale.endsWith(item.suffix)) {
+        const detail = finding.rationale.slice(item.prefix.length, -item.suffix.length);
+        if (detail) add(item.key, { detail });
+      }
+    }
+  }
   for (const [key, params] of candidates) {
     if (format('en', key, params) !== finding.rationale) continue;
     const localized = { ...params };
@@ -99,6 +169,7 @@ export function presentQaFindingRationale(locale: UiLocale, finding: QaFinding):
     }).join('/');
     if (params.status === 'incomplete' || params.status === 'unavailable' || params.status === 'complete') localized.status = translate(locale, `qa.rationaleCoverage.${params.status}`);
     if (params.kind === 'preferred-form' || params.kind === 'avoid-form' || params.kind === 'case-policy' || params.kind === 'abbreviation-policy') localized.kind = translate(locale, `pb.ruleKind.${params.kind}`);
+    if (params.side === 'source' || params.side === 'target') localized.side = translate(locale, params.side === 'source' ? 'qa.rationale.sideSource' : 'qa.rationale.sideTarget');
     return format(locale, key, localized);
   }
   return finding.rationale;

@@ -66,3 +66,49 @@ describe('B06B remaining structured rationale variants', () => {
     expect(presentQaFindingRationale('tr', finding)).toContain('a-target hedef kavramı ("p53")');
   });
 });
+
+describe('Slice 27 residual scientific rationale', () => {
+  it('preserves literal variant lists and validates concept identity', () => {
+    const finding: QaFinding = { ...base, kind: 'inconsistent-concept-variants',
+      rationale: 'Concept c1 appears under 2 distinct surfaces in the same text ("CD4+", "CD4 receptor {count}").' };
+    const result = presentQaFindingRationale('tr', finding);
+    expect(result).toContain('2 farklı biçim');
+    expect(result).toContain('"CD4+", "CD4 receptor {count}"');
+    expect(presentQaFindingRationale('tr', { ...finding, conceptIds: ['c2'] })).toBe(finding.rationale);
+  });
+  it('checks the actual abbreviation offset and retains the full form', () => {
+    const finding: QaFinding = { ...base, kind: 'abbreviation-used-before-expansion',
+      rationale: 'Abbreviation/acronym "CD4+" (offset 0) appears before the first occurrence of its preferred full form "CD4 receptor" (offset 18) in the same document.' };
+    expect(presentQaFindingRationale('tr', finding)).toContain('18');
+    expect(presentQaFindingRationale('tr', finding)).toContain('ilk geçişinden önce');
+    expect(presentQaFindingRationale('tr', { ...finding, sourceSpan: { start: 1, end: 5, surface: 'CD4+' } })).toBe(finding.rationale);
+  });
+  it('preserves user editorial rationale and profile name as literal values', () => {
+    const finding: QaFinding = { ...base, kind: 'editorial-preferred-form', category: 'editorial',
+      protectedOverlap: false, ruleIds: ['r1'], suggestedForm: 'CD4 receptor',
+      rationale: 'Editorial profile "Clinical {kind}" (preferred-form): User note p53 {suggestion}. Advisory preference: "CD4 receptor".' };
+    const result = presentQaFindingRationale('tr', finding);
+    expect(result).toContain('Clinical {kind}');
+    expect(result).toContain('User note p53 {suggestion}.');
+    expect(result).toContain('CD4 receptor');
+    expect(result).toContain('Önerilen tercih');
+    expect(presentQaFindingRationale('tr', { ...finding, protectedOverlap: true })).toBe(finding.rationale);
+  });
+  it('retains the source and target identity in advisory morphology', () => {
+    const finding: QaFinding = { ...base, category: 'bilingual', kind: 'bilingual-possible-inflected-target', side: 'pair',
+      segmentId: 's1', observedSurface: 'CD4+ ↔ CD4+lar', targetSpan: { start: 0, end: 7, surface: 'CD4+lar' },
+      rationale: 'Source concept c1 ("CD4+") aligns with inflected target surface "CD4+lar" via read-only advisory morphology (Conservative advisory suffix hypothesis: "CD4+lar" aligns with registered base CD4+).' };
+    expect(presentQaFindingRationale('tr', finding)).toContain('salt okunur');
+    expect(presentQaFindingRationale('tr', finding)).toContain('CD4+lar');
+    expect(presentQaFindingRationale('tr', { ...finding, targetSpan: null })).toBe(finding.rationale);
+  });
+});
+
+describe('Slice 27 morphology producer identity', () => {
+  it('recognizes the actual ambiguous-homonym producer kind for English morphology', () => {
+    const finding: QaFinding = { ...base, kind: 'ambiguous-homonym', observedSurface: 'Cells',
+      conceptIds: ['c1', 'c2'], rationale: 'Advisory English inflection/capitalization hypothesis "Cells" maps to multiple concepts (c1, c2); manual disambiguation required.' };
+    expect(presentQaFindingRationale('tr', finding)).toContain('hipotezi');
+    expect(presentQaFindingRationale('tr', finding)).toContain('c1, c2');
+  });
+});

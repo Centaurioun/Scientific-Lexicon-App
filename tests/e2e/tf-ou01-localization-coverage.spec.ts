@@ -93,6 +93,16 @@ test('manuscript QA finding labels follow locale without rerunning or modifying 
   await page.getByTestId('ui-locale-en').click();
   await expect(finding).toContainText('PROTECTED');
   await expect(page.getByTestId('qa-single-textarea')).toHaveValue(draft);
+  await page.getByTestId('tab-qa-coverage').click();
+  const coverage = page.getByTestId('qa-coverage-panel');
+  await expect(coverage).toContainText('terminology-occurrences');
+  await expect(coverage).toContainText('Scanned');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(coverage).toContainText('Kayıtlı terminoloji ve korumalı ifadeler');
+  await expect(coverage).toContainText('kanonik ifade tarandı');
+  await expect(page.getByTestId('qa-single-textarea')).toHaveValue(draft);
+  await page.getByTestId('ui-locale-en').click();
+  await expect(coverage).toContainText('Scanned');
 });
 
 test('editorial rule draft and n-gram evidence remain unchanged across interface locale switches', async ({ page }) => {

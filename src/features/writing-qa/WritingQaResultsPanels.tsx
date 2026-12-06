@@ -1,7 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import { presentQaEngineCopy } from './qa-result-copy';
+import { presentQaEngineCopy, presentQaConflictReason } from './qa-result-copy';
 
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import type { QaAuditResult } from '@/domain/writing-qa';
@@ -116,7 +116,7 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
           <tbody>
             {result.coverage.map((c) => (
               <tr key={c.checkId}>
-                <td className="mono">{c.checkId}</td>
+                <td className="small"><code>{c.checkId}</code>{locale === 'tr' && <div>{t(`qa.check.${c.checkId}`)}</div>}</td>
                 <td>
                   <span
                     className={
@@ -145,7 +145,7 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
             {result.conflicts.map((conf) => (
               <li key={`${conf.ruleIdA}:${conf.ruleIdB}:${conf.pattern}`}>
                 <code>{conf.ruleIdA}</code> vs <code>{conf.ruleIdB}</code> (
-                <code>{conf.pattern}</code>): {conf.reason}
+                <code>{conf.pattern}</code>): {presentQaConflictReason(locale, conf)}
               </li>
             ))}
           </ul>
@@ -183,7 +183,7 @@ export function WritingQaExportTabPanel({
   readonly onToggleExcerptConsent: (checked: boolean) => void;
   readonly onDownloadReport: (format: WritingQaExportFormat) => void;
 }) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <div className="stack-md" data-testid="qa-export-panel">
       <div className="banner banner-info" style={{ marginBottom: 0 }}>
@@ -253,12 +253,12 @@ export function WritingQaExportTabPanel({
           data-testid="qa-export-notice"
           style={{ marginBottom: 0 }}
         >
-          {exportNotice}
+          {presentQaEngineCopy(locale, exportNotice)}
         </div>
       )}
       {exportError && (
         <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
-          {exportError}
+          {presentQaEngineCopy(locale, exportError)}
         </div>
       )}
     </div>

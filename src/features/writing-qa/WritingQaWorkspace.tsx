@@ -1007,7 +1007,7 @@ export function WritingQaWorkspace() {
                 style={{ marginBottom: 0 }}
               >
                 <strong>{t('qa.workspace.incomplete')}</strong>{' '}
-                {state.result.incompleteReason}
+                {state.result.incompleteReason && presentQaEngineCopy(locale, state.result.incompleteReason)}
               </div>
             )}
 
