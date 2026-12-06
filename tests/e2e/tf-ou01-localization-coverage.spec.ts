@@ -54,6 +54,16 @@ test('Lexicon graph retains distinct relation endpoints across locale switches w
   await expect(graph.getByLabel('Relation target concept')).toHaveValue(sourceId!);
   await expect(preview).toBeDisabled();
   await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
+  await page.getByTestId('lexicon-tab-duplicates').click();
+  const kind = page.locator('#dup-review-kind-select');
+  await kind.selectOption('cross-concept-exact-duplicate');
+  await expect(kind.locator('option[value="cross-concept-exact-duplicate"]')).toContainText('Cross-Concept Exact Collisions');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(kind).toHaveValue('cross-concept-exact-duplicate');
+  await expect(kind.locator('option[value="cross-concept-exact-duplicate"]')).toContainText('Kavramlar arası tam eşleşme çakışmaları');
+  await expect(page.getByTestId('library-revision')).toContainText('Rev 2');
+  await page.getByTestId('ui-locale-en').click();
+  await expect(kind).toHaveValue('cross-concept-exact-duplicate');
 });
 
 test('Discover session scope and shortlist follow the locale without invalidating the run', async ({ page }) => {

@@ -1,5 +1,6 @@
 import { translate, type UiLocale, type UiMessageKey } from '@/features/ui-locale/locale-catalog';
-import { presentRetrievalRejection } from '@/features/ui-locale/retrieval-copy';
+import { presentRetrievalRejection, presentRetrievalAdvisoryLabel } from '@/features/ui-locale/retrieval-copy';
+import { ACADEMIC_REGISTER_LABELS, EDITORIAL_RULE_KIND_LABELS, IMRAD_SECTION_LABELS, RHETORICAL_FUNCTION_LABELS, type AcademicRegister, type EditorialRuleKind, type EditorialRuleScope, type ImradSection, type RhetoricalFunction } from '@/domain/phrasebank';
 
 function render(locale: UiLocale, key: UiMessageKey, params: Readonly<Record<string, string>>): string {
   return translate(locale, key).replace(/\{([A-Za-z]+)\}/g, (match, name: string) =>
@@ -98,4 +99,23 @@ export function presentPhrasebankDenseBlock(locale: UiLocale, message: string): 
   const revision = message.match(/^Session revision \(Rev (\d+)\) differs from verified durable workspace revision \(Rev (\d+)\)\. Using exact and lexical search over live session state\.$/);
   if (revision) return render(locale, 'closure26.dense.revision', { session: revision[1], durable: revision[2] });
   return presentRetrievalRejection(locale, message);
+}
+
+export type PhrasebankFocusDetail =
+  | { readonly kind: 'phrase'; readonly section: ImradSection; readonly rhetoricalFunction: RhetoricalFunction; readonly register?: AcademicRegister; readonly advisoryLabel?: string }
+  | { readonly kind: 'rule'; readonly ruleKind: EditorialRuleKind; readonly scope: EditorialRuleScope; readonly replacement?: string | null };
+
+/** Keep locale out of the focus state; scientific labels/replacements are never rewritten. */
+export function presentPhrasebankFocusDetail(locale: UiLocale, detail: PhrasebankFocusDetail): string {
+  if (detail.kind === 'phrase') {
+    const section = locale === 'en' ? IMRAD_SECTION_LABELS[detail.section] : translate(locale, `pb.section.${detail.section}`);
+    const fn = locale === 'en' ? RHETORICAL_FUNCTION_LABELS[detail.rhetoricalFunction] : translate(locale, `studio.rhetorical.${detail.rhetoricalFunction}`);
+    const extra = detail.register !== undefined
+      ? locale === 'en' ? ACADEMIC_REGISTER_LABELS[detail.register] : translate(locale, `pb.registerLabel.${detail.register}`)
+      : detail.advisoryLabel !== undefined ? presentRetrievalAdvisoryLabel(locale, detail.advisoryLabel) : '';
+    return [section, fn, extra].filter(Boolean).join(' · ');
+  }
+  const label = locale === 'en' ? EDITORIAL_RULE_KIND_LABELS[detail.ruleKind] : translate(locale, `pb.ruleKind.${detail.ruleKind}`);
+  const scope = render(locale, 'closure26.context.ruleScope', { scope: locale === 'en' ? detail.scope : translate(locale, `pb.section.${detail.scope}`) });
+  return label + ' · ' + scope + (detail.replacement ? ' → ' + detail.replacement : '');
 }

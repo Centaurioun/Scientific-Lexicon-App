@@ -42,12 +42,12 @@ export interface DuplicateReviewPanelProps {
   onSelectConcept: (conceptId: string) => void;
 }
 
-const KIND_LABELS: Record<LexiconDuplicateClusterKind, string> = {
-  'same-concept-exact-duplicate': 'Same-Concept Duplicate Expressions',
-  'cross-concept-exact-duplicate': 'Cross-Concept Exact Collisions',
-  'safe-case-variant-cluster': 'Safe-Case Variant Clusters',
-  'historical-inactive-duplicate': 'Historical / Inactive Duplicates',
-};
+const KIND_LABELS = {
+  'same-concept-exact-duplicate': 'audit28.duplicate.same',
+  'cross-concept-exact-duplicate': 'audit28.duplicate.cross',
+  'safe-case-variant-cluster': 'audit28.duplicate.safe',
+  'historical-inactive-duplicate': 'audit28.duplicate.inactive',
+} as const satisfies Record<LexiconDuplicateClusterKind, string>;
 
 const KIND_BADGE_COLORS: Record<LexiconDuplicateClusterKind, string> = {
   'same-concept-exact-duplicate': '#991b1b',
@@ -730,18 +730,18 @@ export function DuplicateReviewPanel({
             onChange={(e) => setFilterKind(e.target.value as 'all' | LexiconDuplicateClusterKind)}
             disabled={disabled}
           >
-            <option value="all">All Cluster Types ({review.counts.totalClusters})</option>
+            <option value="all">{t('audit28.duplicate.all')} ({review.counts.totalClusters})</option>
             <option value="same-concept-exact-duplicate">
-              Same-Concept Duplicates ({review.counts.sameConceptDuplicateClusters})
+              {t('audit28.duplicate.sameFilter')} ({review.counts.sameConceptDuplicateClusters})
             </option>
             <option value="cross-concept-exact-duplicate">
-              Cross-Concept Exact Collisions ({review.counts.crossConceptExactClusters})
+              {t('audit28.duplicate.cross')} ({review.counts.crossConceptExactClusters})
             </option>
             <option value="safe-case-variant-cluster">
-              Safe-Case Variant Clusters ({review.counts.safeCaseVariantClusters})
+              {t('audit28.duplicate.safe')} ({review.counts.safeCaseVariantClusters})
             </option>
             <option value="historical-inactive-duplicate">
-              Historical / Inactive ({review.counts.historicalInactiveClusters})
+              {t('audit28.duplicate.inactiveFilter')} ({review.counts.historicalInactiveClusters})
             </option>
           </select>
         </div>
@@ -795,21 +795,21 @@ export function DuplicateReviewPanel({
                         fontWeight: 600,
                       }}
                     >
-                      {KIND_LABELS[cluster.kind]}
+                      {t(KIND_LABELS[cluster.kind])}
                     </span>
                     {cluster.reviewedHomonymDecisions.length > 0 && (
                       <span
                         className="tag"
                         style={{ backgroundColor: '#dcfce7', color: '#166534', fontWeight: 600 }}
                       >
-                        Reviewed Homonym Decision Recorded
+                        {t('audit28.duplicate.recorded')}
                       </span>
                     )}
                     {cluster.hasProtectedExpressions && (
                       <span className="tag tag-amber">{t('duplicate.audit.protected')}</span>
                     )}
                   </div>
-                  <span className="muted small mono">Key: {cluster.canonicalKey}</span>
+                  <span className="muted small mono">{t('audit28.duplicate.key')} {cluster.canonicalKey}</span>
                 </div>
 
                 {cluster.concepts.length > 1 && (

@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { presentAiPartialCoverageWarning } from '@/features/extraction/ai-scope-copy';
 
 import { useEffect, useRef, useState } from 'react';
 import type { ProposedChange } from '@/domain/changes';
@@ -152,7 +153,7 @@ export function ChangeApprovalDialog({
         {partialCoverageWarning && (
           <div className="banner banner-warning stack-sm" role="alert" data-testid="partial-coverage-warning">
             <div>
-              <strong>{t('approval.partialWarning')}</strong> {partialCoverageWarning}
+              <strong>{t('approval.partialWarning')}</strong> {presentAiPartialCoverageWarning(locale, partialCoverageWarning)}
             </div>
             <label className="checkbox-row small">
               <input

@@ -1,7 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import { presentPhrasebankNotice, presentPhrasebankError, presentPhrasebankContext, presentPhrasebankDenseBlock } from './phrasebank-copy';
+import { presentPhrasebankNotice, presentPhrasebankError, presentPhrasebankContext, presentPhrasebankDenseBlock, presentPhrasebankFocusDetail, type PhrasebankFocusDetail } from './phrasebank-copy';
 import { presentRetrievalAdvisoryLabel } from '@/features/ui-locale/retrieval-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -28,7 +28,6 @@ import type { PhrasebankPresentationFormat } from '@/application/phrasebank-expo
 import { AppHeader } from '@/components/AppHeader';
 import {
   ACADEMIC_REGISTER_LABELS,
-  EDITORIAL_RULE_KIND_LABELS,
   IMRAD_SECTION_LABELS,
   isPhraseEditorialWorkspaceEmpty,
   RHETORICAL_FUNCTION_LABELS,
@@ -107,9 +106,9 @@ export function PhrasebankWorkspace() {
     readonly kind: 'phrase' | 'rule';
     readonly id: string;
     readonly label: string;
-    readonly detail: string;
+    readonly detail: PhrasebankFocusDetail;
   } | null>(null);
-  const [globalFocusWarning, setGlobalFocusWarning] = useState<string | null>(null);
+  const [globalFocusWarning, setGlobalFocusWarning] = useState<import('@/features/ui-locale/locale-catalog').UiMessageKey | null>(null);
   const globalSearch = useOptionalGlobalSearch();
   const semanticIndex = useOptionalSemanticIndex();
   const localModel = useLocalModel();
@@ -283,7 +282,7 @@ export function PhrasebankWorkspace() {
           kind: 'phrase',
           id: phrase.id,
           label: primaryVariant?.text ?? phrase.grammaticalPattern ?? phrase.id,
-          detail: `${IMRAD_SECTION_LABELS[phrase.section]} · ${RHETORICAL_FUNCTION_LABELS[phrase.rhetoricalFunction]} · ${ACADEMIC_REGISTER_LABELS[phrase.register]}`,
+          detail: { kind: 'phrase', section: phrase.section, rhetoricalFunction: phrase.rhetoricalFunction, register: phrase.register },
         });
         return true;
       }
@@ -297,7 +296,7 @@ export function PhrasebankWorkspace() {
           kind: 'rule',
           id: rule.id,
           label: rule.literalTarget,
-          detail: `${EDITORIAL_RULE_KIND_LABELS[rule.kind]} · scope: ${rule.scopeSection}${rule.preferredReplacement ? ` → ${rule.preferredReplacement}` : ''}`,
+          detail: { kind: 'rule', ruleKind: rule.kind, scope: rule.scopeSection, replacement: rule.preferredReplacement },
         });
         return true;
       }
@@ -313,7 +312,7 @@ export function PhrasebankWorkspace() {
       void controllerRef.current.openDurableWorkspace().then((opened) => {
         if (!opened || !controllerRef.current) {
           setGlobalFocusWarning(
-            'Global Search target could not be opened from the verified Phrasebank workspace.',
+            'audit28.pb.focusOpen',
           );
           return;
         }
@@ -324,13 +323,13 @@ export function PhrasebankWorkspace() {
             intent.expectedWorkspaceGeneration
         ) {
           setGlobalFocusWarning(
-            'Global Search target belongs to a previous Phrasebank workspace generation.',
+            'audit28.pb.focusGeneration',
           );
           return;
         }
         if (!applyFocusFromSnapshot(loadedState.workspace)) {
           setGlobalFocusWarning(
-            'Global Search target no longer exists in the verified Phrasebank workspace.',
+            'audit28.pb.focusMissing',
           );
         }
       });
@@ -338,7 +337,7 @@ export function PhrasebankWorkspace() {
     }
 
     setGlobalFocusWarning(
-      'Global Search target belongs to the saved local Phrasebank workspace and was not loaded over your current unsaved session.',
+      'audit28.pb.focusUnsaved',
     );
   }, [globalSearch, pendingFocusToken, workspace, workspaceIsEmpty]);
 
@@ -845,13 +844,13 @@ export function PhrasebankWorkspace() {
         {globalFocusWarning && (
           <div className="banner banner-warning" role="status" data-testid="phrasebank-focus-warning">
             <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
-              <span>{globalFocusWarning}</span>
+              <span>{t(globalFocusWarning)}</span>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => setGlobalFocusWarning(null)}
               >
-                Dismiss
+                {t('qa.workspace.dismiss')}
               </button>
             </div>
           </div>
@@ -868,16 +867,16 @@ export function PhrasebankWorkspace() {
             <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
               <span>
                 <strong>
-                  Focused {focusedGlobalTarget.kind === 'phrase' ? 'Phrasebank Entry' : 'Editorial Rule'} (read-only):
+                  {t(focusedGlobalTarget.kind === 'phrase' ? 'audit28.pb.focusPhrase' : 'audit28.pb.focusRule')}
                 </strong>{' '}
-                <span className="mono">{focusedGlobalTarget.label}</span> · {focusedGlobalTarget.detail}
+                <span className="mono">{focusedGlobalTarget.label}</span> · {presentPhrasebankFocusDetail(locale, focusedGlobalTarget.detail)}
               </span>
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => setFocusedGlobalTarget(null)}
               >
-                Clear highlight
+                {t('lexicon.clearHighlight')}
               </button>
             </div>
           </div>
@@ -1326,7 +1325,7 @@ export function PhrasebankWorkspace() {
                                   kind: 'phrase',
                                   id: item.phrase.id,
                                   label: item.hit.primarySurface,
-                                  detail: `${IMRAD_SECTION_LABELS[item.phrase.section]} · ${RHETORICAL_FUNCTION_LABELS[item.phrase.rhetoricalFunction]} · ${item.hit.advisoryStatusLabel}`,
+                                  detail: { kind: 'phrase', section: item.phrase.section, rhetoricalFunction: item.phrase.rhetoricalFunction, advisoryLabel: item.hit.advisoryStatusLabel },
                                 })
                               }
                             >
@@ -1378,7 +1377,7 @@ export function PhrasebankWorkspace() {
                                   kind: 'rule',
                                   id: item.rule.id,
                                   label: item.rule.literalTarget,
-                                  detail: `${EDITORIAL_RULE_KIND_LABELS[item.rule.kind]} · scope: ${item.rule.scopeSection}`,
+                                  detail: { kind: 'rule', ruleKind: item.rule.kind, scope: item.rule.scopeSection },
                                 });
                               }}
                             >
@@ -1587,10 +1586,10 @@ export function PhrasebankWorkspace() {
                     disabled={safePageIndex === 0}
                     onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
                   >
-                    Previous page
+                    {t('review.previousPage')}
                   </button>
                   <span className="small muted">
-                    Page {safePageIndex + 1} of {totalPages} ({searchResult.items.length} matching)
+                    {t('audit28.pb.page').replace('{page}', String(safePageIndex + 1)).replace('{total}', String(totalPages)).replace('{count}', String(searchResult.items.length))}
                   </span>
                   <button
                     type="button"
@@ -1598,7 +1597,7 @@ export function PhrasebankWorkspace() {
                     disabled={safePageIndex >= totalPages - 1}
                     onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
                   >
-                    Next page
+                    {t('review.nextPage')}
                   </button>
                 </div>
               )}

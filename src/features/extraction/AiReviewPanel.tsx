@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentProviderBadge, presentProviderSetup, presentProviderBilling } from '@/features/ui-locale/ai-connection-copy';
 import { presentDiscoverReviewNotice } from './ai-review-copy';
-import { presentAiScopePreview } from './ai-scope-copy';
+import { presentAiScopePreview, presentAiContextSummary } from './ai-scope-copy';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
@@ -1126,9 +1126,7 @@ export function AiReviewPanel({
           {(() => {
             const ctx =
               packetPlan.packets[safeInspectedIdx]!.contextRetrievalSummary!;
-            return ctx.mode === 'hybrid-rrf'
-              ? `Lexicon context retrieval (Packet ${safeInspectedIdx + 1}/${packetPlan.packets.length}): Hybrid RRF (k=60) attached ${ctx.attachedConceptCount}/${ctx.totalEligibleActiveConcepts} active Lexicon concepts (${ctx.directMatchedConceptCount} direct, ${ctx.exactSurfaceMatchedConceptCount} exact surface, ${ctx.denseIndexedConceptCount} dense-indexed, ${ctx.queryVectorsUsedCount} query vectors${ctx.unprocessedOrOmittedConceptCount > 0 ? `, ${ctx.unprocessedOrOmittedConceptCount} omitted by packet cap` : ''}).`
-              : `Lexicon context retrieval (Packet ${safeInspectedIdx + 1}/${packetPlan.packets.length}): Exact & deterministic lexical retrieval attached ${ctx.attachedConceptCount}/${ctx.totalEligibleActiveConcepts} active Lexicon concepts (${ctx.directMatchedConceptCount} direct, ${ctx.exactSurfaceMatchedConceptCount} exact surface${ctx.unprocessedOrOmittedConceptCount > 0 ? `, ${ctx.unprocessedOrOmittedConceptCount} omitted by packet cap` : ''}${ctx.fallbackReason ? `; ${ctx.fallbackReason}` : ''}).`;
+            return presentAiContextSummary(locale, ctx, safeInspectedIdx + 1, packetPlan.packets.length);
           })()}
         </div>
       )}
