@@ -512,6 +512,12 @@ export function ExtractionWorkspace() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    // File chooser accept is only a hint; enforce the admitted extensions before
+    // invalidating the existing document, run or draft. DOCX remains unsupported.
+    if (!/\.(txt|md|markdown)$/i.test(file.name)) {
+      setAnalysisError('Unsupported source document format. Select UTF-8 TXT or Markdown (.md or .markdown).');
+      return;
+    }
 
     abortRef.current?.abort();
     abortRef.current = null;

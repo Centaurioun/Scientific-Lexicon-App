@@ -63,3 +63,62 @@ describe('scientific workflow notice presentation', () => {
     expect(presentEnrichmentWorkflowError('tr', text)).toContain('taşınabilir yedeğin');
   });
 });
+
+describe('Discover bounded source notice presentation', () => {
+  const cases = [
+  [
+    "Unsupported source document format. Select UTF-8 TXT or Markdown (.md or .markdown).",
+    "Yalnızca UTF-8 TXT veya Markdown"
+  ],
+  [
+    "Selected MARKDOWN file is empty.",
+    "MARKDOWN"
+  ],
+  [
+    "File exceeds the 2,097,152 byte size limit (2,097,153 bytes). File rejected without truncation.",
+    "2,097,153"
+  ],
+  [
+    "File content exceeds the 2,097,152 byte size limit (2,097,153 bytes). File rejected without truncation.",
+    "2,097,153"
+  ],
+  [
+    "File contains invalid UTF-8 byte sequences and cannot be decoded safely.",
+    "geçersiz UTF-8"
+  ],
+  [
+    "Decoded text exceeds the 200,000 UTF-16 character limit.",
+    "200,000"
+  ],
+  [
+    "Input text must not be empty or whitespace-only.",
+    "boş"
+  ],
+  [
+    "Input text exceeds the 200,000 UTF-16 character limit (200,001 provided). Input is rejected rather than truncated.",
+    "200,001"
+  ],
+  [
+    "Input text exceeds the 2,097,152 byte size limit (2,097,153 UTF-8 bytes). Input is rejected rather than truncated.",
+    "2,097,153"
+  ]
+] as const;
+  for (const [source, expected] of cases) {
+    it('localizes ' + source, () => {
+      expect(presentScientificWorkflowError('en', source)).toBe(source);
+      const tr = presentScientificWorkflowError('tr', source);
+      expect(tr).not.toBe(source);
+      expect(tr).toContain(expected);
+      expect(tr).not.toMatch(/\{[A-Za-z]+\}/);
+    });
+  }
+  it('preserves size and no-truncation distinctions', () => {
+    const pre = presentScientificWorkflowError('tr', cases[2][0]);
+    const post = presentScientificWorkflowError('tr', cases[3][0]);
+    expect(pre).toContain('2,097,152');
+    expect(pre).toContain('kırpılmadan');
+    expect(post).toContain('Dosya içeriği');
+    expect(post).not.toBe(pre);
+    expect(presentScientificWorkflowError('tr', 'SYNTHETIC β-catenin p53/P53')).toBe('SYNTHETIC β-catenin p53/P53');
+  });
+});

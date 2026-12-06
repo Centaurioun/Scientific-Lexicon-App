@@ -332,3 +332,23 @@ test('Phrasebank session notice follows locale without reloading or saving the s
   await expect(notice).toContainText('Loaded project-authored synthetic EN/TR IMRaD sample');
   await expect(page.getByTestId('phrasebank-revision')).toContainText('Rev 1');
 });
+
+test('Discover rejects unsupported file extensions before replacing the draft and localizes input errors', async ({page}) => {
+  await page.goto('/extraction');
+  const source = 'SYNTHETIC p53 P53 CD4+';
+  await page.getByLabel('Scientific source text', {exact:true}).fill(source);
+  const file = page.locator('#txt-file-input');
+  for (const name of ['synthetic.pdf', 'synthetic.docx', 'synthetic']) {
+    await file.setInputFiles({name,mimeType:'application/octet-stream',buffer:Buffer.from('SYNTHETIC unsupported extension')});
+    await expect(page.getByRole('alert').filter({hasText:'Unsupported source document format.'})).toBeVisible();
+    await expect(page.getByLabel('Scientific source text', {exact:true})).toHaveValue(source);
+  }
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(page.getByRole('alert').filter({hasText:'Yalnızca UTF-8 TXT veya Markdown'})).toBeVisible();
+  await expect(page.getByLabel('Bilimsel kaynak metin', {exact:true})).toHaveValue(source);
+  await file.setInputFiles({name:'synthetic.txt',mimeType:'text/plain',buffer:Buffer.from([0xc3,0x28])});
+  await expect(page.getByRole('alert').filter({hasText:'geçersiz UTF-8'})).toBeVisible();
+  await page.getByTestId('ui-locale-en').click();
+  await expect(page.getByRole('alert').filter({hasText:'File contains invalid UTF-8 byte sequences'})).toBeVisible();
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+});

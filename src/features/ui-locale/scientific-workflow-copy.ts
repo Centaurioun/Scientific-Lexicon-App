@@ -14,6 +14,15 @@ function format(locale: UiLocale, key: UiMessageKey, params: Readonly<Record<str
 
 // Exact producer templates; do not alter controller state or reinterpret user scientific text.
 const TEMPLATES: readonly (readonly [UiMessageKey, RegExp])[] = [
+  ['workflow.notice.input.format', /^Unsupported source document format\. Select UTF-8 TXT or Markdown \(\.md or \.markdown\)\.$/],
+  ['workflow.notice.input.emptyFile', /^Selected (?<format>TXT|MARKDOWN) file is empty\.$/],
+  ['workflow.notice.input.preRead', /^File exceeds the (?<limit>[0-9,]+) byte size limit \((?<bytes>[0-9,]+) bytes\)\. File rejected without truncation\.$/],
+  ['workflow.notice.input.postRead', /^File content exceeds the (?<limit>[0-9,]+) byte size limit \((?<bytes>[0-9,]+) bytes\)\. File rejected without truncation\.$/],
+  ['workflow.notice.input.utf8', /^File contains invalid UTF-8 byte sequences and cannot be decoded safely\.$/],
+  ['workflow.notice.input.decoded', /^Decoded text exceeds the (?<limit>[0-9,]+) UTF-16 character limit\.$/],
+  ['workflow.notice.input.empty', /^Input text must not be empty or whitespace-only\.$/],
+  ['workflow.notice.input.textLimit', /^Input text exceeds the (?<limit>[0-9,]+) UTF-16 character limit \((?<size>[0-9,]+) provided\)\. Input is rejected rather than truncated\.$/],
+  ['workflow.notice.input.byteLimit', /^Input text exceeds the (?<limit>[0-9,]+) byte size limit \((?<bytes>[0-9,]+) UTF-8 bytes\)\. Input is rejected rather than truncated\.$/],
   ['workflow.notice.review.lookup', /^Found (?<count>\d+) synthetic-unverified candidate\(s\) from (?<source>[A-Za-z0-9_.:-]+) \(release (?<release>[^\r\n()]+)\)\.$/],
   ['workflow.notice.review.packet', /^Built ReviewTaskPacket v1 \((?<bytes>\d+) bytes, (?<count>\d+) targets, digest (?<digest>[a-f0-9]{12})…\)\.$/],
   ['workflow.notice.review.export', /^Exported "(?<filename>[\s\S]*)" for offline\/manual synthetic-only external review \(no network transfer performed\)\.$/],
