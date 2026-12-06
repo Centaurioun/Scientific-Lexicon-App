@@ -1,3 +1,9 @@
+# Current checkpoint — TF-OU-01 B07 automatic qualification admission (2026-12-06)
+
+Native source baseline `c2c7ef4efa3f7aab9bb966e5441620e40f9b6874` passed [run 47650844239](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47650844239): all job steps, 121/121 unit files, 607/607 units, 100/100 E2E, 2/2 performance, audit zero vulnerabilities, lock/source integrity. Owner approved push-trigger qualification on current working branch. [Protocol](../engineering/AUTOMATED-QUALIFICATION-PROTOCOL.md) and [B07 receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md) authoritative. New head with workflow change requires actual automatic push run and exact qualification. B07 integrated acceptance still open; no main merge. Re-read branch/head/runs first, do not repeat previous repair or dispatch old SHA. Main unchanged.
+
+---
+
 # Current checkpoint — TF-OU-01 B07 semantic admission repair (2026-12-06)
 
 [Native qualification receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md), attempt 2 [47648435338](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47648435338) at a05741f0c3107ebaba9c9552ae0cbb2c8e2027d2: 603/603 unit, 99/100 E2E, 2/2 production performance, typecheck/build/lock/dependency/audit/source integrity successful; only third mounted semantic interaction case failed after digest removal (opt-in remained checked despite partial coverage). Bounded membership-bound session authorization repair published next, native GREEN not established. B07 IN PROGRESS; dispatch existing workflow on exact new working-branch head, inspect new run, no main merge until qualification. Main unchanged. No new feature or gate changes. Earlier entries below historical.

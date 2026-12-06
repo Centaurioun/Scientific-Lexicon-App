@@ -2,7 +2,9 @@ name: TermForge native qualification
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - 'ux/tf-owner-usability-01'
   workflow_dispatch:
 
 permissions:
