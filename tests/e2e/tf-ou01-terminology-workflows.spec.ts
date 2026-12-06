@@ -26,7 +26,9 @@ test('empty Lexicon graph explains missing concepts without enabling relation op
   await page.goto('/library');
   await expect(page.getByRole('heading',{name:'Your terminology library is empty'})).toBeVisible();
   await expect(page.getByTestId('nav-import-terms-link')).toHaveCount(0);
-  await expect(page.getByTestId('nav-enrichment-link')).toHaveCount(0);
+  await expect(page.locator('main').getByTestId('nav-enrichment-link')).toHaveCount(0);
+  await expect(page.getByTestId('workspace-navigation-rail').getByTestId('nav-enrichment-link')).toBeVisible();
+  await expect(page.getByTestId('nav-enrichment-link')).toHaveCount(1);
   await page.getByTestId('lexicon-tab-graph').click();
   await expect(page.getByTestId('lexicon-empty-graph')).toBeVisible();
   await expect(page.getByTestId('lexicon-compute-sts-btn')).toHaveCount(0);

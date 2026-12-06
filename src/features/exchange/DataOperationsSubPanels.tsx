@@ -413,10 +413,8 @@ export function ImportProposalCard({
   return (
     <div className="setup-card stack-sm" style={{ padding: '1rem' }} data-testid="import-proposal-card">
       <h3>{t('intake.proposal')}</h3>
-      <p className="muted small">
-        {t('intake.proposalBody')}
-        <details><summary>{t('shell.details')}</summary>{snapshot.libraryGeneration.slice(0,12)}… · Rev {snapshot.libraryRevision} · {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} {t('import.atomic')}</details>
-      </p>
+      <p className="muted small">{t('intake.proposalBody')}</p>
+      <details className="muted small"><summary>{t('shell.details')}</summary>{snapshot.libraryGeneration.slice(0,12)}… · Rev {snapshot.libraryRevision} · {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} {t('import.atomic')}</details>
 
       {isMultiBatch && (
         <div

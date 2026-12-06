@@ -1366,7 +1366,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
     expect(inspectorHtml).toContain('RRF');
 
     const graphHtml = renderToStaticMarkup(
-      React.createElement(ConceptGraphPanel, {
+      React.createElement(UiLocaleProvider, null, React.createElement(ConceptGraphPanel, {
         snapshot: library,
         selectedConceptId: 'c-0001',
         onSelectConcept: () => undefined,
@@ -1374,7 +1374,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
         embeddingIndex: coord.getIndex(),
         indexVersion: coord.getState().indexVersion,
         stsScope: coord.getState().stsSummary.scope,
-      }),
+      })),
     );
     expect(graphHtml).toContain('Local EmbeddingGemma 2 STS');
 

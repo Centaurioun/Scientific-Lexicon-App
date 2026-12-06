@@ -23,7 +23,7 @@ test('UXP-04 keeps one run across research, reading and display-only filters', a
   await expect(total).toHaveText(occurrences);
   await page.getByTestId('discover-layout-research-btn').click();
   await expect(workbench).toHaveAttribute('data-layout', 'research');
-  await page.getByTestId('discover-document-options').locator('summary').click();
+  await page.getByTestId('discover-document-options').locator(':scope > summary').click();
   await page.getByTestId('discover-top-n-select').selectOption('50');
   await expect(total).toHaveText(occurrences);
   await expect(page.getByTestId('discover-review-scope')).toContainText('0 selected');

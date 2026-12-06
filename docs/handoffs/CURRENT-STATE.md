@@ -1,3 +1,9 @@
+# Current checkpoint — TF-OU-01 B07 native repair (2026-12-06)
+
+[Native attempt 1 and bounded repair receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B07-NATIVE-QUALIFICATION.md): run [47646128715](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/47646128715) at 968e096d6f42053a2cf4516ca1f07ccce0a327d4 failed unit 600/602 and E2E 88/100; typecheck, build, performance 2/2, dependency/lock/audit/source integrity passed. Trace-established causes addressed in next single working-branch commit; native GREEN not established. B07 IN PROGRESS, manual dispatch on exact new ux/tf-owner-usability-01 head required; verify HEAD and run, freeze while active, no main merge. Main unchanged 09f17fd9dd246b80617fcb65bdb530828effd5ed. Source closure and historic handoffs below remain authoritative for architecture, not active task pointers. No new features or gate changes.
+
+---
+
 # Current checkpoint — TF-OU-01 B06B source closure (2026-12-06)
 
 Read [B06B Source Closure Receipt](../product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B06B-SOURCE-CLOSURE-RECEIPT.md) and the [Slice 28 full continuation](CHATGPT-CONTINUATION-2026-12-06-TF-OU-01-B06B-SLICE28.md) for historical architecture/requirements. Revalidate exact current branch head; branch ux/tf-owner-usability-01 now contains B01–B06A and B06B through Slice 32; source implementation closed for progression, NATIVE QUALIFICATION PENDING, B07 NOT STARTED. Main 09f17fd9dd246b80617fcb65bdb530828effd5ed unchanged; main native run 47514059883 green historically, no active candidate native qualification. Next on explicit Owner continuation: approved B07 integrated verification, exact-head qualification and only qualified single merge, then separate Owner acceptance. No new feature, parallel writer, NEW-01, CodeScene or change to G4/G5/G6, protected contracts, dependencies/lock/CI. Older entries below are historical, not current dispatch.

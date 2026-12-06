@@ -22,8 +22,10 @@ test('keeps heuristic bilingual alignments reviewable and sends only reviewed gr
   await expect(page.getByTestId('alignment-alignment-1')).toContainText('unmatched');
   await page.getByTestId('alignment-alignment-0').getByRole('button', { name: 'Review pair' }).click();
   await page.getByRole('button', { name: /Use reviewed pairs in bilingual QA \(1\)/ }).click();
-  await expect(page.getByLabel('Source (en)')).toHaveValue('English first.');
-  await expect(page.getByLabel('Target (tr)')).toHaveValue('Türkçe ilk.');
+  await expect(page.getByLabel('Source language (en)', { exact: true })).toHaveCount(1);
+  await expect(page.getByLabel('Source language (en)', { exact: true })).toHaveValue('English first.');
+  await expect(page.getByLabel('Target language (tr)', { exact: true })).toHaveCount(1);
+  await expect(page.getByLabel('Target language (tr)', { exact: true })).toHaveValue('Türkçe ilk.');
 });
 
 test('keeps the bilingual alignment controls within a mobile viewport', async ({ page }) => {

@@ -72,9 +72,11 @@ test.describe('TF-OU-01-B01 shared locale and task entry', () => {
   test('locale change retains dirty Lexicon draft and the direct navigation guard', async ({ page }) => {
     await page.goto('/library');
     await page.getByRole('button', { name: 'New concept' }).click();
-    const draft = page.getByLabel('Initial expression text');
+    const draft = page.locator('#editor-text-input');
+    await expect(draft).toHaveAccessibleName('Initial expression text');
     await draft.fill('SYNTHETIC_B01_CD4+');
     await page.getByTestId('ui-locale-tr').click();
+    await expect(draft).toHaveAccessibleName('İlk ifade metni');
     await expect(draft).toHaveValue('SYNTHETIC_B01_CD4+');
     await page.getByTestId('workspace-navigation-rail').getByRole('link', { name: 'Terim Keşfi', exact: true }).click();
     await expect(page.getByTestId('direct-navigation-confirmation')).toBeVisible();

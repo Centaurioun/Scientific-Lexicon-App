@@ -56,7 +56,8 @@ describe('AI scope preview', () => {
     const preview = presentAiScopePreview('tr', null, null, 'Provider A');
     expect(preview.groups).toContain('hesaplanmadı');
     expect(preview.lexicon).toContain('hesaplanmadı');
-    expect(preview.consent).toContain('hazırlan');
+    expect(preview.consent).toContain('Onay vermeden önce paket planını hazırlayın');
+    expect(preview.consent).toContain('Kesin kapsam, içerik ve boyut henüz kullanılamıyor');
     expect(preview.send).not.toMatch(/\d/);
     expect(preview.planKnown).toBe(false);
     expect(preview.contextKnown).toBe(false);

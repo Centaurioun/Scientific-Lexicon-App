@@ -238,3 +238,13 @@ describe('Closure: curation, generation and ranking recovery', () => {
     });
   }
 });
+
+it('localizes composite extraction algorithm identifiers without changing the identity', () => {
+  const algorithm = 's1-grammar-1+s1-boundary-v1';
+  const notice = 'Analyzed locally (' + algorithm + ', txt, 1 block) at library revision 0: 5 occurrence spans identified (session-only; not persisted).';
+  expect(presentScientificWorkflowNotice('en', notice)).toBe(notice);
+  const tr = presentScientificWorkflowNotice('tr', notice);
+  expect(tr).toContain('Yerel analiz tamamlandı');
+  expect(tr).toContain(algorithm);
+  expect(tr).toContain('kalıcı olarak kaydedilmedi');
+});

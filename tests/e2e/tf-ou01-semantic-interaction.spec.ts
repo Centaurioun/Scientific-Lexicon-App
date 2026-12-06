@@ -22,6 +22,7 @@ async function setup(page: Page) {
   await page.goto(fixtureUrl);
   const bundle = await build({
     configFile: false, logLevel: 'silent',
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
     resolve: { alias: {
       '@': path.resolve(root, 'src'),
       'next/navigation': path.resolve(root, 'tests/browser/tf-ou01-semantic-navigation.ts'),
@@ -40,9 +41,12 @@ async function setup(page: Page) {
   });
   const output = Array.isArray(bundle) ? bundle[0] : bundle;
   if (!('output' in output)) throw new Error('Expected Vite bundle');
-  const chunk = output.output.find(item => item.type === 'chunk');
+  const chunk = output.output.find(item => item.type === 'chunk' && item.isEntry);
   if (!chunk || chunk.type !== 'chunk') throw new Error('Missing Slice 29 bundle');
   await page.addScriptTag({ content: chunk.code });
+  const exported = await page.evaluate(() => typeof window.TermForgeSemanticHarness?.mount === 'function');
+  expect(exported, 'Semantic fixture startup errors: ' + errors.join('\n')).toBe(true);
+  expect(errors, 'Semantic fixture must initialize without page errors').toEqual([]);
   await page.evaluate(async () => { window.slice29 = await window.TermForgeSemanticHarness.mount(); });
   return { unexpected, errors };
 }

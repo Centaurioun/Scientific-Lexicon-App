@@ -63,7 +63,7 @@ const TEMPLATES: readonly (readonly [UiMessageKey, RegExp])[] = [
   ['workflow.notice.discover.mathOn', /^Opt-in academic Markdown exclusion \(md-academic-v1\) enabled\. Analyze again to exclude inline\/display math, Pandoc citations, and bounded LaTeX commands\.$/],
   ['workflow.notice.discover.mathOff', /^Opt-in academic Markdown exclusion disabled \(standard md-conservative-v1\)\.$/],
   ['workflow.notice.discover.file', /^Loaded "(?<filename>[\s\S]*)" \((?<format>[A-Za-z0-9_-]+), (?<size>[0-9,]+) UTF-16 chars\) into session memory only\.$/],
-  ['workflow.notice.discover.analyzed', /^Analyzed locally \((?<algorithm>[A-Za-z0-9_.:-]+), (?<format>[A-Za-z0-9_-]+), (?<blocks>\d+) blocks?\) at library revision (?<revision>\d+): (?<count>\d+) occurrence spans identified \(session-only; not persisted\)\.$/],
+  ['workflow.notice.discover.analyzed', /^Analyzed locally \((?<algorithm>[A-Za-z0-9_.:+-]+), (?<format>[A-Za-z0-9_-]+), (?<blocks>\d+) blocks?\) at library revision (?<revision>\d+): (?<count>\d+) occurrence spans identified \(session-only; not persisted\)\.$/],
   ['workflow.notice.discover.stageNew', /^Staged new concept "(?<surface>[\s\S]*)" in session curation cart \((?<count>\d+) staged items?\)\.$/],
   ['workflow.notice.discover.stageLink', /^Staged linked form "(?<surface>[\s\S]*)" → concept (?<id>[A-Za-z0-9_-]{1,8}) in session curation cart \((?<count>\d+) staged items?\)\.$/],
   ['workflow.notice.discover.resolve', /^Resolved ambiguous occurrence "(?<surface>[\s\S]*)" to concept (?<id>[A-Za-z0-9_-]{1,8}) in current session \(not independent scientific verification\)\.$/],
