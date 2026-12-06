@@ -4,6 +4,21 @@ import { QaFindingKindSchema, QaFindingSeveritySchema, QaFindingCategorySchema, 
 import { ImradSectionSchema, EditorialRuleKindSchema, RhetoricalFunctionSchema, AcademicRegisterSchema, PhraseEquivalenceKindSchema } from '@/domain/phrasebank';
 import { TurkishUnsupportedReasonSchema, TurkishCheckCoverageSchema, TurkishMorphologyAnalysisOptionSchema } from '@/domain/turkish-analysis';
 import { EXPRESSION_ROLES } from '@/domain/schema';
+import { SETTINGS_PANEL_KEYS } from '@/features/global-search/global-search-types';
+import type { LocalModelInstallStatus, LocalModelRuntimeStatus, LocalModelInstallSourceKind } from '@/features/local-model/local-model-types';
+import type { SemanticIndexStatus } from '@/features/semantic-index/semantic-index-types';
+
+// The status families are TypeScript unions rather than runtime schemas.
+// Exhaustive records intentionally fail typecheck when a status is added or removed.
+const installStatuses = { checking: true, 'not-installed': true, downloading: true, validating: true,
+  'files-installed': true, 'repair-required': true, cancelled: true, error: true,
+  'unsupported-storage': true, 'metadata-blocked': true } satisfies Record<LocalModelInstallStatus, true>;
+const runtimeStatuses = { unloaded: true, loading: true, validating: true, ready: true,
+  error: true, cancelled: true, disposed: true } satisfies Record<LocalModelRuntimeStatus, true>;
+const modelSources = { 'configured-local-dir': true, 'portable-home-local-dir': true,
+  'managed-local-dir': true, 'browser-cache': true, none: true } satisfies Record<LocalModelInstallSourceKind, true>;
+const indexStatuses = { disabled: true, checking: true, reconciling: true, building: true,
+  ready: true, partial: true, cancelled: true, error: true } satisfies Record<SemanticIndexStatus, true>;
 
 describe('B06B schema-derived dynamic message key contracts', () => {
   const families: readonly (readonly [string, readonly string[]])[] = [
@@ -25,6 +40,12 @@ describe('B06B schema-derived dynamic message key contracts', () => {
     ['trResult.status.', TurkishCheckCoverageSchema.shape.status.options],
     ['trResult.harmony.', TurkishMorphologyAnalysisOptionSchema.shape.harmonyCheck.options],
     ['termRole.', EXPRESSION_ROLES],
+    ['install.', Object.keys(installStatuses)],
+    ['runtime.', Object.keys(runtimeStatuses)],
+    ['model.source.', Object.keys(modelSources)],
+    ['index.status.', Object.keys(indexStatuses)],
+    ['settings.section.', SETTINGS_PANEL_KEYS],
+    ['settings.description.', SETTINGS_PANEL_KEYS],
   ];
   for (const [prefix, values] of families) {
     it('covers ' + prefix + ' in both catalogs', () => {
