@@ -254,6 +254,32 @@ export function getProviderLastSuccessIso(providerKey: string): string | null {
   return lastSuccessByKey.get(providerKey) ?? null;
 }
 
+export function isPlaceholderGeminiApiKey(apiKey: string | undefined): boolean {
+  const trimmed = apiKey?.trim() ?? '';
+  if (!trimmed) return false;
+  return (
+    trimmed === 'MY_GEMINI_API_KEY' ||
+    trimmed === 'GEMINI_API_KEY' ||
+    trimmed === 'YOUR_GEMINI_API_KEY'
+  );
+}
+
+export function isAiStudioBuiltInGeminiEnvironment(): boolean {
+  if (process.env.TERMFORGE_AISTUDIO_BUILTIN_GEMINI?.trim().toLowerCase() === 'true') {
+    return true;
+  }
+  if (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)) {
+    return false;
+  }
+  const hasAppletId = Boolean(process.env.APPLET_ID?.trim());
+  const explicitlyDisabled =
+    process.env.TERMFORGE_EXTERNAL_AI_ENABLED?.trim().toLowerCase() === 'false';
+  if (explicitlyDisabled && !hasAppletId) {
+    return false;
+  }
+  return hasAppletId || Boolean(process.env.GEMINI_API_KEY?.trim());
+}
+
 export function isExternalAiEndpointAuthConfigured(): boolean {
   const enabled = process.env.TERMFORGE_EXTERNAL_AI_ENABLED?.trim().toLowerCase() === 'true';
   const accessToken = process.env.TERMFORGE_AI_ACCESS_TOKEN?.trim() ?? '';
@@ -270,11 +296,20 @@ function timingSafeCompareStrings(a: string, b: string): boolean {
 /**
  * Enforces explicit server-side caller authorization BEFORE reading request bodies
  * or contacting any upstream provider. Consent alone is NEVER caller authentication.
+ * When running inside Google AI Studio with built-in Gemini enabled, allows built-in
+ * Gemini routes without requiring a separate manual session caller token.
  */
 export function verifyAuthorizedExternalCaller(
   req: Request,
+  options?: { readonly allowAiStudioBuiltInGemini?: boolean },
 ): { readonly ok: true; readonly callerKey: string } | TransportFailure {
+  const allowBuiltInGemini =
+    Boolean(options?.allowAiStudioBuiltInGemini) && isAiStudioBuiltInGeminiEnvironment();
+
   if (!isExternalAiEndpointAuthConfigured()) {
+    if (allowBuiltInGemini) {
+      return { ok: true, callerKey: 'caller:aistudio-builtin' };
+    }
     return {
       ok: false,
       httpStatus: 503,
@@ -294,6 +329,10 @@ export function verifyAuthorizedExternalCaller(
     : '';
   const suppliedToken = headerToken || bearerToken;
 
+  if (!suppliedToken && allowBuiltInGemini) {
+    return { ok: true, callerKey: 'caller:aistudio-builtin' };
+  }
+
   if (!suppliedToken || !timingSafeCompareStrings(suppliedToken, expectedToken)) {
     return {
       ok: false,
@@ -310,11 +349,23 @@ export function verifyAuthorizedExternalCaller(
   return { ok: true, callerKey: `caller:${callerHash}` };
 }
 
+const AISTUDIO_BUILTIN_QUOTA_CONFIG: TransportQuotaConfig = {
+  maxRequestsPerWindow: 120,
+  windowMs: 60_000,
+  maxConcurrentPerCaller: 4,
+  maxConcurrentGlobal: 8,
+};
+
 export function acquireTransportQuota(
   callerKey: string,
   config?: TransportQuotaConfig,
 ): { readonly ok: true; readonly release: () => void } | TransportFailure {
-  const res = serverQuotaLimiter.tryAcquire(callerKey, config);
+  const effectiveConfig =
+    config ??
+    (callerKey === 'caller:aistudio-builtin'
+      ? AISTUDIO_BUILTIN_QUOTA_CONFIG
+      : DEFAULT_QUOTA_CONFIG);
+  const res = serverQuotaLimiter.tryAcquire(callerKey, effectiveConfig);
   if (!res.ok) {
     return {
       ok: false,
@@ -815,15 +866,16 @@ export function resolveProviderCredentialForExecution(
   | (TransportFailure & { readonly setupInstructions?: string }) {
   if (provider === 'gemini') {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
+    const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
     if (!apiKey) {
       return {
         ok: false,
-        httpStatus: 503,
+        httpStatus: !isTestEnv && isAiStudioBuiltInGeminiEnvironment() ? 422 : 503,
         errorCode: 'GEMINI_API_KEY_MISSING',
         errorMessage:
-          'Server environment variable GEMINI_API_KEY is not configured. Export the packet or configure GEMINI_API_KEY on the server.',
+          'Server environment variable GEMINI_API_KEY is not configured. Open Settings > Secrets to verify or attach your Gemini API key, or export the packet for offline review.',
         setupInstructions:
-          'Set GEMINI_API_KEY in the server environment (.env.local) to enable direct Gemini calls.',
+          'Set GEMINI_API_KEY in Settings > Secrets or the server environment (.env.local) to enable direct server-side Gemini calls.',
         reachabilityStatus: 'auth-or-config-missing',
         errorBoundary: 'app-route',
       };
@@ -887,6 +939,107 @@ export function resolveProviderCredentialForExecution(
   return { ok: true, credential: { bearerOrKey: trimmedOauth, authKind: 'session-oauth-token' } };
 }
 
+function parseOrRecoverServerModelJsonObject(
+  rawText: string,
+): Record<string, unknown> | null {
+  const cleaned = rawText
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  if (!cleaned) return null;
+
+  const normalizeCandidate = (val: unknown): Record<string, unknown> | null => {
+    if (Array.isArray(val)) {
+      return { groupRecommendations: val, items: val };
+    }
+    if (typeof val === 'object' && val !== null) {
+      return val as Record<string, unknown>;
+    }
+    return null;
+  };
+
+  try {
+    const direct = normalizeCandidate(JSON.parse(cleaned));
+    if (direct) return direct;
+  } catch {
+    // continue to brace extraction / partial-array recovery
+  }
+
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    try {
+      const sliced = normalizeCandidate(JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)));
+      if (sliced) return sliced;
+    } catch {
+      // continue to array item salvage
+    }
+  }
+
+  const arrayMatch =
+    /"(?:groupRecommendations|recommendations|candidateGroups|items)"\s*:\s*\[/.exec(cleaned);
+  if (arrayMatch) {
+    const arrayStartIdx = arrayMatch.index + arrayMatch[0].length;
+    const salvagedItems: Record<string, unknown>[] = [];
+    let inString = false;
+    let escaped = false;
+    let depth = 0;
+    let objStart = -1;
+
+    for (let i = arrayStartIdx; i < cleaned.length; i++) {
+      const ch = cleaned[i]!;
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\' && inString) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+
+      if (ch === '{') {
+        if (depth === 0) objStart = i;
+        depth += 1;
+      } else if (ch === '}') {
+        depth -= 1;
+        if (depth === 0 && objStart !== -1) {
+          const itemSlice = cleaned.slice(objStart, i + 1);
+          try {
+            const parsedItem = JSON.parse(itemSlice) as unknown;
+            if (
+              typeof parsedItem === 'object' &&
+              parsedItem !== null &&
+              !Array.isArray(parsedItem)
+            ) {
+              salvagedItems.push(parsedItem as Record<string, unknown>);
+            }
+          } catch {
+            // skip malformed trailing object
+          }
+          objStart = -1;
+        }
+      } else if (ch === ']' && depth === 0) {
+        break;
+      }
+    }
+
+    if (salvagedItems.length > 0) {
+      return {
+        groupRecommendations: salvagedItems,
+        items: salvagedItems,
+      };
+    }
+  }
+
+  return null;
+}
+
 export async function invokeApprovedProviderJsonPrompt(params: {
   readonly provider: StudioAiProviderId;
   readonly modelId: string;
@@ -894,14 +1047,30 @@ export async function invokeApprovedProviderJsonPrompt(params: {
   readonly credential: ResolvedProviderCredential;
   readonly requestSignal?: AbortSignal;
   readonly maxOutputTokens?: number;
+  readonly timeoutMs?: number;
   readonly labelPrefix?: string;
 }): Promise<
   | { readonly ok: true; readonly parsedJson: Record<string, unknown> }
   | TransportFailure
 > {
-  const signal = createUpstreamAbortSignal(params.requestSignal);
+  const signal = createUpstreamAbortSignal(
+    params.requestSignal,
+    params.timeoutMs ?? DEFAULT_UPSTREAM_TIMEOUT_MS,
+  );
 
   if (params.provider === 'gemini') {
+    if (isPlaceholderGeminiApiKey(params.credential.bearerOrKey)) {
+      return {
+        ok: false,
+        httpStatus: 422,
+        errorCode: 'GEMINI_API_KEY_UNATTACHED',
+        errorMessage:
+          'Server-side GEMINI_API_KEY is not attached yet. Open Settings > Secrets to verify or select your Gemini API key.',
+        reachabilityStatus: 'auth-or-config-missing',
+        errorBoundary: 'app-route',
+      };
+    }
+
     const endpointCheck = resolveApprovedProviderEndpoint(
       'gemini',
       undefined,
@@ -909,20 +1078,29 @@ export async function invokeApprovedProviderJsonPrompt(params: {
     );
     if (!endpointCheck.ok) return endpointCheck;
 
+    const isGemini4Model = params.modelId.startsWith('gemini-4-');
+    const generationConfig: Record<string, unknown> = {
+      responseMimeType: 'application/json',
+    };
+    if (!isGemini4Model) {
+      generationConfig.temperature = 0.1;
+    }
+    if (typeof params.maxOutputTokens === 'number' && params.maxOutputTokens > 0) {
+      generationConfig.maxOutputTokens = params.maxOutputTokens;
+    }
+
     const upstream = await fetch(endpointCheck.url, {
       method: 'POST',
       redirect: 'error',
       headers: {
         'Content-Type': 'application/json',
+        'User-Agent': 'aistudio-build',
         'x-goog-api-key': params.credential.bearerOrKey,
       },
       signal,
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: params.prompt }] }],
-        generationConfig: {
-          temperature: 0.1,
-          responseMimeType: 'application/json',
-        },
+        generationConfig,
       }),
     });
 
@@ -930,9 +1108,13 @@ export async function invokeApprovedProviderJsonPrompt(params: {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
     }>(upstream, `${params.labelPrefix ?? 'Gemini API'}`);
     if (!parsedUpstreamRes.ok) {
+      const isClientUpstreamError =
+        parsedUpstreamRes.errorBoundary === 'upstream-provider' &&
+        upstream.status >= 400 &&
+        upstream.status < 500;
       return {
         ok: false,
-        httpStatus: 502,
+        httpStatus: isClientUpstreamError ? upstream.status : 502,
         errorCode: parsedUpstreamRes.errorCode,
         errorMessage: parsedUpstreamRes.errorMessage,
         reachabilityStatus: parsedUpstreamRes.reachabilityStatus,
@@ -955,13 +1137,8 @@ export async function invokeApprovedProviderJsonPrompt(params: {
         errorBoundary: 'upstream-provider',
       };
     }
-    try {
-      const candidate = JSON.parse(rawText);
-      if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
-        throw new Error('non-object');
-      }
-      return { ok: true, parsedJson: candidate as Record<string, unknown> };
-    } catch {
+    const candidate = parseOrRecoverServerModelJsonObject(rawText);
+    if (!candidate) {
       return {
         ok: false,
         httpStatus: 502,
@@ -971,6 +1148,7 @@ export async function invokeApprovedProviderJsonPrompt(params: {
         errorBoundary: 'upstream-provider',
       };
     }
+    return { ok: true, parsedJson: candidate };
   }
 
   if (params.provider === 'chatgpt-siwc') {

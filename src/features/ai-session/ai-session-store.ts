@@ -127,7 +127,11 @@ export function describeProviderConnectionBadge(params: {
     };
   }
 
-  const hasCallerToken = params.callerAccessToken.trim().length > 0;
+  const isBuiltInGeminiAuthorized =
+    meta.providerId === 'gemini' &&
+    Boolean(meta.configured && meta.callerAuthOpen && meta.authorizedEndpointEnabled);
+  const hasCallerToken =
+    params.callerAccessToken.trim().length > 0 || isBuiltInGeminiAuthorized;
   const hasOpenAiCredential =
     meta.providerId !== 'chatgpt-siwc'
       ? Boolean(meta.hasServerCredential ?? meta.configured)
@@ -195,7 +199,7 @@ export function describeProviderConnectionBadge(params: {
 
   return {
     label: 'Configured · Reachability unverified',
-    toneClass: 'tag tag-amber',
+    toneClass: isBuiltInGeminiAuthorized ? 'tag tag-green' : 'tag tag-amber',
     reachability: 'unverified',
     readyForDirectInvocation: true,
   };

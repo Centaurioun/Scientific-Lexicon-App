@@ -174,9 +174,13 @@ export function ContextualLlmAdvisoryPanel({
   if (!controllerRef.current) {
     controllerRef.current = new StudioAdvisoryExecutionController();
   }
+  if (controllerRef.current.isDisposed()) {
+    controllerRef.current.activate();
+  }
 
   useEffect(() => {
     const controller = controllerRef.current;
+    controller?.activate();
     return () => {
       controller?.dispose();
       localAbortRef.current?.abort();
@@ -602,7 +606,14 @@ export function ContextualLlmAdvisoryPanel({
     !providerMeta?.hasServerCredential &&
     !(providerMeta?.siwcClientConfigured && chatgptOauthToken.trim().length > 0);
 
-  const hasCallerToken = callerAccessToken.trim().length > 0;
+  const isBuiltInGeminiAuthorized =
+    provider === 'gemini' &&
+    Boolean(
+      providerMeta?.configured &&
+        providerMeta?.callerAuthOpen &&
+        providerMeta?.authorizedEndpointEnabled,
+    );
+  const hasCallerToken = callerAccessToken.trim().length > 0 || isBuiltInGeminiAuthorized;
   const canSend =
     Boolean(canonicalPayload) &&
     Boolean(payloadDigest) &&
@@ -636,6 +647,7 @@ export function ContextualLlmAdvisoryPanel({
       expectedIdentity: liveIdentityRef.current,
       getLiveIdentity: () => liveIdentityRef.current,
       userConsented,
+      requireCallerToken: !isBuiltInGeminiAuthorized,
       authHeaders: buildCallerAuthHeaders(callerAccessToken),
       oauthAccessToken:
         provider === 'chatgpt-siwc' ? chatgptOauthToken.trim() || undefined : undefined,

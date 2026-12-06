@@ -50,6 +50,7 @@ export interface ExecuteStudioAdvisoryOptions {
   readonly getLiveIdentity: () => StudioAdvisoryLiveIdentity | null;
   readonly userConsented: boolean;
   readonly authHeaders?: Record<string, string>;
+  readonly requireCallerToken?: boolean;
   readonly oauthAccessToken?: string;
   readonly requestTimeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
@@ -127,6 +128,14 @@ export class StudioAdvisoryExecutionController {
     return this.executionToken;
   }
 
+  isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  activate(): void {
+    this.disposed = false;
+  }
+
   invalidateAndAbort(): void {
     this.executionToken += 1;
     if (this.activeAbortController) {
@@ -167,7 +176,8 @@ export class StudioAdvisoryExecutionController {
     }
 
     const callerToken = options.authHeaders?.['x-termforge-ai-token']?.trim() ?? '';
-    if (!callerToken) {
+    const requireCallerToken = options.requireCallerToken ?? true;
+    if (requireCallerToken && !callerToken) {
       const message =
         'Session server caller access token is missing. Open "Manage AI connections" to enter your session caller token, or use deterministic Academic Studio QA offline.';
       options.onError?.({ category: 'blocked', message });

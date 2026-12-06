@@ -117,7 +117,16 @@ export function AiReviewPanel({
     markProviderSuccess,
   } = useAiSession();
 
-  const [selectedProvider, setSelectedProvider] = useState<DiscoverAiProviderId>('manual-packet');
+  const geminiAuthorizedOnServer = Boolean(
+    providerStatus?.providers.gemini.configured &&
+      providerStatus?.providers.gemini.callerAuthOpen &&
+      providerStatus?.providers.gemini.authorizedEndpointEnabled,
+  );
+
+  const [selectedProvider, setSelectedProvider] = useState<DiscoverAiProviderId>(() =>
+    geminiAuthorizedOnServer ? 'gemini' : 'manual-packet',
+  );
+  const hasUserSelectedProviderRef = useRef(false);
   const [scopeMode, setScopeMode] = useState<'all-eligible' | 'selected-subset'>('all-eligible');
   const [refinementInstruction, setRefinementInstruction] = useState('');
   const [consentedPlanDigest, setConsentedPlanDigest] = useState<string | null>(null);
@@ -138,26 +147,61 @@ export function AiReviewPanel({
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (
+      geminiAuthorizedOnServer &&
+      !hasUserSelectedProviderRef.current &&
+      !isRunningProvider &&
+      reviewOriginMode === 'none' &&
+      selectedProvider === 'manual-packet'
+    ) {
+      setSelectedProvider('gemini');
+    }
+  }, [geminiAuthorizedOnServer, isRunningProvider, reviewOriginMode, selectedProvider]);
+
   const resolvedScope = useMemo(() => {
     return resolveDiscoverAiReviewScope({
       allRunGroups: groups,
       visibleFilteredGroupCount: visibleGroupsCount ?? groups.length,
       scopeMode,
-      selectedGroupKeys: explicitSelectedGroupKeys,
+      selectedGroupKeys: scopeMode === 'selected-subset' ? explicitSelectedGroupKeys : undefined,
       rejectedOccurrenceIds,
     });
   }, [groups, visibleGroupsCount, scopeMode, explicitSelectedGroupKeys, rejectedOccurrenceIds]);
 
   const eligibleGroups = resolvedScope.eligibleGroupsForReview;
+  const eligibleGroupsKey = useMemo(
+    () =>
+      `${run.id}:${scopeMode}:${eligibleGroups.length}:${resolvedScope.excludedBySessionRejectionCount}:${eligibleGroups
+        .map((g) => g.key)
+        .join('\u0000')}`,
+    [
+      run.id,
+      scopeMode,
+      eligibleGroups,
+      resolvedScope.excludedBySessionRejectionCount,
+    ],
+  );
 
   const controllerRef = useRef<DiscoverAiPlanExecutionController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new DiscoverAiPlanExecutionController();
   }
+  if (controllerRef.current.isDisposed()) {
+    controllerRef.current.activate();
+  }
 
   const activeProviderMeta = useMemo(() => {
     return providerStatus?.providers[selectedProvider];
   }, [providerStatus, selectedProvider]);
+
+  const isBuiltInGeminiAuthorized =
+    selectedProvider === 'gemini' &&
+    Boolean(
+      activeProviderMeta?.configured &&
+        activeProviderMeta?.callerAuthOpen &&
+        activeProviderMeta?.authorizedEndpointEnabled,
+    );
 
   const activeProviderBadge = useMemo(
     () =>
@@ -214,6 +258,7 @@ export function AiReviewPanel({
 
   useEffect(() => {
     const controller = controllerRef.current;
+    controller?.activate();
     return () => {
       controller?.dispose();
       semanticContextAbortRef.current?.abort();
@@ -329,10 +374,11 @@ export function AiReviewPanel({
     // explicit semantic context preparation refreshes the packet plan without silently mutating user-selected proposals.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    run,
-    eligibleGroups,
-    qualityByGroupKey,
-    snapshot,
+    run.id,
+    run.text,
+    eligibleGroupsKey,
+    snapshot.libraryGeneration,
+    snapshot.libraryRevision,
     sourceLanguage,
     researchField,
     selectedProvider,
@@ -668,7 +714,7 @@ export function AiReviewPanel({
       return;
     }
 
-    if (!callerAccessToken.trim()) {
+    if (!callerAccessToken.trim() && !isBuiltInGeminiAuthorized) {
       setErrorMessage(
         'Session server caller access token is required before sending requests to an external provider. Open "Manage AI connections" to enter it, or use Local Rule Review / Manual Packet Exchange.',
       );
@@ -703,8 +749,9 @@ export function AiReviewPanel({
         endpoint,
         getLiveIdentity: () => liveIdentityRef.current,
         expectedSessionEpoch: sessionEpoch,
-        requireCallerToken: true,
+        requireCallerToken: !isBuiltInGeminiAuthorized,
         userConsented: true,
+        requestTimeoutMs: 90_000,
         authHeaders: buildCallerAuthHeaders(callerAccessToken),
         oauthAccessToken:
           selectedProvider === 'chatgpt-siwc' ? chatgptOauthToken.trim() || undefined : undefined,
@@ -1333,7 +1380,9 @@ export function AiReviewPanel({
             style={{
               padding: '0.75rem',
               backgroundColor: '#ffffff',
-              border: '1px solid var(--d-border)',
+              border: activeProviderBadge.readyForDirectInvocation && selectedProvider !== 'manual-packet'
+                ? '1px solid #bfd6c8'
+                : '1px solid var(--d-border)',
               borderRadius: '6px',
             }}
             className="stack-sm"
@@ -1344,9 +1393,11 @@ export function AiReviewPanel({
                 className="select"
                 data-testid="ai-review-provider-select"
                 value={selectedProvider}
-                onChange={(e) =>
-                  setSelectedProvider(e.target.value as DiscoverAiProviderId)
-                }
+                onChange={(e) => {
+                  hasUserSelectedProviderRef.current = true;
+                  setErrorMessage(null);
+                  setSelectedProvider(e.target.value as DiscoverAiProviderId);
+                }}
                 style={{ width: '100%', marginTop: '0.25rem' }}
               >
                 <option value="manual-packet">
@@ -1419,6 +1470,50 @@ export function AiReviewPanel({
                 style={{ width: '100%', marginTop: '0.25rem' }}
               />
             </label>
+
+            {selectedProvider !== 'manual-packet' && (
+              <div
+                className="stack-xs"
+                style={{
+                  paddingTop: '0.45rem',
+                  borderTop: '1px solid var(--d-border)',
+                }}
+              >
+                <label
+                  className="small"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '0.45rem',
+                    cursor: scopePreview.planKnown ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={userConsented}
+                    disabled={!scopePreview.planKnown}
+                    onChange={(e) => {
+                      setErrorMessage(null);
+                      setUserConsented(e.target.checked);
+                    }}
+                  />
+                  <span>
+                    <strong>{t('aiReview.consentTitle')}</strong> {scopePreview.consent}
+                  </span>
+                </label>
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    data-testid="quick-invoke-external-ai-provider-btn"
+                    disabled={isRunningProvider}
+                    onClick={() => void handleInvokeExternalProvider()}
+                  >
+                    {isRunningProvider ? t('aiReview.request') : scopePreview.send}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 

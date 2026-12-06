@@ -8,6 +8,7 @@ import {
 import { RETIRED_GEMINI_EMBEDDING_MODEL } from '@/domain/semantic-embeddings';
 import {
   getProviderLastSuccessIso,
+  isAiStudioBuiltInGeminiEnvironment,
   isExternalAiEndpointAuthConfigured,
 } from '@/server/ai-provider-transport';
 
@@ -26,7 +27,9 @@ function computeReachability(params: {
 
 export async function GET() {
   const authEnabled = isExternalAiEndpointAuthConfigured();
-  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const aiStudioBuiltInGemini = isAiStudioBuiltInGeminiEnvironment();
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim()) || aiStudioBuiltInGemini;
+  const geminiAuthEnabled = authEnabled || (geminiConfigured && aiStudioBuiltInGemini);
   const openAiApiKey = process.env.OPENAI_API_KEY?.trim() ?? '';
   const siwcClientId = process.env.OPENAI_SIWC_CLIENT_ID?.trim() ?? '';
   const hasOpenAiApiKey = Boolean(openAiApiKey) && openAiApiKey !== siwcClientId;
@@ -43,6 +46,9 @@ export async function GET() {
   const authGateNote = authEnabled
     ? 'Server caller authorization gate is open (requires matching session caller token).'
     : 'Caller authorization gate closed until TERMFORGE_EXTERNAL_AI_ENABLED=true and TERMFORGE_AI_ACCESS_TOKEN are configured.';
+  const geminiAuthGateNote = geminiAuthEnabled
+    ? 'Server caller authorization gate is open (requires matching session caller token).'
+    : authGateNote;
 
   const response: AiProvidersStatusResponse = {
     providers: {
@@ -67,21 +73,24 @@ export async function GET() {
         providerId: 'gemini',
         displayName: 'Google Gemini Structured Terminology Review',
         configured: geminiConfigured,
-        callerAuthOpen: authEnabled,
+        callerAuthOpen: geminiAuthEnabled,
         hasServerCredential: geminiConfigured,
-        authorizedEndpointEnabled: authEnabled && geminiConfigured,
+        authorizedEndpointEnabled: geminiAuthEnabled && geminiConfigured,
         reachabilityStatus: computeReachability({
           providerConfigured: geminiConfigured,
           hasServerCredential: geminiConfigured,
-          authEnabled,
+          authEnabled: geminiAuthEnabled,
           lastSuccess: geminiLast,
         }),
         lastSuccessfulRequestIso: geminiLast,
-        authMechanism: 'Server-side GEMINI_API_KEY + Session Caller Token',
+        authMechanism:
+          aiStudioBuiltInGemini && !authEnabled
+            ? 'Server-side GEMINI_API_KEY (Google AI Studio)'
+            : 'Server-side GEMINI_API_KEY + Session Caller Token',
         defaultModelId: process.env.GEMINI_REVIEW_MODEL?.trim() || 'gemini-2.5-flash',
         allowedModels: ALLOWED_PROVIDER_MODELS.gemini,
         setupRequirementNote: geminiConfigured
-          ? `GEMINI_API_KEY configured. ${authGateNote} Live reachability remains unverified until an authorized consented call succeeds.`
+          ? `GEMINI_API_KEY configured. ${geminiAuthGateNote} Live reachability remains unverified until an authorized consented call succeeds.`
           : 'Credential prerequisite missing: requires server-side GEMINI_API_KEY and caller authorization gate. Use Local Rule Review or Manual Packet Exchange.',
         fallbackModeLabel: 'Export Packet for Gemini / Import JSON Response',
         costOrBillingDisclosure:

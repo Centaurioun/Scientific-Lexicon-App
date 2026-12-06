@@ -79,7 +79,13 @@ export interface ProviderReviewInvokeResponse {
 
 export const ALLOWED_PROVIDER_MODELS: Record<DiscoverAiProviderId, readonly string[]> = {
   'manual-packet': ['local-scientific-prioritizer-v1'],
-  gemini: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+  gemini: [
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-3.1-flash-lite',
+    'gemini-3-flash-preview',
+    'gemini-4-hydrogen',
+  ],
   'chatgpt-siwc': ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
   claude: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest'],
 };

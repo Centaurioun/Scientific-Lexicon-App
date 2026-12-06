@@ -311,6 +311,14 @@ export class DiscoverAiPlanExecutionController {
     return this.executionToken;
   }
 
+  isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  activate(): void {
+    this.disposed = false;
+  }
+
   invalidateAndAbort(): void {
     this.executionToken += 1;
     if (this.activeAbortController) {

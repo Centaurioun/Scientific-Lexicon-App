@@ -168,7 +168,7 @@ export function AiConnectionSettingsPanel({
                 </div>
                 <dl className="settings-status-list">
                   <dt>{t('ai.configured')}</dt><dd>{p.configured?t('ai.yes'):t('ai.no')}</dd>
-                  <dt>{t('ai.callerPresent')}</dt><dd>{hasCallerToken?t('ai.yes'):t('ai.no')}</dd>
+                  <dt>{t('ai.callerPresent')}</dt><dd>{(hasCallerToken || (p.providerId === 'gemini' && Boolean(p.callerAuthOpen && p.authorizedEndpointEnabled)))?t('ai.yes'):t('ai.no')}</dd>
                   <dt>{t('ai.auth')}</dt><dd>{t('ai.authBody')}</dd>
                   <dt>{t('ai.reachability')}</dt><dd>{badge.reachability==='reachable'&&p.lastSuccessfulRequestIso?t('ai.observed'):badge.reachability==='unreachable-gateway-intercept'?t('ai.blocked'):t('ai.unverified')}</dd>
                 </dl>
@@ -186,7 +186,7 @@ export function AiConnectionSettingsPanel({
 
       <p className="small muted">{t('ai.transfer')}</p>
 
-      {!hasCallerToken && (
+      {!hasCallerToken && !providerStatus?.providers.gemini.authorizedEndpointEnabled && (
         <div
           className="banner banner-warning small"
           role="status"

@@ -47,16 +47,18 @@ function buildStudioContextualPrompt(req: StudioAdvisoryCanonicalPayload): strin
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
-  const callerAuth = verifyAuthorizedExternalCaller(request);
-  if (!callerAuth.ok) {
+  const initialAuth = verifyAuthorizedExternalCaller(request, {
+    allowAiStudioBuiltInGemini: true,
+  });
+  if (!initialAuth.ok) {
     return NextResponse.json(
       {
         ok: false,
-        errorCode: callerAuth.errorCode,
-        errorMessage: callerAuth.errorMessage,
-        errorBoundary: callerAuth.errorBoundary,
+        errorCode: initialAuth.errorCode,
+        errorMessage: initialAuth.errorMessage,
+        errorBoundary: initialAuth.errorBoundary,
       },
-      { status: callerAuth.httpStatus },
+      { status: initialAuth.httpStatus },
     );
   }
 
@@ -89,6 +91,22 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   const { payload, modelId, suppliedDigest, computedDigest, oauthAccessToken } = validated;
+
+  const callerAuth =
+    payload.provider === 'gemini'
+      ? initialAuth
+      : verifyAuthorizedExternalCaller(request, { allowAiStudioBuiltInGemini: false });
+  if (!callerAuth.ok) {
+    return NextResponse.json(
+      {
+        ok: false,
+        errorCode: callerAuth.errorCode,
+        errorMessage: callerAuth.errorMessage,
+        errorBoundary: callerAuth.errorBoundary,
+      },
+      { status: callerAuth.httpStatus },
+    );
+  }
 
   const credCheck = resolveProviderCredentialForExecution(payload.provider, oauthAccessToken);
   if (!credCheck.ok) {
@@ -151,7 +169,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       prompt,
       credential: credCheck.credential,
       requestSignal: request.signal,
-      maxOutputTokens: 1024,
+      maxOutputTokens: payload.provider === 'gemini' ? undefined : 1024,
     });
 
     if (!invoked.ok) {

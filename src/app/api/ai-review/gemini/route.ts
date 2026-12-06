@@ -20,7 +20,9 @@ export async function POST(req: NextRequest) {
   const configuredDefaultModel = resolveConfiguredProviderDefaultModel('gemini');
   const hasApiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
 
-  const authCheck = verifyAuthorizedExternalCaller(req);
+  const authCheck = verifyAuthorizedExternalCaller(req, {
+    allowAiStudioBuiltInGemini: true,
+  });
   if (!authCheck.ok) {
     return NextResponse.json(
       {
@@ -136,6 +138,7 @@ export async function POST(req: NextRequest) {
       prompt,
       credential: credCheck.credential,
       requestSignal: req.signal,
+      timeoutMs: 90_000,
     });
 
     if (!invoked.ok) {
@@ -154,13 +157,35 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const parsedJson = invoked.parsedJson;
+    const rawRecs = Array.isArray(parsedJson.groupRecommendations)
+      ? parsedJson.groupRecommendations
+      : Array.isArray(parsedJson.recommendations)
+        ? parsedJson.recommendations
+        : Array.isArray(parsedJson.candidateGroups)
+          ? parsedJson.candidateGroups
+          : [];
+    const rawMissing = Array.isArray(parsedJson.missingTerms)
+      ? parsedJson.missingTerms
+      : Array.isArray(parsedJson.missingTermProposals)
+        ? parsedJson.missingTermProposals
+        : [];
+    const rawRelations = Array.isArray(parsedJson.relationProposals)
+      ? parsedJson.relationProposals
+      : Array.isArray(parsedJson.relations)
+        ? parsedJson.relations
+        : [];
+
     const normalized = {
-      ...invoked.parsedJson,
+      ...parsedJson,
       schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
       packetDigest: body.packet.packetDigest,
       providerId: 'gemini',
       modelId,
       generatedAtIso: new Date().toISOString(),
+      groupRecommendations: rawRecs,
+      missingTerms: rawMissing,
+      relationProposals: rawRelations,
     };
 
     recordProviderSuccess('gemini');
@@ -171,7 +196,7 @@ export async function POST(req: NextRequest) {
       reachabilityStatus: 'reachable',
       providerId: 'gemini',
       modelId,
-      rawResponseJson: JSON.stringify(normalized, null, 2),
+      rawResponseJson: JSON.stringify(normalized),
     } satisfies ProviderReviewInvokeResponse);
   } catch (err) {
     const safe = sanitizeTransportException(err, 'Gemini API');

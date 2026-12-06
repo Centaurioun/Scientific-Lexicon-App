@@ -25,7 +25,14 @@ export function presentDiscoverReviewNotice(locale: UiLocale, message: string, c
     if (match) return translate(locale, key).replace(/\{([A-Za-z]+)\}/g, (_, name: string) => match[names.indexOf(name) + 1] ?? '');
   }
   const failed = /^Packet ([0-9]+) of ([0-9]+) failed: /.exec(message);
-  if (failed) return translate(locale, 'aiReview.notice.packetFailed').replace('{packet}', failed[1]!).replace('{total}', failed[2]!);
+  if (failed) {
+    if (message.includes('Settings > Secrets')) {
+      return locale === 'tr'
+        ? `${failed[2]} paketin ${failed[1]}. paketi başarısız oldu: sunucu GEMINI_API_KEY anahtarı henüz bağlanmadı. Settings > Secrets panelinden Gemini API anahtarınızı kontrol edin.`
+        : `Packet ${failed[1]} of ${failed[2]} failed: server-side GEMINI_API_KEY is not configured. Check your Gemini API key in the Settings > Secrets panel.`;
+    }
+    return translate(locale, 'aiReview.notice.packetFailed').replace('{packet}', failed[1]!).replace('{total}', failed[2]!);
+  }
   const rejected = /^Packet ([0-9]+) response rejected: /.exec(message);
   if (rejected) return translate(locale, 'aiReview.notice.packetRejected').replace('{packet}', rejected[1]!);
   if (message.startsWith('Unsupported schemaVersion "')) return translate(locale, 'aiReview.notice.schema');
