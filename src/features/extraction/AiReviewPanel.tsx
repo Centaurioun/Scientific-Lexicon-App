@@ -199,7 +199,7 @@ export function AiReviewPanel({
   const activeProviderMeta = useMemo(() => {
     const meta = providerStatus?.providers[selectedProvider];
     if (!meta || selectedProvider !== 'chatgpt-siwc' || chatgptConnectionMode !== 'chatgpt-plan') return meta;
-    return { ...meta, configured: localChatgptPlanReady, hasServerCredential: localChatgptPlanReady, reachabilityStatus: localChatgptLastSuccessAt ? 'reachable' as const : 'unverified' as const, lastSuccessfulRequestIso: localChatgptLastSuccessAt };
+    return { ...meta, configured: localChatgptPlanReady, reachabilityStatus: localChatgptLastSuccessAt ? 'reachable' as const : 'unverified' as const, lastSuccessfulRequestIso: localChatgptLastSuccessAt };
   }, [providerStatus, selectedProvider, chatgptConnectionMode, localChatgptPlanReady, localChatgptLastSuccessAt]);
 
   const activeProviderBadge = useMemo(
@@ -208,8 +208,9 @@ export function AiReviewPanel({
         meta: activeProviderMeta,
         callerAccessToken,
         localChatgptPlanReady,
+        chatgptPlanMode: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan',
       }),
-    [activeProviderMeta, callerAccessToken, localChatgptPlanReady],
+    [activeProviderMeta, callerAccessToken, localChatgptPlanReady, selectedProvider, chatgptConnectionMode],
   );
 
   const effectiveModelId = useMemo(() => {
@@ -506,6 +507,14 @@ export function AiReviewPanel({
 
   const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
 
+  const previousConsentKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (previousConsentKeyRef.current !== null && previousConsentKeyRef.current !== activeConsentKey) {
+      setConsentedPlanDigest(null);
+    }
+    previousConsentKeyRef.current = activeConsentKey;
+  }, [activeConsentKey]);
+
   const setUserConsented = (checked: boolean) => {
     if (checked && activeConsentKey) {
       setConsentedPlanDigest(activeConsentKey);
@@ -781,6 +790,10 @@ export function AiReviewPanel({
         onErrorMessage: (msg) => setErrorMessage(msg),
         onProviderSuccess: (pid) => { if (!(pid === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan')) markProviderSuccess(pid); },
       });
+
+      if (selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' && ['completed', 'partial'].includes(outcome.status)) {
+        void refreshProviderStatus();
+      }
 
       if (outcome.status === 'stale-discarded') {
         setErrorMessage(

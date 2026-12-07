@@ -44,6 +44,7 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
     createInitialAiSessionState(),
   );
   const mountedRef = useRef(true);
+  const statusRequestIdRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -53,6 +54,7 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshProviderStatus = useCallback(async () => {
+    const requestId = ++statusRequestIdRef.current;
     setState((prev) => ({ ...prev, statusLoading: true }));
     try {
       const res = await fetch('/api/ai-review/status', {
@@ -60,17 +62,23 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
         cache: 'no-store',
       });
       if (!res.ok) {
-        if (mountedRef.current) {
+        if (mountedRef.current && requestId === statusRequestIdRef.current) {
           setState((prev) => ({
             ...prev,
             statusChecked: true,
             statusLoading: false,
+            localChatgptPlanReady: false,
+            localChatgptSelectedModelId: null,
+            localChatgptAccountRef: null,
+            localChatgptCredentialEpoch: 0,
+            localChatgptLastSuccessAt: null,
+            localChatgptModels: [],
           }));
         }
         return;
       }
       const data = (await res.json()) as AiProvidersStatusResponse;
-      if (mountedRef.current && data && typeof data === 'object' && 'providers' in data) {
+      if (mountedRef.current && requestId === statusRequestIdRef.current && data && typeof data === 'object' && 'providers' in data) {
         setState((prev) => ({
           ...prev,
           providerStatus: data,
@@ -84,7 +92,7 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
         credentials: 'same-origin',
         cache: 'no-store',
       });
-      if (mountedRef.current && siwcRes.ok) {
+      if (mountedRef.current && requestId === statusRequestIdRef.current && siwcRes.ok) {
         const siwc = await siwcRes.json() as {
           connection?: { authenticated?: boolean; planUsageEnabled?: boolean; selectedModelId?: string | null; accountRef?: string | null; credentialEpoch?: number; lastSuccessfulRequestIso?: string | null; models?: readonly { id: string; displayName: string }[] };
         };
@@ -97,13 +105,29 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
           localChatgptLastSuccessAt: siwc.connection?.lastSuccessfulRequestIso ?? null,
           localChatgptModels: siwc.connection?.models ?? [],
         }));
+      } else if (mountedRef.current && requestId === statusRequestIdRef.current) {
+        setState((prev) => ({
+          ...prev,
+          localChatgptPlanReady: false,
+          localChatgptSelectedModelId: null,
+          localChatgptAccountRef: null,
+          localChatgptCredentialEpoch: 0,
+          localChatgptLastSuccessAt: null,
+          localChatgptModels: [],
+        }));
       }
     } catch {
-      if (mountedRef.current) {
+      if (mountedRef.current && requestId === statusRequestIdRef.current) {
         setState((prev) => ({
           ...prev,
           statusChecked: true,
           statusLoading: false,
+          localChatgptPlanReady: false,
+          localChatgptSelectedModelId: null,
+          localChatgptAccountRef: null,
+          localChatgptCredentialEpoch: 0,
+          localChatgptLastSuccessAt: null,
+          localChatgptModels: [],
         }));
       }
     }

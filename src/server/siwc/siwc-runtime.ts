@@ -21,7 +21,7 @@ const MAX_JSON_RESPONSE_BYTES = 128 * 1024;
 const MAX_SSE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
-const revokedStaleRefreshes = new WeakSet<SiwcRamCredentials>();
+const staleRefreshRevocations = new WeakMap<SiwcRamCredentials, Promise<boolean>>();
 
 interface OpenIdConfiguration {
   readonly issuer: string;
@@ -394,11 +394,20 @@ export async function ensureFreshSiwcCredentials(session: SiwcLocalSession, requ
     return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed before refresh.' };
   }
   const staleRefresh = async (credentials: SiwcRamCredentials) => {
-    if (!revokedStaleRefreshes.has(credentials)) {
-      revokedStaleRefreshes.add(credentials);
-      await revokeSiwcCredentials(credentials);
+    let revocation = staleRefreshRevocations.get(credentials);
+    if (!revocation) {
+      revocation = revokeSiwcCredentials(credentials);
+      staleRefreshRevocations.set(credentials, revocation);
     }
-    return { ok: false as const, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
+    const revocationConfirmed = await revocation;
+    return {
+      ok: false as const,
+      status: revocationConfirmed ? 409 : 502,
+      errorCode: revocationConfirmed ? 'STALE_CONNECTION' : 'STALE_REFRESH_REVOCATION_UNCONFIRMED',
+      message: revocationConfirmed
+        ? 'The ChatGPT connection changed during refresh; the rotated provider grant was revoked.'
+        : 'The ChatGPT connection changed during refresh. Local credentials remain cleared, but provider revocation of the rotated grant could not be confirmed.',
+    };
   };
   const existing = refreshPromises.get(current);
   if (existing) {
@@ -637,16 +646,16 @@ export async function invokeSiwcJson(params: {
   }
 }
 
-export async function revokeSiwcCredentials(credentials: SiwcRamCredentials): Promise<void> {
+export async function revokeSiwcCredentials(credentials: SiwcRamCredentials): Promise<boolean> {
   try {
     const configuration = await getOpenIdConfiguration();
-    if (!configuration.revocation_endpoint) return;
+    if (!configuration.revocation_endpoint) return false;
     const form = new URLSearchParams({
       token: credentials.refreshToken,
       token_type_hint: 'refresh_token',
       client_id: credentials.clientId,
     });
-    await fetch(configuration.revocation_endpoint, {
+    const response = await fetch(configuration.revocation_endpoint, {
       method: 'POST',
       redirect: 'error',
       cache: 'no-store',
@@ -654,8 +663,10 @@ export async function revokeSiwcCredentials(credentials: SiwcRamCredentials): Pr
       body: form.toString(),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
+    return response.ok;
   } catch {
     // Local sign-out still clears RAM. Provider-side revocation may be unavailable.
+    return false;
   }
 }
 

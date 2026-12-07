@@ -614,12 +614,13 @@ export function ContextualLlmAdvisoryPanel({
     STUDIO_PROVIDER_OPTIONS.find((p) => p.id === provider) ?? STUDIO_PROVIDER_OPTIONS[0];
   const providerMetaBase = providerStatus?.providers?.[provider];
   const providerMeta = providerMetaBase && provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
-    ? { ...providerMetaBase, configured: localChatgptPlanReady, hasServerCredential: localChatgptPlanReady, reachabilityStatus: localChatgptLastSuccessAt ? 'reachable' as const : 'unverified' as const, lastSuccessfulRequestIso: localChatgptLastSuccessAt }
+    ? { ...providerMetaBase, configured: localChatgptPlanReady, reachabilityStatus: localChatgptLastSuccessAt ? 'reachable' as const : 'unverified' as const, lastSuccessfulRequestIso: localChatgptLastSuccessAt }
     : providerMetaBase;
   const badge = describeProviderConnectionBadge({
     meta: providerMeta,
     callerAccessToken,
     localChatgptPlanReady,
+    chatgptPlanMode: provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan',
   });
 
   const availableModels = provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
@@ -686,6 +687,9 @@ export function ContextualLlmAdvisoryPanel({
     });
 
     setBusy(false);
+    if (provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' && outcome.status === 'completed') {
+      void refreshProviderStatus();
+    }
     if (outcome.status === 'cancelled') {
       setErrorMessage('studio.error.cancelled');
     }
