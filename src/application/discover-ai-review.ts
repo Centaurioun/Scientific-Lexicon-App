@@ -1221,7 +1221,7 @@ export async function runCompleteLocalRuleReview(params: {
     providerId: 'manual-packet',
     modelId: 'local-scientific-prioritizer-v1',
     refinementInstruction: '',
-    maxGroupsPerPacket: 120,
+    maxGroupsPerPacket: 20,
   });
 
   const evaluatedSlices: EvaluatedDiscoverAiReview[] = [];

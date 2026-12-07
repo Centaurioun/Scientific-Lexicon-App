@@ -1,5 +1,5 @@
 import { createPublicKey, randomUUID, verify as verifySignature } from 'node:crypto';
-import { saveSiwcAccountRegistration } from './siwc-metadata';
+import { removeSiwcAccountRegistration, saveSiwcAccountRegistration } from './siwc-metadata';
 import {
   filterSiwcListedModels,
   hasChatgptPlanScope,
@@ -18,8 +18,10 @@ import { beginSiwcOperation, invalidateSiwcOperations } from './siwc-session-sto
 
 const DISCOVERY_URL = 'https://auth.openai.com/.well-known/openid-configuration';
 const MAX_JSON_RESPONSE_BYTES = 128 * 1024;
+const MAX_MODELS_JSON_RESPONSE_BYTES = 2 * 1024 * 1024;
 const MAX_SSE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
+const INFERENCE_TIMEOUT_MS = 180_000;
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
 const staleRefreshRevocations = new WeakMap<SiwcRamCredentials, Promise<boolean>>();
 
@@ -64,9 +66,12 @@ function safeProviderCode(value: unknown): string | null {
   return /^[a-zA-Z0-9_.-]{1,120}$/.test(value) ? value : 'PROVIDER_ERROR';
 }
 
-function createTimedSignal(requestSignal?: AbortSignal): { signal: AbortSignal; clear: () => void } {
+function createTimedSignal(
+  requestSignal?: AbortSignal,
+  timeoutMs = FETCH_TIMEOUT_MS,
+): { signal: AbortSignal; clear: () => void } {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new Error('Provider request timed out.')), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(new Error('Provider request timed out.')), timeoutMs);
   const abortFromRequest = () => controller.abort(requestSignal?.reason);
   if (requestSignal?.aborted) abortFromRequest();
   else requestSignal?.addEventListener('abort', abortFromRequest, { once: true });
@@ -308,6 +313,7 @@ export async function finishSiwcAuthorization(params: {
 }): Promise<SiwcOperationResult<{ readonly authenticated: true; readonly planUsageEnabled: boolean; readonly accountRef: string }>> {
   const pending = params.session.pendingAuthorization;
   const expectedEpoch = params.session.pendingAuthorizationEpoch;
+  const expectedAttemptGeneration = params.session.authorizationAttemptGeneration;
   if (!pending || expectedEpoch === null || params.session.exchangeInFlight) {
     return { ok: false, status: 400, errorCode: 'NO_PENDING_AUTHORIZATION', message: 'There is no active sign-in attempt for this local session.' };
   }
@@ -320,6 +326,7 @@ export async function finishSiwcAuthorization(params: {
 
   params.session.pendingAuthorization = null;
   params.session.pendingAuthorizationEpoch = null;
+  params.session.authorizationAttemptAccountRef = callback.accountRef;
   params.session.exchangeInFlight = true;
   try {
     const tokenResponse = await exchangeAuthorizationCode({
@@ -333,7 +340,7 @@ export async function finishSiwcAuthorization(params: {
     }
     const tokens = tokenValues(tokenResponse.data);
     const identity = await validateIdToken(tokens.idToken, { clientId: callback.issuedClientId, nonce: callback.nonce });
-    if (expectedEpoch !== params.session.credentialEpoch) {
+    if (expectedEpoch !== params.session.credentialEpoch || expectedAttemptGeneration !== params.session.authorizationAttemptGeneration) {
       return { ok: false, status: 409, errorCode: 'STALE_AUTHORIZATION', message: 'This sign-in completed after the local connection changed. Start sign-in again.' };
     }
 
@@ -341,17 +348,27 @@ export async function finishSiwcAuthorization(params: {
     if (previousRegistration && previousRegistration.subject !== identity.subject) {
       return { ok: false, status: 409, errorCode: 'ACCOUNT_MISMATCH', message: 'The validated ChatGPT identity did not match the selected saved account.' };
     }
+    const registrationAccountRef = callback.accountRef ?? randomUUID();
+    // Publish the attempt's target before metadata persistence begins so a
+    // concurrent Forget request can invalidate this exact exchange.
+    params.session.authorizationAttemptAccountRef = registrationAccountRef;
+    params.session.authorizationAttemptSubject = identity.subject;
     const registration = await saveSiwcAccountRegistration({
-      accountRef: callback.accountRef ?? randomUUID(),
+      accountRef: registrationAccountRef,
       subject: identity.subject,
       clientId: callback.issuedClientId,
       firstRegisteredAt: previousRegistration?.firstRegisteredAt,
       lastValidatedAt: new Date().toISOString(),
     });
-
-    if (expectedEpoch !== params.session.credentialEpoch) {
+    if (expectedEpoch !== params.session.credentialEpoch || expectedAttemptGeneration !== params.session.authorizationAttemptGeneration) {
+      try {
+        await removeSiwcAccountRegistration(registration.accountRef, registration);
+      } catch {
+        return { ok: false, status: 500, errorCode: 'REGISTRATION_CLEANUP_FAILED', message: 'The cancelled sign-in could not finish removing its saved registration. Refresh the local account list before continuing.' };
+      }
       return { ok: false, status: 409, errorCode: 'STALE_AUTHORIZATION', message: 'This sign-in completed after the local connection changed. Start sign-in again.' };
     }
+    params.session.authorizationAttemptAccountRef = registration.accountRef;
     params.session.accounts = [...params.session.accounts.filter((account) => account.accountRef !== registration.accountRef), registration];
     invalidateSiwcOperations(params.session);
     params.session.credentialEpoch += 1;
@@ -380,7 +397,11 @@ export async function finishSiwcAuthorization(params: {
   } catch {
     return { ok: false, status: 502, errorCode: 'IDENTITY_VALIDATION_FAILED', message: 'OpenAI sign-in could not be validated. No connection was activated.' };
   } finally {
-    params.session.exchangeInFlight = false;
+    if (params.session.authorizationAttemptGeneration === expectedAttemptGeneration) {
+      params.session.exchangeInFlight = false;
+      params.session.authorizationAttemptAccountRef = null;
+      params.session.authorizationAttemptSubject = null;
+    }
   }
 }
 
@@ -519,7 +540,7 @@ export async function fetchSiwcModels(session: SiwcLocalSession): Promise<SiwcOp
     method: 'GET',
     headers: { Authorization: `Bearer ${credential.value.accessToken}`, Accept: 'application/json' },
     signal: operation.controller.signal,
-  });
+  }, MAX_MODELS_JSON_RESPONSE_BYTES);
   try {
     if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during model discovery.' };
     if (!response.ok) return { ok: false, status: response.status, errorCode: response.code, message: response.message };
@@ -568,7 +589,7 @@ export async function invokeSiwcJson(params: {
     return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed before inference.' };
   }
 
-  const timed = createTimedSignal(operation.controller.signal);
+  const timed = createTimedSignal(operation.controller.signal, INFERENCE_TIMEOUT_MS);
   try {
     const response = await fetch(SIWC_RESPONSES_URL, {
       method: 'POST',
@@ -610,24 +631,87 @@ export async function invokeSiwcJson(params: {
             : `ChatGPT plan request was rejected (HTTP ${response.status}).`,
       };
     }
-    if (!(response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) {
+    const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
+    let modelOutputText: string;
+    if (contentType.includes('text/event-stream')) {
+      const raw = await readResponseTextBounded(response, MAX_SSE_RESPONSE_BYTES);
+      const parsed = parseSiwcSseText(raw);
+      if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
+      if (!parsed.completed || parsed.failed || parsed.incomplete) {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: parsed.errorCode ?? (parsed.incomplete ? 'RESPONSE_INCOMPLETE' : 'STREAM_NOT_COMPLETED'),
+          message: 'ChatGPT did not complete the response. Partial model output was discarded; no automatic retry was made.',
+        };
+      }
+      modelOutputText = parsed.text;
+    } else if (contentType.includes('application/json')) {
+      const raw = await readResponseTextBounded(response, MAX_JSON_RESPONSE_BYTES);
+      if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
+      const body = JSON.parse(raw) as unknown;
+      if (!isRecord(body)) {
+        return { ok: false, status: 502, errorCode: 'INVALID_RESPONSE', message: 'OpenAI returned an invalid JSON response.' };
+      }
+      if (typeof body.output_text === 'string') {
+        modelOutputText = body.output_text;
+      } else if (Array.isArray(body.output)) {
+        const texts: string[] = [];
+        for (const item of body.output) {
+          if (isRecord(item) && Array.isArray(item.content)) {
+            for (const part of item.content) {
+              if (isRecord(part) && typeof part.text === 'string') texts.push(part.text);
+            }
+          }
+        }
+        modelOutputText = texts.join('');
+      } else {
+        return { ok: false, status: 502, errorCode: 'INVALID_RESPONSE', message: 'OpenAI JSON response did not contain output text.' };
+      }
+    } else if (contentType === '') {
+      const raw = await readResponseTextBounded(response, MAX_SSE_RESPONSE_BYTES);
+      if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
+      const trimmed = raw.trimStart();
+      if (trimmed.startsWith('event:') || trimmed.startsWith('data:')) {
+        const parsed = parseSiwcSseText(raw);
+        if (!parsed.completed || parsed.failed || parsed.incomplete) {
+          return {
+            ok: false,
+            status: 502,
+            errorCode: parsed.errorCode ?? (parsed.incomplete ? 'RESPONSE_INCOMPLETE' : 'STREAM_NOT_COMPLETED'),
+            message: 'ChatGPT did not complete the response. Partial model output was discarded; no automatic retry was made.',
+          };
+        }
+        modelOutputText = parsed.text;
+      } else if (trimmed.startsWith('{')) {
+        const body = JSON.parse(raw) as unknown;
+        if (!isRecord(body)) {
+          return { ok: false, status: 502, errorCode: 'INVALID_RESPONSE', message: 'OpenAI returned an invalid JSON response.' };
+        }
+        if (typeof body.output_text === 'string') {
+          modelOutputText = body.output_text;
+        } else {
+          return { ok: false, status: 502, errorCode: 'INVALID_RESPONSE', message: 'OpenAI JSON response did not contain output text.' };
+        }
+      } else {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: 'SIWC_STREAM_REQUIRED',
+          message: `OpenAI returned HTTP ${response.status} without content-type (${trimmed.length === 0 ? 'empty body' : 'non-SSE/non-JSON body'}).`,
+        };
+      }
+    } else {
       await response.body?.cancel().catch(() => undefined);
-      return { ok: false, status: 502, errorCode: 'SIWC_STREAM_REQUIRED', message: 'OpenAI did not return the required streaming response.' };
+      const safeType = contentType.split(';')[0]?.trim() || 'none';
+      return { ok: false, status: 502, errorCode: 'SIWC_STREAM_REQUIRED', message: `OpenAI did not return the required streaming response (received content-type: ${safeType}).` };
     }
-    const raw = await readResponseTextBounded(response, MAX_SSE_RESPONSE_BYTES);
-    const parsed = parseSiwcSseText(raw);
-    if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
-    if (!parsed.completed || parsed.failed || parsed.incomplete) {
-      return {
-        ok: false,
-        status: 502,
-        errorCode: parsed.errorCode ?? (parsed.incomplete ? 'RESPONSE_INCOMPLETE' : 'STREAM_NOT_COMPLETED'),
-        message: 'ChatGPT did not complete the response. Partial model output was discarded; no automatic retry was made.',
-      };
-    }
+    const trimmedOutput = modelOutputText.trim();
+    const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmedOutput);
+    const jsonCandidate = fencedMatch?.[1]?.trim() ?? trimmedOutput;
     let json: unknown;
     try {
-      json = JSON.parse(parsed.text);
+      json = JSON.parse(jsonCandidate);
     } catch {
       return { ok: false, status: 502, errorCode: 'MALFORMED_MODEL_JSON', message: 'ChatGPT completed but returned invalid JSON. The result was discarded.' };
     }

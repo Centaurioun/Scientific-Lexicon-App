@@ -53,6 +53,9 @@ export interface SiwcLocalSession {
   selectedModelId: string | null;
   pendingAuthorization: PendingSiwcAuthorization | null;
   pendingAuthorizationEpoch: number | null;
+  authorizationAttemptGeneration: number;
+  authorizationAttemptAccountRef: string | null;
+  authorizationAttemptSubject: string | null;
   exchangeInFlight: boolean;
   accounts: readonly SiwcAccountRegistration[];
   readonly activeOperations: Set<AbortController>;
@@ -63,7 +66,10 @@ export interface SiwcSessionResult {
   readonly setCookie: string | null;
 }
 
-const sessionsById = new Map<string, SiwcLocalSession>();
+const globalForSiwc = globalThis as typeof globalThis & {
+  __termforgeSiwcSessions?: Map<string, SiwcLocalSession>;
+};
+const sessionsById = globalForSiwc.__termforgeSiwcSessions ??= new Map<string, SiwcLocalSession>();
 const syntheticTestUse = new WeakMap<SiwcLocalSession, { active: number; starts: number[] }>();
 
 export function acquireSiwcSyntheticTest(session: SiwcLocalSession): { readonly ok: true; readonly release: () => void } | { readonly ok: false; readonly retryAfterSeconds: number } {
@@ -121,6 +127,9 @@ export function getOrCreateSiwcSession(request: Request, accounts: readonly Siwc
     selectedModelId: null,
     pendingAuthorization: null,
     pendingAuthorizationEpoch: null,
+    authorizationAttemptGeneration: 0,
+    authorizationAttemptAccountRef: null,
+    authorizationAttemptSubject: null,
     exchangeInFlight: false,
     accounts,
     activeOperations: new Set(),
@@ -147,13 +156,33 @@ export function findSiwcSession(request: Request): SiwcLocalSession | null {
 
 export function clearSiwcSession(session: SiwcLocalSession): void {
   session.credentialEpoch += 1;
+  session.authorizationAttemptGeneration += 1;
   for (const controller of session.activeOperations) controller.abort(new Error('SIWC session changed.'));
   session.activeOperations.clear();
   session.credentials = null;
   session.selectedModelId = null;
   session.pendingAuthorization = null;
   session.pendingAuthorizationEpoch = null;
+  session.authorizationAttemptAccountRef = null;
+  session.authorizationAttemptSubject = null;
   session.exchangeInFlight = false;
+}
+
+export function invalidateSiwcAuthorizationForAccount(session: SiwcLocalSession, accountRef: string): boolean {
+  const pendingMatches = session.pendingAuthorization?.accountRef === accountRef;
+  const forgottenAccount = session.accounts.find((account) => account.accountRef === accountRef);
+  const exchangeMatches = session.exchangeInFlight && (
+    session.authorizationAttemptAccountRef === accountRef ||
+    Boolean(forgottenAccount && session.authorizationAttemptSubject === forgottenAccount.subject)
+  );
+  if (!pendingMatches && !exchangeMatches) return false;
+  session.authorizationAttemptGeneration += 1;
+  session.pendingAuthorization = null;
+  session.pendingAuthorizationEpoch = null;
+  session.authorizationAttemptAccountRef = null;
+  session.authorizationAttemptSubject = null;
+  session.exchangeInFlight = false;
+  return true;
 }
 
 export function invalidateSiwcOperations(session: SiwcLocalSession): void {

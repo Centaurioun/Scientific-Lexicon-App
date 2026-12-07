@@ -227,7 +227,7 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
     const def = normalizeLocalModelDevArgs([], {});
     expect(def.bindHost).toBe('127.0.0.1');
     expect(def.bindPort).toBe('3000');
-    expect(def.nextArgs).toEqual(['--hostname', '127.0.0.1', '--port', '3000']);
+    expect(def.nextArgs).toEqual(['--hostname', '127.0.0.1', '--webpack', '--port', '3000']);
 
     const custom = normalizeLocalModelDevArgs(
       ['--port', '3105', '--model-dir', '/tmp/my-onnx-model'],
@@ -235,7 +235,7 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
     );
     expect(custom.bindPort).toBe('3105');
     expect(custom.modelDir).toBe('/tmp/my-onnx-model');
-    expect(custom.nextArgs).toEqual(['--hostname', '127.0.0.1', '--port', '3105']);
+    expect(custom.nextArgs).toEqual(['--hostname', '127.0.0.1', '--webpack', '--port', '3105']);
     const launchEnv = buildLocalModelLaunchEnv({}, custom);
     expect(launchEnv.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE).toBe('true');
     expect(launchEnv.TERMFORGE_LOCAL_MODEL_BIND_HOST).toBe('127.0.0.1');
@@ -267,6 +267,7 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
       'dev',
       '--hostname',
       '127.0.0.1',
+      '--webpack',
       '--port=3200',
     ]);
     expect(spawnedEnv?.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE).toBe('true');

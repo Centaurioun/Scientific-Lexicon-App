@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DELETE as removeRegistration } from '@/app/api/ai-auth/chatgpt/registrations/route';
 import {
+  removeSiwcAccountRegistration,
   resetSiwcMetadataCacheForTests,
   resolveSiwcMetadataPath,
   saveSiwcAccountRegistration,
@@ -128,7 +129,50 @@ describe('local SIWC registration removal', () => {
     await expect(response.json()).resolves.toMatchObject({ errorCode: 'INVALID_ACCOUNT_SELECTION' });
   });
 
-  it('cancels a different pending registration without clearing the active ChatGPT account', async () => {
+  it('serializes concurrent registration mutations and preserves a newer same-account save', async () => {
+    const original = await saveSiwcAccountRegistration({
+      accountRef: pendingAccountRef,
+      subject: 'pending-subject',
+      clientId: 'oaiapp_pending',
+      lastValidatedAt: '2026-12-08T00:00:00.000Z',
+    });
+
+    await Promise.all([
+      removeSiwcAccountRegistration(pendingAccountRef),
+      saveSiwcAccountRegistration({
+        accountRef: activeAccountRef,
+        subject: 'active-subject',
+        clientId: 'oaiapp_active',
+        lastValidatedAt: '2026-12-08T00:00:01.000Z',
+      }),
+      saveSiwcAccountRegistration({
+        accountRef: accountRef,
+        subject: 'third-subject',
+        clientId: 'oaiapp_third',
+        lastValidatedAt: '2026-12-08T00:00:02.000Z',
+      }),
+    ]);
+
+    const replacement = await saveSiwcAccountRegistration({
+      accountRef: pendingAccountRef,
+      subject: 'pending-subject',
+      clientId: 'oaiapp_pending',
+      lastValidatedAt: '2026-12-08T00:00:03.000Z',
+    });
+    await removeSiwcAccountRegistration(pendingAccountRef, original);
+
+    const metadata = JSON.parse(await readFile(resolveSiwcMetadataPath(), 'utf8')) as {
+      accounts: { accountRef: string; subject: string; lastValidatedAt: string }[];
+    };
+    expect(metadata.accounts).toHaveLength(3);
+    expect(metadata.accounts.map((entry) => entry.subject).sort()).toEqual([
+      'active-subject', 'pending-subject', 'third-subject',
+    ]);
+    expect(metadata.accounts.find((entry) => entry.accountRef === replacement.accountRef)?.lastValidatedAt)
+      .toBe(replacement.lastValidatedAt);
+  });
+
+  it('invalidates a consumed in-flight sign-in without clearing the active ChatGPT account', async () => {
     vi.stubEnv('TERMFORGE_LOCAL_SIWC_ENABLED', 'true');
     vi.stubEnv('TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE', 'true');
     vi.stubEnv('TERMFORGE_LOCAL_MODEL_BIND_HOST', '127.0.0.1');
@@ -138,6 +182,10 @@ describe('local SIWC registration removal', () => {
     await saveSiwcAccountRegistration({ accountRef: pendingAccountRef, subject: 'pending-subject', clientId: 'oaiapp_pending', lastValidatedAt: new Date().toISOString() });
 
     const created = getOrCreateSiwcSession(new Request('http://127.0.0.1:3000/'));
+    created.session.accounts = [
+      { accountRef: activeAccountRef, subject: 'active-subject', clientId: 'oaiapp_active', firstRegisteredAt: new Date().toISOString(), lastValidatedAt: new Date().toISOString() },
+      { accountRef: pendingAccountRef, subject: 'pending-subject', clientId: 'oaiapp_pending', firstRegisteredAt: new Date().toISOString(), lastValidatedAt: new Date().toISOString() },
+    ];
     created.session.credentialEpoch = 5;
     created.session.credentials = {
       accountRef: activeAccountRef,
@@ -153,17 +201,13 @@ describe('local SIWC registration removal', () => {
       modelsFetchedAt: null,
       lastSuccessAt: null,
     };
-    created.session.pendingAuthorization = {
-      state: 'synthetic-state',
-      nonce: 'synthetic-nonce',
-      codeVerifier: 'synthetic-code-verifier',
-      redirectUri: 'http://127.0.0.1:3000/auth/callback',
-      accountRef: pendingAccountRef,
-      clientId: 'oaiapp_pending',
-      isRegistration: false,
-      createdAtMs: Date.now(),
-    };
-    created.session.pendingAuthorizationEpoch = 5;
+    // The callback has already consumed pendingAuthorization and entered the
+    // token exchange. Forget must still identify and invalidate this attempt.
+    created.session.pendingAuthorization = null;
+    created.session.pendingAuthorizationEpoch = null;
+    created.session.authorizationAttemptAccountRef = null;
+    created.session.authorizationAttemptSubject = 'pending-subject';
+    created.session.exchangeInFlight = true;
     const activeOperation = new AbortController();
     created.session.activeOperations.add(activeOperation);
     const fetchMock = vi.fn();
@@ -188,6 +232,9 @@ describe('local SIWC registration removal', () => {
     });
     expect(created.session.credentials?.accountRef).toBe(activeAccountRef);
     expect(created.session.pendingAuthorization).toBeNull();
+    expect(created.session.authorizationAttemptGeneration).toBe(1);
+    expect(created.session.authorizationAttemptAccountRef).toBeNull();
+    expect(created.session.authorizationAttemptSubject).toBeNull();
     expect(activeOperation.signal.aborted).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
     const metadata = JSON.parse(await readFile(resolveSiwcMetadataPath(), 'utf8')) as { accounts: { accountRef: string }[] };

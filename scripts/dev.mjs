@@ -7,9 +7,14 @@ export function normalizeNextDevArgs(rawArgs) {
   const input = rawArgs[0] === '--' ? rawArgs.slice(1) : rawArgs;
   const args = [];
   let hasHostname = false;
+  let hasBundler = false;
 
   for (let i = 0; i < input.length; i += 1) {
     const arg = input[i];
+
+    if (arg === '--webpack' || arg === '--turbopack') {
+      hasBundler = true;
+    }
 
     if (arg === '--host') {
       hasHostname = true;
@@ -39,6 +44,13 @@ export function normalizeNextDevArgs(rawArgs) {
 
   if (!hasHostname) {
     args.unshift('--hostname', '0.0.0.0');
+  }
+
+  // Next 16.4.6 Turbopack can repeatedly reload pages after an RSC chunk
+  // resolution failure. Use the stable webpack dev runtime unless explicitly
+  // asked to test Turbopack.
+  if (!hasBundler) {
+    args.unshift('--webpack');
   }
 
   return args;

@@ -783,7 +783,7 @@ export function AiReviewPanel({
           : `${selectedProvider}:${chatgptConnectionMode}`,
         requireCallerToken: true,
         userConsented: true,
-        requestTimeoutMs: 90_000,
+        requestTimeoutMs: 190_000,
         authHeaders: buildCallerAuthHeaders(callerAccessToken),
         chatgptConnectionMode: selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode || undefined : undefined,
         chatgptAccountRef: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' ? localChatgptAccountRef : undefined,
