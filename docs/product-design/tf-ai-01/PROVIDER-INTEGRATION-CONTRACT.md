@@ -22,6 +22,8 @@ Provider integrations expose these concepts independently. Consumers must not in
 ## Security and lifecycle requirements
 
 - Provider credentials remain server-side. ChatGPT SIWC tokens are process-RAM-only in the local server; only the minimum private registration/account metadata is persisted outside the repository.
+- Local runtime readiness and permission to register are separate states. SIWC registration remains disabled unless the local loopback runtime is active and `TERMFORGE_LOCAL_SIWC_ELIGIBILITY_CONFIRMED=true` is explicitly set after verifying the current official local-app eligibility requirements for this TermForge use. Account entitlement is checked separately after sign-in.
+- To remove retained SIWC installation and account-registration metadata, stop TermForge and remove `~/.config/termforge/siwc-registrations.json` (for example, `rm -f ~/.config/termforge/siwc-registrations.json` on macOS/Linux). This removes the saved host/client registration association; it does not revoke an already-issued provider grant, so disconnect first while the local runtime is available.
 - Browser clients receive status and model catalogue data, never bearer credentials, refresh tokens, ID tokens, client secrets, or raw provider errors containing credential material.
 - Local SIWC requires the explicit `dev:local` loopback runtime, exact same-origin controls, the official `127.0.0.1` callback, PKCE/state/nonce, validated token claims, and account-scoped model discovery.
 - The browser must request plan permission explicitly. Missing `chatgpt.tokens.use.direct`, expiry, model denial, interruption, a 429, and incomplete streams remain distinct states.

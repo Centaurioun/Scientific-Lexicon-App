@@ -14,7 +14,7 @@ import {
   verifyAuthorizedExternalCaller,
 } from '@/server/ai-provider-transport';
 import { invokeSiwcJson } from '@/server/siwc/siwc-runtime';
-import { findSiwcSession } from '@/server/siwc/siwc-session-store';
+import { findSiwcSession, verifyLocalSiwcRequest } from '@/server/siwc/siwc-session-store';
 
 const MAX_STUDIO_ADVISORY_HTTP_BODY_BYTES = 32 * 1024; // 32 KiB bounded
 
@@ -88,6 +88,12 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
   if (useChatgptPlan && (!siwcSession?.credentials || !siwcSession.selectedModelId)) {
     return NextResponse.json({ ok: false, errorCode: 'SIWC_LOCAL_SESSION_REQUIRED', errorMessage: 'ChatGPT plan mode was selected, but this local browser session has no active model-tested SIWC authorization. Reconnect; no API billing fallback was attempted.', errorBoundary: 'app-route' }, { status: 409 });
+  }
+  if (useChatgptPlan) {
+    const localGuard = verifyLocalSiwcRequest(request, true);
+    if (!localGuard.ok) {
+      return NextResponse.json({ ok: false, errorCode: localGuard.errorCode, errorMessage: localGuard.message, errorBoundary: 'app-route' }, { status: localGuard.status });
+    }
   }
 
   const validated = await validateStudioAdvisoryEnvelopeRequest({
@@ -220,7 +226,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       );
     }
 
-    recordProviderSuccess(payload.provider);
+    if (!useChatgptPlan) recordProviderSuccess(payload.provider);
     return NextResponse.json({
       ok: true,
       payloadDigest: computedDigest,

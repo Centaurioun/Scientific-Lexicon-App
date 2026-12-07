@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ensureFreshSiwcCredentials, invokeSiwcJson } from '@/server/siwc/siwc-runtime';
-import type { SiwcLocalSession } from '@/server/siwc/siwc-session-store';
+import { ensureFreshSiwcCredentials, fetchSiwcModels, invokeSiwcJson } from '@/server/siwc/siwc-runtime';
+import { clearSiwcSession, type SiwcLocalSession } from '@/server/siwc/siwc-session-store';
 
 function session(scopes = ['openid', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct']): SiwcLocalSession {
   return {
@@ -13,6 +13,7 @@ function session(scopes = ['openid', 'offline_access', 'resource.invoke', 'chatg
     },
     selectedModelId: null, pendingAuthorization: null, pendingAuthorizationEpoch: null,
     exchangeInFlight: false, accounts: [],
+    activeOperations: new Set(),
   };
 }
 
@@ -70,6 +71,71 @@ describe('Sign in with ChatGPT inference runtime', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(firstResult.ok && firstResult.value.refreshToken).toBe('rotated-refresh-a');
     expect(secondResult.ok && secondResult.value.refreshToken).toBe('rotated-refresh-b');
+  });
+
+  it('does not restore a disconnected account after model discovery resolves', async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; })));
+    const current = session();
+    const pending = fetchSiwcModels(current);
+    await vi.waitFor(() => expect(resolveFetch).toBeTypeOf('function'));
+    clearSiwcSession(current);
+    resolveFetch(new Response(JSON.stringify({ data: [{ id: 'fresh-model' }] }), { headers: { 'content-type': 'application/json' } }));
+    await expect(pending).resolves.toMatchObject({ ok: false, errorCode: 'STALE_CONNECTION' });
+    expect(current.credentials).toBeNull();
+  });
+
+  it('discards an inference response after disconnect or account switch', async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; })));
+    const current = session();
+    const pending = invokeSiwcJson({ session: current, modelId: 'synthetic-model', prompt: 'synthetic' });
+    await vi.waitFor(() => expect(resolveFetch).toBeTypeOf('function'));
+    current.credentialEpoch += 1;
+    current.credentials = { ...current.credentials!, accountRef: 'replacement-account', credentialEpoch: current.credentialEpoch, accessToken: 'replacement-token' };
+    resolveFetch(new Response('event: response.completed\ndata: {"type":"response.completed","response":{"output_text":"{\\"ok\\":true}"}}\n\n', { headers: { 'content-type': 'text/event-stream' } }));
+    await expect(pending).resolves.toMatchObject({ ok: false, errorCode: 'STALE_CONNECTION' });
+    expect(current.credentials?.accessToken).toBe('replacement-token');
+    expect(current.credentials?.lastSuccessAt).toBeNull();
+  });
+
+  it('does not clear or overwrite a replacement session when refresh finishes late', async () => {
+    let resolveFetch!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((resolve) => { resolveFetch = resolve; })));
+    const current = session();
+    current.credentials = { ...current.credentials!, expiresAtMs: 0 };
+    const pending = ensureFreshSiwcCredentials(current);
+    await vi.waitFor(() => expect(resolveFetch).toBeTypeOf('function'));
+    current.credentialEpoch += 1;
+    current.credentials = { ...current.credentials!, accountRef: 'replacement-account', credentialEpoch: current.credentialEpoch, accessToken: 'replacement-token' };
+    resolveFetch(new Response(JSON.stringify({ error: { code: 'invalid_grant' } }), { status: 400, headers: { 'content-type': 'application/json' } }));
+    await expect(pending).resolves.toMatchObject({ ok: false, errorCode: 'STALE_CONNECTION' });
+    expect(current.credentials?.accessToken).toBe('replacement-token');
+  });
+
+  it('revokes a rotated refresh grant that resolves after disconnect', async () => {
+    let resolveToken!: (response: Response) => void;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/.well-known/openid-configuration')) {
+        return new Response(JSON.stringify({ issuer: 'https://auth.openai.com', jwks_uri: 'https://auth.openai.com/keys', revocation_endpoint: 'https://auth.openai.com/revoke' }), { headers: { 'content-type': 'application/json' } });
+      }
+      if (url === 'https://auth.openai.com/revoke') {
+        expect(new URLSearchParams(String(init?.body)).get('token')).toBe('rotated-refresh-token');
+        return new Response('{}', { headers: { 'content-type': 'application/json' } });
+      }
+      return new Promise<Response>((resolve) => { resolveToken = resolve; });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const current = session();
+    current.credentials = { ...current.credentials!, expiresAtMs: 0 };
+    const pending = ensureFreshSiwcCredentials(current);
+    await vi.waitFor(() => expect(resolveToken).toBeTypeOf('function'));
+    clearSiwcSession(current);
+    resolveToken(new Response(JSON.stringify({ access_token: 'rotated-access-token', refresh_token: 'rotated-refresh-token', expires_in: 3600, token_type: 'Bearer' }), { headers: { 'content-type': 'application/json' } }));
+    await expect(pending).resolves.toMatchObject({ ok: false, errorCode: 'STALE_CONNECTION' });
+    expect(current.credentials).toBeNull();
+    expect(fetchMock.mock.calls.some(([url]) => String(url) === 'https://auth.openai.com/revoke')).toBe(true);
   });
 
   it('discards incomplete output and does not retry usage-limited requests', async () => {

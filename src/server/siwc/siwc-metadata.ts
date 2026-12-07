@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { chmod, lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { chmod, lstat, mkdir, open, rename, rm } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
@@ -95,8 +96,17 @@ export async function readSiwcMetadataAt(filePath: string): Promise<SiwcRegistra
     throw new SiwcMetadataError('SIWC registration metadata must be a regular file, not a link.');
   }
   await chmod(filePath, 0o600);
-  const raw = await readFile(filePath, 'utf8');
-  if (raw.length > 64 * 1024) throw new SiwcMetadataError('SIWC registration metadata exceeds its size limit.');
+  const handle = await open(filePath, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+  let raw: string;
+  try {
+    const openedStat = await handle.stat();
+    if (!openedStat.isFile() || openedStat.size > 64 * 1024) {
+      throw new SiwcMetadataError('SIWC registration metadata exceeds its size limit or is not a regular file.');
+    }
+    raw = await handle.readFile({ encoding: 'utf8' });
+  } finally {
+    await handle.close();
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw) as unknown;

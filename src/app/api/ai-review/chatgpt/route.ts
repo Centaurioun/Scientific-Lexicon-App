@@ -15,7 +15,7 @@ import {
   validateDiscoverAiReviewRequest,
   verifyAuthorizedExternalCaller,
 } from '@/server/ai-provider-transport';
-import { findSiwcSession } from '@/server/siwc/siwc-session-store';
+import { findSiwcSession, verifyLocalSiwcRequest } from '@/server/siwc/siwc-session-store';
 import { invokeSiwcJson } from '@/server/siwc/siwc-runtime';
 
 /**
@@ -101,6 +101,13 @@ export async function POST(req: NextRequest) {
         : 'Choose and test a model from the signed-in ChatGPT account catalogue in AI Control Center.',
       errorBoundary: 'app-route',
     } satisfies ProviderReviewInvokeResponse, { status: 409 });
+  }
+
+  if (useChatgptPlan) {
+    const localGuard = verifyLocalSiwcRequest(req, true);
+    if (!localGuard.ok) {
+      return NextResponse.json({ ok: false, configured: false, reachabilityStatus: 'auth-or-config-missing', providerId: 'chatgpt-siwc', modelId: '', errorCode: localGuard.errorCode, errorMessage: localGuard.message, errorBoundary: 'app-route' } satisfies ProviderReviewInvokeResponse, { status: localGuard.status });
+    }
   }
 
   const defaultModelCheck = useChatgptPlan ? { ok: true as const, modelId: configuredDefaultModel } : resolveStrictProviderModel(
@@ -209,7 +216,6 @@ export async function POST(req: NextRequest) {
         modelId,
         generatedAtIso: new Date().toISOString(),
       };
-      recordProviderSuccess('chatgpt-siwc');
       return NextResponse.json({
         ok: true,
         configured: true,
@@ -272,7 +278,7 @@ export async function POST(req: NextRequest) {
       generatedAtIso: new Date().toISOString(),
     };
 
-    recordProviderSuccess('chatgpt-siwc');
+    if (!useChatgptPlan) recordProviderSuccess('chatgpt-siwc');
 
     return NextResponse.json({
       ok: true,

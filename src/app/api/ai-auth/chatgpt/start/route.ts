@@ -5,6 +5,7 @@ import { loadOrInitializeSiwcMetadata } from '@/server/siwc/siwc-metadata';
 import {
   getOrCreateSiwcSession,
   isLocalSiwcRuntimeAvailable,
+  isSiwcRegistrationEligibilityConfirmed,
   verifyLocalSiwcRequest,
 } from '@/server/siwc/siwc-session-store';
 
@@ -24,11 +25,13 @@ function json(body: unknown, status = 200, cookie?: string | null): NextResponse
 export async function POST(request: Request): Promise<NextResponse> {
   const guard = verifyLocalSiwcRequest(request, true);
   if (!guard.ok) return json({ ok: false, errorCode: guard.errorCode, message: guard.message }, guard.status);
-  if (!isLocalSiwcRuntimeAvailable()) {
+  if (!isLocalSiwcRuntimeAvailable() || !isSiwcRegistrationEligibilityConfirmed()) {
     return json({
       ok: false,
-      errorCode: 'LOCAL_SIWC_ELIGIBILITY_UNCONFIRMED',
-      message: 'OpenAI local SIWC registration remains disabled until local open-source eligibility is confirmed.',
+      errorCode: isLocalSiwcRuntimeAvailable() ? 'LOCAL_SIWC_ELIGIBILITY_UNCONFIRMED' : 'LOCAL_SIWC_DISABLED',
+      message: isLocalSiwcRuntimeAvailable()
+        ? 'Local runtime is available, but live SIWC registration remains disabled until TermForge use is confirmed eligible under OpenAI’s current local-app requirements.'
+        : 'Local SIWC registration is available only in the approved development loopback runtime.',
     }, 403);
   }
   const body = await readBoundedUtf8RequestBody(request, 4096);

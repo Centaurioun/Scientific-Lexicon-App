@@ -9,6 +9,9 @@ export interface AiSessionState {
   readonly callerAccessToken: string;
   readonly localChatgptPlanReady: boolean;
   readonly localChatgptSelectedModelId: string | null;
+  readonly localChatgptAccountRef: string | null;
+  readonly localChatgptCredentialEpoch: number;
+  readonly localChatgptLastSuccessAt: string | null;
   readonly localChatgptModels: readonly { readonly id: string; readonly displayName: string }[];
   readonly sessionEpoch: number;
   readonly providerStatus: AiProvidersStatusResponse | null;
@@ -21,6 +24,9 @@ export function createInitialAiSessionState(): AiSessionState {
     callerAccessToken: '',
     localChatgptPlanReady: false,
     localChatgptSelectedModelId: null,
+    localChatgptAccountRef: null,
+    localChatgptCredentialEpoch: 0,
+    localChatgptLastSuccessAt: null,
     localChatgptModels: [],
     sessionEpoch: 0,
     providerStatus: null,

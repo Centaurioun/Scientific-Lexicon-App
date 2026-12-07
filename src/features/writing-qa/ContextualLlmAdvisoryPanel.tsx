@@ -123,6 +123,9 @@ export function ContextualLlmAdvisoryPanel({
     callerAccessToken,
     localChatgptPlanReady,
     localChatgptSelectedModelId,
+    localChatgptAccountRef,
+    localChatgptCredentialEpoch,
+    localChatgptLastSuccessAt,
     localChatgptModels,
     sessionEpoch,
     providerStatus,
@@ -487,6 +490,9 @@ export function ContextualLlmAdvisoryPanel({
     };
   }, [
     provider,
+    chatgptConnectionMode,
+    localChatgptAccountRef,
+    localChatgptCredentialEpoch,
     modelId,
     mode,
     sourceLanguage,
@@ -545,6 +551,10 @@ export function ContextualLlmAdvisoryPanel({
       targetSpanKey,
       conceptsKey,
       provider,
+      provider === 'chatgpt-siwc' ? chatgptConnectionMode : '',
+      provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+        ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+        : '',
       modelId,
       String(sessionEpoch),
     ].join('|');
@@ -602,7 +612,10 @@ export function ContextualLlmAdvisoryPanel({
 
   const selectedOption =
     STUDIO_PROVIDER_OPTIONS.find((p) => p.id === provider) ?? STUDIO_PROVIDER_OPTIONS[0];
-  const providerMeta = providerStatus?.providers?.[provider];
+  const providerMetaBase = providerStatus?.providers?.[provider];
+  const providerMeta = providerMetaBase && provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+    ? { ...providerMetaBase, configured: localChatgptPlanReady, hasServerCredential: localChatgptPlanReady, reachabilityStatus: localChatgptLastSuccessAt ? 'reachable' as const : 'unverified' as const, lastSuccessfulRequestIso: localChatgptLastSuccessAt }
+    : providerMetaBase;
   const badge = describeProviderConnectionBadge({
     meta: providerMeta,
     callerAccessToken,
@@ -665,7 +678,7 @@ export function ContextualLlmAdvisoryPanel({
         if (res.rejectedItemCount > 0) {
           setOmissionNotice(res.rejectedItemCount);
         }
-        markProviderSuccess(provider);
+        if (!(provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan')) markProviderSuccess(provider);
       },
       onError: ({ category, message }) => {
         setErrorMessage(studioErrorKey(category, message));

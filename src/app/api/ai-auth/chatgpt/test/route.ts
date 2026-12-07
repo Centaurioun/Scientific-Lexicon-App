@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readBoundedUtf8RequestBody } from '@/server/ai-provider-transport';
 import { invokeSiwcJson } from '@/server/siwc/siwc-runtime';
-import { findSiwcSession, verifyLocalSiwcRequest } from '@/server/siwc/siwc-session-store';
+import { acquireSiwcSyntheticTest, findSiwcSession, verifyLocalSiwcRequest } from '@/server/siwc/siwc-session-store';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,6 +32,15 @@ export async function POST(request: Request): Promise<NextResponse> {
   } catch {
     return json({ ok: false, errorCode: 'INVALID_TEST_REQUEST', message: 'Select a model from the current ChatGPT account catalogue.' }, 400);
   }
+  const quota = acquireSiwcSyntheticTest(session);
+  if (!quota.ok) {
+    const response = json({ ok: false, errorCode: 'SIWC_TEST_RATE_LIMITED', message: 'Synthetic connection tests are limited to one at a time and three per minute.' }, 429);
+    response.headers.set('Retry-After', String(quota.retryAfterSeconds));
+    return response;
+  }
+  try {
+  const credentialEpoch = session.credentialEpoch;
+  const accountRef = session.credentials?.accountRef ?? null;
   const result = await invokeSiwcJson({
     session,
     modelId,
@@ -39,9 +48,15 @@ export async function POST(request: Request): Promise<NextResponse> {
     requestSignal: request.signal,
   });
   if (!result.ok) return json({ ok: false, errorCode: result.errorCode, message: result.message }, result.status);
+  if (session.credentialEpoch !== credentialEpoch || session.credentials?.credentialEpoch !== credentialEpoch || session.credentials?.accountRef !== accountRef) {
+    return json({ ok: false, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during the synthetic test. The result was discarded.' }, 409);
+  }
   if (result.value.termforge_connection_test !== 'ok') {
     return json({ ok: false, errorCode: 'TEST_RESPONSE_MISMATCH', message: 'ChatGPT completed the test but did not return the expected synthetic marker.' }, 502);
   }
   session.selectedModelId = modelId;
   return json({ ok: true, completed: true });
+  } finally {
+    quota.release();
+  }
 }

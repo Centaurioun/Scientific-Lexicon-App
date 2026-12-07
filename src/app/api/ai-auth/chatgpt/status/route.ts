@@ -4,6 +4,7 @@ import {
   findSiwcSession,
   getOrCreateSiwcSession,
   isLocalSiwcRuntimeAvailable,
+  isSiwcRegistrationEligibilityConfirmed,
   verifyLocalSiwcRequest,
 } from '@/server/siwc/siwc-session-store';
 
@@ -26,6 +27,7 @@ export async function GET(request: Request): Promise<NextResponse> {
       ok: true,
       localRuntimeEnabled: false,
       localUsePathAvailable: false,
+      registrationEligibilityConfirmed: isSiwcRegistrationEligibilityConfirmed(),
       eligibilityNotice: 'Local ChatGPT sign-in is available only in the development loopback runtime. This deployment does not accept local SIWC registration.',
       registrationCount: 0,
       accounts: [],
@@ -56,10 +58,13 @@ export async function GET(request: Request): Promise<NextResponse> {
     const response = json({
       ok: true,
       localRuntimeEnabled: isLocalSiwcRuntimeAvailable(),
-      localUsePathAvailable: isLocalSiwcRuntimeAvailable(),
-      eligibilityNotice: isLocalSiwcRuntimeAvailable()
-        ? null
-        : 'Local ChatGPT sign-in is available only in the development loopback runtime. Account plan permission is checked after sign-in.',
+      localUsePathAvailable: isLocalSiwcRuntimeAvailable() && isSiwcRegistrationEligibilityConfirmed(),
+      registrationEligibilityConfirmed: isSiwcRegistrationEligibilityConfirmed(),
+      eligibilityNotice: !isLocalSiwcRuntimeAvailable()
+        ? 'Local ChatGPT sign-in is available only in the development loopback runtime.'
+        : !isSiwcRegistrationEligibilityConfirmed()
+          ? 'Local runtime is available. Live SIWC registration is disabled until TermForge use is confirmed eligible under OpenAI’s current local-app requirements.'
+          : 'Runtime registration is enabled; account plan permission is checked after sign-in.',
       registrationCount: metadata.accounts.length,
       accounts: metadata.accounts.map((account) => ({
         accountRef: account.accountRef,

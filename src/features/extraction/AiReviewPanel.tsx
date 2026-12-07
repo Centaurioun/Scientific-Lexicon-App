@@ -111,6 +111,9 @@ export function AiReviewPanel({
     callerAccessToken,
     localChatgptPlanReady,
     localChatgptSelectedModelId,
+    localChatgptAccountRef,
+    localChatgptCredentialEpoch,
+    localChatgptLastSuccessAt,
     sessionEpoch,
     providerStatus,
     refreshProviderStatus,
@@ -194,8 +197,10 @@ export function AiReviewPanel({
   }
 
   const activeProviderMeta = useMemo(() => {
-    return providerStatus?.providers[selectedProvider];
-  }, [providerStatus, selectedProvider]);
+    const meta = providerStatus?.providers[selectedProvider];
+    if (!meta || selectedProvider !== 'chatgpt-siwc' || chatgptConnectionMode !== 'chatgpt-plan') return meta;
+    return { ...meta, configured: localChatgptPlanReady, hasServerCredential: localChatgptPlanReady, reachabilityStatus: localChatgptLastSuccessAt ? 'reachable' as const : 'unverified' as const, lastSuccessfulRequestIso: localChatgptLastSuccessAt };
+  }, [providerStatus, selectedProvider, chatgptConnectionMode, localChatgptPlanReady, localChatgptLastSuccessAt]);
 
   const activeProviderBadge = useMemo(
     () =>
@@ -482,11 +487,18 @@ export function AiReviewPanel({
     const serializedDigestsJoined = packetPlan.packets
       .map((p) => p.serializedContentDigest ?? p.packet.packetDigest)
       .join('|');
-    return `${selectedProvider}:${effectiveModelId}:${packetPlan.planDigest}:${serializedDigestsJoined}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sessionEpoch}`;
+    const mode = selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode : '';
+    const billingIdentity = mode === 'chatgpt-plan'
+      ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+      : mode;
+    return `${selectedProvider}:${mode}:${billingIdentity}:${effectiveModelId}:${packetPlan.planDigest}:${serializedDigestsJoined}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sessionEpoch}`;
   }, [
     packetPlan,
     selectedProvider,
     effectiveModelId,
+    chatgptConnectionMode,
+    localChatgptAccountRef,
+    localChatgptCredentialEpoch,
     snapshot.libraryGeneration,
     snapshot.libraryRevision,
     sessionEpoch,
@@ -767,7 +779,7 @@ export function AiReviewPanel({
         },
         onStatusMessage: (msg) => setStatusMessage(msg),
         onErrorMessage: (msg) => setErrorMessage(msg),
-        onProviderSuccess: (pid) => markProviderSuccess(pid),
+        onProviderSuccess: (pid) => { if (!(pid === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan')) markProviderSuccess(pid); },
       });
 
       if (outcome.status === 'stale-discarded') {

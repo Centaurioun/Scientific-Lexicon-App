@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, lstat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, symlink, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -65,6 +65,13 @@ describe('private SIWC registration metadata', () => {
     await writeMetadataTarget(targetPath);
     await symlink(targetPath, filePath);
     await expect(readSiwcMetadataAt(filePath)).rejects.toThrow(/regular file, not a link/i);
+  });
+
+  it('rejects metadata above the byte limit before reading its contents', async () => {
+    const filePath = await createMetadataPath();
+    await writeMetadataTarget(filePath);
+    await writeFile(filePath, Buffer.alloc(64 * 1024 + 1, 0x20));
+    await expect(readSiwcMetadataAt(filePath)).rejects.toThrow(/size limit/i);
   });
 });
 

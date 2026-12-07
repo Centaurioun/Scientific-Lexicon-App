@@ -86,12 +86,15 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
       });
       if (mountedRef.current && siwcRes.ok) {
         const siwc = await siwcRes.json() as {
-          connection?: { authenticated?: boolean; planUsageEnabled?: boolean; selectedModelId?: string | null; models?: readonly { id: string; displayName: string }[] };
+          connection?: { authenticated?: boolean; planUsageEnabled?: boolean; selectedModelId?: string | null; accountRef?: string | null; credentialEpoch?: number; lastSuccessfulRequestIso?: string | null; models?: readonly { id: string; displayName: string }[] };
         };
         setState((prev) => ({
           ...prev,
           localChatgptPlanReady: Boolean(siwc.connection?.authenticated && siwc.connection?.planUsageEnabled),
           localChatgptSelectedModelId: siwc.connection?.selectedModelId ?? null,
+          localChatgptAccountRef: siwc.connection?.accountRef ?? null,
+          localChatgptCredentialEpoch: siwc.connection?.credentialEpoch ?? 0,
+          localChatgptLastSuccessAt: siwc.connection?.lastSuccessfulRequestIso ?? null,
           localChatgptModels: siwc.connection?.models ?? [],
         }));
       }

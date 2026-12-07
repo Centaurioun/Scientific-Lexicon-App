@@ -24,6 +24,10 @@ export function isLocalSiwcRuntimeAvailable(): boolean {
     /^\d+$/.test(resolveConfiguredLoopbackPort());
 }
 
+export function isSiwcRegistrationEligibilityConfirmed(): boolean {
+  return process.env.TERMFORGE_LOCAL_SIWC_ELIGIBILITY_CONFIRMED === 'true';
+}
+
 export interface SiwcRamCredentials {
   readonly accountRef: string;
   readonly subject: string;
@@ -51,6 +55,7 @@ export interface SiwcLocalSession {
   pendingAuthorizationEpoch: number | null;
   exchangeInFlight: boolean;
   accounts: readonly SiwcAccountRegistration[];
+  readonly activeOperations: Set<AbortController>;
 }
 
 export interface SiwcSessionResult {
@@ -59,6 +64,23 @@ export interface SiwcSessionResult {
 }
 
 const sessionsById = new Map<string, SiwcLocalSession>();
+const syntheticTestUse = new WeakMap<SiwcLocalSession, { active: number; starts: number[] }>();
+
+export function acquireSiwcSyntheticTest(session: SiwcLocalSession): { readonly ok: true; readonly release: () => void } | { readonly ok: false; readonly retryAfterSeconds: number } {
+  const now = Date.now();
+  const state = syntheticTestUse.get(session) ?? { active: 0, starts: [] };
+  state.starts = state.starts.filter((at) => now - at < 60_000);
+  if (state.active >= 1 || state.starts.length >= 3) {
+    const retryAfterSeconds = state.active >= 1 ? 5 : Math.max(1, Math.ceil((60_000 - (now - state.starts[0]!)) / 1000));
+    syntheticTestUse.set(session, state);
+    return { ok: false, retryAfterSeconds };
+  }
+  state.active += 1;
+  state.starts.push(now);
+  syntheticTestUse.set(session, state);
+  let released = false;
+  return { ok: true, release: () => { if (!released) { released = true; state.active = Math.max(0, state.active - 1); } } };
+}
 
 function pruneExpiredSessions(now: number): void {
   for (const [id, session] of sessionsById) {
@@ -101,6 +123,7 @@ export function getOrCreateSiwcSession(request: Request, accounts: readonly Siwc
     pendingAuthorizationEpoch: null,
     exchangeInFlight: false,
     accounts,
+    activeOperations: new Set(),
   };
   sessionsById.set(sessionId, session);
   const url = new URL(request.url);
@@ -124,11 +147,45 @@ export function findSiwcSession(request: Request): SiwcLocalSession | null {
 
 export function clearSiwcSession(session: SiwcLocalSession): void {
   session.credentialEpoch += 1;
+  for (const controller of session.activeOperations) controller.abort(new Error('SIWC session changed.'));
+  session.activeOperations.clear();
   session.credentials = null;
   session.selectedModelId = null;
   session.pendingAuthorization = null;
   session.pendingAuthorizationEpoch = null;
   session.exchangeInFlight = false;
+}
+
+export function invalidateSiwcOperations(session: SiwcLocalSession): void {
+  for (const controller of session.activeOperations) controller.abort(new Error('SIWC session changed.'));
+  session.activeOperations.clear();
+}
+
+export function beginSiwcOperation(session: SiwcLocalSession, requestSignal?: AbortSignal): {
+  readonly controller: AbortController;
+  readonly credentialEpoch: number;
+  readonly accountRef: string | null;
+  readonly finish: () => void;
+  readonly isCurrent: () => boolean;
+} {
+  const controller = new AbortController();
+  const abort = () => controller.abort(requestSignal?.reason);
+  if (requestSignal?.aborted) abort();
+  else requestSignal?.addEventListener('abort', abort, { once: true });
+  const credentialEpoch = session.credentialEpoch;
+  const accountRef = session.credentials?.accountRef ?? null;
+  session.activeOperations.add(controller);
+  return {
+    controller,
+    credentialEpoch,
+    accountRef,
+    isCurrent: () => !controller.signal.aborted && session.credentialEpoch === credentialEpoch &&
+      session.credentials?.credentialEpoch === credentialEpoch && session.credentials?.accountRef === accountRef,
+    finish: () => {
+      requestSignal?.removeEventListener('abort', abort);
+      session.activeOperations.delete(controller);
+    },
+  };
 }
 
 export function deleteSiwcSession(request: Request): void {

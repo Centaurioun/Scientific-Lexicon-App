@@ -14,12 +14,14 @@ import {
   type SiwcListedModel,
 } from './siwc-core';
 import type { SiwcLocalSession, SiwcRamCredentials } from './siwc-session-store';
+import { beginSiwcOperation, invalidateSiwcOperations } from './siwc-session-store';
 
 const DISCOVERY_URL = 'https://auth.openai.com/.well-known/openid-configuration';
 const MAX_JSON_RESPONSE_BYTES = 128 * 1024;
 const MAX_SSE_RESPONSE_BYTES = 2 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
 const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
+const revokedStaleRefreshes = new WeakSet<SiwcRamCredentials>();
 
 interface OpenIdConfiguration {
   readonly issuer: string;
@@ -351,6 +353,7 @@ export async function finishSiwcAuthorization(params: {
       return { ok: false, status: 409, errorCode: 'STALE_AUTHORIZATION', message: 'This sign-in completed after the local connection changed. Start sign-in again.' };
     }
     params.session.accounts = [...params.session.accounts.filter((account) => account.accountRef !== registration.accountRef), registration];
+    invalidateSiwcOperations(params.session);
     params.session.credentialEpoch += 1;
     params.session.credentials = {
       accountRef: registration.accountRef,
@@ -381,18 +384,28 @@ export async function finishSiwcAuthorization(params: {
   }
 }
 
-export async function ensureFreshSiwcCredentials(session: SiwcLocalSession): Promise<SiwcOperationResult<SiwcRamCredentials>> {
+export async function ensureFreshSiwcCredentials(session: SiwcLocalSession, requestSignal?: AbortSignal): Promise<SiwcOperationResult<SiwcRamCredentials>> {
   const current = session.credentials;
   if (!current) return { ok: false, status: 401, errorCode: 'CHATGPT_SIGN_IN_REQUIRED', message: 'Connect a ChatGPT account before using plan access.' };
   if (current.expiresAtMs > Date.now() + ACCESS_TOKEN_REFRESH_SKEW_MS) return { ok: true, value: current };
+  const operation = beginSiwcOperation(session, requestSignal);
+  if (!operation.isCurrent()) {
+    operation.finish();
+    return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed before refresh.' };
+  }
+  const staleRefresh = async (credentials: SiwcRamCredentials) => {
+    if (!revokedStaleRefreshes.has(credentials)) {
+      revokedStaleRefreshes.add(credentials);
+      await revokeSiwcCredentials(credentials);
+    }
+    return { ok: false as const, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
+  };
   const existing = refreshPromises.get(current);
   if (existing) {
     try {
       const refreshed = await existing;
-      const live = session.credentials;
-      if (!live || live.credentialEpoch !== current.credentialEpoch || live.accountRef !== current.accountRef) {
-        return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
-      }
+      if (!operation.isCurrent()) return await staleRefresh(refreshed);
+      const live = session.credentials!;
       // Refresh tokens rotate. Copy the shared successful rotation into every
       // waiting browser session still holding this account/epoch, while keeping
       // each session's model list and request-success marker.
@@ -406,30 +419,35 @@ export async function ensureFreshSiwcCredentials(session: SiwcLocalSession): Pro
       session.credentials = next;
       return { ok: true, value: next };
     } catch (error) {
+      if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
       return error instanceof RefreshCredentialError && error.terminal
         ? { ok: false, status: 401, errorCode: 'CHATGPT_SIGN_IN_REQUIRED', message: 'The ChatGPT authorization expired. Sign in again.' }
         : { ok: false, status: 503, errorCode: 'REFRESH_TEMPORARILY_FAILED', message: 'ChatGPT could not refresh the connection. Try again later.' };
-    }
+    } finally { operation.finish(); }
   }
-  const promise = refreshCredentials(current);
+  const promise = refreshCredentials(current, operation.controller.signal);
   refreshPromises.set(current, promise);
   try {
     const refreshed = await promise;
-    if (session.credentials?.credentialEpoch !== current.credentialEpoch) {
-      return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
-    }
+    if (!operation.isCurrent()) return await staleRefresh(refreshed);
     const next: SiwcRamCredentials = { ...refreshed, credentialEpoch: current.credentialEpoch };
     session.credentials = next;
     return { ok: true, value: next };
   } catch (error) {
-    if (error instanceof RefreshCredentialError && error.terminal) {
+    if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
+    if (error instanceof RefreshCredentialError && error.terminal &&
+      session.credentials === current && session.credentialEpoch === current.credentialEpoch) {
       session.credentialEpoch += 1;
       session.credentials = null;
       return { ok: false, status: 401, errorCode: 'CHATGPT_SIGN_IN_REQUIRED', message: 'The ChatGPT authorization expired. Sign in again.' };
     }
+    if (session.credentials !== current || session.credentialEpoch !== current.credentialEpoch) {
+      return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
+    }
     return { ok: false, status: 503, errorCode: 'REFRESH_TEMPORARILY_FAILED', message: 'ChatGPT could not refresh the connection. Try again later.' };
   } finally {
     refreshPromises.delete(current);
+    operation.finish();
   }
 }
 
@@ -437,7 +455,7 @@ class RefreshCredentialError extends Error {
   constructor(readonly terminal: boolean) { super(); }
 }
 
-async function refreshCredentials(current: SiwcRamCredentials): Promise<SiwcRamCredentials> {
+async function refreshCredentials(current: SiwcRamCredentials, signal?: AbortSignal): Promise<SiwcRamCredentials> {
   const form = new URLSearchParams({
     grant_type: 'refresh_token',
     client_id: current.clientId,
@@ -448,6 +466,7 @@ async function refreshCredentials(current: SiwcRamCredentials): Promise<SiwcRamC
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
     body: form.toString(),
+    signal,
   });
   if (!response.ok) {
     if (['invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused'].includes(response.code)) {
@@ -482,15 +501,30 @@ export async function fetchSiwcModels(session: SiwcLocalSession): Promise<SiwcOp
   if (!hasChatgptPlanScope(credential.value.scopes)) {
     return { ok: false, status: 403, errorCode: 'CHATGPT_PLAN_SCOPE_MISSING', message: 'This account is signed in but did not grant ChatGPT plan usage.' };
   }
+  const operation = beginSiwcOperation(session);
+  if (!operation.isCurrent()) {
+    operation.finish();
+    return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed before model discovery.' };
+  }
   const response = await fetchJson(SIWC_MODELS_URL, {
     method: 'GET',
     headers: { Authorization: `Bearer ${credential.value.accessToken}`, Accept: 'application/json' },
+    signal: operation.controller.signal,
   });
-  if (!response.ok) return { ok: false, status: response.status, errorCode: response.code, message: response.message };
-  const models = filterSiwcListedModels(response.data);
-  const fetchedAt = new Date().toISOString();
-  session.credentials = { ...credential.value, models, modelsFetchedAt: fetchedAt };
-  return { ok: true, value: { models, fetchedAt } };
+  try {
+    if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during model discovery.' };
+    if (!response.ok) return { ok: false, status: response.status, errorCode: response.code, message: response.message };
+    const models = filterSiwcListedModels(response.data);
+    const fetchedAt = new Date().toISOString();
+    const live = session.credentials;
+    if (!live || live.accountRef !== operation.accountRef || live.credentialEpoch !== operation.credentialEpoch) {
+      return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during model discovery.' };
+    }
+    session.credentials = { ...live, models, modelsFetchedAt: fetchedAt };
+    return { ok: true, value: { models, fetchedAt } };
+  } finally {
+    operation.finish();
+  }
 }
 
 export async function invokeSiwcJson(params: {
@@ -509,7 +543,13 @@ export async function invokeSiwcJson(params: {
     return { ok: false, status: 400, errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG', message: 'Select a model from the current signed-in account catalogue.' };
   }
 
-  const timed = createTimedSignal(params.requestSignal);
+  const operation = beginSiwcOperation(params.session, params.requestSignal);
+  if (!operation.isCurrent()) {
+    operation.finish();
+    return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed before inference.' };
+  }
+
+  const timed = createTimedSignal(operation.controller.signal);
   try {
     const response = await fetch(SIWC_RESPONSES_URL, {
       method: 'POST',
@@ -557,6 +597,7 @@ export async function invokeSiwcJson(params: {
     }
     const raw = await readResponseTextBounded(response, MAX_SSE_RESPONSE_BYTES);
     const parsed = parseSiwcSseText(raw);
+    if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
     if (!parsed.completed || parsed.failed || parsed.incomplete) {
       return {
         ok: false,
@@ -575,7 +616,11 @@ export async function invokeSiwcJson(params: {
       return { ok: false, status: 502, errorCode: 'INVALID_MODEL_JSON_SHAPE', message: 'ChatGPT completed but returned an invalid JSON shape. The result was discarded.' };
     }
     const successAt = new Date().toISOString();
-    params.session.credentials = { ...credential.value, lastSuccessAt: successAt };
+    const live = params.session.credentials;
+    if (!live || live.accountRef !== operation.accountRef || live.credentialEpoch !== operation.credentialEpoch) {
+      return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
+    }
+    params.session.credentials = { ...live, lastSuccessAt: successAt };
     return { ok: true, value: json };
   } catch {
     return {
@@ -588,6 +633,7 @@ export async function invokeSiwcJson(params: {
     };
   } finally {
     timed.clear();
+    operation.finish();
   }
 }
 
