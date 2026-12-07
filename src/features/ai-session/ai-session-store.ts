@@ -19,6 +19,42 @@ export interface AiSessionState {
   readonly statusLoading: boolean;
 }
 
+export interface LocalChatgptStatusSnapshot {
+  readonly authenticated?: boolean;
+  readonly planUsageEnabled?: boolean;
+  readonly selectedModelId?: string | null;
+  readonly accountRef?: string | null;
+  readonly credentialEpoch?: number;
+  readonly lastSuccessfulRequestIso?: string | null;
+  readonly models?: readonly { readonly id: string; readonly displayName: string }[];
+}
+
+export function applyAiProviderStatusSnapshot(
+  state: AiSessionState,
+  snapshot: AiProvidersStatusResponse | null,
+): AiSessionState {
+  return {
+    ...state,
+    providerStatus: snapshot,
+    statusChecked: true,
+  };
+}
+
+export function applyLocalChatgptStatusSnapshot(
+  state: AiSessionState,
+  snapshot: LocalChatgptStatusSnapshot | null,
+): AiSessionState {
+  return {
+    ...state,
+    localChatgptPlanReady: Boolean(snapshot?.authenticated && snapshot.planUsageEnabled),
+    localChatgptSelectedModelId: snapshot?.selectedModelId ?? null,
+    localChatgptAccountRef: snapshot?.accountRef ?? null,
+    localChatgptCredentialEpoch: snapshot?.credentialEpoch ?? 0,
+    localChatgptLastSuccessAt: snapshot?.lastSuccessfulRequestIso ?? null,
+    localChatgptModels: snapshot?.models ?? [],
+  };
+}
+
 export function createInitialAiSessionState(): AiSessionState {
   return {
     callerAccessToken: '',
@@ -106,6 +142,17 @@ export function describeProviderConnectionBadge(params: {
   readonly chatgptPlanMode?: boolean;
 }): HonestProviderStatusBadge {
   const meta = params.meta;
+
+  if (params.chatgptPlanMode) {
+    if (!params.localChatgptPlanReady) {
+      return { label: 'Credential prerequisite missing', toneClass: 'tag', reachability: 'auth-or-config-missing', readyForDirectInvocation: false };
+    }
+    if (meta?.providerId === 'chatgpt-siwc' && meta.lastSuccessfulRequestIso) {
+      return { label: 'Configured · Reachable', toneClass: 'tag tag-green', reachability: 'reachable', readyForDirectInvocation: true };
+    }
+    return { label: 'Configured · Reachability unverified', toneClass: 'tag tag-amber', reachability: 'unverified', readyForDirectInvocation: true };
+  }
+
   if (!meta) {
     return {
       label: 'Status unverified',
@@ -122,16 +169,6 @@ export function describeProviderConnectionBadge(params: {
       reachability: 'local-offline',
       readyForDirectInvocation: true,
     };
-  }
-
-  if (meta.providerId === 'chatgpt-siwc' && params.chatgptPlanMode) {
-    if (!params.localChatgptPlanReady) {
-      return { label: 'Credential prerequisite missing', toneClass: 'tag', reachability: 'auth-or-config-missing', readyForDirectInvocation: false };
-    }
-    if (meta.lastSuccessfulRequestIso) {
-      return { label: 'Configured · Reachable', toneClass: 'tag tag-green', reachability: 'reachable', readyForDirectInvocation: true };
-    }
-    return { label: 'Configured · Reachability unverified', toneClass: 'tag tag-amber', reachability: 'unverified', readyForDirectInvocation: true };
   }
 
   const hasCallerToken = params.callerAccessToken.trim().length > 0;

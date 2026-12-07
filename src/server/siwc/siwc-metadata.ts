@@ -103,7 +103,23 @@ export async function readSiwcMetadataAt(filePath: string): Promise<SiwcRegistra
     if (!openedStat.isFile() || openedStat.size > 64 * 1024) {
       throw new SiwcMetadataError('SIWC registration metadata exceeds its size limit or is not a regular file.');
     }
-    raw = await handle.readFile({ encoding: 'utf8' });
+    const maxBytes = 64 * 1024;
+    const boundedBytes = Buffer.allocUnsafe(maxBytes + 1);
+    let bytesRead = 0;
+    while (bytesRead < boundedBytes.length) {
+      const result = await handle.read(
+        boundedBytes,
+        bytesRead,
+        boundedBytes.length - bytesRead,
+        bytesRead,
+      );
+      if (result.bytesRead === 0) break;
+      bytesRead += result.bytesRead;
+    }
+    if (bytesRead > maxBytes) {
+      throw new SiwcMetadataError('SIWC registration metadata exceeds its size limit.');
+    }
+    raw = boundedBytes.subarray(0, bytesRead).toString('utf8');
   } finally {
     await handle.close();
   }
@@ -156,6 +172,10 @@ export async function writeSiwcMetadataAt(
 }
 
 let initializedMetadata: Promise<SiwcRegistrationMetadata> | null = null;
+
+export function resetSiwcMetadataCacheForTests(): void {
+  initializedMetadata = null;
+}
 
 export async function loadOrInitializeSiwcMetadata(): Promise<SiwcRegistrationMetadata> {
   if (!initializedMetadata) {

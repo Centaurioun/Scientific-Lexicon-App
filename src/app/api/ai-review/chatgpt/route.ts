@@ -18,6 +18,24 @@ import {
 import { findSiwcSession, verifyLocalSiwcRequest } from '@/server/siwc/siwc-session-store';
 import { invokeSiwcJson } from '@/server/siwc/siwc-runtime';
 
+const CONSENT_ACCOUNT_HEADER = 'x-termforge-chatgpt-account-ref';
+const CONSENT_EPOCH_HEADER = 'x-termforge-chatgpt-credential-epoch';
+
+function consentIdentity(req: Request): { readonly accountRef: string; readonly credentialEpoch: number } | null {
+  const accountRef = req.headers.get(CONSENT_ACCOUNT_HEADER);
+  const epochHeader = req.headers.get(CONSENT_EPOCH_HEADER);
+  if (!accountRef || !epochHeader || !/^\d+$/.test(epochHeader)) return null;
+  const epoch = Number(epochHeader);
+  return Number.isSafeInteger(epoch) ? { accountRef, credentialEpoch: epoch } : null;
+}
+
+function matchesConsentConnection(req: Request, session: NonNullable<ReturnType<typeof findSiwcSession>>): boolean {
+  const expected = consentIdentity(req);
+  return Boolean(expected && session.credentials?.accountRef === expected.accountRef &&
+    session.credentials.credentialEpoch === expected.credentialEpoch &&
+    session.credentialEpoch === expected.credentialEpoch);
+}
+
 /**
  * PR08 & FC03 — Shared ChatGPT / OpenAI Responses API Integration
  * via shared server transport gate (supports OPENAI_API_KEY or SIWC OAuth access token;
@@ -99,6 +117,19 @@ export async function POST(req: NextRequest) {
       errorMessage: !siwcSession?.credentials
         ? 'ChatGPT plan mode was selected, but this local session is unavailable. Reconnect; no API billing fallback was attempted.'
         : 'Choose and test a model from the signed-in ChatGPT account catalogue in AI Control Center.',
+      errorBoundary: 'app-route',
+    } satisfies ProviderReviewInvokeResponse, { status: 409 });
+  }
+
+  if (useChatgptPlan && siwcSession && !matchesConsentConnection(req, siwcSession)) {
+    return NextResponse.json({
+      ok: false,
+      configured: true,
+      reachabilityStatus: 'unverified',
+      providerId: 'chatgpt-siwc',
+      modelId: configuredDefaultModel,
+      errorCode: 'CONSENT_CONNECTION_STALE',
+      errorMessage: 'The ChatGPT account connection changed after consent. Refresh status and review the outbound request again.',
       errorBoundary: 'app-route',
     } satisfies ProviderReviewInvokeResponse, { status: 409 });
   }
@@ -195,6 +226,7 @@ export async function POST(req: NextRequest) {
         modelId,
         prompt: buildProviderReviewPrompt(body.packet),
         requestSignal: req.signal,
+        expectedIdentity: consentIdentity(req)!,
       });
       if (!invoked.ok) {
         return NextResponse.json({
@@ -207,6 +239,18 @@ export async function POST(req: NextRequest) {
           errorMessage: invoked.message,
           errorBoundary: 'upstream-provider',
         } satisfies ProviderReviewInvokeResponse, { status: invoked.status });
+      }
+      if (!matchesConsentConnection(req, siwcSession!)) {
+        return NextResponse.json({
+          ok: false,
+          configured: true,
+          reachabilityStatus: 'unverified',
+          providerId: 'chatgpt-siwc',
+          modelId,
+          errorCode: 'CONSENT_CONNECTION_STALE',
+          errorMessage: 'The ChatGPT account connection changed during inference. The result was discarded; review the outbound request again.',
+          errorBoundary: 'app-route',
+        } satisfies ProviderReviewInvokeResponse, { status: 409 });
       }
       const normalized = {
         ...invoked.value,

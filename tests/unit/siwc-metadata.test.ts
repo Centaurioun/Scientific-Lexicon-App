@@ -73,6 +73,25 @@ describe('private SIWC registration metadata', () => {
     await writeFile(filePath, Buffer.alloc(64 * 1024 + 1, 0x20));
     await expect(readSiwcMetadataAt(filePath)).rejects.toThrow(/size limit/i);
   });
+
+  it('accepts a valid metadata document exactly at the byte limit', async () => {
+    const filePath = await createMetadataPath();
+    await writeMetadataTarget(filePath);
+    const now = new Date().toISOString();
+    const metadata = {
+      ...createEmptySiwcMetadata(),
+      accounts: [{
+        accountRef: '550e8400-e29b-41d4-a716-446655440000',
+        subject: 'opaque-subject',
+        clientId: 'oaiapp_registered_1',
+        firstRegisteredAt: now,
+        lastValidatedAt: now,
+      }],
+    };
+    const document = JSON.stringify(metadata);
+    await writeFile(filePath, `${document}${' '.repeat(64 * 1024 - Buffer.byteLength(document))}`);
+    expect(await readSiwcMetadataAt(filePath)).toEqual(metadata);
+  });
 });
 
 async function writeMetadataTarget(targetPath: string): Promise<void> {

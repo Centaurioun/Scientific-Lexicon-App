@@ -227,6 +227,9 @@ export function AiReviewPanel({
     modelId: effectiveModelId,
     refinementInstruction,
     sessionEpoch,
+    scopeKey: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+      ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+      : `${selectedProvider}:${chatgptConnectionMode}`,
   });
 
   liveIdentityRef.current = {
@@ -237,6 +240,9 @@ export function AiReviewPanel({
     modelId: effectiveModelId,
     refinementInstruction,
     sessionEpoch,
+    scopeKey: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+      ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+      : `${selectedProvider}:${chatgptConnectionMode}`,
   };
 
   const { runtimeState: localModelRuntimeState } = useLocalModel();
@@ -772,11 +778,16 @@ export function AiReviewPanel({
         endpoint,
         getLiveIdentity: () => liveIdentityRef.current,
         expectedSessionEpoch: sessionEpoch,
+        expectedScopeKey: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+          ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+          : `${selectedProvider}:${chatgptConnectionMode}`,
         requireCallerToken: true,
         userConsented: true,
         requestTimeoutMs: 90_000,
         authHeaders: buildCallerAuthHeaders(callerAccessToken),
         chatgptConnectionMode: selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode || undefined : undefined,
+        chatgptAccountRef: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' ? localChatgptAccountRef : undefined,
+        chatgptCredentialEpoch: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' ? localChatgptCredentialEpoch : undefined,
         onLedgerUpdate: (nextLedger) => {
           setLedger(nextLedger);
           if (nextLedger.mergedEvaluation) {

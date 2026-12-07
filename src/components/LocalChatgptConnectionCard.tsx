@@ -158,8 +158,46 @@ export function LocalChatgptConnectionCard() {
       if (!response.ok || !data.ok) throw new Error(data.message || 'ChatGPT disconnect did not complete.');
       setMessage(tr ? 'Bu sunucu oturumundaki ChatGPT erişimi kaldırıldı.' : 'ChatGPT access was cleared from this server session.');
       await refresh();
+      await refreshProviderStatus();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'ChatGPT disconnect did not complete.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeRegistration = async () => {
+    if (!accountRef || !status?.accounts.some((account) => account.accountRef === accountRef)) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/ai-auth/chatgpt/registrations', {
+        method: 'DELETE',
+        headers: { ...LOCAL_HEADER, 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({ accountRef }),
+      });
+      const data = await response.json() as { ok?: boolean; message?: string; disconnected?: boolean; signInCancelled?: boolean; revocationAttempted?: boolean; revocationConfirmed?: boolean | null };
+      if (!response.ok || !data.ok) throw new Error(data.message || 'Saved ChatGPT registration could not be removed.');
+      setAccountRef('');
+      setModelId('');
+      setMessage(data.signInCancelled && !data.disconnected
+        ? (tr
+          ? 'Kayıt silindi ve bu hesap için bekleyen giriş iptal edildi; etkin hesap bağlantısı korundu.'
+          : 'Saved registration was removed and its pending sign-in was cancelled; the active account remains connected.')
+        : data.revocationAttempted && data.revocationConfirmed === false
+        ? (tr
+          ? 'Kayıtlı hesap bilgisi silindi ve yerel oturum kapatıldı; sağlayıcı belirteç iptalini doğrulayamadı.'
+          : 'Saved registration was removed and the local session was cleared; the provider did not confirm token revocation.')
+        : (tr
+          ? 'Kayıtlı hesap bilgisi bu yerel kurulumdan silindi.'
+          : 'Saved account registration was removed from this local installation.'));
+      await refresh();
+      await refreshProviderStatus();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Saved ChatGPT registration could not be removed.');
     } finally {
       setBusy(false);
     }
@@ -197,6 +235,9 @@ export function LocalChatgptConnectionCard() {
           {status?.accounts.map((account) => <option key={account.accountRef} value={account.accountRef}>{tr ? 'Daha önce bağlanan hesap' : 'Previously connected account'} · {new Date(account.lastValidatedAt).toLocaleDateString()}</option>)}
         </select>
       </label>}
+      {Boolean(accountRef && status?.accounts.some((account) => account.accountRef === accountRef)) && <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void removeRegistration()}>
+        {tr ? 'Kayıtlı hesabı bu cihazdan sil' : 'Forget saved account on this device'}
+      </button>}
       {connected && <div className="row-inline" style={{ flexWrap: 'wrap' }}>
         <button className="btn btn-sm" type="button" disabled={busy || !planReady} onClick={() => void refreshModels()}>{tr ? 'Modelleri yenile' : 'Refresh models'}</button>
         {models.length > 0 && <select className="input" aria-label={tr ? 'ChatGPT modeli' : 'ChatGPT model'} value={modelId} onChange={(event) => setModelId(event.target.value)}>

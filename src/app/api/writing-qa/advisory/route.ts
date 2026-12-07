@@ -17,6 +17,23 @@ import { invokeSiwcJson } from '@/server/siwc/siwc-runtime';
 import { findSiwcSession, verifyLocalSiwcRequest } from '@/server/siwc/siwc-session-store';
 
 const MAX_STUDIO_ADVISORY_HTTP_BODY_BYTES = 32 * 1024; // 32 KiB bounded
+const CONSENT_ACCOUNT_HEADER = 'x-termforge-chatgpt-account-ref';
+const CONSENT_EPOCH_HEADER = 'x-termforge-chatgpt-credential-epoch';
+
+function consentIdentity(request: Request): { readonly accountRef: string; readonly credentialEpoch: number } | null {
+  const accountRef = request.headers.get(CONSENT_ACCOUNT_HEADER);
+  const epochHeader = request.headers.get(CONSENT_EPOCH_HEADER);
+  if (!accountRef || !epochHeader || !/^\d+$/.test(epochHeader)) return null;
+  const epoch = Number(epochHeader);
+  return Number.isSafeInteger(epoch) ? { accountRef, credentialEpoch: epoch } : null;
+}
+
+function matchesConsentConnection(request: Request, session: NonNullable<ReturnType<typeof findSiwcSession>>): boolean {
+  const expected = consentIdentity(request);
+  return Boolean(expected && session.credentials?.accountRef === expected.accountRef &&
+    session.credentials.credentialEpoch === expected.credentialEpoch &&
+    session.credentialEpoch === expected.credentialEpoch);
+}
 
 function buildStudioContextualPrompt(req: StudioAdvisoryCanonicalPayload): string {
   const conceptsBlock =
@@ -93,6 +110,14 @@ export async function POST(request: Request): Promise<NextResponse> {
     const localGuard = verifyLocalSiwcRequest(request, true);
     if (!localGuard.ok) {
       return NextResponse.json({ ok: false, errorCode: localGuard.errorCode, errorMessage: localGuard.message, errorBoundary: 'app-route' }, { status: localGuard.status });
+    }
+    if (!matchesConsentConnection(request, siwcSession!)) {
+      return NextResponse.json({
+        ok: false,
+        errorCode: 'CONSENT_CONNECTION_STALE',
+        errorMessage: 'The ChatGPT account connection changed after consent. Refresh status and review the outbound request again.',
+        errorBoundary: 'app-route',
+      }, { status: 409 });
     }
   }
 
@@ -186,7 +211,13 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   try {
     const invoked = useChatgptPlan
-      ? await invokeSiwcJson({ session: siwcSession!, modelId, prompt, requestSignal: request.signal })
+      ? await invokeSiwcJson({
+          session: siwcSession!,
+          modelId,
+          prompt,
+          requestSignal: request.signal,
+          expectedIdentity: consentIdentity(request)!,
+        })
       : await invokeApprovedProviderJsonPrompt({
           provider: payload.provider,
           modelId,
@@ -206,6 +237,15 @@ export async function POST(request: Request): Promise<NextResponse> {
         },
         { status: 'status' in invoked ? invoked.status : invoked.httpStatus },
       );
+    }
+
+    if (useChatgptPlan && !matchesConsentConnection(request, siwcSession!)) {
+      return NextResponse.json({
+        ok: false,
+        errorCode: 'CONSENT_CONNECTION_STALE',
+        errorMessage: 'The ChatGPT account connection changed during inference. The result was discarded; review the outbound request again.',
+        errorBoundary: 'app-route',
+      }, { status: 409 });
     }
 
     const grounded = evaluateAndGroundStudioAdvisoryItems(

@@ -541,9 +541,19 @@ export async function invokeSiwcJson(params: {
   readonly modelId: string;
   readonly prompt: string;
   readonly requestSignal?: AbortSignal;
+  readonly expectedIdentity?: { readonly accountRef: string; readonly credentialEpoch: number };
 }): Promise<SiwcOperationResult<Record<string, unknown>>> {
   const credential = await ensureFreshSiwcCredentials(params.session);
   if (!credential.ok) return credential;
+  if (params.expectedIdentity && (
+    credential.value.accountRef !== params.expectedIdentity.accountRef ||
+    credential.value.credentialEpoch !== params.expectedIdentity.credentialEpoch ||
+    params.session.credentials?.accountRef !== params.expectedIdentity.accountRef ||
+    params.session.credentials?.credentialEpoch !== params.expectedIdentity.credentialEpoch ||
+    params.session.credentialEpoch !== params.expectedIdentity.credentialEpoch
+  )) {
+    return { ok: false, status: 409, errorCode: 'CONSENT_CONNECTION_STALE', message: 'The ChatGPT account connection changed after consent. Review the outbound request again.' };
+  }
   if (!hasChatgptPlanScope(credential.value.scopes)) {
     return { ok: false, status: 403, errorCode: 'CHATGPT_PLAN_SCOPE_MISSING', message: 'This account is signed in but did not grant ChatGPT plan usage.' };
   }

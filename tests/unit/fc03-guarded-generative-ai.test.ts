@@ -980,6 +980,114 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
       onLedgerUpdate: () => {},
     });
     expect(staleOutcome.status).toBe('stale-discarded');
+
+    const chatgptPlan = await buildDiscoverAiReviewPacketPlan({
+      run,
+      groups,
+      qualityByGroupKey: new Map(),
+      snapshot,
+      sourceLanguage: 'en',
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-4o-mini',
+    });
+    const planFetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
+      ok: false,
+      errorCode: 'SYNTHETIC_UNREACHABLE',
+      errorMessage: 'Synthetic route response.',
+    }), { status: 503, headers: { 'content-type': 'application/json' } }));
+    const planController = new DiscoverAiPlanExecutionController();
+    await planController.execute({
+      plan: chatgptPlan,
+      initialLedger: createInitialAiReviewLedger(chatgptPlan),
+      mode: 'start-or-resume',
+      endpoint: '/api/ai-review/chatgpt',
+      getLiveIdentity: () => ({
+        run,
+        groups,
+        snapshot,
+        providerId: 'chatgpt-siwc',
+        modelId: 'gpt-4o-mini',
+        refinementInstruction: '',
+        sessionEpoch: 3,
+        scopeKey: 'account-consented:7',
+      }),
+      expectedSessionEpoch: 3,
+      expectedScopeKey: 'account-consented:7',
+      requireCallerToken: true,
+      userConsented: true,
+      authHeaders: buildCallerAuthHeaders(SAMPLE_CALLER_TOKEN),
+      chatgptConnectionMode: 'chatgpt-plan',
+      chatgptAccountRef: 'account-consented',
+      chatgptCredentialEpoch: 7,
+      fetchImpl: planFetch as unknown as typeof fetch,
+      onLedgerUpdate: () => {},
+    });
+    const planHeaders = new Headers(planFetch.mock.calls[0]?.[1]?.headers as HeadersInit);
+    expect(planHeaders.get('x-termforge-local-model-request')).toBe('1');
+    expect(planHeaders.get('x-termforge-chatgpt-mode')).toBe('chatgpt-plan');
+    expect(planHeaders.get('x-termforge-chatgpt-account-ref')).toBe('account-consented');
+    expect(planHeaders.get('x-termforge-chatgpt-credential-epoch')).toBe('7');
+    planController.dispose();
+    controller.dispose();
+  });
+
+  it('binds ChatGPT plan request headers to the consented local account and epoch', async () => {
+    const payload = makeSyntheticPayload({ provider: 'chatgpt-siwc', modelId: 'gpt-4o-mini' });
+    const payloadDigest = await computeStudioAdvisoryPayloadDigest(payload);
+    const identity = makeLiveIdentity(payload, payloadDigest);
+    const fetchSpy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({
+      ok: false,
+      errorCode: 'CONSENT_CONNECTION_STALE',
+      errorMessage: 'stale connection',
+    }), { status: 409, headers: { 'content-type': 'application/json' } }));
+    const controller = new StudioAdvisoryExecutionController();
+
+    await controller.execute({
+      payload,
+      payloadDigest,
+      expectedIdentity: identity,
+      getLiveIdentity: () => identity,
+      userConsented: true,
+      requireCallerToken: true,
+      authHeaders: buildCallerAuthHeaders(SAMPLE_CALLER_TOKEN),
+      chatgptConnectionMode: 'chatgpt-plan',
+      chatgptAccountRef: 'account-consented',
+      chatgptCredentialEpoch: 7,
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+
+    const headers = new Headers(fetchSpy.mock.calls[0]?.[1]?.headers as HeadersInit);
+    expect(headers.get('x-termforge-local-model-request')).toBe('1');
+    expect(headers.get('x-termforge-chatgpt-mode')).toBe('chatgpt-plan');
+    expect(headers.get('x-termforge-chatgpt-account-ref')).toBe('account-consented');
+    expect(headers.get('x-termforge-chatgpt-credential-epoch')).toBe('7');
+    controller.dispose();
+  });
+
+  it('does not send Writing QA after consented ChatGPT account or epoch changes', async () => {
+    const payload = makeSyntheticPayload({ provider: 'chatgpt-siwc', modelId: 'gpt-4o-mini' });
+    const payloadDigest = await computeStudioAdvisoryPayloadDigest(payload);
+    const accountA = makeLiveIdentity(payload, payloadDigest, { contextKey: 'plan:account-a:7' });
+    const accountB = makeLiveIdentity(payload, payloadDigest, { contextKey: 'plan:account-b:8' });
+    const fetchSpy = vi.fn();
+    const controller = new StudioAdvisoryExecutionController();
+
+    const outcome = await controller.execute({
+      payload,
+      payloadDigest,
+      expectedIdentity: accountA,
+      getLiveIdentity: () => accountB,
+      userConsented: true,
+      requireCallerToken: true,
+      authHeaders: buildCallerAuthHeaders(SAMPLE_CALLER_TOKEN),
+      chatgptConnectionMode: 'chatgpt-plan',
+      chatgptAccountRef: 'account-b',
+      chatgptCredentialEpoch: 8,
+      fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+
+    expect(outcome.status).toBe('stale-discarded');
+    expect(fetchSpy).not.toHaveBeenCalled();
     controller.dispose();
   });
 });

@@ -12,10 +12,13 @@ import React, {
 import type { AiProvidersStatusResponse } from '@/application/ai-providers';
 import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
 import {
+  applyAiProviderStatusSnapshot,
+  applyLocalChatgptStatusSnapshot,
   applyProviderStatusSuccess,
   clearAiSessionCredentials,
   createInitialAiSessionState,
   setAiSessionCallerToken,
+  type LocalChatgptStatusSnapshot,
   type AiSessionState,
 } from './ai-session-store';
 
@@ -56,80 +59,47 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
   const refreshProviderStatus = useCallback(async () => {
     const requestId = ++statusRequestIdRef.current;
     setState((prev) => ({ ...prev, statusLoading: true }));
-    try {
-      const res = await fetch('/api/ai-review/status', {
-        method: 'GET',
-        cache: 'no-store',
-      });
-      if (!res.ok) {
-        if (mountedRef.current && requestId === statusRequestIdRef.current) {
-          setState((prev) => ({
-            ...prev,
-            statusChecked: true,
-            statusLoading: false,
-            localChatgptPlanReady: false,
-            localChatgptSelectedModelId: null,
-            localChatgptAccountRef: null,
-            localChatgptCredentialEpoch: 0,
-            localChatgptLastSuccessAt: null,
-            localChatgptModels: [],
-          }));
+    const fetchProviderCapabilities = async () => {
+      let snapshot: AiProvidersStatusResponse | null = null;
+      try {
+        const response = await fetch('/api/ai-review/status', {
+          method: 'GET',
+          cache: 'no-store',
+        });
+        if (response.ok) {
+          const data = await response.json() as AiProvidersStatusResponse;
+          if (data && typeof data === 'object' && 'providers' in data) snapshot = data;
         }
-        return;
+      } catch {
+        // API-key provider status is independent of local ChatGPT plan status.
       }
-      const data = (await res.json()) as AiProvidersStatusResponse;
-      if (mountedRef.current && requestId === statusRequestIdRef.current && data && typeof data === 'object' && 'providers' in data) {
-        setState((prev) => ({
-          ...prev,
-          providerStatus: data,
-          statusChecked: true,
-          statusLoading: false,
-        }));
+      if (!mountedRef.current || requestId !== statusRequestIdRef.current) return;
+      setState((prev) => applyAiProviderStatusSnapshot(prev, snapshot));
+    };
+
+    const fetchLocalChatgptStatus = async () => {
+      let snapshot: LocalChatgptStatusSnapshot | null = null;
+      try {
+        const response = await fetch('/api/ai-auth/chatgpt/status', {
+          method: 'GET',
+          headers: { 'x-termforge-local-model-request': '1' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (response.ok) {
+          const data = await response.json() as { connection?: LocalChatgptStatusSnapshot };
+          snapshot = data?.connection ?? null;
+        }
+      } catch {
+        // A failed local status read clears only local ChatGPT plan state.
       }
-      const siwcRes = await fetch('/api/ai-auth/chatgpt/status', {
-        method: 'GET',
-        headers: { 'x-termforge-local-model-request': '1' },
-        credentials: 'same-origin',
-        cache: 'no-store',
-      });
-      if (mountedRef.current && requestId === statusRequestIdRef.current && siwcRes.ok) {
-        const siwc = await siwcRes.json() as {
-          connection?: { authenticated?: boolean; planUsageEnabled?: boolean; selectedModelId?: string | null; accountRef?: string | null; credentialEpoch?: number; lastSuccessfulRequestIso?: string | null; models?: readonly { id: string; displayName: string }[] };
-        };
-        setState((prev) => ({
-          ...prev,
-          localChatgptPlanReady: Boolean(siwc.connection?.authenticated && siwc.connection?.planUsageEnabled),
-          localChatgptSelectedModelId: siwc.connection?.selectedModelId ?? null,
-          localChatgptAccountRef: siwc.connection?.accountRef ?? null,
-          localChatgptCredentialEpoch: siwc.connection?.credentialEpoch ?? 0,
-          localChatgptLastSuccessAt: siwc.connection?.lastSuccessfulRequestIso ?? null,
-          localChatgptModels: siwc.connection?.models ?? [],
-        }));
-      } else if (mountedRef.current && requestId === statusRequestIdRef.current) {
-        setState((prev) => ({
-          ...prev,
-          localChatgptPlanReady: false,
-          localChatgptSelectedModelId: null,
-          localChatgptAccountRef: null,
-          localChatgptCredentialEpoch: 0,
-          localChatgptLastSuccessAt: null,
-          localChatgptModels: [],
-        }));
-      }
-    } catch {
-      if (mountedRef.current && requestId === statusRequestIdRef.current) {
-        setState((prev) => ({
-          ...prev,
-          statusChecked: true,
-          statusLoading: false,
-          localChatgptPlanReady: false,
-          localChatgptSelectedModelId: null,
-          localChatgptAccountRef: null,
-          localChatgptCredentialEpoch: 0,
-          localChatgptLastSuccessAt: null,
-          localChatgptModels: [],
-        }));
-      }
+      if (!mountedRef.current || requestId !== statusRequestIdRef.current) return;
+      setState((prev) => applyLocalChatgptStatusSnapshot(prev, snapshot));
+    };
+
+    await Promise.all([fetchProviderCapabilities(), fetchLocalChatgptStatus()]);
+    if (mountedRef.current && requestId === statusRequestIdRef.current) {
+      setState((prev) => ({ ...prev, statusChecked: true, statusLoading: false }));
     }
   }, []);
 

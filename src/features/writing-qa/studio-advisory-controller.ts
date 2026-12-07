@@ -52,6 +52,8 @@ export interface ExecuteStudioAdvisoryOptions {
   readonly authHeaders?: Record<string, string>;
   readonly requireCallerToken?: boolean;
   readonly chatgptConnectionMode?: 'chatgpt-plan' | 'api-key';
+  readonly chatgptAccountRef?: string | null;
+  readonly chatgptCredentialEpoch?: number | null;
   readonly requestTimeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly onStart?: () => void;
@@ -219,6 +221,13 @@ export class StudioAdvisoryExecutionController {
             'Content-Type': 'application/json',
             ...(options.chatgptConnectionMode
               ? { 'x-termforge-chatgpt-mode': options.chatgptConnectionMode }
+              : {}),
+            ...(options.chatgptConnectionMode === 'chatgpt-plan'
+              ? {
+                  'x-termforge-local-model-request': '1',
+                  'x-termforge-chatgpt-account-ref': options.chatgptAccountRef ?? '',
+                  'x-termforge-chatgpt-credential-epoch': String(options.chatgptCredentialEpoch ?? ''),
+                }
               : {}),
             ...(options.authHeaders ?? {}),
           },

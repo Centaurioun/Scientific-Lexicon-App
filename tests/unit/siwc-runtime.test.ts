@@ -27,7 +27,12 @@ describe('Sign in with ChatGPT inference runtime', () => {
     ));
     vi.stubGlobal('fetch', fetchMock);
     const testSession = session();
-    const result = await invokeSiwcJson({ session: testSession, modelId: 'synthetic-model', prompt: 'synthetic prompt' });
+    const result = await invokeSiwcJson({
+      session: testSession,
+      modelId: 'synthetic-model',
+      prompt: 'synthetic prompt',
+      expectedIdentity: { accountRef: 'synthetic-account', credentialEpoch: 1 },
+    });
     expect(result).toEqual({ ok: true, value: { ok: true } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [url, init] = fetchMock.mock.calls[0]!;
@@ -47,6 +52,30 @@ describe('Sign in with ChatGPT inference runtime', () => {
     expect(unlisted).toMatchObject({ ok: false, errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG' });
     expect(missingScope).toMatchObject({ ok: false, errorCode: 'CHATGPT_PLAN_SCOPE_MISSING' });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('rechecks consent identity after credential refresh and before provider dispatch', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe('https://auth.openai.com/api/accounts/oauth/token');
+      return new Response(JSON.stringify({
+        access_token: 'rotated-access-token',
+        refresh_token: 'rotated-refresh-token',
+        expires_in: 3600,
+        token_type: 'Bearer',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const current = session();
+    current.credentials = { ...current.credentials!, expiresAtMs: 0 };
+    const result = await invokeSiwcJson({
+      session: current,
+      modelId: 'synthetic-model',
+      prompt: 'synthetic prompt',
+      expectedIdentity: { accountRef: 'prior-account', credentialEpoch: 1 },
+    });
+    expect(result).toMatchObject({ ok: false, status: 409, errorCode: 'CONSENT_CONNECTION_STALE' });
+    expect(current.credentials?.accessToken).toBe('rotated-access-token');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('keeps refresh flights isolated for separate grants belonging to the same account', async () => {

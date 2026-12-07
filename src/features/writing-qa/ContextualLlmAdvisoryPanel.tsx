@@ -571,6 +571,9 @@ export function ContextualLlmAdvisoryPanel({
     boundedTargetWindow?.focusedSpan,
     scopedConcepts,
     provider,
+    chatgptConnectionMode,
+    localChatgptAccountRef,
+    localChatgptCredentialEpoch,
     modelId,
     sessionEpoch,
   ]);
@@ -671,6 +674,8 @@ export function ContextualLlmAdvisoryPanel({
       requireCallerToken: true,
       authHeaders: buildCallerAuthHeaders(callerAccessToken),
       chatgptConnectionMode: provider === 'chatgpt-siwc' ? chatgptConnectionMode || undefined : undefined,
+      chatgptAccountRef: provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' ? localChatgptAccountRef : undefined,
+      chatgptCredentialEpoch: provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' ? localChatgptCredentialEpoch : undefined,
       onStart: () => {
         setBusy(true);
       },
