@@ -107,6 +107,9 @@ export function normalizeLocalModelDevArgs(rawArgs, baseEnv = process.env) {
   }
 
   const nextArgs = ['--hostname', LOOPBACK_HOST, ...forwardedArgs];
+  if (!forwardedArgs.some((arg) => arg === '--webpack' || arg === '--turbopack')) {
+    nextArgs.splice(2, 0, '--webpack');
+  }
   if (!sawExplicitPortFlag) {
     nextArgs.push('--port', bindPort);
   }
