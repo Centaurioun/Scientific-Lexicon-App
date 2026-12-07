@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ensureFreshSiwcCredentials, fetchSiwcModels, invokeSiwcJson } from '@/server/siwc/siwc-runtime';
+import { generateKeyPairSync, sign as signJwt } from 'node:crypto';
+import { createSiwcAuthorization, SIWC_DYNAMIC_CLIENT_ID } from '@/server/siwc/siwc-core';
+import { ensureFreshSiwcCredentials, fetchSiwcModels, finishSiwcAuthorization, invokeSiwcJson, resetSiwcRuntimeCachesForTests } from '@/server/siwc/siwc-runtime';
 import { clearSiwcSession, type SiwcLocalSession } from '@/server/siwc/siwc-session-store';
 
 function session(scopes = ['openid', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct']): SiwcLocalSession {
@@ -12,12 +14,16 @@ function session(scopes = ['openid', 'offline_access', 'resource.invoke', 'chatg
       models: [{ id: 'synthetic-model', displayName: 'Synthetic model' }], modelsFetchedAt: new Date().toISOString(), lastSuccessAt: null,
     },
     selectedModelId: null, pendingAuthorization: null, pendingAuthorizationEpoch: null,
+    authorizationAttemptGeneration: 0, authorizationAttemptAccountRef: null, authorizationAttemptSubject: null,
     exchangeInFlight: false, accounts: [],
     activeOperations: new Set(),
   };
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  resetSiwcRuntimeCachesForTests();
+});
 
 describe('Sign in with ChatGPT inference runtime', () => {
   it('uses the official Responses endpoint, selected account token, store false, streaming, and only terminal completion', async () => {
@@ -165,6 +171,95 @@ describe('Sign in with ChatGPT inference runtime', () => {
     await expect(pending).resolves.toMatchObject({ ok: false, errorCode: 'STALE_CONNECTION' });
     expect(current.credentials).toBeNull();
     expect(fetchMock.mock.calls.some(([url]) => String(url) === 'https://auth.openai.com/revoke')).toBe(true);
+  });
+
+  it('does not let a stale callback clear a newer in-flight sign-in guard', async () => {
+    const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const publicJwk = publicKey.export({ format: 'jwk' });
+    const jwk = { ...publicJwk, kid: 'synthetic-key', alg: 'RS256', use: 'sig' };
+    const createIdToken = (clientId: string, nonce: string, subject: string) => {
+      const header = Buffer.from(JSON.stringify({ alg: 'RS256', kid: 'synthetic-key', typ: 'JWT' })).toString('base64url');
+      const payload = Buffer.from(JSON.stringify({
+        iss: 'https://auth.openai.com', aud: clientId, exp: Math.floor(Date.now() / 1000) + 300,
+        nonce, sub: subject,
+      })).toString('base64url');
+      const signature = signJwt('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey).toString('base64url');
+      return `${header}.${payload}.${signature}`;
+    };
+
+    let resolveFirstToken!: (response: Response) => void;
+    let resolveSecondToken!: (response: Response) => void;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === 'https://auth.openai.com/api/accounts/oauth/token') {
+        const code = new URLSearchParams(String(init?.body)).get('code');
+        return new Promise<Response>((resolve) => {
+          if (code === 'first-code') resolveFirstToken = resolve;
+          else resolveSecondToken = resolve;
+        });
+      }
+      if (url === 'https://auth.openai.com/.well-known/openid-configuration') {
+        return Promise.resolve(new Response(JSON.stringify({
+          issuer: 'https://auth.openai.com', jwks_uri: 'https://auth.openai.com/.well-known/jwks.json',
+        }), { headers: { 'content-type': 'application/json' } }));
+      }
+      if (url === 'https://auth.openai.com/.well-known/jwks.json') {
+        return Promise.resolve(new Response(JSON.stringify({ keys: [jwk] }), { headers: { 'content-type': 'application/json' } }));
+      }
+      throw new Error(`Unexpected synthetic URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const current = session();
+    clearSiwcSession(current);
+    const first = createSiwcAuthorization({
+      redirectUri: 'http://127.0.0.1:3000/auth/callback', hostId: 'urn:uuid:550e8400-e29b-41d4-a716-446655440000',
+      agentName: 'TermForge', accountRef: null, issuedClientId: null,
+    });
+    current.authorizationAttemptGeneration += 1;
+    current.pendingAuthorization = first.pending;
+    current.pendingAuthorizationEpoch = current.credentialEpoch;
+    current.exchangeInFlight = false;
+    const firstAttemptGeneration = current.authorizationAttemptGeneration;
+    const firstCallback = finishSiwcAuthorization({
+      session: current,
+      query: new URLSearchParams({ state: first.pending.state, code: 'first-code', client_id: 'oaiapp_first' }),
+    });
+    await vi.waitFor(() => expect(resolveFirstToken).toBeTypeOf('function'));
+
+    clearSiwcSession(current);
+    const second = createSiwcAuthorization({
+      redirectUri: 'http://127.0.0.1:3000/auth/callback', hostId: 'urn:uuid:550e8400-e29b-41d4-a716-446655440000',
+      agentName: 'TermForge', accountRef: null, issuedClientId: null,
+    });
+    current.authorizationAttemptGeneration += 1;
+    current.pendingAuthorization = second.pending;
+    current.pendingAuthorizationEpoch = current.credentialEpoch;
+    current.authorizationAttemptAccountRef = null;
+    current.authorizationAttemptSubject = null;
+    current.exchangeInFlight = false;
+    const secondAttemptGeneration = current.authorizationAttemptGeneration;
+    const secondCallback = finishSiwcAuthorization({
+      session: current,
+      query: new URLSearchParams({ state: second.pending.state, code: 'second-code', client_id: 'oaiapp_second' }),
+    });
+    await vi.waitFor(() => expect(resolveSecondToken).toBeTypeOf('function'));
+
+    resolveFirstToken(new Response(JSON.stringify({
+      access_token: 'first-access', refresh_token: 'first-refresh',
+      id_token: createIdToken('oaiapp_first', first.pending.nonce, 'first-subject'),
+      expires_in: 3600, token_type: 'Bearer', scope: 'openid chatgpt.tokens.use.direct',
+    }), { headers: { 'content-type': 'application/json' } }));
+    await expect(firstCallback).resolves.toMatchObject({ ok: false, errorCode: 'STALE_AUTHORIZATION' });
+    expect(firstAttemptGeneration).not.toBe(current.authorizationAttemptGeneration);
+    expect(secondAttemptGeneration).toBe(current.authorizationAttemptGeneration);
+    expect(current.exchangeInFlight).toBe(true);
+
+    resolveSecondToken(new Response(JSON.stringify({ error: { code: 'synthetic_cancelled' } }), {
+      status: 400, headers: { 'content-type': 'application/json' },
+    }));
+    await expect(secondCallback).resolves.toMatchObject({ ok: false, errorCode: 'synthetic_cancelled' });
+    expect(current.exchangeInFlight).toBe(false);
   });
 
   it('discards incomplete output and does not retry usage-limited requests', async () => {

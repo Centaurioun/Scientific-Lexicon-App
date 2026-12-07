@@ -71,6 +71,9 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
     found.session.pendingAuthorization = created.pending;
     found.session.pendingAuthorizationEpoch = found.session.credentialEpoch;
+    found.session.authorizationAttemptGeneration += 1;
+    found.session.authorizationAttemptAccountRef = registration?.accountRef ?? null;
+    found.session.authorizationAttemptSubject = null;
     return json({ ok: true, authorizationUrl: created.authorizationUrl }, 200, found.setCookie);
   } catch {
     return json({ ok: false, errorCode: 'SIGN_IN_START_FAILED', message: 'The local ChatGPT sign-in could not be started safely.' }, 503);

@@ -1,5 +1,5 @@
 import { createPublicKey, randomUUID, verify as verifySignature } from 'node:crypto';
-import { saveSiwcAccountRegistration } from './siwc-metadata';
+import { removeSiwcAccountRegistration, saveSiwcAccountRegistration } from './siwc-metadata';
 import {
   filterSiwcListedModels,
   hasChatgptPlanScope,
@@ -308,6 +308,7 @@ export async function finishSiwcAuthorization(params: {
 }): Promise<SiwcOperationResult<{ readonly authenticated: true; readonly planUsageEnabled: boolean; readonly accountRef: string }>> {
   const pending = params.session.pendingAuthorization;
   const expectedEpoch = params.session.pendingAuthorizationEpoch;
+  const expectedAttemptGeneration = params.session.authorizationAttemptGeneration;
   if (!pending || expectedEpoch === null || params.session.exchangeInFlight) {
     return { ok: false, status: 400, errorCode: 'NO_PENDING_AUTHORIZATION', message: 'There is no active sign-in attempt for this local session.' };
   }
@@ -320,6 +321,7 @@ export async function finishSiwcAuthorization(params: {
 
   params.session.pendingAuthorization = null;
   params.session.pendingAuthorizationEpoch = null;
+  params.session.authorizationAttemptAccountRef = callback.accountRef;
   params.session.exchangeInFlight = true;
   try {
     const tokenResponse = await exchangeAuthorizationCode({
@@ -333,7 +335,7 @@ export async function finishSiwcAuthorization(params: {
     }
     const tokens = tokenValues(tokenResponse.data);
     const identity = await validateIdToken(tokens.idToken, { clientId: callback.issuedClientId, nonce: callback.nonce });
-    if (expectedEpoch !== params.session.credentialEpoch) {
+    if (expectedEpoch !== params.session.credentialEpoch || expectedAttemptGeneration !== params.session.authorizationAttemptGeneration) {
       return { ok: false, status: 409, errorCode: 'STALE_AUTHORIZATION', message: 'This sign-in completed after the local connection changed. Start sign-in again.' };
     }
 
@@ -341,15 +343,26 @@ export async function finishSiwcAuthorization(params: {
     if (previousRegistration && previousRegistration.subject !== identity.subject) {
       return { ok: false, status: 409, errorCode: 'ACCOUNT_MISMATCH', message: 'The validated ChatGPT identity did not match the selected saved account.' };
     }
+    const registrationAccountRef = callback.accountRef ?? randomUUID();
+    // Publish the attempt's target before metadata persistence begins so a
+    // concurrent Forget request can invalidate this exact exchange.
+    params.session.authorizationAttemptAccountRef = registrationAccountRef;
+    params.session.authorizationAttemptSubject = identity.subject;
     const registration = await saveSiwcAccountRegistration({
-      accountRef: callback.accountRef ?? randomUUID(),
+      accountRef: registrationAccountRef,
       subject: identity.subject,
       clientId: callback.issuedClientId,
       firstRegisteredAt: previousRegistration?.firstRegisteredAt,
       lastValidatedAt: new Date().toISOString(),
     });
+    params.session.authorizationAttemptAccountRef = registration.accountRef;
 
-    if (expectedEpoch !== params.session.credentialEpoch) {
+    if (expectedEpoch !== params.session.credentialEpoch || expectedAttemptGeneration !== params.session.authorizationAttemptGeneration) {
+      try {
+        await removeSiwcAccountRegistration(registration.accountRef, registration);
+      } catch {
+        return { ok: false, status: 500, errorCode: 'REGISTRATION_CLEANUP_FAILED', message: 'The cancelled sign-in could not finish removing its saved registration. Refresh the local account list before continuing.' };
+      }
       return { ok: false, status: 409, errorCode: 'STALE_AUTHORIZATION', message: 'This sign-in completed after the local connection changed. Start sign-in again.' };
     }
     params.session.accounts = [...params.session.accounts.filter((account) => account.accountRef !== registration.accountRef), registration];
@@ -380,7 +393,11 @@ export async function finishSiwcAuthorization(params: {
   } catch {
     return { ok: false, status: 502, errorCode: 'IDENTITY_VALIDATION_FAILED', message: 'OpenAI sign-in could not be validated. No connection was activated.' };
   } finally {
-    params.session.exchangeInFlight = false;
+    if (params.session.authorizationAttemptGeneration === expectedAttemptGeneration) {
+      params.session.exchangeInFlight = false;
+      params.session.authorizationAttemptAccountRef = null;
+      params.session.authorizationAttemptSubject = null;
+    }
   }
 }
 

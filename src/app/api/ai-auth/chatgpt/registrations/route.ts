@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { readBoundedUtf8RequestBody } from '@/server/ai-provider-transport';
-import { clearSiwcSession, findSiwcSession, verifyLocalSiwcRequest } from '@/server/siwc/siwc-session-store';
+import { clearSiwcSession, findSiwcSession, invalidateSiwcAuthorizationForAccount, verifyLocalSiwcRequest } from '@/server/siwc/siwc-session-store';
 import { removeSiwcAccountRegistration } from '@/server/siwc/siwc-metadata';
 import { revokeSiwcCredentials } from '@/server/siwc/siwc-runtime';
 
@@ -38,16 +38,16 @@ export async function DELETE(request: Request): Promise<NextResponse> {
   let revocationConfirmed: boolean | null = null;
   const session = findSiwcSession(request);
   const credentials = session?.credentials?.accountRef === accountRef ? session.credentials : null;
-  const pendingRegistration = session?.pendingAuthorization?.accountRef === accountRef;
+  const signInCancelled = session ? invalidateSiwcAuthorizationForAccount(session, accountRef) : false;
   if (session && credentials) {
     clearSiwcSession(session);
     revocationAttempted = true;
     revocationConfirmed = await revokeSiwcCredentials(credentials);
-  } else if (session && pendingRegistration) {
+  } else if (session && signInCancelled) {
     // Forgetting a different pending registration must not clear the active
     // account's credentials or abort its inference session.
-    session.pendingAuthorization = null;
-    session.pendingAuthorizationEpoch = null;
+    // The in-flight callback observes the generation change and removes any
+    // registration it may have persisted before noticing cancellation.
   }
 
   try {
@@ -66,7 +66,7 @@ export async function DELETE(request: Request): Promise<NextResponse> {
     ok: true,
     removed: true,
     disconnected: Boolean(credentials),
-    signInCancelled: pendingRegistration,
+    signInCancelled,
     revocationAttempted,
     revocationConfirmed,
   });

@@ -172,9 +172,17 @@ export async function writeSiwcMetadataAt(
 }
 
 let initializedMetadata: Promise<SiwcRegistrationMetadata> | null = null;
+let metadataMutationQueue: Promise<void> = Promise.resolve();
+
+function serializeMetadataMutation<T>(mutation: () => Promise<T>): Promise<T> {
+  const result = metadataMutationQueue.then(mutation, mutation);
+  metadataMutationQueue = result.then(() => undefined, () => undefined);
+  return result;
+}
 
 export function resetSiwcMetadataCacheForTests(): void {
   initializedMetadata = null;
+  metadataMutationQueue = Promise.resolve();
 }
 
 export async function loadOrInitializeSiwcMetadata(): Promise<SiwcRegistrationMetadata> {
@@ -200,32 +208,41 @@ export async function saveSiwcAccountRegistration(
     readonly firstRegisteredAt?: string;
   },
 ): Promise<SiwcAccountRegistration> {
-  const filePath = resolveSiwcMetadataPath();
-  const metadata = await loadOrInitializeSiwcMetadata();
-  const existing = metadata.accounts.find((item) => item.subject === account.subject);
-  const validated: SiwcAccountRegistration = {
-    accountRef: existing?.accountRef ?? account.accountRef ?? randomUUID(),
-    subject: account.subject,
-    clientId: account.clientId,
-    firstRegisteredAt: existing?.firstRegisteredAt ?? account.firstRegisteredAt ?? new Date().toISOString(),
-    lastValidatedAt: account.lastValidatedAt,
-  };
-  const accounts = existing
-    ? metadata.accounts.map((item) => item.subject === account.subject ? validated : item)
-    : [...metadata.accounts, validated];
-  const next = validateSiwcRegistrationMetadata({ ...metadata, accounts });
-  if (!next) throw new SiwcMetadataError('SIWC account registration failed schema validation.');
-  await writeSiwcMetadataAt(filePath, next);
-  initializedMetadata = Promise.resolve(next);
-  return validated;
+  return serializeMetadataMutation(async () => {
+    const filePath = resolveSiwcMetadataPath();
+    const metadata = await loadOrInitializeSiwcMetadata();
+    const existing = metadata.accounts.find((item) => item.subject === account.subject);
+    const validated: SiwcAccountRegistration = {
+      accountRef: existing?.accountRef ?? account.accountRef ?? randomUUID(),
+      subject: account.subject,
+      clientId: account.clientId,
+      firstRegisteredAt: existing?.firstRegisteredAt ?? account.firstRegisteredAt ?? new Date().toISOString(),
+      lastValidatedAt: account.lastValidatedAt,
+    };
+    const accounts = existing
+      ? metadata.accounts.map((item) => item.subject === account.subject ? validated : item)
+      : [...metadata.accounts, validated];
+    const next = validateSiwcRegistrationMetadata({ ...metadata, accounts });
+    if (!next) throw new SiwcMetadataError('SIWC account registration failed schema validation.');
+    await writeSiwcMetadataAt(filePath, next);
+    initializedMetadata = Promise.resolve(next);
+    return validated;
+  });
 }
 
-export async function removeSiwcAccountRegistration(accountRef: string): Promise<void> {
-  const filePath = resolveSiwcMetadataPath();
-  const metadata = await loadOrInitializeSiwcMetadata();
-  const accounts = metadata.accounts.filter((account) => account.accountRef !== accountRef);
-  const next = validateSiwcRegistrationMetadata({ ...metadata, accounts });
-  if (!next) throw new SiwcMetadataError('Could not validate SIWC metadata after account removal.');
-  await writeSiwcMetadataAt(filePath, next);
-  initializedMetadata = Promise.resolve(next);
+export async function removeSiwcAccountRegistration(
+  accountRef: string,
+  expectedRegistration?: SiwcAccountRegistration,
+): Promise<void> {
+  return serializeMetadataMutation(async () => {
+    const filePath = resolveSiwcMetadataPath();
+    const metadata = await loadOrInitializeSiwcMetadata();
+    const existing = metadata.accounts.find((account) => account.accountRef === accountRef);
+    if (!existing || (expectedRegistration && existing !== expectedRegistration)) return;
+    const accounts = metadata.accounts.filter((account) => account.accountRef !== accountRef);
+    const next = validateSiwcRegistrationMetadata({ ...metadata, accounts });
+    if (!next) throw new SiwcMetadataError('Could not validate SIWC metadata after account removal.');
+    await writeSiwcMetadataAt(filePath, next);
+    initializedMetadata = Promise.resolve(next);
+  });
 }
