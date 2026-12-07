@@ -1,10 +1,13 @@
 import { mkdtemp, readFile, rm, symlink, lstat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createEmptySiwcMetadata,
   readSiwcMetadataAt,
+  removeSiwcAccountRegistration,
+  resolveSiwcMetadataPath,
+  saveSiwcAccountRegistration,
   validateSiwcRegistrationMetadata,
   writeSiwcMetadataAt,
 } from '@/server/siwc/siwc-metadata';
@@ -91,6 +94,35 @@ describe('private SIWC registration metadata', () => {
     const document = JSON.stringify(metadata);
     await writeFile(filePath, `${document}${' '.repeat(64 * 1024 - Buffer.byteLength(document))}`);
     expect(await readSiwcMetadataAt(filePath)).toEqual(metadata);
+  });
+
+  it('removes a registration by value even when metadata cache holds a distinct object', async () => {
+    const filePath = await createMetadataPath();
+    const tempHome = path.dirname(filePath);
+    vi.stubEnv('HOME', tempHome);
+    try {
+      const saved = await saveSiwcAccountRegistration({
+        subject: 'opaque-subject',
+        clientId: 'oaiapp_registered_1',
+        lastValidatedAt: '2026-12-08T00:00:00.000Z',
+      });
+      const actualPath = resolveSiwcMetadataPath();
+      await removeSiwcAccountRegistration(saved.accountRef, { ...saved });
+      const afterRemove = await readSiwcMetadataAt(actualPath);
+      expect(afterRemove?.accounts).toEqual([]);
+
+      const savedAgain = await saveSiwcAccountRegistration({
+        subject: 'opaque-subject',
+        clientId: 'oaiapp_registered_1',
+        lastValidatedAt: '2026-12-08T00:01:00.000Z',
+      });
+      await removeSiwcAccountRegistration(savedAgain.accountRef, saved);
+      const afterSuperseded = await readSiwcMetadataAt(actualPath);
+      expect(afterSuperseded?.accounts).toHaveLength(1);
+      expect(afterSuperseded?.accounts[0]?.lastValidatedAt).toBe('2026-12-08T00:01:00.000Z');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

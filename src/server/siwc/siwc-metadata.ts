@@ -230,6 +230,16 @@ export async function saveSiwcAccountRegistration(
   });
 }
 
+function isSameSiwcRegistration(a: SiwcAccountRegistration, b: SiwcAccountRegistration): boolean {
+  return (
+    a.accountRef === b.accountRef &&
+    a.subject === b.subject &&
+    a.clientId === b.clientId &&
+    a.firstRegisteredAt === b.firstRegisteredAt &&
+    a.lastValidatedAt === b.lastValidatedAt
+  );
+}
+
 export async function removeSiwcAccountRegistration(
   accountRef: string,
   expectedRegistration?: SiwcAccountRegistration,
@@ -238,7 +248,7 @@ export async function removeSiwcAccountRegistration(
     const filePath = resolveSiwcMetadataPath();
     const metadata = await loadOrInitializeSiwcMetadata();
     const existing = metadata.accounts.find((account) => account.accountRef === accountRef);
-    if (!existing || (expectedRegistration && existing !== expectedRegistration)) return;
+    if (!existing || (expectedRegistration && !isSameSiwcRegistration(existing, expectedRegistration))) return;
     const accounts = metadata.accounts.filter((account) => account.accountRef !== accountRef);
     const next = validateSiwcRegistrationMetadata({ ...metadata, accounts });
     if (!next) throw new SiwcMetadataError('Could not validate SIWC metadata after account removal.');

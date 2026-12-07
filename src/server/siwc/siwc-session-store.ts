@@ -66,7 +66,10 @@ export interface SiwcSessionResult {
   readonly setCookie: string | null;
 }
 
-const sessionsById = new Map<string, SiwcLocalSession>();
+const globalForSiwc = globalThis as typeof globalThis & {
+  __termforgeSiwcSessions?: Map<string, SiwcLocalSession>;
+};
+const sessionsById = globalForSiwc.__termforgeSiwcSessions ??= new Map<string, SiwcLocalSession>();
 const syntheticTestUse = new WeakMap<SiwcLocalSession, { active: number; starts: number[] }>();
 
 export function acquireSiwcSyntheticTest(session: SiwcLocalSession): { readonly ok: true; readonly release: () => void } | { readonly ok: false; readonly retryAfterSeconds: number } {
@@ -178,6 +181,7 @@ export function invalidateSiwcAuthorizationForAccount(session: SiwcLocalSession,
   session.pendingAuthorizationEpoch = null;
   session.authorizationAttemptAccountRef = null;
   session.authorizationAttemptSubject = null;
+  session.exchangeInFlight = false;
   return true;
 }
 

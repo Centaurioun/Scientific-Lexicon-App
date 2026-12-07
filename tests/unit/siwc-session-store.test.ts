@@ -4,6 +4,7 @@ import {
   clearSiwcSession,
   findSiwcSession,
   getOrCreateSiwcSession,
+  invalidateSiwcAuthorizationForAccount,
   isLocalSiwcRuntimeAvailable,
   resetSiwcSessionsForTests,
   verifyLocalSiwcCallbackRequest,
@@ -100,5 +101,20 @@ describe('local SIWC session boundary', () => {
     expect(session.selectedModelId).toBeNull();
     expect(session.pendingAuthorization).toBeNull();
     expect(session.credentialEpoch).toBe(1);
+  });
+
+  it('clears exchangeInFlight when invalidating an in-flight account authorization', () => {
+    setLocalEnv();
+    const { session } = getOrCreateSiwcSession(new Request('http://127.0.0.1:3000/'));
+    session.exchangeInFlight = true;
+    session.authorizationAttemptAccountRef = 'acct-1';
+    session.authorizationAttemptSubject = 'subj-1';
+    const initialGeneration = session.authorizationAttemptGeneration;
+
+    expect(invalidateSiwcAuthorizationForAccount(session, 'acct-1')).toBe(true);
+    expect(session.exchangeInFlight).toBe(false);
+    expect(session.authorizationAttemptAccountRef).toBeNull();
+    expect(session.authorizationAttemptSubject).toBeNull();
+    expect(session.authorizationAttemptGeneration).toBe(initialGeneration + 1);
   });
 });
