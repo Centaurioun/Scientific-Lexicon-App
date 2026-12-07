@@ -7,7 +7,9 @@ import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
 
 export interface AiSessionState {
   readonly callerAccessToken: string;
-  readonly chatgptOauthToken: string;
+  readonly localChatgptPlanReady: boolean;
+  readonly localChatgptSelectedModelId: string | null;
+  readonly localChatgptModels: readonly { readonly id: string; readonly displayName: string }[];
   readonly sessionEpoch: number;
   readonly providerStatus: AiProvidersStatusResponse | null;
   readonly statusChecked: boolean;
@@ -17,7 +19,9 @@ export interface AiSessionState {
 export function createInitialAiSessionState(): AiSessionState {
   return {
     callerAccessToken: '',
-    chatgptOauthToken: '',
+    localChatgptPlanReady: false,
+    localChatgptSelectedModelId: null,
+    localChatgptModels: [],
     sessionEpoch: 0,
     providerStatus: null,
     statusChecked: false,
@@ -45,25 +49,11 @@ export function setAiSessionCallerToken(
   };
 }
 
-export function setAiSessionChatgptOauthToken(
-  state: AiSessionState,
-  nextToken: string,
-): AiSessionState {
-  if (state.chatgptOauthToken === nextToken) return state;
-  return {
-    ...state,
-    chatgptOauthToken: nextToken,
-    sessionEpoch: state.sessionEpoch + 1,
-  };
-}
-
 export function clearAiSessionCredentials(state: AiSessionState): AiSessionState {
-  const hadCredentials =
-    state.callerAccessToken.length > 0 || state.chatgptOauthToken.length > 0;
+  const hadCredentials = state.callerAccessToken.length > 0;
   return {
     ...state,
     callerAccessToken: '',
-    chatgptOauthToken: '',
     sessionEpoch: hadCredentials ? state.sessionEpoch + 1 : state.sessionEpoch,
   };
 }
@@ -106,7 +96,7 @@ export interface HonestProviderStatusBadge {
 export function describeProviderConnectionBadge(params: {
   readonly meta: AiProviderCapabilityStatus | undefined;
   readonly callerAccessToken: string;
-  readonly chatgptOauthToken: string;
+  readonly localChatgptPlanReady?: boolean;
 }): HonestProviderStatusBadge {
   const meta = params.meta;
   if (!meta) {
@@ -127,16 +117,11 @@ export function describeProviderConnectionBadge(params: {
     };
   }
 
-  const isBuiltInGeminiAuthorized =
-    meta.providerId === 'gemini' &&
-    Boolean(meta.configured && meta.callerAuthOpen && meta.authorizedEndpointEnabled);
-  const hasCallerToken =
-    params.callerAccessToken.trim().length > 0 || isBuiltInGeminiAuthorized;
+  const hasCallerToken = params.callerAccessToken.trim().length > 0;
   const hasOpenAiCredential =
     meta.providerId !== 'chatgpt-siwc'
       ? Boolean(meta.hasServerCredential ?? meta.configured)
-      : Boolean(meta.hasServerCredential) ||
-        Boolean(meta.siwcClientConfigured && params.chatgptOauthToken.trim().length > 0);
+      : Boolean(params.localChatgptPlanReady) || Boolean(meta.hasServerCredential);
 
   if (meta.reachabilityStatus === 'blocked-auth-unconfigured') {
     return {
@@ -147,21 +132,7 @@ export function describeProviderConnectionBadge(params: {
     };
   }
 
-  if (
-    meta.providerId === 'chatgpt-siwc' &&
-    meta.siwcClientConfigured &&
-    !meta.hasServerCredential &&
-    params.chatgptOauthToken.trim().length === 0
-  ) {
-    return {
-      label: 'OAuth client only · Session token needed',
-      toneClass: 'tag tag-amber',
-      reachability: 'auth-or-config-missing',
-      readyForDirectInvocation: false,
-    };
-  }
-
-  if (!meta.configured || !hasOpenAiCredential) {
+  if ((!meta.configured && !params.localChatgptPlanReady) || !hasOpenAiCredential) {
     return {
       label: 'Credential prerequisite missing',
       toneClass: 'tag',
@@ -199,7 +170,7 @@ export function describeProviderConnectionBadge(params: {
 
   return {
     label: 'Configured · Reachability unverified',
-    toneClass: isBuiltInGeminiAuthorized ? 'tag tag-green' : 'tag tag-amber',
+    toneClass: 'tag tag-amber',
     reachability: 'unverified',
     readyForDirectInvocation: true,
   };

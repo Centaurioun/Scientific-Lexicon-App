@@ -8,7 +8,6 @@ import {
 import { RETIRED_GEMINI_EMBEDDING_MODEL } from '@/domain/semantic-embeddings';
 import {
   getProviderLastSuccessIso,
-  isAiStudioBuiltInGeminiEnvironment,
   isExternalAiEndpointAuthConfigured,
 } from '@/server/ai-provider-transport';
 
@@ -27,14 +26,10 @@ function computeReachability(params: {
 
 export async function GET() {
   const authEnabled = isExternalAiEndpointAuthConfigured();
-  const aiStudioBuiltInGemini = isAiStudioBuiltInGeminiEnvironment();
-  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim()) || aiStudioBuiltInGemini;
-  const geminiAuthEnabled = authEnabled || (geminiConfigured && aiStudioBuiltInGemini);
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
   const openAiApiKey = process.env.OPENAI_API_KEY?.trim() ?? '';
-  const siwcClientId = process.env.OPENAI_SIWC_CLIENT_ID?.trim() ?? '';
-  const hasOpenAiApiKey = Boolean(openAiApiKey) && openAiApiKey !== siwcClientId;
-  const siwcClientConfigured = Boolean(siwcClientId);
-  const chatgptConfigured = hasOpenAiApiKey || siwcClientConfigured;
+  const hasOpenAiApiKey = Boolean(openAiApiKey);
+  const chatgptConfigured = hasOpenAiApiKey;
   const claudeConfigured = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
   const embeddingModel =
     process.env.GEMINI_EMBEDDING_MODEL?.trim() || RETIRED_GEMINI_EMBEDDING_MODEL;
@@ -46,7 +41,7 @@ export async function GET() {
   const authGateNote = authEnabled
     ? 'Server caller authorization gate is open (requires matching session caller token).'
     : 'Caller authorization gate closed until TERMFORGE_EXTERNAL_AI_ENABLED=true and TERMFORGE_AI_ACCESS_TOKEN are configured.';
-  const geminiAuthGateNote = geminiAuthEnabled
+  const geminiAuthGateNote = authEnabled
     ? 'Server caller authorization gate is open (requires matching session caller token).'
     : authGateNote;
 
@@ -73,20 +68,17 @@ export async function GET() {
         providerId: 'gemini',
         displayName: 'Google Gemini Structured Terminology Review',
         configured: geminiConfigured,
-        callerAuthOpen: geminiAuthEnabled,
+        callerAuthOpen: authEnabled,
         hasServerCredential: geminiConfigured,
-        authorizedEndpointEnabled: geminiAuthEnabled && geminiConfigured,
+        authorizedEndpointEnabled: authEnabled && geminiConfigured,
         reachabilityStatus: computeReachability({
           providerConfigured: geminiConfigured,
           hasServerCredential: geminiConfigured,
-          authEnabled: geminiAuthEnabled,
+          authEnabled,
           lastSuccess: geminiLast,
         }),
         lastSuccessfulRequestIso: geminiLast,
-        authMechanism:
-          aiStudioBuiltInGemini && !authEnabled
-            ? 'Server-side GEMINI_API_KEY (Google AI Studio)'
-            : 'Server-side GEMINI_API_KEY + Session Caller Token',
+        authMechanism: 'Server-side GEMINI_API_KEY + Session Caller Token',
         defaultModelId: process.env.GEMINI_REVIEW_MODEL?.trim() || 'gemini-2.5-flash',
         allowedModels: ALLOWED_PROVIDER_MODELS.gemini,
         setupRequirementNote: geminiConfigured
@@ -102,8 +94,6 @@ export async function GET() {
         configured: chatgptConfigured,
         callerAuthOpen: authEnabled,
         hasServerCredential: hasOpenAiApiKey,
-        siwcClientConfigured,
-        requiresSessionOAuthToken: !hasOpenAiApiKey && siwcClientConfigured,
         authorizedEndpointEnabled: authEnabled && hasOpenAiApiKey,
         reachabilityStatus: computeReachability({
           providerConfigured: chatgptConfigured,
@@ -113,18 +103,16 @@ export async function GET() {
         }),
         lastSuccessfulRequestIso: chatgptLast,
         authMechanism: hasOpenAiApiKey
-          ? 'Server-side OPENAI_API_KEY (Responses API) + Session Caller Token'
-          : 'OpenAI OAuth 2.0 + PKCE (Session OAuth Token) + Session Caller Token',
+          ? 'Server-side OPENAI_API_KEY (separately billed API mode) + Session Caller Token'
+          : 'Official local SIWC session or separately configured API key; select the mode per request.',
         defaultModelId: process.env.OPENAI_REVIEW_MODEL?.trim() || 'gpt-4o-mini',
         allowedModels: ALLOWED_PROVIDER_MODELS['chatgpt-siwc'],
         setupRequirementNote: hasOpenAiApiKey
-          ? `OPENAI_API_KEY configured for Responses API. ${authGateNote} Live reachability remains unverified until invoked.`
-          : siwcClientConfigured
-            ? `OPENAI_SIWC_CLIENT_ID registered (client ID is NOT a credential). Requires a session OAuth access token (or server OPENAI_API_KEY). ${authGateNote}`
-            : 'Credential prerequisite missing: requires server OPENAI_API_KEY or approved OpenAI OAuth registration (OPENAI_SIWC_CLIENT_ID + session OAuth token), plus caller authorization gate.',
+          ? `OPENAI_API_KEY configured for the separately billed Responses API mode. ${authGateNote} Live reachability remains unverified until invoked.`
+          : 'Connect ChatGPT plan access in the local AI Control Center, or configure OPENAI_API_KEY for separately billed API access. Caller authorization is required for external review routes.',
         fallbackModeLabel: 'Manual ChatGPT Packet Exchange (Export / Import JSON)',
         costOrBillingDisclosure:
-          'Uses authorized OpenAI Responses API credential or manual ChatGPT packet exchange.',
+          'Select ChatGPT plan usage (local SIWC) or separately billed OpenAI API key mode for each request. A selected mode never falls back to the other.',
       },
       claude: {
         providerId: 'claude',

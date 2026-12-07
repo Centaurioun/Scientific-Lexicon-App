@@ -121,7 +121,6 @@ export const StudioAdvisoryConsentEnvelopeSchema = z
     userConsented: z.literal(true),
     digestVersion: z.literal(STUDIO_ADVISORY_DIGEST_VERSION),
     payloadDigest: z.string().regex(/^[a-f0-9]{64}$/),
-    oauthAccessToken: z.string().min(1).max(4096).optional(),
   })
   .strict();
 
@@ -155,7 +154,6 @@ export const StudioContextualAdvisoryRequestSchema = z
       .max(MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT),
     digestVersion: z.literal(STUDIO_ADVISORY_DIGEST_VERSION).optional(),
     payloadDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-    oauthAccessToken: z.string().min(1).max(4096).optional(),
   })
   .strict()
   .superRefine(validateCanonicalAdvisoryModeAndSpans);

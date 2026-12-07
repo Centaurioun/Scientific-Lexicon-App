@@ -1,0 +1,216 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { useAiSession } from '@/features/ai-session/AiSessionProvider';
+
+interface SiwcAccount {
+  readonly accountRef: string;
+  readonly connectedPreviously: boolean;
+  readonly lastValidatedAt: string;
+}
+
+interface SiwcModel {
+  readonly id: string;
+  readonly displayName: string;
+}
+
+interface SiwcStatus {
+  readonly ok: boolean;
+  readonly localRuntimeEnabled: boolean;
+  readonly localUsePathAvailable: boolean;
+  readonly eligibilityNotice: string | null;
+  readonly accounts: readonly SiwcAccount[];
+  readonly connection: {
+    readonly authenticated: boolean;
+    readonly planUsageEnabled: boolean;
+    readonly accountRef: string | null;
+    readonly accessTokenExpiresAt: string | null;
+    readonly accessTokenFresh: boolean;
+    readonly models: readonly SiwcModel[];
+    readonly modelsFetchedAt: string | null;
+    readonly lastSuccessfulRequestIso: string | null;
+  };
+}
+
+const LOCAL_HEADER = { 'x-termforge-local-model-request': '1' };
+
+export function LocalChatgptConnectionCard() {
+  const { locale } = useUiLocale();
+  const { refreshProviderStatus } = useAiSession();
+  const tr = locale === 'tr';
+  const [status, setStatus] = useState<SiwcStatus | null>(null);
+  const [accountRef, setAccountRef] = useState('');
+  const [modelId, setModelId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  const refresh = useCallback(async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-auth/chatgpt/status', {
+        method: 'GET',
+        headers: LOCAL_HEADER,
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const data = await response.json() as SiwcStatus & { message?: string };
+      if (!response.ok || !data.ok) throw new Error(data.message || 'Local connection status is unavailable.');
+      setStatus(data);
+      setAccountRef((current) => current || data.connection.accountRef || '');
+      setModelId((current) => current || data.connection.models[0]?.id || '');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Local connection status is unavailable.');
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    const query = new URLSearchParams(window.location.search).get('chatgpt');
+    if (query === 'connected') setMessage(tr ? 'ChatGPT hesabı bağlandı.' : 'ChatGPT account connected.');
+    else if (query === 'permission-needed') setMessage(tr ? 'Giriş başarılı; plan kullanımı izni verilmedi.' : 'Signed in; ChatGPT plan use was not granted.');
+    else if (query === 'cancelled') setMessage(tr ? 'Giriş iptal edildi.' : 'Sign-in was cancelled.');
+    else if (query === 'failed' || query === 'expired' || query === 'unavailable') setError(tr ? 'ChatGPT bağlantısı tamamlanamadı. Durumu yenileyip tekrar deneyin.' : 'ChatGPT connection did not complete. Refresh status and try again.');
+  }, [refresh, tr]);
+
+  const beginSignIn = async () => {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/ai-auth/chatgpt/start', {
+        method: 'POST',
+        headers: { ...LOCAL_HEADER, 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({ accountRef: accountRef || null }),
+      });
+      const data = await response.json() as { ok?: boolean; authorizationUrl?: string; message?: string };
+      if (!response.ok || !data.ok || !data.authorizationUrl) throw new Error(data.message || 'ChatGPT sign-in could not start.');
+      window.location.assign(data.authorizationUrl);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'ChatGPT sign-in could not start.');
+      setBusy(false);
+    }
+  };
+
+  const refreshModels = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-auth/chatgpt/models', {
+        method: 'POST',
+        headers: LOCAL_HEADER,
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const data = await response.json() as { ok?: boolean; models?: readonly SiwcModel[]; message?: string };
+      if (!response.ok || !data.ok || !data.models) throw new Error(data.message || 'ChatGPT model list could not be refreshed.');
+      setStatus((current) => current ? { ...current, connection: { ...current.connection, models: data.models!, modelsFetchedAt: new Date().toISOString() } } : current);
+      setModelId((current) => current || data.models![0]?.id || '');
+      setMessage(tr ? 'Modeller imzalı hesaptan yenilendi.' : 'Models refreshed from the signed-in account.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'ChatGPT model list could not be refreshed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const response = await fetch('/api/ai-auth/chatgpt/test', {
+        method: 'POST',
+        headers: { ...LOCAL_HEADER, 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        body: JSON.stringify({ modelId }),
+      });
+      const data = await response.json() as { ok?: boolean; message?: string };
+      if (!response.ok || !data.ok) throw new Error(data.message || 'ChatGPT plan test did not complete.');
+      setMessage(tr ? 'ChatGPT plan bağlantısı yanıt verdi.' : 'ChatGPT plan connection completed a response.');
+      await refresh();
+      await refreshProviderStatus();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'ChatGPT plan test did not complete.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/ai-auth/chatgpt/disconnect', {
+        method: 'POST',
+        headers: LOCAL_HEADER,
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const data = await response.json() as { ok?: boolean; message?: string };
+      if (!response.ok || !data.ok) throw new Error(data.message || 'ChatGPT disconnect did not complete.');
+      setMessage(tr ? 'Bu sunucu oturumundaki ChatGPT erişimi kaldırıldı.' : 'ChatGPT access was cleared from this server session.');
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'ChatGPT disconnect did not complete.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const connected = Boolean(status?.connection.authenticated);
+  const planReady = Boolean(status?.connection.planUsageEnabled);
+  const models = status?.connection.models ?? [];
+
+  return (
+    <section className="stack-sm" data-testid="local-chatgpt-connection-card" style={{ padding: '0.75rem', background: '#fff', border: '1px solid var(--d-border)', borderRadius: '6px' }}>
+      <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+        <div>
+          <strong>{tr ? 'ChatGPT planı · yerel bağlantı' : 'ChatGPT plan · local connection'}</strong>
+          <div className="small muted">{tr ? 'Yerel TermForge sürecinden resmi Sign in with ChatGPT. API anahtarı kullanmaz.' : 'Official Sign in with ChatGPT from the local TermForge process. Does not use an API key.'}</div>
+        </div>
+        <span className={connected ? 'tag tag-green' : 'tag'}>{connected ? (tr ? 'Oturum açıldı' : 'Signed in') : (tr ? 'Bağlı değil' : 'Not connected')}</span>
+      </div>
+      <p className="small muted" style={{ margin: 0 }}>
+        {tr
+          ? 'ChatGPT plan kullanımı, API faturalandırmasından ayrıdır. Kullanılabilir modeller ve doğrudan plan erişimi yalnızca hesap yanıtı ve verilen izinlerle doğrulanır; kullanım sınırları ve erişim garantisi verilmez.'
+          : 'ChatGPT plan usage is separate from API billing. Available models and direct plan access are verified only from the account response and granted scopes; usage limits and availability are not guaranteed.'}
+      </p>
+      {status?.eligibilityNotice && <div className="banner banner-warning small" role="status">{status.eligibilityNotice}</div>}
+      {connected && <dl className="settings-status-list">
+        <dt>{tr ? 'Plan kullanımı izni' : 'Plan use permission'}</dt><dd>{planReady ? (tr ? 'Verildi' : 'Granted') : (tr ? 'Verilmedi' : 'Not granted')}</dd>
+        <dt>{tr ? 'Erişim belirteci' : 'Access token'}</dt><dd>{status?.connection.accessTokenFresh ? (tr ? 'Etkin' : 'Fresh') : (tr ? 'Yenilenmesi gerekiyor' : 'Needs refresh')}</dd>
+        <dt>{tr ? 'Son model listesi' : 'Model catalogue'}</dt><dd>{models.length ? `${models.length} ${tr ? 'hesap modeli' : 'account models'}` : (tr ? 'Henüz alınmadı' : 'Not fetched yet')}</dd>
+        <dt>{tr ? 'Son başarılı test' : 'Last successful test'}</dt><dd>{status?.connection.lastSuccessfulRequestIso ?? (tr ? 'Henüz test edilmedi' : 'Not tested')}</dd>
+      </dl>}
+      {Boolean(status?.accounts.length) && <label className="small">
+        {tr ? 'Kayıtlı hesap bağlantısı' : 'Saved account registration'}
+        <select className="input" value={accountRef} onChange={(event) => setAccountRef(event.target.value)} style={{ width: '100%' }}>
+          <option value="">{tr ? 'Yeni hesap veya çalışma alanı' : 'New account or workspace'}</option>
+          {status?.accounts.map((account) => <option key={account.accountRef} value={account.accountRef}>{tr ? 'Daha önce bağlanan hesap' : 'Previously connected account'} · {new Date(account.lastValidatedAt).toLocaleDateString()}</option>)}
+        </select>
+      </label>}
+      {connected && <div className="row-inline" style={{ flexWrap: 'wrap' }}>
+        <button className="btn btn-sm" type="button" disabled={busy || !planReady} onClick={() => void refreshModels()}>{tr ? 'Modelleri yenile' : 'Refresh models'}</button>
+        {models.length > 0 && <select className="input" aria-label={tr ? 'ChatGPT modeli' : 'ChatGPT model'} value={modelId} onChange={(event) => setModelId(event.target.value)}>
+          {models.map((model) => <option key={model.id} value={model.id}>{model.displayName}</option>)}
+        </select>}
+        <button className="btn btn-sm" type="button" disabled={busy || !planReady || !modelId} onClick={() => void testConnection()}>{tr ? 'Bağlantıyı test et' : 'Test connection'}</button>
+        <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void disconnect()}>{tr ? 'Bu oturumdan ayır' : 'Disconnect this session'}</button>
+      </div>}
+      <div className="row-inline" style={{ flexWrap: 'wrap' }}>
+        {!connected && <button className="btn btn-sm btn-primary" type="button" disabled={busy || !status?.localRuntimeEnabled || !status.localUsePathAvailable} onClick={() => void beginSignIn()}>{busy ? (tr ? 'Bekleyin…' : 'Please wait…') : (tr ? 'ChatGPT ile devam et' : 'Continue with ChatGPT')}</button>}
+        <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void refresh()}>{tr ? 'Durumu yenile' : 'Refresh status'}</button>
+      </div>
+      {message && <div className="small" role="status">{message}</div>}
+      {error && <div className="banner banner-warning small" role="alert">{error}</div>}
+    </section>
+  );
+}

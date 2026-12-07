@@ -15,6 +15,8 @@ import {
   validateDiscoverAiReviewRequest,
   verifyAuthorizedExternalCaller,
 } from '@/server/ai-provider-transport';
+import { findSiwcSession } from '@/server/siwc/siwc-session-store';
+import { invokeSiwcJson } from '@/server/siwc/siwc-runtime';
 
 /**
  * PR08 & FC03 — Shared ChatGPT / OpenAI Responses API Integration
@@ -23,10 +25,29 @@ import {
  */
 
 export async function POST(req: NextRequest) {
-  const configuredDefaultModel = resolveConfiguredProviderDefaultModel('chatgpt-siwc');
-  const siwcClientId = process.env.OPENAI_SIWC_CLIENT_ID?.trim();
+  const requestedMode = req.headers.get('x-termforge-chatgpt-mode');
+  if (requestedMode !== 'chatgpt-plan' && requestedMode !== 'api-key') {
+    return NextResponse.json({
+      ok: false,
+      configured: Boolean(process.env.OPENAI_API_KEY?.trim()),
+      reachabilityStatus: 'auth-or-config-missing',
+      providerId: 'chatgpt-siwc',
+      modelId: resolveConfiguredProviderDefaultModel('chatgpt-siwc'),
+      errorCode: 'CHATGPT_CONNECTION_MODE_REQUIRED',
+      errorMessage: 'Choose ChatGPT plan usage or the separately billed OpenAI API key mode before sending a request.',
+      errorBoundary: 'app-route',
+    } satisfies ProviderReviewInvokeResponse, { status: 400 });
+  }
+  const siwcSession = findSiwcSession(req);
+  const useChatgptPlan = requestedMode === 'chatgpt-plan';
+  const configuredDefaultModel = useChatgptPlan
+    ? siwcSession?.selectedModelId ?? ''
+    : resolveConfiguredProviderDefaultModel('chatgpt-siwc');
   const openAiApiKey = process.env.OPENAI_API_KEY?.trim();
-  const hasAnyConfig = Boolean(siwcClientId || (openAiApiKey && openAiApiKey !== siwcClientId));
+  const hasOpenAiApiKey = Boolean(openAiApiKey);
+  const hasAnyConfig = useChatgptPlan
+    ? Boolean(siwcSession?.credentials)
+    : hasOpenAiApiKey;
 
   const authCheck = verifyAuthorizedExternalCaller(req);
   if (!authCheck.ok) {
@@ -46,6 +67,7 @@ export async function POST(req: NextRequest) {
   }
 
   if (!hasAnyConfig) {
+    const missingPlanSession = useChatgptPlan;
     return NextResponse.json(
       {
         ok: false,
@@ -53,18 +75,35 @@ export async function POST(req: NextRequest) {
         reachabilityStatus: 'auth-or-config-missing',
         providerId: 'chatgpt-siwc',
         modelId: configuredDefaultModel,
-        errorCode: 'CHATGPT_SIWC_CLIENT_UNCONFIGURED',
-        errorMessage:
-          'OpenAI provider credentials are not configured (requires server OPENAI_API_KEY or registered OPENAI_SIWC_CLIENT_ID with session OAuth token).',
-        setupInstructions:
-          'Configure OPENAI_API_KEY or an approved OpenAI Sign in with ChatGPT OAuth 2.0 + PKCE client ID (OPENAI_SIWC_CLIENT_ID) + session token, or use Manual ChatGPT Packet Exchange.',
+        errorCode: missingPlanSession ? 'SIWC_LOCAL_SESSION_REQUIRED' : 'OPENAI_API_KEY_MISSING',
+        errorMessage: missingPlanSession
+          ? 'ChatGPT plan mode was selected, but this local browser session has no active SIWC authorization. Reconnect in AI Control Center; no API billing fallback was attempted.'
+          : 'OpenAI API key mode was selected, but OPENAI_API_KEY is not configured. Connect ChatGPT plan access or use Manual Packet Exchange.',
+        setupInstructions: missingPlanSession
+          ? 'Sign in through the local AI Control Center and select a model. This mode never falls back to API billing.'
+          : 'Configure OPENAI_API_KEY only if API-billed access is intended, then choose API key mode explicitly.',
         errorBoundary: 'app-route',
       } satisfies ProviderReviewInvokeResponse,
       { status: 503 },
     );
   }
 
-  const defaultModelCheck = resolveStrictProviderModel(
+  if (useChatgptPlan && (!siwcSession?.credentials || !configuredDefaultModel)) {
+    return NextResponse.json({
+      ok: false,
+      configured: true,
+      reachabilityStatus: 'auth-or-config-missing',
+      providerId: 'chatgpt-siwc',
+      modelId: '',
+      errorCode: !siwcSession?.credentials ? 'SIWC_LOCAL_SESSION_REQUIRED' : 'SIWC_MODEL_NOT_SELECTED',
+      errorMessage: !siwcSession?.credentials
+        ? 'ChatGPT plan mode was selected, but this local session is unavailable. Reconnect; no API billing fallback was attempted.'
+        : 'Choose and test a model from the signed-in ChatGPT account catalogue in AI Control Center.',
+      errorBoundary: 'app-route',
+    } satisfies ProviderReviewInvokeResponse, { status: 409 });
+  }
+
+  const defaultModelCheck = useChatgptPlan ? { ok: true as const, modelId: configuredDefaultModel } : resolveStrictProviderModel(
     'chatgpt-siwc',
     undefined,
     configuredDefaultModel,
@@ -124,6 +163,7 @@ export async function POST(req: NextRequest) {
       rawBodyText: bodyRead.text,
       providerId: 'chatgpt-siwc',
       configuredDefaultModel,
+      ...(useChatgptPlan ? { dynamicAllowedModelIds: siwcSession!.credentials!.models.map((model) => model.id) } : {}),
     });
     if (!validated.ok) {
       return NextResponse.json(
@@ -142,10 +182,45 @@ export async function POST(req: NextRequest) {
     }
 
     const { request: body, modelId } = validated;
-    const credCheck = resolveProviderCredentialForExecution(
-      'chatgpt-siwc',
-      body.oauthAccessToken,
-    );
+    if (useChatgptPlan) {
+      const invoked = await invokeSiwcJson({
+        session: siwcSession!,
+        modelId,
+        prompt: buildProviderReviewPrompt(body.packet),
+        requestSignal: req.signal,
+      });
+      if (!invoked.ok) {
+        return NextResponse.json({
+          ok: false,
+          configured: true,
+          reachabilityStatus: 'unverified',
+          providerId: 'chatgpt-siwc',
+          modelId,
+          errorCode: invoked.errorCode,
+          errorMessage: invoked.message,
+          errorBoundary: 'upstream-provider',
+        } satisfies ProviderReviewInvokeResponse, { status: invoked.status });
+      }
+      const normalized = {
+        ...invoked.value,
+        schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+        packetDigest: body.packet.packetDigest,
+        providerId: 'chatgpt-siwc',
+        modelId,
+        generatedAtIso: new Date().toISOString(),
+      };
+      recordProviderSuccess('chatgpt-siwc');
+      return NextResponse.json({
+        ok: true,
+        configured: true,
+        reachabilityStatus: 'reachable',
+        providerId: 'chatgpt-siwc',
+        modelId,
+        rawResponseJson: JSON.stringify(normalized, null, 2),
+      } satisfies ProviderReviewInvokeResponse);
+    }
+
+    const credCheck = resolveProviderCredentialForExecution('chatgpt-siwc');
     if (!credCheck.ok) {
       return NextResponse.json(
         {

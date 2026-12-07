@@ -13,6 +13,8 @@ import {
   validateStudioAdvisoryEnvelopeRequest,
   verifyAuthorizedExternalCaller,
 } from '@/server/ai-provider-transport';
+import { invokeSiwcJson } from '@/server/siwc/siwc-runtime';
+import { findSiwcSession } from '@/server/siwc/siwc-session-store';
 
 const MAX_STUDIO_ADVISORY_HTTP_BODY_BYTES = 32 * 1024; // 32 KiB bounded
 
@@ -47,9 +49,7 @@ function buildStudioContextualPrompt(req: StudioAdvisoryCanonicalPayload): strin
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
-  const initialAuth = verifyAuthorizedExternalCaller(request, {
-    allowAiStudioBuiltInGemini: true,
-  });
+  const initialAuth = verifyAuthorizedExternalCaller(request);
   if (!initialAuth.ok) {
     return NextResponse.json(
       {
@@ -75,8 +75,24 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
+  let rawRequest: unknown;
+  try { rawRequest = JSON.parse(bodyRead.text) as unknown; } catch { rawRequest = null; }
+  const envelope = typeof rawRequest === 'object' && rawRequest !== null ? rawRequest as Record<string, unknown> : {};
+  const nestedPayload = typeof envelope.payload === 'object' && envelope.payload !== null ? envelope.payload as Record<string, unknown> : envelope;
+  const requestedProvider = nestedPayload.provider;
+  const requestedMode = request.headers.get('x-termforge-chatgpt-mode');
+  const siwcSession = requestedProvider === 'chatgpt-siwc' ? findSiwcSession(request) : null;
+  const useChatgptPlan = requestedProvider === 'chatgpt-siwc' && requestedMode === 'chatgpt-plan';
+  if (requestedProvider === 'chatgpt-siwc' && requestedMode !== 'chatgpt-plan' && requestedMode !== 'api-key') {
+    return NextResponse.json({ ok: false, errorCode: 'CHATGPT_CONNECTION_MODE_REQUIRED', errorMessage: 'Choose ChatGPT plan usage or the separately billed OpenAI API key mode before sending a request.', errorBoundary: 'app-route' }, { status: 400 });
+  }
+  if (useChatgptPlan && (!siwcSession?.credentials || !siwcSession.selectedModelId)) {
+    return NextResponse.json({ ok: false, errorCode: 'SIWC_LOCAL_SESSION_REQUIRED', errorMessage: 'ChatGPT plan mode was selected, but this local browser session has no active model-tested SIWC authorization. Reconnect; no API billing fallback was attempted.', errorBoundary: 'app-route' }, { status: 409 });
+  }
+
   const validated = await validateStudioAdvisoryEnvelopeRequest({
     rawBodyText: bodyRead.text,
+    ...(useChatgptPlan ? { dynamicAllowedModelIds: siwcSession!.credentials!.models.map((model) => model.id) } : {}),
   });
   if (!validated.ok) {
     return NextResponse.json(
@@ -90,12 +106,12 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  const { payload, modelId, suppliedDigest, computedDigest, oauthAccessToken } = validated;
+  const { payload, modelId, suppliedDigest, computedDigest } = validated;
 
   const callerAuth =
     payload.provider === 'gemini'
       ? initialAuth
-      : verifyAuthorizedExternalCaller(request, { allowAiStudioBuiltInGemini: false });
+      : verifyAuthorizedExternalCaller(request);
   if (!callerAuth.ok) {
     return NextResponse.json(
       {
@@ -108,8 +124,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     );
   }
 
-  const credCheck = resolveProviderCredentialForExecution(payload.provider, oauthAccessToken);
-  if (!credCheck.ok) {
+  const credCheck = useChatgptPlan ? null : resolveProviderCredentialForExecution(payload.provider);
+  if (credCheck && !credCheck.ok) {
     return NextResponse.json(
       {
         ok: false,
@@ -163,29 +179,31 @@ export async function POST(request: Request): Promise<NextResponse> {
   const prompt = buildStudioContextualPrompt(payload);
 
   try {
-    const invoked = await invokeApprovedProviderJsonPrompt({
-      provider: payload.provider,
-      modelId,
-      prompt,
-      credential: credCheck.credential,
-      requestSignal: request.signal,
-      maxOutputTokens: payload.provider === 'gemini' ? undefined : 1024,
-    });
+    const invoked = useChatgptPlan
+      ? await invokeSiwcJson({ session: siwcSession!, modelId, prompt, requestSignal: request.signal })
+      : await invokeApprovedProviderJsonPrompt({
+          provider: payload.provider,
+          modelId,
+          prompt,
+          credential: credCheck && credCheck.ok ? credCheck.credential : { bearerOrKey: '', authKind: 'server-api-key' },
+          requestSignal: request.signal,
+          maxOutputTokens: payload.provider === 'gemini' ? undefined : 1024,
+        });
 
     if (!invoked.ok) {
       return NextResponse.json(
         {
           ok: false,
-          errorCode: invoked.errorCode,
-          errorMessage: invoked.errorMessage,
-          errorBoundary: invoked.errorBoundary,
+          errorCode: 'status' in invoked ? invoked.errorCode : invoked.errorCode,
+          errorMessage: 'message' in invoked ? invoked.message : invoked.errorMessage,
+          errorBoundary: 'httpStatus' in invoked ? invoked.errorBoundary : 'upstream-provider',
         },
-        { status: invoked.httpStatus },
+        { status: 'status' in invoked ? invoked.status : invoked.httpStatus },
       );
     }
 
     const grounded = evaluateAndGroundStudioAdvisoryItems(
-      invoked.parsedJson,
+      'value' in invoked ? invoked.value : invoked.parsedJson,
       payload,
       payload.provider,
       modelId,

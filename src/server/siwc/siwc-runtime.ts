@@ -1,0 +1,637 @@
+import { createPublicKey, randomUUID, verify as verifySignature } from 'node:crypto';
+import { saveSiwcAccountRegistration } from './siwc-metadata';
+import {
+  filterSiwcListedModels,
+  hasChatgptPlanScope,
+  parseGrantedScopes,
+  parseSiwcSseText,
+  SIWC_CALLBACK_PATH,
+  SIWC_MODELS_URL,
+  SIWC_RESOURCE,
+  SIWC_RESPONSES_URL,
+  SIWC_TOKEN_URL,
+  validateSiwcCallback,
+  type SiwcListedModel,
+} from './siwc-core';
+import type { SiwcLocalSession, SiwcRamCredentials } from './siwc-session-store';
+
+const DISCOVERY_URL = 'https://auth.openai.com/.well-known/openid-configuration';
+const MAX_JSON_RESPONSE_BYTES = 128 * 1024;
+const MAX_SSE_RESPONSE_BYTES = 2 * 1024 * 1024;
+const FETCH_TIMEOUT_MS = 20_000;
+const ACCESS_TOKEN_REFRESH_SKEW_MS = 60_000;
+
+interface OpenIdConfiguration {
+  readonly issuer: string;
+  readonly jwks_uri: string;
+  readonly revocation_endpoint?: string;
+}
+
+interface JsonFetchResult {
+  readonly ok: true;
+  readonly status: number;
+  readonly data: Record<string, unknown>;
+  readonly headers: Headers;
+}
+
+interface SafeFetchFailure {
+  readonly ok: false;
+  readonly status: number;
+  readonly code: string;
+  readonly message: string;
+}
+
+type FetchJsonResult = JsonFetchResult | SafeFetchFailure;
+
+interface ValidatedIdentity {
+  readonly subject: string;
+}
+
+let openIdConfiguration: OpenIdConfiguration | null = null;
+let openIdConfigurationExpiresAt = 0;
+let cachedJwks: readonly Record<string, unknown>[] = [];
+let cachedJwksExpiresAt = 0;
+const refreshPromises = new Map<SiwcRamCredentials, Promise<SiwcRamCredentials>>();
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function safeProviderCode(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length < 1) return null;
+  return /^[a-zA-Z0-9_.-]{1,120}$/.test(value) ? value : 'PROVIDER_ERROR';
+}
+
+function createTimedSignal(requestSignal?: AbortSignal): { signal: AbortSignal; clear: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Provider request timed out.')), FETCH_TIMEOUT_MS);
+  const abortFromRequest = () => controller.abort(requestSignal?.reason);
+  if (requestSignal?.aborted) abortFromRequest();
+  else requestSignal?.addEventListener('abort', abortFromRequest, { once: true });
+  return {
+    signal: controller.signal,
+    clear: () => {
+      clearTimeout(timer);
+      requestSignal?.removeEventListener('abort', abortFromRequest);
+    },
+  };
+}
+
+async function readResponseTextBounded(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return '';
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let result = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new Error('Provider response exceeded its size limit.');
+    }
+    result += decoder.decode(value, { stream: true });
+  }
+  result += decoder.decode();
+  return result;
+}
+
+async function fetchJson(
+  url: string,
+  init: RequestInit,
+  maxBytes = MAX_JSON_RESPONSE_BYTES,
+): Promise<FetchJsonResult> {
+  const timed = createTimedSignal(init.signal ?? undefined);
+  try {
+    const response = await fetch(url, {
+      ...init,
+      signal: timed.signal,
+      redirect: 'error',
+      cache: 'no-store',
+    });
+    const text = await readResponseTextBounded(response, maxBytes);
+    let data: unknown;
+    try {
+      data = JSON.parse(text) as unknown;
+    } catch {
+      return { ok: false, status: response.status, code: 'NON_JSON_RESPONSE', message: 'Provider returned an unreadable response.' };
+    }
+    if (!isRecord(data)) {
+      return { ok: false, status: response.status, code: 'INVALID_RESPONSE', message: 'Provider returned an invalid response.' };
+    }
+    if (!response.ok) {
+      const nestedError = isRecord(data.error) ? data.error : data;
+      const code = safeProviderCode(nestedError.code) ?? `HTTP_${response.status}`;
+      return {
+        ok: false,
+        status: response.status,
+        code,
+        message: response.status === 401 || response.status === 403
+          ? 'OpenAI did not authorize this request. Check the selected account and granted plan permission.'
+          : `OpenAI request was not completed (HTTP ${response.status}).`,
+      };
+    }
+    return { ok: true, status: response.status, data, headers: response.headers };
+  } catch (error) {
+    return {
+      ok: false,
+      status: 502,
+      code: timed.signal.aborted ? 'REQUEST_INTERRUPTED' : 'PROVIDER_UNREACHABLE',
+      message: timed.signal.aborted
+        ? 'OpenAI request was interrupted or timed out; no automatic retry was made.'
+        : 'OpenAI could not be reached. Check the network and try again.',
+    };
+  } finally {
+    timed.clear();
+  }
+}
+
+async function getOpenIdConfiguration(): Promise<OpenIdConfiguration> {
+  if (openIdConfiguration && openIdConfigurationExpiresAt > Date.now()) return openIdConfiguration;
+  const response = await fetchJson(DISCOVERY_URL, { method: 'GET', headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new Error('Could not load OpenAI identity verification metadata.');
+  const issuer = response.data.issuer;
+  const jwksUri = response.data.jwks_uri;
+  const revocationEndpoint = response.data.revocation_endpoint;
+  if (issuer !== 'https://auth.openai.com' || typeof jwksUri !== 'string') {
+    throw new Error('OpenAI identity metadata failed issuer or JWKS validation.');
+  }
+  const jwksUrl = new URL(jwksUri);
+  if (jwksUrl.protocol !== 'https:' || jwksUrl.origin !== 'https://auth.openai.com') {
+    throw new Error('OpenAI identity metadata contains a disallowed JWKS origin.');
+  }
+  let revocationUrl: string | undefined;
+  if (typeof revocationEndpoint === 'string') {
+    const parsed = new URL(revocationEndpoint);
+    if (parsed.protocol === 'https:' && parsed.origin === 'https://auth.openai.com') {
+      revocationUrl = parsed.toString();
+    }
+  }
+  openIdConfiguration = {
+    issuer,
+    jwks_uri: jwksUrl.toString(),
+    ...(revocationUrl ? { revocation_endpoint: revocationUrl } : {}),
+  };
+  openIdConfigurationExpiresAt = Date.now() + 60 * 60 * 1000;
+  return openIdConfiguration;
+}
+
+async function getOpenAiJwks(): Promise<readonly Record<string, unknown>[]> {
+  if (cachedJwks.length > 0 && cachedJwksExpiresAt > Date.now()) return cachedJwks;
+  const configuration = await getOpenIdConfiguration();
+  const response = await fetchJson(configuration.jwks_uri, { method: 'GET', headers: { Accept: 'application/json' } });
+  if (!response.ok || !Array.isArray(response.data.keys)) {
+    throw new Error('OpenAI identity signing keys could not be loaded.');
+  }
+  const keys = response.data.keys.filter(isRecord);
+  if (keys.length === 0 || keys.length > 50) throw new Error('OpenAI identity signing keys failed validation.');
+  cachedJwks = keys;
+  cachedJwksExpiresAt = Date.now() + 60 * 60 * 1000;
+  return cachedJwks;
+}
+
+function base64UrlJson(value: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8')) as unknown;
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+async function validateIdToken(
+  idToken: string,
+  params: { readonly clientId: string; readonly nonce?: string },
+): Promise<ValidatedIdentity> {
+  if (idToken.length > 32_000) throw new Error('OpenAI ID token exceeded its size limit.');
+  const segments = idToken.split('.');
+  if (segments.length !== 3 || segments.some((segment) => !segment)) throw new Error('OpenAI ID token is malformed.');
+  const header = base64UrlJson(segments[0]!);
+  const claims = base64UrlJson(segments[1]!);
+  if (!header || !claims || header.alg !== 'RS256' || typeof header.kid !== 'string') {
+    throw new Error('OpenAI ID token signing metadata is invalid.');
+  }
+  const jwks = await getOpenAiJwks();
+  const key = jwks.find((candidate) => candidate.kid === header.kid && candidate.kty === 'RSA' && candidate.alg === 'RS256');
+  if (!key) throw new Error('OpenAI ID token signing key was not found.');
+  let publicKey;
+  try {
+    publicKey = createPublicKey({ key, format: 'jwk' });
+  } catch {
+    throw new Error('OpenAI ID token public key failed validation.');
+  }
+  const validSignature = verifySignature(
+    'RSA-SHA256',
+    Buffer.from(`${segments[0]}.${segments[1]}`, 'ascii'),
+    publicKey,
+    Buffer.from(segments[2]!, 'base64url'),
+  );
+  if (!validSignature) throw new Error('OpenAI ID token signature is invalid.');
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const audience = claims.aud;
+  const audienceMatches = typeof audience === 'string'
+    ? audience === params.clientId
+    : Array.isArray(audience) && audience.includes(params.clientId);
+  if (
+    claims.iss !== 'https://auth.openai.com' ||
+    !audienceMatches ||
+    (Array.isArray(audience) && audience.length > 1 && claims.azp !== params.clientId) ||
+    typeof claims.exp !== 'number' ||
+    claims.exp <= nowSeconds ||
+    typeof claims.sub !== 'string' ||
+    claims.sub.length < 1 ||
+    claims.sub.length > 512 ||
+    /[\u0000-\u001f\u007f]/.test(claims.sub) ||
+    (params.nonce !== undefined && claims.nonce !== params.nonce)
+  ) {
+    throw new Error('OpenAI ID token claims did not match the pending account authorization.');
+  }
+  return { subject: claims.sub };
+}
+
+async function exchangeAuthorizationCode(params: {
+  readonly code: string;
+  readonly clientId: string;
+  readonly codeVerifier: string;
+  readonly redirectUri: string;
+}): Promise<FetchJsonResult> {
+  const form = new URLSearchParams({
+    grant_type: 'authorization_code',
+    client_id: params.clientId,
+    code: params.code,
+    code_verifier: params.codeVerifier,
+    redirect_uri: params.redirectUri,
+    resource: SIWC_RESOURCE,
+  });
+  return fetchJson(SIWC_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: form.toString(),
+  });
+}
+
+function tokenValues(data: Record<string, unknown>, previous?: SiwcRamCredentials): {
+  readonly accessToken: string;
+  readonly refreshToken: string;
+  readonly idToken: string;
+  readonly expiresAtMs: number;
+  readonly scopes: ReadonlySet<string>;
+} {
+  const accessToken = data.access_token;
+  const refreshToken = data.refresh_token ?? previous?.refreshToken;
+  const idToken = data.id_token ?? previous?.idToken;
+  const expiresIn = data.expires_in;
+  if (
+    typeof accessToken !== 'string' || accessToken.length < 1 || accessToken.length > 16_384 ||
+    typeof refreshToken !== 'string' || refreshToken.length < 1 || refreshToken.length > 16_384 ||
+    typeof idToken !== 'string' || idToken.length < 1 || idToken.length > 32_000 ||
+    data.token_type !== 'Bearer' ||
+    typeof expiresIn !== 'number' || !Number.isFinite(expiresIn) || expiresIn < 30 || expiresIn > 86_400
+  ) {
+    throw new Error('OpenAI token response failed required credential validation.');
+  }
+  const scopes = typeof data.scope === 'string' ? parseGrantedScopes(data.scope) : previous?.scopes ?? new Set<string>();
+  return { accessToken, refreshToken, idToken, expiresAtMs: Date.now() + expiresIn * 1000, scopes };
+}
+
+export type SiwcOperationResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly status: number; readonly errorCode: string; readonly message: string };
+
+export async function finishSiwcAuthorization(params: {
+  readonly session: SiwcLocalSession;
+  readonly query: URLSearchParams;
+}): Promise<SiwcOperationResult<{ readonly authenticated: true; readonly planUsageEnabled: boolean; readonly accountRef: string }>> {
+  const pending = params.session.pendingAuthorization;
+  const expectedEpoch = params.session.pendingAuthorizationEpoch;
+  if (!pending || expectedEpoch === null || params.session.exchangeInFlight) {
+    return { ok: false, status: 400, errorCode: 'NO_PENDING_AUTHORIZATION', message: 'There is no active sign-in attempt for this local session.' };
+  }
+  const callback = validateSiwcCallback({ query: params.query, pending });
+  if (!callback.ok) {
+    params.session.pendingAuthorization = null;
+    params.session.pendingAuthorizationEpoch = null;
+    return { ok: false, status: callback.errorCode === 'AUTHORIZATION_DENIED' ? 400 : 400, errorCode: callback.errorCode, message: 'Sign-in did not complete. Return to AI settings and try again.' };
+  }
+
+  params.session.pendingAuthorization = null;
+  params.session.pendingAuthorizationEpoch = null;
+  params.session.exchangeInFlight = true;
+  try {
+    const tokenResponse = await exchangeAuthorizationCode({
+      code: callback.code,
+      clientId: callback.issuedClientId,
+      codeVerifier: callback.codeVerifier,
+      redirectUri: callback.redirectUri,
+    });
+    if (!tokenResponse.ok) {
+      return { ok: false, status: tokenResponse.status === 400 ? 400 : 502, errorCode: tokenResponse.code, message: tokenResponse.message };
+    }
+    const tokens = tokenValues(tokenResponse.data);
+    const identity = await validateIdToken(tokens.idToken, { clientId: callback.issuedClientId, nonce: callback.nonce });
+    if (expectedEpoch !== params.session.credentialEpoch) {
+      return { ok: false, status: 409, errorCode: 'STALE_AUTHORIZATION', message: 'This sign-in completed after the local connection changed. Start sign-in again.' };
+    }
+
+    const previousRegistration = params.session.accounts.find((account) => account.accountRef === callback.accountRef);
+    if (previousRegistration && previousRegistration.subject !== identity.subject) {
+      return { ok: false, status: 409, errorCode: 'ACCOUNT_MISMATCH', message: 'The validated ChatGPT identity did not match the selected saved account.' };
+    }
+    const registration = await saveSiwcAccountRegistration({
+      accountRef: callback.accountRef ?? randomUUID(),
+      subject: identity.subject,
+      clientId: callback.issuedClientId,
+      firstRegisteredAt: previousRegistration?.firstRegisteredAt,
+      lastValidatedAt: new Date().toISOString(),
+    });
+
+    if (expectedEpoch !== params.session.credentialEpoch) {
+      return { ok: false, status: 409, errorCode: 'STALE_AUTHORIZATION', message: 'This sign-in completed after the local connection changed. Start sign-in again.' };
+    }
+    params.session.accounts = [...params.session.accounts.filter((account) => account.accountRef !== registration.accountRef), registration];
+    params.session.credentialEpoch += 1;
+    params.session.credentials = {
+      accountRef: registration.accountRef,
+      subject: identity.subject,
+      clientId: callback.issuedClientId,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      idToken: tokens.idToken,
+      scopes: tokens.scopes,
+      expiresAtMs: tokens.expiresAtMs,
+      credentialEpoch: params.session.credentialEpoch,
+      models: [],
+      modelsFetchedAt: null,
+      lastSuccessAt: null,
+    };
+    return {
+      ok: true,
+      value: {
+        authenticated: true,
+        planUsageEnabled: hasChatgptPlanScope(tokens.scopes),
+        accountRef: registration.accountRef,
+      },
+    };
+  } catch {
+    return { ok: false, status: 502, errorCode: 'IDENTITY_VALIDATION_FAILED', message: 'OpenAI sign-in could not be validated. No connection was activated.' };
+  } finally {
+    params.session.exchangeInFlight = false;
+  }
+}
+
+export async function ensureFreshSiwcCredentials(session: SiwcLocalSession): Promise<SiwcOperationResult<SiwcRamCredentials>> {
+  const current = session.credentials;
+  if (!current) return { ok: false, status: 401, errorCode: 'CHATGPT_SIGN_IN_REQUIRED', message: 'Connect a ChatGPT account before using plan access.' };
+  if (current.expiresAtMs > Date.now() + ACCESS_TOKEN_REFRESH_SKEW_MS) return { ok: true, value: current };
+  const existing = refreshPromises.get(current);
+  if (existing) {
+    try {
+      const refreshed = await existing;
+      const live = session.credentials;
+      if (!live || live.credentialEpoch !== current.credentialEpoch || live.accountRef !== current.accountRef) {
+        return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
+      }
+      // Refresh tokens rotate. Copy the shared successful rotation into every
+      // waiting browser session still holding this account/epoch, while keeping
+      // each session's model list and request-success marker.
+      const next: SiwcRamCredentials = {
+        ...refreshed,
+        credentialEpoch: live.credentialEpoch,
+        models: live.models,
+        modelsFetchedAt: live.modelsFetchedAt,
+        lastSuccessAt: live.lastSuccessAt,
+      };
+      session.credentials = next;
+      return { ok: true, value: next };
+    } catch (error) {
+      return error instanceof RefreshCredentialError && error.terminal
+        ? { ok: false, status: 401, errorCode: 'CHATGPT_SIGN_IN_REQUIRED', message: 'The ChatGPT authorization expired. Sign in again.' }
+        : { ok: false, status: 503, errorCode: 'REFRESH_TEMPORARILY_FAILED', message: 'ChatGPT could not refresh the connection. Try again later.' };
+    }
+  }
+  const promise = refreshCredentials(current);
+  refreshPromises.set(current, promise);
+  try {
+    const refreshed = await promise;
+    if (session.credentials?.credentialEpoch !== current.credentialEpoch) {
+      return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during refresh.' };
+    }
+    const next: SiwcRamCredentials = { ...refreshed, credentialEpoch: current.credentialEpoch };
+    session.credentials = next;
+    return { ok: true, value: next };
+  } catch (error) {
+    if (error instanceof RefreshCredentialError && error.terminal) {
+      session.credentialEpoch += 1;
+      session.credentials = null;
+      return { ok: false, status: 401, errorCode: 'CHATGPT_SIGN_IN_REQUIRED', message: 'The ChatGPT authorization expired. Sign in again.' };
+    }
+    return { ok: false, status: 503, errorCode: 'REFRESH_TEMPORARILY_FAILED', message: 'ChatGPT could not refresh the connection. Try again later.' };
+  } finally {
+    refreshPromises.delete(current);
+  }
+}
+
+class RefreshCredentialError extends Error {
+  constructor(readonly terminal: boolean) { super(); }
+}
+
+async function refreshCredentials(current: SiwcRamCredentials): Promise<SiwcRamCredentials> {
+  const form = new URLSearchParams({
+    grant_type: 'refresh_token',
+    client_id: current.clientId,
+    refresh_token: current.refreshToken,
+    resource: SIWC_RESOURCE,
+  });
+  const response = await fetchJson(SIWC_TOKEN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    body: form.toString(),
+  });
+  if (!response.ok) {
+    if (['invalid_grant', 'invalid_refresh_token', 'token_expired', 'refresh_token_expired', 'refresh_token_invalidated', 'refresh_token_reused'].includes(response.code)) {
+      throw new RefreshCredentialError(true);
+    }
+    throw new RefreshCredentialError(false);
+  }
+  const tokens = tokenValues(response.data, current);
+  if (response.data.id_token) {
+    const identity = await validateIdToken(tokens.idToken, { clientId: current.clientId });
+    if (identity.subject !== current.subject) throw new RefreshCredentialError(true);
+  }
+  return {
+    ...current,
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    idToken: tokens.idToken,
+    scopes: tokens.scopes,
+    expiresAtMs: tokens.expiresAtMs,
+    models: current.models,
+    modelsFetchedAt: current.modelsFetchedAt,
+    lastSuccessAt: current.lastSuccessAt,
+  };
+}
+
+export async function fetchSiwcModels(session: SiwcLocalSession): Promise<SiwcOperationResult<{
+  readonly models: readonly SiwcListedModel[];
+  readonly fetchedAt: string;
+}>> {
+  const credential = await ensureFreshSiwcCredentials(session);
+  if (!credential.ok) return credential;
+  if (!hasChatgptPlanScope(credential.value.scopes)) {
+    return { ok: false, status: 403, errorCode: 'CHATGPT_PLAN_SCOPE_MISSING', message: 'This account is signed in but did not grant ChatGPT plan usage.' };
+  }
+  const response = await fetchJson(SIWC_MODELS_URL, {
+    method: 'GET',
+    headers: { Authorization: `Bearer ${credential.value.accessToken}`, Accept: 'application/json' },
+  });
+  if (!response.ok) return { ok: false, status: response.status, errorCode: response.code, message: response.message };
+  const models = filterSiwcListedModels(response.data);
+  const fetchedAt = new Date().toISOString();
+  session.credentials = { ...credential.value, models, modelsFetchedAt: fetchedAt };
+  return { ok: true, value: { models, fetchedAt } };
+}
+
+export async function invokeSiwcJson(params: {
+  readonly session: SiwcLocalSession;
+  readonly modelId: string;
+  readonly prompt: string;
+  readonly requestSignal?: AbortSignal;
+}): Promise<SiwcOperationResult<Record<string, unknown>>> {
+  const credential = await ensureFreshSiwcCredentials(params.session);
+  if (!credential.ok) return credential;
+  if (!hasChatgptPlanScope(credential.value.scopes)) {
+    return { ok: false, status: 403, errorCode: 'CHATGPT_PLAN_SCOPE_MISSING', message: 'This account is signed in but did not grant ChatGPT plan usage.' };
+  }
+  const listedModel = credential.value.models.find((model) => model.id === params.modelId);
+  if (!listedModel || !credential.value.modelsFetchedAt) {
+    return { ok: false, status: 400, errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG', message: 'Select a model from the current signed-in account catalogue.' };
+  }
+
+  const timed = createTimedSignal(params.requestSignal);
+  try {
+    const response = await fetch(SIWC_RESPONSES_URL, {
+      method: 'POST',
+      redirect: 'error',
+      cache: 'no-store',
+      headers: {
+        Authorization: `Bearer ${credential.value.accessToken}`,
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({
+        model: params.modelId,
+        input: [{ role: 'user', content: params.prompt }],
+        store: false,
+        stream: true,
+      }),
+      signal: timed.signal,
+    });
+    if (!response.ok) {
+      const text = await readResponseTextBounded(response, MAX_JSON_RESPONSE_BYTES).catch(() => '');
+      let errorCode: string | null = null;
+      try {
+        const parsed = JSON.parse(text) as unknown;
+        if (isRecord(parsed)) {
+          const nested = isRecord(parsed.error) ? parsed.error : parsed;
+          errorCode = safeProviderCode(nested.code);
+        }
+      } catch {
+        // Admission errors may not use the standard error object.
+      }
+      return {
+        ok: false,
+        status: response.status,
+        errorCode: errorCode ?? `HTTP_${response.status}`,
+        message: response.status === 429
+          ? 'ChatGPT plan usage is limited for this app right now. No retry was made.'
+          : response.status === 403
+            ? 'ChatGPT plan access is unavailable for this account, workspace, region, or request.'
+            : `ChatGPT plan request was rejected (HTTP ${response.status}).`,
+      };
+    }
+    if (!(response.headers.get('content-type') ?? '').toLowerCase().includes('text/event-stream')) {
+      await response.body?.cancel().catch(() => undefined);
+      return { ok: false, status: 502, errorCode: 'SIWC_STREAM_REQUIRED', message: 'OpenAI did not return the required streaming response.' };
+    }
+    const raw = await readResponseTextBounded(response, MAX_SSE_RESPONSE_BYTES);
+    const parsed = parseSiwcSseText(raw);
+    if (!parsed.completed || parsed.failed || parsed.incomplete) {
+      return {
+        ok: false,
+        status: 502,
+        errorCode: parsed.errorCode ?? (parsed.incomplete ? 'RESPONSE_INCOMPLETE' : 'STREAM_NOT_COMPLETED'),
+        message: 'ChatGPT did not complete the response. Partial model output was discarded; no automatic retry was made.',
+      };
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(parsed.text);
+    } catch {
+      return { ok: false, status: 502, errorCode: 'MALFORMED_MODEL_JSON', message: 'ChatGPT completed but returned invalid JSON. The result was discarded.' };
+    }
+    if (!isRecord(json)) {
+      return { ok: false, status: 502, errorCode: 'INVALID_MODEL_JSON_SHAPE', message: 'ChatGPT completed but returned an invalid JSON shape. The result was discarded.' };
+    }
+    const successAt = new Date().toISOString();
+    params.session.credentials = { ...credential.value, lastSuccessAt: successAt };
+    return { ok: true, value: json };
+  } catch {
+    return {
+      ok: false,
+      status: 502,
+      errorCode: timed.signal.aborted ? 'REQUEST_INTERRUPTED' : 'PROVIDER_UNREACHABLE',
+      message: timed.signal.aborted
+        ? 'ChatGPT inference was interrupted or timed out. Outcome is uncertain; no automatic retry was made.'
+        : 'ChatGPT could not be reached. Outcome is uncertain; no automatic retry was made.',
+    };
+  } finally {
+    timed.clear();
+  }
+}
+
+export async function revokeSiwcCredentials(credentials: SiwcRamCredentials): Promise<void> {
+  try {
+    const configuration = await getOpenIdConfiguration();
+    if (!configuration.revocation_endpoint) return;
+    const form = new URLSearchParams({
+      token: credentials.refreshToken,
+      token_type_hint: 'refresh_token',
+      client_id: credentials.clientId,
+    });
+    await fetch(configuration.revocation_endpoint, {
+      method: 'POST',
+      redirect: 'error',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form.toString(),
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+  } catch {
+    // Local sign-out still clears RAM. Provider-side revocation may be unavailable.
+  }
+}
+
+export function createLocalSiwcRedirectUri(origin: string): string {
+  const url = new URL(origin);
+  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.username || url.password) {
+    throw new Error('SIWC redirect URI must use the local http://127.0.0.1 origin.');
+  }
+  url.pathname = SIWC_CALLBACK_PATH;
+  url.search = '';
+  url.hash = '';
+  return url.toString();
+}
+
+export function newSiwcOperationId(): string {
+  return randomUUID();
+}
+
+export function resetSiwcRuntimeCachesForTests(): void {
+  openIdConfiguration = null;
+  openIdConfigurationExpiresAt = 0;
+  cachedJwks = [];
+  cachedJwksExpiresAt = 0;
+  refreshPromises.clear();
+}

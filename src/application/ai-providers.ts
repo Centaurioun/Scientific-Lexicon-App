@@ -25,8 +25,6 @@ export interface AiProviderCapabilityStatus {
   configured: boolean;
   callerAuthOpen?: boolean;
   hasServerCredential?: boolean;
-  siwcClientConfigured?: boolean;
-  requiresSessionOAuthToken?: boolean;
   authorizedEndpointEnabled?: boolean;
   reachabilityStatus: ProviderReachabilityStatus;
   lastSuccessfulRequestIso: string | null;
@@ -59,8 +57,6 @@ export interface ProviderReviewInvokeRequest {
   /** Optional explicit consent binding to plan digest and expected packet digest */
   planDigest?: string;
   expectedPacketDigest?: string;
-  /** Used only for PR08 Sign in with ChatGPT OAuth access token when SIWC is active */
-  oauthAccessToken?: string;
 }
 
 export interface ProviderReviewInvokeResponse {

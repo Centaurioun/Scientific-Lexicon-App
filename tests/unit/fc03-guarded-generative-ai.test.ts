@@ -23,7 +23,6 @@ import {
   createInitialAiSessionState,
   describeProviderConnectionBadge,
   setAiSessionCallerToken,
-  setAiSessionChatgptOauthToken,
 } from '@/features/ai-session/ai-session-store';
 import {
   createInitialAiReviewLedger,
@@ -137,64 +136,10 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
       'x-termforge-ai-token': SAMPLE_CALLER_TOKEN,
     });
 
-    state = setAiSessionChatgptOauthToken(state, 'oauth-session-tok-abc');
-    expect(state.sessionEpoch).toBe(2);
-
     state = clearAiSessionCredentials(state);
-    expect(state.sessionEpoch).toBe(3);
+    expect(state.sessionEpoch).toBe(2);
     expect(state.callerAccessToken).toBe('');
-    expect(state.chatgptOauthToken).toBe('');
     expect(buildCallerAuthHeaders(state.callerAccessToken)).toBeUndefined();
-
-    const siwcOnlyBadge = describeProviderConnectionBadge({
-      meta: {
-        providerId: 'chatgpt-siwc',
-        displayName: 'OpenAI ChatGPT (Responses API)',
-        configured: true,
-        callerAuthOpen: true,
-        hasServerCredential: false,
-        siwcClientConfigured: true,
-        requiresSessionOAuthToken: true,
-        authorizedEndpointEnabled: false,
-        reachabilityStatus: 'auth-or-config-missing',
-        lastSuccessfulRequestIso: null,
-        authMechanism: 'OAuth',
-        defaultModelId: 'gpt-4o-mini',
-        allowedModels: ['gpt-4o-mini'],
-        setupRequirementNote: 'SIWC only',
-        fallbackModeLabel: 'Manual',
-        costOrBillingDisclosure: 'None',
-      },
-      callerAccessToken: SAMPLE_CALLER_TOKEN,
-      chatgptOauthToken: '',
-    });
-    expect(siwcOnlyBadge.label).toContain('OAuth client only');
-    expect(siwcOnlyBadge.readyForDirectInvocation).toBe(false);
-
-    const siwcWithSessionTokenBadge = describeProviderConnectionBadge({
-      meta: {
-        providerId: 'chatgpt-siwc',
-        displayName: 'OpenAI ChatGPT (Responses API)',
-        configured: true,
-        callerAuthOpen: true,
-        hasServerCredential: false,
-        siwcClientConfigured: true,
-        requiresSessionOAuthToken: true,
-        authorizedEndpointEnabled: false,
-        reachabilityStatus: 'auth-or-config-missing',
-        lastSuccessfulRequestIso: null,
-        authMechanism: 'OAuth',
-        defaultModelId: 'gpt-4o-mini',
-        allowedModels: ['gpt-4o-mini'],
-        setupRequirementNote: 'SIWC only',
-        fallbackModeLabel: 'Manual',
-        costOrBillingDisclosure: 'None',
-      },
-      callerAccessToken: SAMPLE_CALLER_TOKEN,
-      chatgptOauthToken: 'oauth-session-tok-abc',
-    });
-    expect(siwcWithSessionTokenBadge.readyForDirectInvocation).toBe(true);
-    expect(siwcWithSessionTokenBadge.label).toContain('Reachability unverified');
 
     const withStatus = {
       ...state,
@@ -328,10 +273,9 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
     expect(res.status).toBe(200);
     const body = await res.json();
 
-    expect(body.providers['chatgpt-siwc'].configured).toBe(true);
+    expect(body.providers['chatgpt-siwc'].configured).toBe(false);
     expect(body.providers['chatgpt-siwc'].hasServerCredential).toBe(false);
-    expect(body.providers['chatgpt-siwc'].siwcClientConfigured).toBe(true);
-    expect(body.providers['chatgpt-siwc'].requiresSessionOAuthToken).toBe(true);
+    expect(body.providers['chatgpt-siwc'].reachabilityStatus).toBe('auth-or-config-missing');
     expect(body.providers['chatgpt-siwc'].authorizedEndpointEnabled).toBe(false);
     expect(body.providers['chatgpt-siwc'].reachabilityStatus).toBe('auth-or-config-missing');
 
@@ -476,8 +420,8 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
         }),
       }),
     );
-    expect(siwcNoTokenRes.status).toBe(401);
-    expect((await siwcNoTokenRes.json()).errorCode).toBe('CHATGPT_OAUTH_SESSION_REQUIRED');
+    expect(siwcNoTokenRes.status).toBe(400);
+    expect((await siwcNoTokenRes.json()).errorCode).toBe('CHATGPT_CONNECTION_MODE_REQUIRED');
 
     // 5. Passing OPENAI_SIWC_CLIENT_ID as oauthAccessToken must also fail closed
     const siwcClientIdAsTokenRes = await studioAdvisoryPost(
@@ -498,8 +442,8 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
         }),
       }),
     );
-    expect(siwcClientIdAsTokenRes.status).toBe(401);
-    expect((await siwcClientIdAsTokenRes.json()).errorCode).toBe('CHATGPT_OAUTH_SESSION_REQUIRED');
+    expect(siwcClientIdAsTokenRes.status).toBe(400);
+    expect((await siwcClientIdAsTokenRes.json()).errorCode).toBe('CHATGPT_CONNECTION_MODE_REQUIRED');
 
     // 6. Discover ChatGPT route also refuses client ID without session token
     const discoverPacketPlan = await buildDiscoverAiReviewPacketPlan({
@@ -569,8 +513,8 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
         }),
       }),
     );
-    expect(discoverSiwcRes.status).toBe(401);
-    expect((await discoverSiwcRes.json()).errorCode).toBe('CHATGPT_OAUTH_SESSION_REQUIRED');
+    expect(discoverSiwcRes.status).toBe(400);
+    expect((await discoverSiwcRes.json()).errorCode).toBe('CHATGPT_CONNECTION_MODE_REQUIRED');
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -667,6 +611,7 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
         headers: {
           'Content-Type': 'application/json',
           'x-termforge-ai-token': SAMPLE_CALLER_TOKEN,
+          'x-termforge-chatgpt-mode': 'api-key',
         },
         body: JSON.stringify({
           payload,
@@ -725,6 +670,7 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
         headers: {
           'Content-Type': 'application/json',
           'x-termforge-ai-token': SAMPLE_CALLER_TOKEN,
+          'x-termforge-chatgpt-mode': 'api-key',
         },
         body: JSON.stringify({
           payload,

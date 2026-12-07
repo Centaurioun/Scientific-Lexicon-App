@@ -16,13 +16,11 @@ import {
   clearAiSessionCredentials,
   createInitialAiSessionState,
   setAiSessionCallerToken,
-  setAiSessionChatgptOauthToken,
   type AiSessionState,
 } from './ai-session-store';
 
 export interface AiSessionContextValue extends AiSessionState {
   readonly setCallerAccessToken: (token: string) => void;
-  readonly setChatgptOauthToken: (token: string) => void;
   readonly clearSessionCredentials: () => void;
   readonly refreshProviderStatus: () => Promise<void>;
   readonly markProviderSuccess: (
@@ -34,7 +32,6 @@ export interface AiSessionContextValue extends AiSessionState {
 const defaultFallbackValue: AiSessionContextValue = {
   ...createInitialAiSessionState(),
   setCallerAccessToken: () => {},
-  setChatgptOauthToken: () => {},
   clearSessionCredentials: () => {},
   refreshProviderStatus: async () => {},
   markProviderSuccess: () => {},
@@ -81,6 +78,23 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
           statusLoading: false,
         }));
       }
+      const siwcRes = await fetch('/api/ai-auth/chatgpt/status', {
+        method: 'GET',
+        headers: { 'x-termforge-local-model-request': '1' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      if (mountedRef.current && siwcRes.ok) {
+        const siwc = await siwcRes.json() as {
+          connection?: { authenticated?: boolean; planUsageEnabled?: boolean; selectedModelId?: string | null; models?: readonly { id: string; displayName: string }[] };
+        };
+        setState((prev) => ({
+          ...prev,
+          localChatgptPlanReady: Boolean(siwc.connection?.authenticated && siwc.connection?.planUsageEnabled),
+          localChatgptSelectedModelId: siwc.connection?.selectedModelId ?? null,
+          localChatgptModels: siwc.connection?.models ?? [],
+        }));
+      }
     } catch {
       if (mountedRef.current) {
         setState((prev) => ({
@@ -100,10 +114,6 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => setAiSessionCallerToken(prev, token));
   }, []);
 
-  const setChatgptOauthToken = useCallback((token: string) => {
-    setState((prev) => setAiSessionChatgptOauthToken(prev, token));
-  }, []);
-
   const clearCredentials = useCallback(() => {
     setState((prev) => clearAiSessionCredentials(prev));
   }, []);
@@ -121,7 +131,6 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
     () => ({
       ...state,
       setCallerAccessToken,
-      setChatgptOauthToken,
       clearSessionCredentials: clearCredentials,
       refreshProviderStatus,
       markProviderSuccess,
@@ -129,7 +138,6 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
     [
       state,
       setCallerAccessToken,
-      setChatgptOauthToken,
       clearCredentials,
       refreshProviderStatus,
       markProviderSuccess,

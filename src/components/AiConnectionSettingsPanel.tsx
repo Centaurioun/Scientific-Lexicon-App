@@ -7,6 +7,7 @@ import React from 'react';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
 import { describeProviderConnectionBadge } from '@/features/ai-session/ai-session-store';
 import { LocalModelInstallCard } from '@/components/LocalModelInstallCard';
+import { LocalChatgptConnectionCard } from '@/components/LocalChatgptConnectionCard';
 
 
 export interface AiConnectionSettingsPanelProps {
@@ -21,13 +22,11 @@ export function AiConnectionSettingsPanel({
   const {t,locale}=useUiLocale();
   const {
     callerAccessToken,
-    chatgptOauthToken,
     sessionEpoch,
     providerStatus,
     statusChecked,
     statusLoading,
     setCallerAccessToken,
-    setChatgptOauthToken,
     clearSessionCredentials,
     refreshProviderStatus,
   } = useAiSession();
@@ -35,7 +34,6 @@ export function AiConnectionSettingsPanel({
   const showLocal = section !== 'external';
   const showExternal = section !== 'local';
   const hasCallerToken = callerAccessToken.trim().length > 0;
-  const hasOauthToken = chatgptOauthToken.trim().length > 0;
   const externalProviders = providerStatus
     ? (['gemini', 'chatgpt-siwc', 'claude'] as const).map(
         (id) => providerStatus.providers[id],
@@ -75,7 +73,7 @@ export function AiConnectionSettingsPanel({
           >
             {statusLoading ? t('ai.checking') : t('ai.refresh')}
           </button>
-          {(hasCallerToken || hasOauthToken) && (
+          {hasCallerToken && (
             <button
               type="button"
               className="btn btn-sm"
@@ -126,6 +124,7 @@ export function AiConnectionSettingsPanel({
 
       {/* Tier 3: External Generative Providers */}
       {showExternal && <>
+      <LocalChatgptConnectionCard />
       <div
         style={{
           display: 'grid',
@@ -140,7 +139,6 @@ export function AiConnectionSettingsPanel({
             const badge = describeProviderConnectionBadge({
               meta: p,
               callerAccessToken,
-              chatgptOauthToken,
             });
             return (
               <div
@@ -168,7 +166,7 @@ export function AiConnectionSettingsPanel({
                 </div>
                 <dl className="settings-status-list">
                   <dt>{t('ai.configured')}</dt><dd>{p.configured?t('ai.yes'):t('ai.no')}</dd>
-                  <dt>{t('ai.callerPresent')}</dt><dd>{(hasCallerToken || (p.providerId === 'gemini' && Boolean(p.callerAuthOpen && p.authorizedEndpointEnabled)))?t('ai.yes'):t('ai.no')}</dd>
+                  <dt>{t('ai.callerPresent')}</dt><dd>{hasCallerToken?t('ai.yes'):t('ai.no')}</dd>
                   <dt>{t('ai.auth')}</dt><dd>{t('ai.authBody')}</dd>
                   <dt>{t('ai.reachability')}</dt><dd>{badge.reachability==='reachable'&&p.lastSuccessfulRequestIso?t('ai.observed'):badge.reachability==='unreachable-gateway-intercept'?t('ai.blocked'):t('ai.unverified')}</dd>
                 </dl>
@@ -186,7 +184,7 @@ export function AiConnectionSettingsPanel({
 
       <p className="small muted">{t('ai.transfer')}</p>
 
-      {!hasCallerToken && !providerStatus?.providers.gemini.authorizedEndpointEnabled && (
+      {!hasCallerToken && (
         <div
           className="banner banner-warning small"
           role="status"
@@ -197,41 +195,19 @@ export function AiConnectionSettingsPanel({
         </div>
       )}
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-          gap: '0.65rem',
-        }}
-      >
-        <label className="small" style={{ display: 'block' }}>
-          <strong>{t('ai.caller')}</strong>
-          <input
-            type="password"
-            autoComplete="off"
-            className="input"
-            data-testid="ai-caller-access-token-input"
-            placeholder={t('ai.callerPlaceholder')}
-            value={callerAccessToken}
-            onChange={(e) => setCallerAccessToken(e.target.value)}
-            style={{ width: '100%', marginTop: '0.25rem' }}
-          />
-        </label>
-
-        <label className="small" style={{ display: 'block' }}>
-          <strong>{t('ai.oauth')}</strong>
-          <input
-            type="password"
-            autoComplete="off"
-            className="input"
-            data-testid="ai-chatgpt-oauth-token-input"
-            placeholder={t('ai.oauthPlaceholder')}
-            value={chatgptOauthToken}
-            onChange={(e) => setChatgptOauthToken(e.target.value)}
-            style={{ width: '100%', marginTop: '0.25rem' }}
-          />
-        </label>
-      </div>
+      <label className="small" style={{ display: 'block' }}>
+        <strong>{t('ai.caller')}</strong>
+        <input
+          type="password"
+          autoComplete="off"
+          className="input"
+          data-testid="ai-caller-access-token-input"
+          placeholder={t('ai.callerPlaceholder')}
+          value={callerAccessToken}
+          onChange={(e) => setCallerAccessToken(e.target.value)}
+          style={{ width: '100%', marginTop: '0.25rem' }}
+        />
+      </label>
 
       <div className="small muted" data-testid="ai-session-epoch-indicator">
         {t('ai.epochBody')} <details><summary>{t('shell.details')}</summary>{t('ai.epoch')} {sessionEpoch}</details>

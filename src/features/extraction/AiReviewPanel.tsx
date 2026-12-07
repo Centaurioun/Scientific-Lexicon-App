@@ -109,15 +109,16 @@ export function AiReviewPanel({
   const {t,locale}=useUiLocale();
   const {
     callerAccessToken,
-    chatgptOauthToken,
+    localChatgptPlanReady,
+    localChatgptSelectedModelId,
     sessionEpoch,
     providerStatus,
-    setChatgptOauthToken,
     refreshProviderStatus,
     markProviderSuccess,
   } = useAiSession();
 
   const geminiAuthorizedOnServer = Boolean(
+    callerAccessToken.trim() &&
     providerStatus?.providers.gemini.configured &&
       providerStatus?.providers.gemini.callerAuthOpen &&
       providerStatus?.providers.gemini.authorizedEndpointEnabled,
@@ -126,6 +127,7 @@ export function AiReviewPanel({
   const [selectedProvider, setSelectedProvider] = useState<DiscoverAiProviderId>(() =>
     geminiAuthorizedOnServer ? 'gemini' : 'manual-packet',
   );
+  const [chatgptConnectionMode, setChatgptConnectionMode] = useState<'' | 'chatgpt-plan' | 'api-key'>('');
   const hasUserSelectedProviderRef = useRef(false);
   const [scopeMode, setScopeMode] = useState<'all-eligible' | 'selected-subset'>('all-eligible');
   const [refinementInstruction, setRefinementInstruction] = useState('');
@@ -195,28 +197,21 @@ export function AiReviewPanel({
     return providerStatus?.providers[selectedProvider];
   }, [providerStatus, selectedProvider]);
 
-  const isBuiltInGeminiAuthorized =
-    selectedProvider === 'gemini' &&
-    Boolean(
-      activeProviderMeta?.configured &&
-        activeProviderMeta?.callerAuthOpen &&
-        activeProviderMeta?.authorizedEndpointEnabled,
-    );
-
   const activeProviderBadge = useMemo(
     () =>
       describeProviderConnectionBadge({
         meta: activeProviderMeta,
         callerAccessToken,
-        chatgptOauthToken,
+        localChatgptPlanReady,
       }),
-    [activeProviderMeta, callerAccessToken, chatgptOauthToken],
+    [activeProviderMeta, callerAccessToken, localChatgptPlanReady],
   );
 
   const effectiveModelId = useMemo(() => {
     if (selectedProvider === 'manual-packet') return 'local-rule-v1';
+    if (selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' && localChatgptPlanReady && localChatgptSelectedModelId) return localChatgptSelectedModelId;
     return activeProviderMeta?.defaultModelId ?? 'gemini-2.5-flash';
-  }, [selectedProvider, activeProviderMeta]);
+  }, [selectedProvider, activeProviderMeta, chatgptConnectionMode, localChatgptPlanReady, localChatgptSelectedModelId]);
 
   const liveIdentityRef = useRef<AiReviewLiveIdentity>({
     run,
@@ -714,23 +709,30 @@ export function AiReviewPanel({
       return;
     }
 
-    if (!callerAccessToken.trim() && !isBuiltInGeminiAuthorized) {
+    if (!callerAccessToken.trim()) {
       setErrorMessage(
         'Session server caller access token is required before sending requests to an external provider. Open "Manage AI connections" to enter it, or use Local Rule Review / Manual Packet Exchange.',
       );
       return;
     }
 
+    if (selectedProvider === 'chatgpt-siwc' && !chatgptConnectionMode) {
+      setErrorMessage('Choose ChatGPT plan usage or the separately billed OpenAI API key mode before sending a request.');
+      return;
+    }
+    if (selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' && !localChatgptPlanReady) {
+      setErrorMessage('ChatGPT plan mode is not connected in this local session. Connect and test the account in AI Control Center.');
+      return;
+    }
+
     if (
       selectedProvider === 'chatgpt-siwc' &&
+      !localChatgptPlanReady &&
       activeProviderMeta &&
-      !activeProviderMeta.hasServerCredential &&
-      !(activeProviderMeta.siwcClientConfigured && chatgptOauthToken.trim().length > 0)
+      !activeProviderMeta.hasServerCredential
     ) {
       setErrorMessage(
-        activeProviderMeta.siwcClientConfigured
-          ? 'OPENAI_SIWC_CLIENT_ID alone is not an OpenAI credential. Provide a session OpenAI OAuth access token, configure server OPENAI_API_KEY, or use Manual Packet Exchange.'
-          : 'OpenAI credentials are not configured on the server. Use Local Rule Review or Manual Packet Exchange.',
+        'Connect ChatGPT in AI Control Center or configure a server API key. The API key path is billed separately.',
       );
       return;
     }
@@ -749,12 +751,11 @@ export function AiReviewPanel({
         endpoint,
         getLiveIdentity: () => liveIdentityRef.current,
         expectedSessionEpoch: sessionEpoch,
-        requireCallerToken: !isBuiltInGeminiAuthorized,
+        requireCallerToken: true,
         userConsented: true,
         requestTimeoutMs: 90_000,
         authHeaders: buildCallerAuthHeaders(callerAccessToken),
-        oauthAccessToken:
-          selectedProvider === 'chatgpt-siwc' ? chatgptOauthToken.trim() || undefined : undefined,
+        chatgptConnectionMode: selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode || undefined : undefined,
         onLedgerUpdate: (nextLedger) => {
           setLedger(nextLedger);
           if (nextLedger.mergedEvaluation) {
@@ -1396,7 +1397,9 @@ export function AiReviewPanel({
                 onChange={(e) => {
                   hasUserSelectedProviderRef.current = true;
                   setErrorMessage(null);
-                  setSelectedProvider(e.target.value as DiscoverAiProviderId);
+                  const nextProvider = e.target.value as DiscoverAiProviderId;
+                  if (selectedProvider === 'chatgpt-siwc' && nextProvider !== 'chatgpt-siwc') setChatgptConnectionMode('');
+                  setSelectedProvider(nextProvider);
                 }}
                 style={{ width: '100%', marginTop: '0.25rem' }}
               >
@@ -1407,13 +1410,29 @@ export function AiReviewPanel({
                   Google Gemini ({providerStatus?.providers.gemini.configured ? t('aiReview.configured') : t('aiReview.notConnected')})
                 </option>
                 <option value="chatgpt-siwc">
-                  OpenAI ChatGPT — Responses API ({providerStatus?.providers['chatgpt-siwc'].hasServerCredential ? t('aiReview.configured') : providerStatus?.providers['chatgpt-siwc'].siwcClientConfigured ? t('aiReview.oauthOnly') : t('aiReview.manualAvailable')})
+                  OpenAI ChatGPT — Responses API ({localChatgptPlanReady ? (locale === 'tr' ? 'plan bağlantısı hazır' : 'plan connection ready') : providerStatus?.providers['chatgpt-siwc'].hasServerCredential ? t('aiReview.configured') : t('aiReview.manualAvailable')})
                 </option>
                 <option value="claude">
                   Anthropic Claude API ({providerStatus?.providers.claude.configured ? t('aiReview.configured') : t('aiReview.notConnected')})
                 </option>
               </select>
             </label>
+
+            {selectedProvider === 'chatgpt-siwc' && <label className="small" data-testid="chatgpt-connection-mode-control">
+              <strong>{locale === 'tr' ? 'ChatGPT erişim yöntemi' : 'ChatGPT access mode'}</strong>
+              <select className="select" value={chatgptConnectionMode} onChange={(event) => setChatgptConnectionMode(event.target.value as '' | 'chatgpt-plan' | 'api-key')} style={{ width: '100%', marginTop: '0.25rem' }}>
+                <option value="">{locale === 'tr' ? 'Kullanım biçimini seçin' : 'Choose an access mode'}</option>
+                {localChatgptPlanReady && localChatgptSelectedModelId && <option value="chatgpt-plan">{locale === 'tr' ? 'ChatGPT planı · yerel SIWC' : 'ChatGPT plan · local SIWC'}</option>}
+                {activeProviderMeta?.hasServerCredential && <option value="api-key">{locale === 'tr' ? 'OpenAI API anahtarı · API üzerinden ücretlendirilir' : 'OpenAI API key · API billed'}</option>}
+              </select>
+              <span className="small muted">{chatgptConnectionMode === 'chatgpt-plan'
+                ? (locale === 'tr' ? `AI Control Center'da seçilen hesap modeli kullanılacak; başarısızlık API anahtarına yönlendirilmez.` : 'Uses the model selected in AI Control Center; failures never fall back to the API key.')
+                : chatgptConnectionMode === 'api-key'
+                  ? (locale === 'tr' ? 'Bu istek sunucu OpenAI API anahtarını kullanır; ChatGPT plan kotasından ayrıdır.' : 'This request uses the server OpenAI API key; it is separate from ChatGPT plan usage.')
+                  : localChatgptPlanReady && !localChatgptSelectedModelId
+                    ? (locale === 'tr' ? 'Plan modelini önce AI Control Center üzerinden seçip bağlantı testini tamamlayın.' : 'Choose and test a plan model in AI Control Center first.')
+                    : (locale === 'tr' ? 'İstek gönderilmeden önce erişim yöntemi seçilmelidir.' : 'Select an access mode before sending a request.')}</span>
+            </label>}
 
             {activeProviderMeta && (
               <div
@@ -1441,21 +1460,6 @@ export function AiReviewPanel({
                   {presentProviderBilling(locale, activeProviderMeta.costOrBillingDisclosure)}
                 </div>
               </div>
-            )}
-
-            {selectedProvider === 'chatgpt-siwc' && (
-              <label className="small">
-                {t('aiReview.oauthLabel')}
-                <input
-                  type="password"
-                  autoComplete="off"
-                  className="input"
-                  placeholder={t('aiReview.oauthPlaceholder')}
-                  value={chatgptOauthToken}
-                  onChange={(e) => setChatgptOauthToken(e.target.value)}
-                  style={{ width: '100%', marginTop: '0.25rem' }}
-                />
-              </label>
             )}
 
             <label className="small">

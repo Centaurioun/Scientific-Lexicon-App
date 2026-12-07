@@ -121,7 +121,9 @@ export function ContextualLlmAdvisoryPanel({
 }: ContextualLlmAdvisoryPanelProps) {
   const {
     callerAccessToken,
-    chatgptOauthToken,
+    localChatgptPlanReady,
+    localChatgptSelectedModelId,
+    localChatgptModels,
     sessionEpoch,
     providerStatus,
     statusChecked,
@@ -145,6 +147,7 @@ export function ContextualLlmAdvisoryPanel({
   const [isOpen, setIsOpen] = useState(false);
   const [showConnectionSettings, setShowConnectionSettings] = useState(false);
   const [provider, setProvider] = useState<StudioAiProviderId>('gemini');
+  const [chatgptConnectionMode, setChatgptConnectionMode] = useState<'' | 'chatgpt-plan' | 'api-key'>('');
   const [modelId, setModelId] = useState<string>('gemini-2.5-flash');
   const [consentedContextKey, setConsentedContextKey] = useState<string | null>(null);
   const [digestEntry, setDigestEntry] = useState<{
@@ -591,29 +594,33 @@ export function ContextualLlmAdvisoryPanel({
 
   const userConsented = Boolean(payloadDigest && consentedContextKey === activeContextKey);
 
+  useEffect(() => {
+    if (provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' && localChatgptSelectedModelId) {
+      setModelId(localChatgptSelectedModelId);
+    }
+  }, [provider, chatgptConnectionMode, localChatgptSelectedModelId]);
+
   const selectedOption =
     STUDIO_PROVIDER_OPTIONS.find((p) => p.id === provider) ?? STUDIO_PROVIDER_OPTIONS[0];
   const providerMeta = providerStatus?.providers?.[provider];
   const badge = describeProviderConnectionBadge({
     meta: providerMeta,
     callerAccessToken,
-    chatgptOauthToken,
+    localChatgptPlanReady,
   });
 
+  const availableModels = provider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+    ? localChatgptModels
+    : selectedOption.models.map((id) => ({ id, displayName: id }));
+  const chatgptModeReady = provider !== 'chatgpt-siwc' ||
+    (chatgptConnectionMode === 'chatgpt-plan'
+      ? Boolean(localChatgptPlanReady && localChatgptSelectedModelId && localChatgptModels.some((model) => model.id === modelId))
+      : chatgptConnectionMode === 'api-key' && Boolean(providerMeta?.hasServerCredential));
   const openAiMissingCredential =
     provider === 'chatgpt-siwc' &&
-    Boolean(providerMeta) &&
-    !providerMeta?.hasServerCredential &&
-    !(providerMeta?.siwcClientConfigured && chatgptOauthToken.trim().length > 0);
+    !chatgptModeReady;
 
-  const isBuiltInGeminiAuthorized =
-    provider === 'gemini' &&
-    Boolean(
-      providerMeta?.configured &&
-        providerMeta?.callerAuthOpen &&
-        providerMeta?.authorizedEndpointEnabled,
-    );
-  const hasCallerToken = callerAccessToken.trim().length > 0 || isBuiltInGeminiAuthorized;
+  const hasCallerToken = callerAccessToken.trim().length > 0;
   const canSend =
     Boolean(canonicalPayload) &&
     Boolean(payloadDigest) &&
@@ -647,10 +654,9 @@ export function ContextualLlmAdvisoryPanel({
       expectedIdentity: liveIdentityRef.current,
       getLiveIdentity: () => liveIdentityRef.current,
       userConsented,
-      requireCallerToken: !isBuiltInGeminiAuthorized,
+      requireCallerToken: true,
       authHeaders: buildCallerAuthHeaders(callerAccessToken),
-      oauthAccessToken:
-        provider === 'chatgpt-siwc' ? chatgptOauthToken.trim() || undefined : undefined,
+      chatgptConnectionMode: provider === 'chatgpt-siwc' ? chatgptConnectionMode || undefined : undefined,
       onStart: () => {
         setBusy(true);
       },
@@ -1021,9 +1027,7 @@ export function ContextualLlmAdvisoryPanel({
               {!hasCallerToken
                 ? t('studio.callerRequired')
                 : openAiMissingCredential
-                  ? providerMeta?.siwcClientConfigured
-                    ? t('studio.siwcRequired')
-                    : t('studio.openaiRequired')
+                  ? t('studio.siwcRequired')
                   : providerMeta ? presentProviderSetup(locale, providerMeta.setupRequirementNote) : t('studio.providerClosed')}{' '}
               {t('studio.offline')}
             </div>
@@ -1039,6 +1043,7 @@ export function ContextualLlmAdvisoryPanel({
                 value={provider}
                 onChange={(e) => {
                   const next = e.target.value as StudioAiProviderId;
+                  if (provider === 'chatgpt-siwc' && next !== 'chatgpt-siwc') setChatgptConnectionMode('');
                   setProvider(next);
                   const found = STUDIO_PROVIDER_OPTIONS.find((opt) => opt.id === next);
                   if (found) setModelId(found.defaultModel);
@@ -1049,10 +1054,8 @@ export function ContextualLlmAdvisoryPanel({
                   const suffix =
                     !statusChecked || !meta
                       ? ''
-                      : p.id === 'chatgpt-siwc' &&
-                          meta.siwcClientConfigured &&
-                          !meta.hasServerCredential
-                        ? t('studio.oauthOnly')
+                      : p.id === 'chatgpt-siwc' && localChatgptPlanReady
+                        ? (locale === 'tr' ? ' · plan bağlantısı hazır' : ' · plan connection ready')
                         : meta.configured
                           ? meta.reachabilityStatus === 'reachable' && meta.lastSuccessfulRequestIso
                             ? t('studio.reachable')
@@ -1067,6 +1070,24 @@ export function ContextualLlmAdvisoryPanel({
                 })}
               </select>
             </div>
+            {provider === 'chatgpt-siwc' && <div className="field" data-testid="studio-chatgpt-mode-control">
+              <label htmlFor="studio-chatgpt-mode">{locale === 'tr' ? 'ChatGPT erişim yöntemi' : 'ChatGPT access mode'}</label>
+              <select id="studio-chatgpt-mode" className="select" value={chatgptConnectionMode} onChange={(event) => {
+                const next = event.target.value as '' | 'chatgpt-plan' | 'api-key';
+                setChatgptConnectionMode(next);
+                if (next === 'chatgpt-plan' && localChatgptSelectedModelId) setModelId(localChatgptSelectedModelId);
+                else if (next === 'api-key') setModelId(selectedOption.defaultModel);
+              }}>
+                <option value="">{locale === 'tr' ? 'Kullanım biçimini seçin' : 'Choose an access mode'}</option>
+                {localChatgptPlanReady && localChatgptSelectedModelId && <option value="chatgpt-plan">{locale === 'tr' ? 'ChatGPT planı · yerel SIWC' : 'ChatGPT plan · local SIWC'}</option>}
+                {providerMeta?.hasServerCredential && <option value="api-key">{locale === 'tr' ? 'OpenAI API anahtarı · API üzerinden ücretlendirilir' : 'OpenAI API key · API billed'}</option>}
+              </select>
+              <span className="small muted">{chatgptConnectionMode === 'chatgpt-plan'
+                ? (locale === 'tr' ? 'Seçilen ChatGPT plan hesabı kullanılır; API anahtarına otomatik geçiş olmaz.' : 'Uses the selected ChatGPT plan account; no automatic API-key fallback.')
+                : chatgptConnectionMode === 'api-key'
+                  ? (locale === 'tr' ? 'Bu kullanım ChatGPT plan kotasından ayrıdır ve API anahtarı üzerinden ücretlendirilebilir.' : 'This is separate from ChatGPT plan usage and may incur API-key charges.')
+                  : (locale === 'tr' ? 'İstek öncesinde bir erişim yöntemi seçin.' : 'Choose an access mode before sending.')}</span>
+            </div>}
             <div className="field">
               <label htmlFor="studio-advisory-model">{t('studio.model')}</label>
               <select
@@ -1076,9 +1097,9 @@ export function ContextualLlmAdvisoryPanel({
                 value={modelId}
                 onChange={(e) => setModelId(e.target.value)}
               >
-                {selectedOption.models.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
+                {availableModels.map((model) => (
+                  <option key={model.id} value={model.id}>
+                    {model.displayName}
                   </option>
                 ))}
               </select>

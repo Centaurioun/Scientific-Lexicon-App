@@ -284,7 +284,7 @@ export interface ExecuteExternalPlanOptions {
   readonly requireCallerToken?: boolean;
   readonly userConsented: boolean;
   readonly authHeaders?: Record<string, string>;
-  readonly oauthAccessToken?: string;
+  readonly chatgptConnectionMode?: 'chatgpt-plan' | 'api-key';
   readonly requestTimeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly onLedgerUpdate: (
@@ -495,6 +495,9 @@ export class DiscoverAiPlanExecutionController {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
+              ...(options.chatgptConnectionMode
+                ? { 'x-termforge-chatgpt-mode': options.chatgptConnectionMode }
+                : {}),
               ...(options.authHeaders ?? {}),
             },
             signal: combinedSignal,
@@ -504,9 +507,6 @@ export class DiscoverAiPlanExecutionController {
               planDigest: options.plan.planDigest,
               expectedPacketDigest: item.packet.packetDigest,
               userConsented: true,
-              ...(options.oauthAccessToken?.trim()
-                ? { oauthAccessToken: options.oauthAccessToken.trim() }
-                : {}),
             }),
           });
         } catch (err) {

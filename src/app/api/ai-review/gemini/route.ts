@@ -20,9 +20,7 @@ export async function POST(req: NextRequest) {
   const configuredDefaultModel = resolveConfiguredProviderDefaultModel('gemini');
   const hasApiKey = Boolean(process.env.GEMINI_API_KEY?.trim());
 
-  const authCheck = verifyAuthorizedExternalCaller(req, {
-    allowAiStudioBuiltInGemini: true,
-  });
+  const authCheck = verifyAuthorizedExternalCaller(req);
   if (!authCheck.ok) {
     return NextResponse.json(
       {

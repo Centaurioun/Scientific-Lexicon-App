@@ -240,6 +240,7 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
     expect(launchEnv.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE).toBe('true');
     expect(launchEnv.TERMFORGE_LOCAL_MODEL_BIND_HOST).toBe('127.0.0.1');
     expect(launchEnv.TERMFORGE_LOCAL_MODEL_BIND_PORT).toBe('3105');
+    expect(launchEnv.TERMFORGE_LOCAL_SIWC_ENABLED).toBe('true');
     expect(launchEnv.TERMFORGE_LOCAL_MODEL_DIR).toBe('/tmp/my-onnx-model');
 
     expect(() => normalizeLocalModelDevArgs(['--host', '0.0.0.0'], {})).toThrow();

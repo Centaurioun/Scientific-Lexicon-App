@@ -22,7 +22,8 @@ test.describe('UXP-00 centralized Settings pilot', () => {
     await page.getByRole('button', { name: 'AI Connections', exact: true }).click();
     const token = page.getByTestId('ai-caller-access-token-input');
     await expect(token).toBeVisible();
-    await expect(page.getByTestId('ai-chatgpt-oauth-token-input')).toBeVisible();
+    await expect(page.getByTestId('local-chatgpt-connection-card')).toBeVisible();
+    await expect(page.getByTestId('ai-chatgpt-oauth-token-input')).toHaveCount(0);
     await token.fill('SYNTHETIC_TEST_TOKEN_NOT_A_SECRET');
     expect(page.url()).not.toContain('SYNTHETIC_TEST_TOKEN');
     await page.reload();

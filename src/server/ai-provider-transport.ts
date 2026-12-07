@@ -115,7 +115,6 @@ const ProviderReviewInvokeRequestSchema = z
     userConsented: z.literal(true),
     planDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     expectedPacketDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-    oauthAccessToken: z.string().min(1).max(4096).optional(),
   })
   .strict();
 
@@ -264,22 +263,6 @@ export function isPlaceholderGeminiApiKey(apiKey: string | undefined): boolean {
   );
 }
 
-export function isAiStudioBuiltInGeminiEnvironment(): boolean {
-  if (process.env.TERMFORGE_AISTUDIO_BUILTIN_GEMINI?.trim().toLowerCase() === 'true') {
-    return true;
-  }
-  if (process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST)) {
-    return false;
-  }
-  const hasAppletId = Boolean(process.env.APPLET_ID?.trim());
-  const explicitlyDisabled =
-    process.env.TERMFORGE_EXTERNAL_AI_ENABLED?.trim().toLowerCase() === 'false';
-  if (explicitlyDisabled && !hasAppletId) {
-    return false;
-  }
-  return hasAppletId || Boolean(process.env.GEMINI_API_KEY?.trim());
-}
-
 export function isExternalAiEndpointAuthConfigured(): boolean {
   const enabled = process.env.TERMFORGE_EXTERNAL_AI_ENABLED?.trim().toLowerCase() === 'true';
   const accessToken = process.env.TERMFORGE_AI_ACCESS_TOKEN?.trim() ?? '';
@@ -295,21 +278,13 @@ function timingSafeCompareStrings(a: string, b: string): boolean {
 
 /**
  * Enforces explicit server-side caller authorization BEFORE reading request bodies
- * or contacting any upstream provider. Consent alone is NEVER caller authentication.
- * When running inside Google AI Studio with built-in Gemini enabled, allows built-in
- * Gemini routes without requiring a separate manual session caller token.
+ * or contacting any upstream provider. Provider credentials and hosting environment
+ * configuration do not establish caller identity; consent alone is NEVER caller auth.
  */
 export function verifyAuthorizedExternalCaller(
   req: Request,
-  options?: { readonly allowAiStudioBuiltInGemini?: boolean },
 ): { readonly ok: true; readonly callerKey: string } | TransportFailure {
-  const allowBuiltInGemini =
-    Boolean(options?.allowAiStudioBuiltInGemini) && isAiStudioBuiltInGeminiEnvironment();
-
   if (!isExternalAiEndpointAuthConfigured()) {
-    if (allowBuiltInGemini) {
-      return { ok: true, callerKey: 'caller:aistudio-builtin' };
-    }
     return {
       ok: false,
       httpStatus: 503,
@@ -329,10 +304,6 @@ export function verifyAuthorizedExternalCaller(
     : '';
   const suppliedToken = headerToken || bearerToken;
 
-  if (!suppliedToken && allowBuiltInGemini) {
-    return { ok: true, callerKey: 'caller:aistudio-builtin' };
-  }
-
   if (!suppliedToken || !timingSafeCompareStrings(suppliedToken, expectedToken)) {
     return {
       ok: false,
@@ -349,22 +320,11 @@ export function verifyAuthorizedExternalCaller(
   return { ok: true, callerKey: `caller:${callerHash}` };
 }
 
-const AISTUDIO_BUILTIN_QUOTA_CONFIG: TransportQuotaConfig = {
-  maxRequestsPerWindow: 120,
-  windowMs: 60_000,
-  maxConcurrentPerCaller: 4,
-  maxConcurrentGlobal: 8,
-};
-
 export function acquireTransportQuota(
   callerKey: string,
   config?: TransportQuotaConfig,
 ): { readonly ok: true; readonly release: () => void } | TransportFailure {
-  const effectiveConfig =
-    config ??
-    (callerKey === 'caller:aistudio-builtin'
-      ? AISTUDIO_BUILTIN_QUOTA_CONFIG
-      : DEFAULT_QUOTA_CONFIG);
+  const effectiveConfig = config ?? DEFAULT_QUOTA_CONFIG;
   const res = serverQuotaLimiter.tryAcquire(callerKey, effectiveConfig);
   if (!res.ok) {
     return {
@@ -566,6 +526,7 @@ export async function validateDiscoverAiReviewRequest(params: {
   readonly rawBodyText: string;
   readonly providerId: Exclude<DiscoverAiProviderId, 'manual-packet'>;
   readonly configuredDefaultModel: string;
+  readonly dynamicAllowedModelIds?: readonly string[];
 }): Promise<
   | {
       readonly ok: true;
@@ -616,11 +577,22 @@ export async function validateDiscoverAiReviewRequest(params: {
     };
   }
 
-  const modelCheck = resolveStrictProviderModel(
-    params.providerId,
-    parsed.data.modelId,
-    params.configuredDefaultModel,
-  );
+  const modelCheck = params.dynamicAllowedModelIds
+    ? (params.dynamicAllowedModelIds.includes(params.configuredDefaultModel)
+      ? { ok: true as const, modelId: params.configuredDefaultModel }
+      : {
+          ok: false as const,
+          httpStatus: 400 as const,
+          errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG',
+          errorMessage: 'Select and test a model from the current signed-in ChatGPT account catalogue.',
+          reachabilityStatus: 'unverified' as const,
+          errorBoundary: 'app-route' as const,
+        })
+    : resolveStrictProviderModel(
+        params.providerId,
+        parsed.data.modelId,
+        params.configuredDefaultModel,
+      );
   if (!modelCheck.ok) return modelCheck;
 
   const packet = parsed.data.packet;
@@ -851,26 +823,24 @@ export function resolveConfiguredProviderDefaultModel(provider: StudioAiProvider
 
 export interface ResolvedProviderCredential {
   readonly bearerOrKey: string;
-  readonly authKind: 'server-api-key' | 'session-oauth-token';
+  readonly authKind: 'server-api-key';
 }
 
 /**
- * Resolves valid credentials for Gemini, OpenAI (API key or SIWC OAuth access token),
- * and Anthropic Claude. NEVER uses OPENAI_SIWC_CLIENT_ID as an API key or bearer token.
+ * Resolves API-key credentials. ChatGPT plan OAuth is handled by the local
+ * SIWC RAM-session runtime and never accepts a browser-pasted bearer token.
  */
 export function resolveProviderCredentialForExecution(
   provider: StudioAiProviderId,
-  sessionOauthToken?: string,
 ):
   | { readonly ok: true; readonly credential: ResolvedProviderCredential }
   | (TransportFailure & { readonly setupInstructions?: string }) {
   if (provider === 'gemini') {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
-    const isTestEnv = process.env.NODE_ENV === 'test' || Boolean(process.env.VITEST);
     if (!apiKey) {
       return {
         ok: false,
-        httpStatus: !isTestEnv && isAiStudioBuiltInGeminiEnvironment() ? 422 : 503,
+        httpStatus: 503,
         errorCode: 'GEMINI_API_KEY_MISSING',
         errorMessage:
           'Server environment variable GEMINI_API_KEY is not configured. Open Settings > Secrets to verify or attach your Gemini API key, or export the packet for offline review.',
@@ -901,42 +871,18 @@ export function resolveProviderCredentialForExecution(
   }
 
   const openAiApiKey = process.env.OPENAI_API_KEY?.trim();
-  const siwcClientId = process.env.OPENAI_SIWC_CLIENT_ID?.trim();
-  const trimmedOauth = sessionOauthToken?.trim() ?? '';
-
-  if (openAiApiKey && (!siwcClientId || openAiApiKey !== siwcClientId)) {
+  if (openAiApiKey) {
     return { ok: true, credential: { bearerOrKey: openAiApiKey, authKind: 'server-api-key' } };
   }
-
-  if (!siwcClientId) {
-    return {
-      ok: false,
-      httpStatus: 503,
-      errorCode: 'CHATGPT_SIWC_CLIENT_UNCONFIGURED',
-      errorMessage:
-        'OpenAI provider credentials are not configured (requires server OPENAI_API_KEY or registered OPENAI_SIWC_CLIENT_ID with session OAuth token).',
-      setupInstructions:
-        'Configure OPENAI_API_KEY or an approved Sign in with ChatGPT OAuth client ID (OPENAI_SIWC_CLIENT_ID) + session OAuth token, or use Manual ChatGPT Packet Exchange.',
-      reachabilityStatus: 'auth-or-config-missing',
-      errorBoundary: 'app-route',
-    };
-  }
-
-  if (!trimmedOauth || trimmedOauth === siwcClientId) {
-    return {
-      ok: false,
-      httpStatus: 401,
-      errorCode: 'CHATGPT_OAUTH_SESSION_REQUIRED',
-      errorMessage:
-        trimmedOauth === siwcClientId
-          ? 'OPENAI_SIWC_CLIENT_ID cannot be used as an OpenAI bearer token or API key. Supply a valid session OAuth access token or configure OPENAI_API_KEY.'
-          : 'No active Sign in with ChatGPT OAuth 2.0 + PKCE access token was provided for this session (and no server OPENAI_API_KEY is configured).',
-      reachabilityStatus: 'auth-or-config-missing',
-      errorBoundary: 'app-route',
-    };
-  }
-
-  return { ok: true, credential: { bearerOrKey: trimmedOauth, authKind: 'session-oauth-token' } };
+  return {
+    ok: false,
+    httpStatus: 503,
+    errorCode: 'OPENAI_API_KEY_MISSING',
+    errorMessage: 'OPENAI_API_KEY is not configured for the separately billed OpenAI API mode.',
+    setupInstructions: 'Configure OPENAI_API_KEY only if separately billed API access is intended, or connect ChatGPT plan access in the local AI Control Center.',
+    reachabilityStatus: 'auth-or-config-missing',
+    errorBoundary: 'app-route',
+  };
 }
 
 function parseOrRecoverServerModelJsonObject(
@@ -1298,6 +1244,7 @@ export async function invokeApprovedProviderJsonPrompt(params: {
 
 export async function validateStudioAdvisoryEnvelopeRequest(params: {
   readonly rawBodyText: string;
+  readonly dynamicAllowedModelIds?: readonly string[];
 }): Promise<
   | {
       readonly ok: true;
@@ -1305,7 +1252,6 @@ export async function validateStudioAdvisoryEnvelopeRequest(params: {
       readonly modelId: string;
       readonly suppliedDigest: string | undefined;
       readonly computedDigest: string;
-      readonly oauthAccessToken: string | undefined;
     }
   | TransportFailure
 > {
@@ -1325,13 +1271,11 @@ export async function validateStudioAdvisoryEnvelopeRequest(params: {
 
   let payload: StudioAdvisoryCanonicalPayload;
   let suppliedDigest: string | undefined;
-  let oauthAccessToken: string | undefined;
 
   const envelopeAttempt = StudioContextualAdvisoryEnvelopeSchema.safeParse(rawParsed);
   if (envelopeAttempt.success) {
     payload = envelopeAttempt.data.payload;
     suppliedDigest = envelopeAttempt.data.consent.payloadDigest;
-    oauthAccessToken = envelopeAttempt.data.consent.oauthAccessToken;
   } else {
     const flatAttempt = StudioContextualAdvisoryRequestSchema.safeParse(rawParsed);
     if (!flatAttempt.success) {
@@ -1350,15 +1294,21 @@ export async function validateStudioAdvisoryEnvelopeRequest(params: {
     }
     payload = toCanonicalAdvisoryPayload(flatAttempt.data);
     suppliedDigest = flatAttempt.data.payloadDigest;
-    oauthAccessToken = flatAttempt.data.oauthAccessToken;
   }
 
   const configuredDefault = resolveConfiguredProviderDefaultModel(payload.provider);
-  const modelCheck = resolveStrictProviderModel(
-    payload.provider,
-    payload.modelId,
-    configuredDefault,
-  );
+  const modelCheck = params.dynamicAllowedModelIds
+    ? (params.dynamicAllowedModelIds.includes(payload.modelId)
+      ? { ok: true as const, modelId: payload.modelId }
+      : {
+          ok: false as const,
+          httpStatus: 400 as const,
+          errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG',
+          errorMessage: 'Select a model from the current signed-in ChatGPT account catalogue.',
+          reachabilityStatus: 'unverified' as const,
+          errorBoundary: 'app-route' as const,
+        })
+    : resolveStrictProviderModel(payload.provider, payload.modelId, configuredDefault);
   if (!modelCheck.ok) return modelCheck;
 
   const computedDigest = await computeStudioAdvisoryPayloadDigest(payload);
@@ -1368,6 +1318,5 @@ export async function validateStudioAdvisoryEnvelopeRequest(params: {
     modelId: modelCheck.modelId,
     suppliedDigest,
     computedDigest,
-    oauthAccessToken,
   };
 }

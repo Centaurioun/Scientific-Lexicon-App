@@ -1,0 +1,90 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ensureFreshSiwcCredentials, invokeSiwcJson } from '@/server/siwc/siwc-runtime';
+import type { SiwcLocalSession } from '@/server/siwc/siwc-session-store';
+
+function session(scopes = ['openid', 'offline_access', 'resource.invoke', 'chatgpt.tokens.use.direct']): SiwcLocalSession {
+  return {
+    id: 'synthetic-session', createdAtMs: Date.now(), lastSeenAtMs: Date.now(), credentialEpoch: 1,
+    credentials: {
+      accountRef: 'synthetic-account', subject: 'synthetic-subject', clientId: 'oaiapp_synthetic',
+      accessToken: 'synthetic-access-token', refreshToken: 'synthetic-refresh-token', idToken: 'synthetic-id-token',
+      scopes: new Set(scopes), expiresAtMs: Date.now() + 300_000, credentialEpoch: 1,
+      models: [{ id: 'synthetic-model', displayName: 'Synthetic model' }], modelsFetchedAt: new Date().toISOString(), lastSuccessAt: null,
+    },
+    selectedModelId: null, pendingAuthorization: null, pendingAuthorizationEpoch: null,
+    exchangeInFlight: false, accounts: [],
+  };
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('Sign in with ChatGPT inference runtime', () => {
+  it('uses the official Responses endpoint, selected account token, store false, streaming, and only terminal completion', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
+      'event: response.completed\ndata: {"type":"response.completed","response":{"output_text":"{\\"ok\\":true}"}}\n\n',
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const testSession = session();
+    const result = await invokeSiwcJson({ session: testSession, modelId: 'synthetic-model', prompt: 'synthetic prompt' });
+    expect(result).toEqual({ ok: true, value: { ok: true } });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe('https://api.openai.com/v1/responses');
+    expect(new Headers(init?.headers).get('authorization')).toBe('Bearer synthetic-access-token');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      model: 'synthetic-model', input: [{ role: 'user', content: 'synthetic prompt' }], store: false, stream: true,
+    });
+    expect(testSession.credentials?.lastSuccessAt).toBeTruthy();
+  });
+
+  it('refuses unlisted models and accounts without the plan scope before network access', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const unlisted = await invokeSiwcJson({ session: session(), modelId: 'other-model', prompt: 'test' });
+    const missingScope = await invokeSiwcJson({ session: session(['openid']), modelId: 'synthetic-model', prompt: 'test' });
+    expect(unlisted).toMatchObject({ ok: false, errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG' });
+    expect(missingScope).toMatchObject({ ok: false, errorCode: 'CHATGPT_PLAN_SCOPE_MISSING' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps refresh flights isolated for separate grants belonging to the same account', async () => {
+    const first = session();
+    const second = session();
+    first.credentials = { ...first.credentials!, refreshToken: 'synthetic-refresh-grant-a', expiresAtMs: 0 };
+    second.credentials = { ...second.credentials!, refreshToken: 'synthetic-refresh-grant-b', expiresAtMs: 0 };
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const submitted = new URLSearchParams(String(init?.body)).get('refresh_token');
+      return new Response(JSON.stringify({
+        access_token: `rotated-access-${submitted?.at(-1)}`,
+        refresh_token: `rotated-refresh-${submitted?.at(-1)}`,
+        expires_in: 3600,
+        token_type: 'Bearer',
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const [firstResult, secondResult] = await Promise.all([
+      ensureFreshSiwcCredentials(first),
+      ensureFreshSiwcCredentials(second),
+    ]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(firstResult.ok && firstResult.value.refreshToken).toBe('rotated-refresh-a');
+    expect(secondResult.ok && secondResult.value.refreshToken).toBe('rotated-refresh-b');
+  });
+
+  it('discards incomplete output and does not retry usage-limited requests', async () => {
+    const fetchMock = vi.fn(async () => new Response(
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"partial"}\n\n',
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    ));
+    vi.stubGlobal('fetch', fetchMock);
+    const partial = await invokeSiwcJson({ session: session(), modelId: 'synthetic-model', prompt: 'test' });
+    expect(partial).toMatchObject({ ok: false, errorCode: 'STREAM_NOT_COMPLETED' });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { code: 'usage_limit_reached' } }), { status: 429 }));
+    const limited = await invokeSiwcJson({ session: session(), modelId: 'synthetic-model', prompt: 'test' });
+    expect(limited).toMatchObject({ ok: false, status: 429 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});

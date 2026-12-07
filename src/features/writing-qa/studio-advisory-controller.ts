@@ -51,7 +51,7 @@ export interface ExecuteStudioAdvisoryOptions {
   readonly userConsented: boolean;
   readonly authHeaders?: Record<string, string>;
   readonly requireCallerToken?: boolean;
-  readonly oauthAccessToken?: string;
+  readonly chatgptConnectionMode?: 'chatgpt-plan' | 'api-key';
   readonly requestTimeoutMs?: number;
   readonly fetchImpl?: typeof fetch;
   readonly onStart?: () => void;
@@ -217,6 +217,9 @@ export class StudioAdvisoryExecutionController {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
+            ...(options.chatgptConnectionMode
+              ? { 'x-termforge-chatgpt-mode': options.chatgptConnectionMode }
+              : {}),
             ...(options.authHeaders ?? {}),
           },
           signal: combinedSignal,
@@ -226,9 +229,6 @@ export class StudioAdvisoryExecutionController {
               userConsented: true,
               digestVersion: STUDIO_ADVISORY_DIGEST_VERSION,
               payloadDigest: options.payloadDigest,
-              ...(options.oauthAccessToken?.trim()
-                ? { oauthAccessToken: options.oauthAccessToken.trim() }
-                : {}),
             },
           }),
         });
