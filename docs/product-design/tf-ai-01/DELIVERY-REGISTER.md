@@ -1,3 +1,9 @@
+# ACTIVE DISPATCH UPDATE — 2026-12-08
+
+The Owner explicitly accepts partial P0 for progression and authorizes Google AI Studio G01 only. [P0 evidence and outstanding defects](P0-PARTIAL-HANDOFF-2026-12-08.md), [five-block roadmap](GOOGLE-AI-STUDIO-ROADMAP.md), and [G01 execution plan](GOOGLE-AI-STUDIO-G01-EXECUTION.md) supersede old P0-only/inactive dispatch statements below. All enduring constraints and native qualification requirements below remain binding. Codex/Antigravity implementation stopped; G02–G05 queued. G01 includes bounded Discover packet/response/deadline fixes before shared review, not new auth. Verify exact main/base and final P0 candidate run before Studio edits. Existing docs are task specifications, not permission to activate all blocks.
+
+---
+
 # TF-AI-01 — Delivery Register and Agent Assignment Protocol
 Date: 2026-12-07. Status: the P0 correction checkpoint is WIP on `codex/tf-ai-01-p0-connectivity`; focused lifecycle, consent-bound route, status-isolation and metadata-removal tests/typecheck pass. Exact-head Architect review and native qualification of the current checkpoint remain pending. G01–G05 remain inactive and reserved for Google AI Studio after P0 disposition. P0 is the only active workstream. Read [Owner requirements](OWNER-REQUIREMENTS.md) and [handoff](../../handoffs/CHATGPT-CONTINUATION-2026-12-07-TF-AI-01-BRAINSTORMING.md). Older CI runs do not qualify this branch. Resolve actual main on every dispatch; this document cannot self-contain its own commit. Previous active brainstorming pointer superseded only for sequence, all enduring contracts remain. Owner has selected Codex first for all genuine provider sign-in/connectivity, then Google AI Studio for other work. Do not interpret later packet existence as permission to start it.
 

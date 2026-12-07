@@ -1,3 +1,9 @@
+# Active G01 dispatch — 2026-12-08
+
+Owner authorizes G01 following partial P0 live success. Execute [G01 expanded implementation plan](GOOGLE-AI-STUDIO-G01-EXECUTION.md) together with this original scope. First correct the known Discover request defects in [P0 receipt](P0-PARTIAL-HANDOFF-2026-12-08.md), then complete the shared review vertical journey below. Do not start G02. Source integration and exact native status must be checked; no claim of fully accepted P0 or hosted SIWC.
+
+---
+
 # G01 / P1 — Google AI Studio: shared review foundation and Discover
 Status: QUEUED, NOT DISPATCHED. Requires Architect-accepted P0 outcome and exact qualified main; see [delivery register](DELIVERY-REGISTER.md) and [requirements](OWNER-REQUIREMENTS.md) AI-05–11,13–16,19. P0 provider contract is consumed, not changed. If P0 live admission blocked, only explicitly authorized honest disconnected/manual and test paths. Do not add fake login, rewrite auth, alter Gemini credentials or bypass authorization. Proposed integrated branch ux/tf-ai-01-review (G01–G03); one writer and reviewed sequential deltas.
 
