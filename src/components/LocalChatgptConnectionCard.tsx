@@ -82,14 +82,36 @@ export function LocalChatgptConnectionCard() {
     setError('');
     setMessage('');
     try {
-      const response = await fetch('/api/ai-auth/chatgpt/start', {
+      let response = await fetch('/api/ai-auth/chatgpt/start', {
         method: 'POST',
         headers: { ...LOCAL_HEADER, 'Content-Type': 'application/json' },
         credentials: 'same-origin',
         cache: 'no-store',
         body: JSON.stringify({ accountRef: accountRef || null }),
       });
-      const data = await response.json() as { ok?: boolean; authorizationUrl?: string; message?: string };
+      let data = await response.json() as {
+        ok?: boolean;
+        authorizationUrl?: string;
+        errorCode?: string;
+        canForceRestart?: boolean;
+        message?: string;
+      };
+      if (response.status === 409 && data.errorCode === 'SIGN_IN_ALREADY_IN_PROGRESS' && data.canForceRestart) {
+        response = await fetch('/api/ai-auth/chatgpt/start', {
+          method: 'POST',
+          headers: { ...LOCAL_HEADER, 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          body: JSON.stringify({ accountRef: accountRef || null, forceRestart: true }),
+        });
+        data = await response.json() as {
+          ok?: boolean;
+          authorizationUrl?: string;
+          errorCode?: string;
+          canForceRestart?: boolean;
+          message?: string;
+        };
+      }
       if (!response.ok || !data.ok || !data.authorizationUrl) throw new Error(data.message || 'ChatGPT sign-in could not start.');
       window.location.assign(data.authorizationUrl);
     } catch (caught) {
@@ -132,8 +154,27 @@ export function LocalChatgptConnectionCard() {
         cache: 'no-store',
         body: JSON.stringify({ modelId }),
       });
-      const data = await response.json() as { ok?: boolean; message?: string };
-      if (!response.ok || !data.ok) throw new Error(data.message || 'ChatGPT plan test did not complete.');
+      const data = await response.json() as {
+        ok?: boolean;
+        message?: string;
+        stageDiagnostic?: {
+          readonly stage?: string;
+          readonly outcomeClassification?: string;
+          readonly durationMs?: number;
+          readonly requestByteLength?: number;
+          readonly responseByteLength?: number;
+          readonly errorCode?: string;
+        };
+      };
+      if (!response.ok || !data.ok) {
+        const diag = data.stageDiagnostic;
+        const diagText = diag
+          ? ` [stage=${diag.stage ?? 'unknown'}, outcome=${diag.outcomeClassification ?? 'unknown'}, duration=${Math.max(0, Math.round(diag.durationMs ?? 0))}ms, req=${Math.max(0, Math.round(diag.requestByteLength ?? 0))}B${
+              typeof diag.responseByteLength === 'number' ? `, res=${Math.max(0, Math.round(diag.responseByteLength))}B` : ''
+            }${typeof diag.errorCode === 'string' ? `, code=${diag.errorCode}` : ''}]`
+          : '';
+        throw new Error(`${data.message || 'ChatGPT plan test did not complete.'}${diagText}`);
+      }
       setMessage(tr ? 'ChatGPT plan bağlantısı yanıt verdi.' : 'ChatGPT plan connection completed a response.');
       await refresh();
       await refreshProviderStatus();

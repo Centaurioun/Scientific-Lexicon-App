@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { resolveConfiguredLoopbackPort, verifyTrustedLoopbackRequest } from '@/server/local-model/loopback-guard';
-import type { PendingSiwcAuthorization } from './siwc-core';
+import { SIWC_AUTH_ATTEMPT_TTL_MS, type PendingSiwcAuthorization } from './siwc-core';
 import type { SiwcAccountRegistration } from './siwc-metadata';
 
 export const SIWC_SESSION_COOKIE_NAME = 'termforge_local_session';
@@ -88,9 +88,31 @@ export function acquireSiwcSyntheticTest(session: SiwcLocalSession): { readonly 
   return { ok: true, release: () => { if (!released) { released = true; state.active = Math.max(0, state.active - 1); } } };
 }
 
+export function pruneExpiredPendingAuthorization(session: SiwcLocalSession, now = Date.now()): boolean {
+  const pending = session.pendingAuthorization;
+  if (!pending || session.exchangeInFlight) return false;
+  if (
+    typeof pending.createdAtMs === 'number' &&
+    Number.isFinite(pending.createdAtMs) &&
+    now - pending.createdAtMs > SIWC_AUTH_ATTEMPT_TTL_MS
+  ) {
+    session.pendingAuthorization = null;
+    session.pendingAuthorizationEpoch = null;
+    session.authorizationAttemptAccountRef = null;
+    session.authorizationAttemptSubject = null;
+    session.authorizationAttemptGeneration += 1;
+    return true;
+  }
+  return false;
+}
+
 function pruneExpiredSessions(now: number): void {
   for (const [id, session] of sessionsById) {
-    if (now - session.lastSeenAtMs > SIWC_SESSION_TTL_MS) sessionsById.delete(id);
+    if (now - session.lastSeenAtMs > SIWC_SESSION_TTL_MS) {
+      sessionsById.delete(id);
+      continue;
+    }
+    pruneExpiredPendingAuthorization(session, now);
   }
 }
 
@@ -114,6 +136,7 @@ export function getOrCreateSiwcSession(request: Request, accounts: readonly Siwc
   if (existing) {
     existing.lastSeenAtMs = now;
     existing.accounts = accounts;
+    pruneExpiredPendingAuthorization(existing, now);
     return { session: existing, setCookie: null };
   }
 
@@ -150,7 +173,10 @@ export function findSiwcSession(request: Request): SiwcLocalSession | null {
   pruneExpiredSessions(now);
   const id = requestCookie(request);
   const session = id ? sessionsById.get(id) : undefined;
-  if (session) session.lastSeenAtMs = now;
+  if (session) {
+    session.lastSeenAtMs = now;
+    pruneExpiredPendingAuthorization(session, now);
+  }
   return session ?? null;
 }
 

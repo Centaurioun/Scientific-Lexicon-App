@@ -26,11 +26,14 @@ import {
   type StagingAiReviewTarget,
 } from '@/application/staging-ai-review';
 import {
+  approveStagingPromotionPlan,
   buildStagingPromotionPlan,
+  createStagingPromotionBackupOffer,
   executeStagingPromotionPlan,
   reconcileStagingPromotionWithCanonicalSnapshot,
   type StagingPromotionExecutionResult,
 } from '@/application/staging-promotion';
+import type { PreCommitBackupProof } from '@/domain/review-guard';
 import type { StagingCollectionReconciliationReport } from '@/application/staging-reconciliation';
 import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
 import type { ExtractionRun } from '@/domain/extraction';
@@ -152,6 +155,8 @@ export function StagingPromotionAndAiPanel({
 
   // Promotion preview & explicit commit state
   const [hasBackupProof, setHasBackupProof] = useState<boolean>(false);
+  const [verifiedBackupProof, setVerifiedBackupProof] =
+    useState<PreCommitBackupProof | null>(null);
   const [confirmPromotionApproval, setConfirmPromotionApproval] = useState<boolean>(false);
   const [showExcludedDetails, setShowExcludedDetails] = useState<boolean>(false);
   const [isPromoting, setIsPromoting] = useState<boolean>(false);
@@ -209,6 +214,21 @@ export function StagingPromotionAndAiPanel({
     snapshot.libraryRevision,
     ramEvaluationsByRowId,
   ]);
+
+  // Invalidate backup proof when canonical snapshot generation or revision changes
+  useEffect(() => {
+    setVerifiedBackupProof((prev) => {
+      if (
+        prev &&
+        prev.snapshotGeneration === snapshot.libraryGeneration &&
+        prev.snapshotRevision === snapshot.libraryRevision
+      ) {
+        return prev;
+      }
+      return null;
+    });
+    setHasBackupProof(false);
+  }, [snapshot.libraryGeneration, snapshot.libraryRevision]);
 
   // Provider readiness (mirrors Discover & Saved Lexicon — honest, zero fake auth or silent paid fallback)
   const providerCapability = useMemo(() => {
@@ -977,9 +997,9 @@ export function StagingPromotionAndAiPanel({
         snapshot,
         reconciliationReport,
         evaluationsByRowIdRAM: ramEvaluationsByRowId,
-        hasBackupProof,
+        backupProof: verifiedBackupProof,
       }),
-    [collection, snapshot, reconciliationReport, ramEvaluationsByRowId, hasBackupProof],
+    [collection, snapshot, reconciliationReport, ramEvaluationsByRowId, verifiedBackupProof],
   );
 
   // Crash-recovery check against canonical batches & audit before executing/retrying
@@ -991,6 +1011,28 @@ export function StagingPromotionAndAiPanel({
         snapshot,
       }),
     [collection, promotionPlan, snapshot],
+  );
+
+  const handleToggleBackupProofCheckbox = useCallback(
+    async (checked: boolean) => {
+      if (!checked) {
+        setHasBackupProof(false);
+        setVerifiedBackupProof(null);
+        return;
+      }
+      try {
+        const offer = await createStagingPromotionBackupOffer({
+          snapshot,
+          plan: promotionPlan,
+        });
+        setVerifiedBackupProof(offer.proof);
+        setHasBackupProof(true);
+      } catch {
+        setHasBackupProof(false);
+        setVerifiedBackupProof(null);
+      }
+    },
+    [snapshot, promotionPlan],
   );
 
   const handleExecutePromotion = async (recoveryOnly = false) => {
@@ -1043,10 +1085,20 @@ export function StagingPromotionAndAiPanel({
         return;
       }
 
+      const planApproval = approveStagingPromotionPlan({
+        plan: promotionPlan,
+        collection,
+        snapshot,
+        backupProof: verifiedBackupProof,
+        preCommitBackupAcknowledged: hasBackupProof,
+      });
+
       const result = await executeStagingPromotionPlan({
         repo,
         plan: promotionPlan,
+        planApproval,
         collection,
+        persistPendingManifest: onPersistCollectionUpdate,
         persistCollectionUpdate: onPersistCollectionUpdate,
         onBatchProgress: (info) => {
           setPromotionProgressText(
@@ -1104,8 +1156,8 @@ export function StagingPromotionAndAiPanel({
           <div>
             <p className="status-label">
               {tr
-                ? 'G05 PAYLAŞIMLI AI HAZIRLIK İNCELEMESİ (YALNIZCA RAM)'
-                : 'G05 SHARED STAGING AI REVIEW (RAM-ONLY IN-SESSION)'}
+                ? 'PAYLAŞIMLI AI HAZIRLIK İNCELEMESİ (YALNIZCA RAM)'
+                : 'SHARED STAGING AI REVIEW (RAM-ONLY IN-SESSION)'}
             </p>
             <h3>
               {tr
@@ -1712,8 +1764,8 @@ export function StagingPromotionAndAiPanel({
           <div>
             <p className="status-label">
               {tr
-                ? 'G05 SEÇİCİ KANONİK AKTARIM VE ÇÖKMEYE DAYANIKLI MAKBUZLAR'
-                : 'G05 SELECTIVE CANONICAL PROMOTION & CRASH-SAFE RECEIPTS'}
+                ? 'SEÇİCİ KANONİK AKTARIM VE ÇÖKMEYE DAYANIKLI MAKBUZLAR'
+                : 'SELECTIVE CANONICAL PROMOTION & CRASH-SAFE RECEIPTS'}
             </p>
             <h3>
               {tr
@@ -1781,7 +1833,7 @@ export function StagingPromotionAndAiPanel({
                 type="checkbox"
                 data-testid="staging-promotion-backup-checkbox"
                 checked={hasBackupProof}
-                onChange={(e) => setHasBackupProof(e.target.checked)}
+                onChange={(e) => void handleToggleBackupProofCheckbox(e.target.checked)}
               />
               <span>
                 {tr
@@ -2036,7 +2088,7 @@ export function StagingPromotionAndAiPanel({
                   }}
                 >
                   <span className="small">
-                    <strong>Batch #{r.batchIndex + 1}</strong> · Rev{' '}
+                    <strong>Batch #{r.batchIndex}</strong> · Rev{' '}
                     <code>{r.committedLibraryRevision}</code> ·{' '}
                     {r.promotedRowIds.length} {tr ? 'satır' : 'rows'} ·{' '}
                     {r.createdConceptIds.length} {tr ? 'yeni' : 'new'} ·{' '}

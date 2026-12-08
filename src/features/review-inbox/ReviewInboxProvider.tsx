@@ -138,6 +138,8 @@ export function ReviewInboxProvider({
   storeEpochRef.current = storeEpoch;
   const ttlDaysRef = useRef(ttlDays);
   ttlDaysRef.current = ttlDays;
+  const hydratedGenerationRef = useRef<string | null>(hydratedGeneration);
+  hydratedGenerationRef.current = hydratedGeneration;
 
   // Monotonic sequence counters prevent stale async hydration from overwriting newer mutations
   // or resurrecting records deleted in this tab or another browser tab.
@@ -234,7 +236,7 @@ export function ReviewInboxProvider({
         if (writeRes.errorCode === 'EPOCH_CONFLICT') {
           // Resync mode/epoch if another tab cleared or changed persistence mode concurrently
           const latestRead = await storeRef.current.read({
-            activeLibraryGeneration: hydratedGeneration ?? 'none',
+            activeLibraryGeneration: hydratedGenerationRef.current ?? 'none',
           });
           if (latestRead.ok) {
             setPersistenceModeState(latestRead.data.meta.persistenceMode);
@@ -286,6 +288,7 @@ export function ReviewInboxProvider({
       setTtlDays(meta.ttlDays);
       ttlDaysRef.current = meta.ttlDays;
       setHydratedGeneration(params.snapshot.libraryGeneration);
+      hydratedGenerationRef.current = params.snapshot.libraryGeneration;
 
       if (discardedCorruptedCount > 0) {
         setStoreNotice(

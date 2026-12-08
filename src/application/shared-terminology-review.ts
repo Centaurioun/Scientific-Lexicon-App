@@ -160,18 +160,22 @@ export function verifyProtectedScientificNotation(params: {
     }
   }
 
-  if (hasGreek && !GREEK_SCIENTIFIC_CHARS.test(prop)) {
-    return {
-      isProtected: true,
-      hasViolation: true,
-      reason: `Protected Greek symbol conflict: "${orig}" must preserve exact Greek Unicode characters rather than ASCII substitution "${prop}".`,
-    };
+  if (hasGreek) {
+    const origGreekSeq = (orig.match(new RegExp(GREEK_SCIENTIFIC_CHARS.source, 'gu')) ?? []).join('');
+    const propGreekSeq = (prop.match(new RegExp(GREEK_SCIENTIFIC_CHARS.source, 'gu')) ?? []).join('');
+    if (origGreekSeq !== propGreekSeq) {
+      return {
+        isProtected: true,
+        hasViolation: true,
+        reason: `Protected Greek symbol conflict: "${orig}" must preserve exact Greek Unicode characters rather than ASCII substitution "${prop}".`,
+      };
+    }
   }
 
   if (hasChargeOrSuperscript) {
-    const origPluses = (orig.match(/\+/g) ?? []).length;
-    const propPluses = (prop.match(/\+/g) ?? []).length;
-    if (origPluses !== propPluses) {
+    const origCharges = (orig.match(/(?:\d+[+-]+|[+-]+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉]+)/gu) ?? []).join('|');
+    const propCharges = (prop.match(/(?:\d+[+-]+|[+-]+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻₀₁₂₃₄₅₆₇₈₉]+)/gu) ?? []).join('|');
+    if (origCharges !== propCharges) {
       return {
         isProtected: true,
         hasViolation: true,
@@ -1525,7 +1529,7 @@ export function planSharedReviewCanonicalApplication(params: {
   }
 
   // Group operations by atomic target unit so a concept creation and its immediate
-  // secondary expressions never split across an incompatible batch boundary,
+  // secondary expressions/relations never split across an incompatible batch boundary,
   // and track pending metadata updates per concept within each batch to coalesce them!
   interface PlannedOpRecord {
     readonly op: ChangeOp;
@@ -1533,15 +1537,15 @@ export function planSharedReviewCanonicalApplication(params: {
     readonly proposalIds: readonly string[];
   }
 
-  const allOpRecords: PlannedOpRecord[] = [];
-  // Track the index in allOpRecords of the latest updateConceptMetadata op for a conceptId within the current batch window
+  const batchWindows: PlannedOpRecord[][] = [];
+  let currentWindow: PlannedOpRecord[] = [];
+  // Track the index in currentWindow of the latest updateConceptMetadata op for a conceptId within the current batch window
   const pendingMetaOpIndexByConcept = new Map<string, number>();
-  let currentBatchWindowStart = 0;
 
-  const maybeAdvanceBatchWindow = (neededOps: number) => {
-    const currentWindowSize = allOpRecords.length - currentBatchWindowStart;
-    if (currentWindowSize + neededOps > MAX_CHANGE_OPS_PER_BATCH && currentWindowSize > 0) {
-      currentBatchWindowStart = allOpRecords.length;
+  const flushCurrentWindow = () => {
+    if (currentWindow.length > 0) {
+      batchWindows.push(currentWindow);
+      currentWindow = [];
       pendingMetaOpIndexByConcept.clear();
     }
   };
@@ -1620,8 +1624,6 @@ export function planSharedReviewCanonicalApplication(params: {
 
     if (existingWorkingConcept) {
       // Enriching / linking an existing active Lexicon concept with ONLY the explicitly accepted fields
-      maybeAdvanceBatchWindow(5);
-
       const hasExistingEn = existingWorkingConcept.activeExpressions.some(
         (e) =>
           e.language.kind === 'language' &&
@@ -1695,7 +1697,47 @@ export function planSharedReviewCanonicalApplication(params: {
           lang: evaluation.languageTag,
           role: 'alternative',
         });
-      } else if (linkProposal && exprCandidates.length > 0) {
+      }
+
+      const newExprCandidates = exprCandidates.filter((exprItem) => {
+        const langUse = toLanguageUse(exprItem.lang);
+        return !existingWorkingConcept.activeExpressions.some(
+          (e) => e.text === exprItem.text && languageUseEquals(e.language, langUse),
+        );
+      });
+
+      const validRelations = acceptedRelations.filter(
+        (relProp) =>
+          Boolean(
+            relProp.targetConceptId &&
+              relProp.relationKind &&
+              workingConcepts.has(relProp.targetConceptId),
+          ),
+      );
+
+      const hasMetaUpdate = Boolean(acceptedSubject || acceptedDefinition);
+      const canCoalesceMetaInCurrentWindow =
+        hasMetaUpdate && pendingMetaOpIndexByConcept.has(existingWorkingConcept.conceptId);
+      const opsNeededInCurrentWindow =
+        newExprCandidates.length +
+        (hasMetaUpdate ? (canCoalesceMetaInCurrentWindow ? 0 : 1) : 0) +
+        validRelations.length;
+      const opsNeededInFreshWindow =
+        newExprCandidates.length + (hasMetaUpdate ? 1 : 0) + validRelations.length;
+
+      if (opsNeededInFreshWindow > MAX_CHANGE_OPS_PER_BATCH) {
+        skippedUnattachedProposals.push(...acceptedProposals);
+        continue;
+      }
+
+      if (
+        currentWindow.length > 0 &&
+        currentWindow.length + opsNeededInCurrentWindow > MAX_CHANGE_OPS_PER_BATCH
+      ) {
+        flushCurrentWindow();
+      }
+
+      if (linkProposal && exprCandidates.length > 0) {
         // Record the explicit concept-link authorization in previewRows alongside the linked expressions
         previewRows.push({
           targetId: evaluation.identity.targetId,
@@ -1710,14 +1752,8 @@ export function planSharedReviewCanonicalApplication(params: {
         affectedTargetIdSet.add(evaluation.identity.targetId);
       }
 
-      for (const exprItem of exprCandidates) {
+      for (const exprItem of newExprCandidates) {
         const langUse = toLanguageUse(exprItem.lang);
-        const alreadyExistsOnConcept = existingWorkingConcept.activeExpressions.some(
-          (e) => e.text === exprItem.text && languageUseEquals(e.language, langUse),
-        );
-        if (alreadyExistsOnConcept) {
-          continue;
-        }
 
         if (evaluation.identity.sourceKind === 'discover-run') {
           drafts.push({
@@ -1758,7 +1794,7 @@ export function planSharedReviewCanonicalApplication(params: {
           }),
         };
 
-        allOpRecords.push({
+        currentWindow.push({
           op: addOp,
           targetId: evaluation.identity.targetId,
           proposalIds: [
@@ -1852,16 +1888,13 @@ export function planSharedReviewCanonicalApplication(params: {
         const existingMetaIdx = pendingMetaOpIndexByConcept.get(
           existingWorkingConcept.conceptId,
         );
-        if (
-          existingMetaIdx !== undefined &&
-          existingMetaIdx >= currentBatchWindowStart
-        ) {
-          const prevRecord = allOpRecords[existingMetaIdx]!;
+        if (existingMetaIdx !== undefined) {
+          const prevRecord = currentWindow[existingMetaIdx]!;
           const prevMetaOp = prevRecord.op as Extract<
             ChangeOp,
             { kind: 'updateConceptMetadata' }
           >;
-          allOpRecords[existingMetaIdx] = {
+          currentWindow[existingMetaIdx] = {
             op: {
               ...prevMetaOp,
               labels: [...existingWorkingConcept.labels],
@@ -1889,9 +1922,9 @@ export function planSharedReviewCanonicalApplication(params: {
           };
           pendingMetaOpIndexByConcept.set(
             existingWorkingConcept.conceptId,
-            allOpRecords.length,
+            currentWindow.length,
           );
-          allOpRecords.push({
+          currentWindow.push({
             op: metaOp,
             targetId: evaluation.identity.targetId,
             proposalIds: metaProposalIds,
@@ -1901,19 +1934,19 @@ export function planSharedReviewCanonicalApplication(params: {
       }
 
       // G01-F01: Only apply accepted 'relation' proposals (never rejected or deferred relations)
-      for (const relProp of acceptedRelations) {
-        if (!relProp.targetConceptId || !relProp.relationKind) continue;
-        if (!workingConcepts.has(relProp.targetConceptId)) continue;
-        const relId = `rel-${existingWorkingConcept.conceptId}-${relProp.relationKind}-${relProp.targetConceptId}`;
-        allOpRecords.push({
+      for (const relProp of validRelations) {
+        const targetConceptId = relProp.targetConceptId!;
+        const relationKind = relProp.relationKind!;
+        const relId = `rel-${existingWorkingConcept.conceptId}-${relationKind}-${targetConceptId}`;
+        currentWindow.push({
           op: {
             kind: 'upsertRelation',
             opId: `op-rel-${relId}`,
             relation: {
               id: relId,
               fromConceptId: existingWorkingConcept.conceptId,
-              toConceptId: relProp.targetConceptId,
-              kind: relProp.relationKind,
+              toConceptId: targetConceptId,
+              kind: relationKind,
               evidenceIds: [],
               status: 'active',
               createdAt: nowIso,
@@ -1932,7 +1965,7 @@ export function planSharedReviewCanonicalApplication(params: {
           fieldLabel: relProp.fieldLabel,
           beforeValue: relProp.originalValue,
           afterValue: (relProp.editedValue ?? relProp.proposedValue ?? '').trim(),
-          operationSummary: `Link relation (${relProp.relationKind}) to ${relProp.targetConceptId.slice(0, 8)}`,
+          operationSummary: `Link relation (${relationKind}) to ${targetConceptId.slice(0, 8)}`,
         });
         affectedTargetIdSet.add(evaluation.identity.targetId);
       }
@@ -2017,8 +2050,18 @@ export function planSharedReviewCanonicalApplication(params: {
       }
     }
 
-    // Keep createConcept and its immediate secondary expressions in the same batch window
-    maybeAdvanceBatchWindow(1 + secondaryExprs.length);
+    // Keep createConcept and its immediate secondary expressions in the same atomic batch window
+    const neededNewConceptOps = 1 + secondaryExprs.length;
+    if (neededNewConceptOps > MAX_CHANGE_OPS_PER_BATCH) {
+      skippedUnattachedProposals.push(...acceptedProposals);
+      continue;
+    }
+    if (
+      currentWindow.length > 0 &&
+      currentWindow.length + neededNewConceptOps > MAX_CHANGE_OPS_PER_BATCH
+    ) {
+      flushCurrentWindow();
+    }
 
     drafts.push({
       kind: 'createConcept',
@@ -2061,7 +2104,7 @@ export function planSharedReviewCanonicalApplication(params: {
       ...(acceptedDefinition ? [acceptedDefinition.proposalId] : []),
     ];
 
-    allOpRecords.push({
+    currentWindow.push({
       op: {
         kind: 'createConcept',
         opId: `op-create-${conceptId}`,
@@ -2130,7 +2173,7 @@ export function planSharedReviewCanonicalApplication(params: {
 
     for (const sec of secondaryExprs) {
       const secExprId = `expr-sec-${evaluation.identity.targetId}-${sec.lang}-${sec.role}`;
-      allOpRecords.push({
+      currentWindow.push({
         op: {
           kind: 'addExpression',
           opId: `op-add-${secExprId}`,
@@ -2197,13 +2240,17 @@ export function planSharedReviewCanonicalApplication(params: {
     });
   }
 
-  // Partition allOpRecords into bounded ChangePayload batches of <= 250 operations
+  flushCurrentWindow();
+
+  // Emit one bounded ChangePayload batch (<= 250 operations) per atomic batchWindow
   const changeBatches: ChangePayload[] = [];
   const batchGroups: SharedReviewBatchGroup[] = [];
+  let totalOperationsCount = 0;
 
-  for (let i = 0; i < allOpRecords.length; i += MAX_CURATION_CART_OPS) {
-    const slice = allOpRecords.slice(i, i + MAX_CURATION_CART_OPS);
-    const batchIdx = Math.floor(i / MAX_CURATION_CART_OPS) + 1;
+  for (let windowIdx = 0; windowIdx < batchWindows.length; windowIdx += 1) {
+    const slice = batchWindows[windowIdx]!;
+    totalOperationsCount += slice.length;
+    const batchIdx = windowIdx + 1;
     const batchPayload: ChangePayload = {
       schemaVersion: 2,
       libraryGeneration: params.snapshot.libraryGeneration,
@@ -2246,19 +2293,25 @@ export function planSharedReviewCanonicalApplication(params: {
     skippedUnattachedProposals,
     previewRows,
     affectedTargetIds: Array.from(affectedTargetIdSet),
-    totalOperationsCount: allOpRecords.length,
+    totalOperationsCount,
   };
 }
 
 /**
  * Reconciles a planned ChangePayload batch against the latest committed LibrarySnapshot
- * before submitting it through the canonical gateway (G01-F04).
- * Validates libraryGeneration, updates baseLibraryRevision, and sequences expectedConceptRevision /
- * expectedRevision while preserving unselected concept metadata fields.
+ * before submitting it through the canonical gateway (G01-F04 / SYN-F04).
+ * Validates libraryGeneration, checks for unexpected external drift when expected revisions
+ * are supplied, updates baseLibraryRevision, and sequences expectedConceptRevision /
+ * expectedRevision while preserving unselected concept metadata fields (including concurrent notes).
  */
 export function reconcileSharedReviewBatchAgainstSnapshot(
   batch: ChangePayload,
   currentSnapshot: LibrarySnapshot,
+  options?: {
+    readonly expectedLibraryRevision?: number;
+    readonly expectedConceptRevisions?: ReadonlyMap<string, number>;
+    readonly disallowExternalConceptDrift?: boolean;
+  },
 ):
   | { readonly ok: true; readonly payload: ChangePayload }
   | {
@@ -2271,6 +2324,17 @@ export function reconcileSharedReviewBatchAgainstSnapshot(
       ok: false,
       status: 'stale-generation',
       reason: `Stale libraryGeneration: batch targets ${batch.libraryGeneration}, active snapshot is ${currentSnapshot.libraryGeneration}.`,
+    };
+  }
+
+  if (
+    options?.expectedLibraryRevision !== undefined &&
+    currentSnapshot.libraryRevision !== options.expectedLibraryRevision
+  ) {
+    return {
+      ok: false,
+      status: 'stale-concept',
+      reason: `Canonical library revision changed externally (expected revision ${options.expectedLibraryRevision}, active revision ${currentSnapshot.libraryRevision}).`,
     };
   }
 
@@ -2300,6 +2364,35 @@ export function reconcileSharedReviewBatchAgainstSnapshot(
     });
   }
 
+  const verifiedExistingConcepts = new Set<string>();
+  const checkExpectedExistingConceptRevision = (
+    targetConceptId: string,
+    opExpectedRev: number,
+  ): { readonly ok: true } | { readonly ok: false; readonly reason: string } => {
+    if (verifiedExistingConcepts.has(targetConceptId)) return { ok: true };
+    verifiedExistingConcepts.add(targetConceptId);
+    const snapshotConcept = conceptsById.get(targetConceptId);
+    if (!snapshotConcept) return { ok: true };
+    if (options?.expectedConceptRevisions?.has(targetConceptId)) {
+      const expectedRev = options.expectedConceptRevisions.get(targetConceptId)!;
+      if (snapshotConcept.revision !== expectedRev) {
+        return {
+          ok: false,
+          reason: `Target concept ${targetConceptId} was modified externally (expected revision ${expectedRev}, current revision ${snapshotConcept.revision}).`,
+        };
+      }
+    } else if (
+      options?.disallowExternalConceptDrift &&
+      snapshotConcept.revision !== opExpectedRev
+    ) {
+      return {
+        ok: false,
+        reason: `Target concept ${targetConceptId} revision drifted externally (planned against revision ${opExpectedRev}, current revision ${snapshotConcept.revision}).`,
+      };
+    }
+    return { ok: true };
+  };
+
   const reconciledOps: ChangeOp[] = [];
 
   for (const op of batch.ops) {
@@ -2319,6 +2412,7 @@ export function reconcileSharedReviewBatchAgainstSnapshot(
         notes: op.concept.notes,
         domainProfileIds: [...op.concept.domainProfileIds],
       });
+      verifiedExistingConcepts.add(op.concept.id);
       reconciledOps.push(op);
       continue;
     }
@@ -2335,6 +2429,17 @@ export function reconcileSharedReviewBatchAgainstSnapshot(
           ok: false,
           status: 'stale-concept',
           reason: `Target concept ${targetConceptId} is missing or no longer active.`,
+        };
+      }
+      const driftCheck = checkExpectedExistingConceptRevision(
+        targetConceptId,
+        op.expectedConceptRevision,
+      );
+      if (!driftCheck.ok) {
+        return {
+          ok: false,
+          status: 'stale-concept',
+          reason: driftCheck.reason,
         };
       }
       reconciledOps.push({
@@ -2361,6 +2466,17 @@ export function reconcileSharedReviewBatchAgainstSnapshot(
           reason: `Target concept ${targetConceptId} is missing or no longer active.`,
         };
       }
+      const driftCheck = checkExpectedExistingConceptRevision(
+        targetConceptId,
+        op.expectedRevision,
+      );
+      if (!driftCheck.ok) {
+        return {
+          ok: false,
+          status: 'stale-concept',
+          reason: driftCheck.reason,
+        };
+      }
 
       const mergedSubjectFields = Array.from(
         new Set([...currentMeta.subjectFields, ...op.subjectFields]),
@@ -2372,11 +2488,25 @@ export function reconcileSharedReviewBatchAgainstSnapshot(
         }
       }
 
+      // Preserve concurrent canonical notes without overwriting with stale op.notes
+      let mergedNotes: string;
+      if (!op.notes) {
+        mergedNotes = currentMeta.notes;
+      } else if (!currentMeta.notes) {
+        mergedNotes = op.notes;
+      } else if (currentMeta.notes === op.notes || currentMeta.notes.includes(op.notes)) {
+        mergedNotes = currentMeta.notes;
+      } else if (op.notes.includes(currentMeta.notes)) {
+        mergedNotes = op.notes;
+      } else {
+        mergedNotes = `${currentMeta.notes}\n${op.notes}`;
+      }
+
       workingMetaByConceptId.set(targetConceptId, {
         labels: currentMeta.labels,
         subjectFields: mergedSubjectFields,
         definitions: mergedDefinitions,
-        notes: op.notes || currentMeta.notes,
+        notes: mergedNotes,
         domainProfileIds: currentMeta.domainProfileIds,
       });
 
@@ -2386,7 +2516,7 @@ export function reconcileSharedReviewBatchAgainstSnapshot(
         labels: [...currentMeta.labels],
         subjectFields: mergedSubjectFields,
         definitions: mergedDefinitions,
-        notes: op.notes || currentMeta.notes,
+        notes: mergedNotes,
         domainProfileIds: [...currentMeta.domainProfileIds],
       });
       workingRevisionByConceptId.set(targetConceptId, currentRev + 1);

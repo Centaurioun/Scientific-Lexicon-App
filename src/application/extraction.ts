@@ -218,6 +218,15 @@ export interface AnalyzeTextOptions {
   onStageTimings?: (timings: ExtractionStageTimings) => void;
 }
 
+export function formatExtractionAlgorithmVersion(options: AnalyzeTextOptions = {}): string {
+  const grammarMode: CandidateGrammarMode = options.grammarMode ?? CANDIDATE_GRAMMAR_VERSION;
+  return options.candidateGenerator && !options.grammarMode
+    ? EXTRACTION_ALGORITHM_VERSION
+    : options.enableEnglishAdvisoryMorphology
+      ? `${grammarMode}+${MATCH_BOUNDARY_POLICY}+${ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION}`
+      : `${grammarMode}+${MATCH_BOUNDARY_POLICY}`;
+}
+
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
     throw new DOMException('Extraction analysis was aborted.', 'AbortError');
@@ -252,12 +261,7 @@ export async function analyzeText(
       ? new S2ScientificCandidateGenerator()
       : new S1CandidateGenerator());
 
-  const algorithmVersion =
-    options.candidateGenerator && !options.grammarMode
-      ? EXTRACTION_ALGORITHM_VERSION
-      : options.enableEnglishAdvisoryMorphology
-        ? `${grammarMode}+${MATCH_BOUNDARY_POLICY}+${ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION}`
-        : `${grammarMode}+${MATCH_BOUNDARY_POLICY}`;
+  const algorithmVersion = formatExtractionAlgorithmVersion(options);
 
   const totalStart = performance.now();
   const matchStart = performance.now();

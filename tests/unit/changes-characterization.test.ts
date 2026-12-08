@@ -540,4 +540,127 @@ describe('R0 characterization: evaluateChangeOnSnapshot & buildChangePreview inv
       }),
     ).toThrow(/250/);
   });
+
+  it('SYN-F25: populates updatedAssertions for existing assertion revocation, excludes same-batch created assertions, and provides read-only historical inconsistency detection', async () => {
+    const empty = createEmptySnapshot();
+    const b1 = await applyOrThrow(empty, 'syn-f25-setup', [
+      {
+        kind: 'createConcept',
+        opId: 'op-f25-c1',
+        concept: conceptFixture('c-f25', { createdAt: TS, updatedAt: TS }),
+        firstExpression: expressionFixture('e-f25-1', 'c-f25', 'PD', { createdAt: TS, updatedAt: TS }),
+        provenance: provenanceFixture('p-f25-1', 'e-f25-1', { kind: 'manual', createdAt: TS }),
+      },
+      {
+        kind: 'addExpression',
+        opId: 'op-f25-e2',
+        expectedConceptRevision: 0,
+        expression: expressionFixture('e-f25-2', 'c-f25', 'sondalama derinliği', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        provenance: provenanceFixture('p-f25-2', 'e-f25-2', { kind: 'manual', createdAt: TS }),
+      },
+      {
+        kind: 'assertExpression',
+        opId: 'op-f25-assert-1',
+        id: 'e-f25-1',
+        expectedRevision: 0,
+        assertion: createAssertionRecord({
+          id: 'a-f25-1',
+          expressionId: 'e-f25-1',
+          value: 'PD',
+          recordRevision: 1,
+          assertedAt: TS,
+        }),
+      },
+    ]);
+
+    const revokePayload = parseChangePayload({
+      schemaVersion: 2,
+      libraryGeneration: b1.snapshot.libraryGeneration,
+      batchId: 'syn-f25-revoke',
+      baseLibraryRevision: b1.snapshot.libraryRevision,
+      ops: [
+        {
+          kind: 'revokeAssertion',
+          opId: 'op-f25-revoke-1',
+          assertionId: 'a-f25-1',
+          expressionId: 'e-f25-1',
+          expectedExpressionRevision: 1,
+          reason: 'Clinical definition updated',
+        },
+        {
+          kind: 'assertExpression',
+          opId: 'op-f25-assert-2',
+          id: 'e-f25-2',
+          expectedRevision: 0,
+          assertion: createAssertionRecord({
+            id: 'a-f25-2',
+            expressionId: 'e-f25-2',
+            value: 'sondalama derinliği',
+            recordRevision: 1,
+            assertedAt: TS,
+          }),
+        },
+        {
+          kind: 'revokeAssertion',
+          opId: 'op-f25-revoke-2-same-batch',
+          assertionId: 'a-f25-2',
+          expressionId: 'e-f25-2',
+          expectedExpressionRevision: 1,
+          reason: 'Immediate same-batch revocation',
+        },
+      ],
+    });
+    const revokeOutcome = evaluateChangeOnSnapshot(
+      b1.snapshot,
+      revokePayload,
+      await makeApproval(revokePayload),
+    );
+    expect(revokeOutcome.kind).toBe('apply');
+    if (revokeOutcome.kind !== 'apply') throw new Error('expected apply');
+
+    // Existing assertion must appear in updatedAssertions; same-batch created+revoked assertion must appear in createdAssertions
+    expect(revokeOutcome.updatedAssertions).toHaveLength(1);
+    expect(revokeOutcome.updatedAssertions[0]).toMatchObject({
+      id: 'a-f25-1',
+      status: 'revoked',
+      revokedAt: TS,
+      revocationReason: 'Clinical definition updated',
+    });
+    expect(revokeOutcome.createdAssertions).toHaveLength(1);
+    expect(revokeOutcome.createdAssertions[0]).toMatchObject({
+      id: 'a-f25-2',
+      status: 'revoked',
+      revokedAt: TS,
+      revocationReason: 'Immediate same-batch revocation',
+    });
+
+    const { detectHistoricalAssertionAuditInconsistencies } = await import('@/domain/changes');
+    expect(detectHistoricalAssertionAuditInconsistencies(revokeOutcome.nextSnapshot)).toEqual([]);
+
+    // Simulate historical pre-fix snapshot where audit recorded revokeAssertion but assertion remained active
+    const simulatedHistoricalBrokenSnapshot: LibrarySnapshot = {
+      ...revokeOutcome.nextSnapshot,
+      assertions: revokeOutcome.nextSnapshot.assertions.map((a) =>
+        a.id === 'a-f25-1' ? { ...a, status: 'active', revokedAt: null, revocationReason: null } : a,
+      ),
+    };
+    const inconsistencies = detectHistoricalAssertionAuditInconsistencies(simulatedHistoricalBrokenSnapshot);
+    expect(inconsistencies).toEqual([
+      {
+        assertionId: 'a-f25-1',
+        expressionId: 'e-f25-1',
+        conceptId: 'c-f25',
+        auditId: 'audit:syn-f25-revoke:op-f25-revoke-1',
+        batchId: 'syn-f25-revoke',
+        opId: 'op-f25-revoke-1',
+        appliedRevision: 2,
+        currentAssertionStatus: 'active',
+      },
+    ]);
+  });
 });

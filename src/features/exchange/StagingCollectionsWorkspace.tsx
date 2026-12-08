@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import {
   buildStagingCollectionExportEnvelope,
   computeUsageStats,
@@ -35,7 +36,11 @@ import {
   setFieldProposalDecision,
   setSuitabilityDecision,
 } from '@/application/shared-terminology-review';
-import { projectRowToFiveLayerInspector } from '@/application/staging-promotion';
+import {
+  isStagingRowEvaluationFresh,
+  projectRowToFiveLayerInspector,
+  recoverPendingPromotionManifestFromSnapshot,
+} from '@/application/staging-promotion';
 import type { LibrarySnapshot } from '@/domain/schema';
 import type {
   HumanFieldDecisionKind,
@@ -234,6 +239,33 @@ export function StagingCollectionsWorkspace({
     [collections],
   );
 
+  const globalSearch = useOptionalGlobalSearch();
+  const stagingDirtyRef = useRef({
+    hasImportPreview: false,
+    hasRamAiEvaluations: false,
+    hasRamOnlyCollections: false,
+  });
+  stagingDirtyRef.current = {
+    hasImportPreview: importPreview !== null,
+    hasRamAiEvaluations: ramEvaluationsByRowId.size > 0,
+    hasRamOnlyCollections:
+      persistenceMode !== 'saved-local-collections' && collections.length > 0,
+  };
+
+  useEffect(() => {
+    if (!globalSearch) return;
+    return globalSearch.registerUnsavedGuard({
+      id: 'staging-collections-workspace',
+      route: '/exchange',
+      hasUnsavedChanges: () =>
+        stagingDirtyRef.current.hasImportPreview ||
+        stagingDirtyRef.current.hasRamAiEvaluations ||
+        stagingDirtyRef.current.hasRamOnlyCollections,
+      summary: () =>
+        'Staging Collections has uncommitted import previews, RAM-only AI review proposals, or session-only collections in memory.',
+    });
+  }, [globalSearch]);
+
   // Auto-invalidate bound import preview if target collection, generation, or revision changes
   useEffect(() => {
     if (!importPreview) return;
@@ -391,11 +423,18 @@ export function StagingCollectionsWorkspace({
     setErrorBanner(null);
     setWarningBanner(null);
     const colsSnapshot = collectionsRef.current;
+    const capturedEpoch = storeEpochRef.current;
+    const capturedMode = persistenceModeRef.current;
     const store = getBrowserStagingCollectionsStore();
 
     if (nextMode === 'saved-local-collections') {
-      const res = await store.enableSavedModeWithCollections({ collections: colsSnapshot });
+      const res = await store.enableSavedModeWithCollections({
+        collections: colsSnapshot,
+        expectedStoreEpoch: capturedEpoch,
+        expectedPersistenceMode: capturedMode,
+      });
       if (!res.ok) {
+        if (res.errorCode === 'EPOCH_CONFLICT') setStaleEpochConflict(true);
         setErrorBanner(res.errorMessage);
         return;
       }
@@ -411,8 +450,13 @@ export function StagingCollectionsWorkspace({
           : `Local Saved Staging Collections enabled (${STAGING_DB_NAME}). Collections are retained locally until you explicitly delete them or switch back to RAM-only.`,
       );
     } else {
-      const res = await store.setPersistenceMode({ mode: nextMode });
+      const res = await store.setPersistenceMode({
+        mode: nextMode,
+        expectedStoreEpoch: capturedEpoch,
+        expectedPersistenceMode: capturedMode,
+      });
       if (!res.ok) {
+        if (res.errorCode === 'EPOCH_CONFLICT') setStaleEpochConflict(true);
         setErrorBanner(res.errorMessage);
         return;
       }
@@ -1190,10 +1234,20 @@ export function StagingCollectionsWorkspace({
 
   const fiveLayerView = useMemo(() => {
     if (!activeCollection || !selectedEntry || !snapshot) return null;
+    const rawEval = ramEvaluationsByRowId.get(selectedEntry.row.rowId) ?? null;
+    const freshEval = isStagingRowEvaluationFresh({
+      evaluation: rawEval,
+      row: selectedEntry.row,
+      collectionGeneration: activeCollection.collectionGeneration,
+      snapshot,
+    })
+      ? rawEval
+      : null;
     return projectRowToFiveLayerInspector({
       row: selectedEntry.row,
       reconciliation: selectedEntry.result,
-      evaluation: ramEvaluationsByRowId.get(selectedEntry.row.rowId) ?? null,
+      evaluation: freshEval,
+      collectionGeneration: activeCollection.collectionGeneration,
       snapshot,
     });
   }, [activeCollection, selectedEntry, snapshot, ramEvaluationsByRowId]);
@@ -1308,6 +1362,30 @@ export function StagingCollectionsWorkspace({
     },
     [persistCollectionIfSaved, tr],
   );
+
+  // Automatically recover any interrupted pendingPromotionManifest from canonical audit on load
+  useEffect(() => {
+    if (!activeCollection?.pendingPromotionManifest || !snapshot) return;
+    let cancelled = false;
+    void (async () => {
+      const recovered = await recoverPendingPromotionManifestFromSnapshot({
+        collection: activeCollection,
+        snapshot,
+      });
+      if (cancelled || recovered.recoveredReceipts.length === 0) return;
+      await persistCollectionUpdateFromG05(
+        recovered.collection,
+        activeCollection.collectionRevision,
+      );
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeCollection,
+    snapshot,
+    persistCollectionUpdateFromG05,
+  ]);
 
   // Save edited working values (NEVER mutates originalValues; preserves workingDraft on save failure)
   const handleSaveWorkingValues = async () => {
@@ -1569,8 +1647,8 @@ export function StagingCollectionsWorkspace({
           <div>
             <p className="status-label">
               {tr
-                ? 'G04 HAZIRLIK KOLEKSİYONLARI VE YEREL UZLAŞTIRMA'
-                : 'G04 STAGING COLLECTIONS & LOCAL RECONCILIATION'}
+                ? 'HAZIRLIK KOLEKSİYONLARI VE YEREL UZLAŞTIRMA'
+                : 'STAGING COLLECTIONS & LOCAL RECONCILIATION'}
             </p>
             <h2 id="staging-collections-heading">
               {tr
@@ -1580,7 +1658,7 @@ export function StagingCollectionsWorkspace({
             <p className="muted small" style={{ margin: 0, maxWidth: '54rem' }}>
               {tr
                 ? 'Kanonik Sözlükten (termforge-library-v1) ve Yapay Zekâ İnceleme Gelen Kutusundan tamamen ayrı çalışma alanı. Dış yapay zekâ çağrısı ve kanonik yazma yapmaz; tüm uzlaştırma yerel olarak yürütülür.'
-                : 'Strictly separate working area isolated from the canonical Lexicon (termforge-library-v1) and AI Review Inbox. Zero external AI calls and zero canonical writes occur in G04; all reconciliation runs locally.'}
+                : 'Strictly separate working area isolated from the canonical Lexicon (termforge-library-v1) and AI Review Inbox. Zero external AI calls and zero canonical writes occur during staging reconciliation; all comparisons run locally.'}
             </p>
           </div>
           <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -3504,6 +3582,20 @@ export function StagingCollectionsWorkspace({
                                             }
                                           >
                                             {tr ? 'Reddet' : 'Reject'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm"
+                                            data-testid={`staging-ai-field-exclude-${fp.fieldKind}`}
+                                            onClick={() =>
+                                              handleRamFieldDecision(
+                                                selectedEntry.row.rowId,
+                                                fp.proposalId,
+                                                'exclude',
+                                              )
+                                            }
+                                          >
+                                            {tr ? 'Hariç Tut' : 'Exclude'}
                                           </button>
                                           <button
                                             type="button"

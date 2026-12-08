@@ -410,10 +410,13 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
     const verifiedAppliedPropSet = new Set<string>();
     let maxVerifiedRevision: number | undefined;
 
-    // 1. Verify exact audit opIds if expectedOpIds exist
+    // 1. Verify exact audit opIds if expectedOpIds exist (scoped to referenced batches when present)
     for (const opId of expectedOpSet) {
       const auditMatch = committedAuditEntryByOpId.get(opId);
-      if (auditMatch) {
+      if (
+        auditMatch &&
+        (allReferencedBatchIds.size === 0 || allReferencedBatchIds.has(auditMatch.batchId))
+      ) {
         verifiedAppliedOpSet.add(opId);
         if (
           maxVerifiedRevision === undefined ||
@@ -433,13 +436,10 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
       const canonicalBatch = batchById.get(br.batchId);
       if (canonicalBatch) {
         const auditOpsForBatch = auditOpIdsByBatchId.get(br.batchId);
-        // Verify batch ops if audit records exist for this batch (or if batch has opIds)
+        // Require non-empty committed audit entries for this batch AND complete membership of br.opIds
         const allBatchOpsConfirmed =
-          br.opIds.length === 0 ||
-          !auditOpsForBatch ||
-          auditOpsForBatch.size === 0
-            ? true
-            : br.opIds.every((id) => auditOpsForBatch.has(id));
+          Boolean(auditOpsForBatch && auditOpsForBatch.size > 0) &&
+          (br.opIds.length === 0 || br.opIds.every((id) => auditOpsForBatch!.has(id)));
 
         if (allBatchOpsConfirmed) {
           verifiedCommittedBatchIds.push(br.batchId);
@@ -480,7 +480,12 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
     for (const batchId of allReferencedBatchIds) {
       if (seenBatchReceipts.has(batchId)) continue;
       const canonicalBatch = batchById.get(batchId);
-      if (canonicalBatch) {
+      const auditOpsForBatch = auditOpIdsByBatchId.get(batchId);
+      const auditConfirmed =
+        expectedOpSet.size === 0 && params.snapshot.audit.length === 0
+          ? true
+          : Boolean(auditOpsForBatch && auditOpsForBatch.size > 0);
+      if (canonicalBatch && auditConfirmed) {
         verifiedCommittedBatchIds.push(batchId);
         if (
           maxVerifiedRevision === undefined ||
@@ -576,8 +581,10 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
 
 /**
  * Filters out any planned canonical batches that have ALREADY been committed in `snapshot`
- * (matching `libraryGeneration` + `batchId`, or every `opId` already recorded in `snapshot.audit`),
- * enabling crash-safe multi-batch continuation without duplicate canonical writes.
+ * (requiring matching `libraryGeneration`, matching `batchId` in `snapshot.batches`, AND
+ * complete `opId` + `kind` membership in `snapshot.audit` under that `batchId`),
+ * enabling crash-safe multi-batch continuation without duplicate canonical writes or
+ * false-positive skips on foreign batch ID collisions (SYN-F01).
  */
 export function filterUncommittedSharedReviewBatches(params: {
   readonly batchGroups: readonly SharedReviewBatchGroup[];
@@ -591,21 +598,30 @@ export function filterUncommittedSharedReviewBatches(params: {
       .filter((b) => b.generation === params.snapshot.libraryGeneration)
       .map((b) => b.batchId),
   );
-  const committedAuditOpIds = new Set(
-    params.snapshot.audit
-      .filter((a) => committedBatchIds.has(a.batchId))
-      .map((a) => a.opId),
-  );
+  const auditEntryKindsByBatchId = new Map<string, Map<string, string>>();
+  for (const a of params.snapshot.audit) {
+    if (!committedBatchIds.has(a.batchId)) continue;
+    let opMap = auditEntryKindsByBatchId.get(a.batchId);
+    if (!opMap) {
+      opMap = new Map<string, string>();
+      auditEntryKindsByBatchId.set(a.batchId, opMap);
+    }
+    opMap.set(a.opId, a.kind);
+  }
 
   const uncommittedBatches: SharedReviewBatchGroup[] = [];
   const alreadyCommittedBatches: SharedReviewBatchGroup[] = [];
 
   for (const bg of params.batchGroups) {
+    const auditOpsForBatch = auditEntryKindsByBatchId.get(bg.batchPayload.batchId);
     const batchMatchesCommitted =
       bg.batchPayload.libraryGeneration === params.snapshot.libraryGeneration &&
-      (committedBatchIds.has(bg.batchPayload.batchId) ||
-        (bg.batchPayload.ops.length > 0 &&
-          bg.batchPayload.ops.every((op) => committedAuditOpIds.has(op.opId))));
+      committedBatchIds.has(bg.batchPayload.batchId) &&
+      bg.batchPayload.ops.length > 0 &&
+      Boolean(auditOpsForBatch) &&
+      bg.batchPayload.ops.every(
+        (op) => auditOpsForBatch!.get(op.opId) === op.kind,
+      );
     if (batchMatchesCommitted) {
       alreadyCommittedBatches.push(bg);
     } else {

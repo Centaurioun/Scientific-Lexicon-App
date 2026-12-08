@@ -796,6 +796,37 @@ export async function runBilingualConsistencyQaCheck(
           if (sourceLangExprs.length === 0) continue;
 
           const isProt = overlapsProtectedSpan(occ.start, occ.end, tgtProtected);
+          const selectedIdSet = new Set(selected.map((e) => e.id));
+          const hasExcludedSourceExpr = sourceLangExprs.some((e) => !selectedIdSet.has(e.id));
+          if (hasExcludedSourceExpr) {
+            const ok = pushFinding(
+              parseQaFinding({
+                key: `bi-cannot-src-scope:${seg.id}:${cid}:${occ.start}:${occ.end}`,
+                category: 'bilingual',
+                kind: 'bilingual-cannot-assess',
+                severity: 'info',
+                advisoryOnly: true,
+                autoRewriteForbidden: true,
+                side: 'target',
+                segmentId: seg.id,
+                section: seg.section,
+                sourceSpan: null,
+                targetSpan: { start: occ.start, end: occ.end, surface: occ.surface },
+                missingSpanReason: null,
+                observedSurface: occ.surface,
+                conceptIds: [cid],
+                expressionIds: [...occ.expressionIds],
+                ruleIds: [],
+                phraseIds: [],
+                protectedOverlap: isProt,
+                suggestedForm: null,
+                rationale: `Concept ${cid} ("${occ.surface}") has registered "${input.sourceLanguage}" expressions that were excluded from the active scan scope; bilingual equivalence cannot be assessed without full concept scope.`,
+              }),
+            );
+            if (!ok) break;
+            continue;
+          }
+
           targetOnlyCandidates.push({
             conceptId: cid,
             start: occ.start,

@@ -182,11 +182,18 @@ function makeFieldConservativeKey(text: string, lang: LanguageUse): string {
 }
 
 function makeCaseInsensitiveAdvisoryKey(text: string): string {
-  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+  return text
+    .trim()
+    .replace(/\s+/g, ' ')
+    .replace(/I\u0307/g, 'i')
+    .replace(/\u0130/g, 'i')
+    .replace(/i\u0307/g, 'i')
+    .toLowerCase()
+    .replace(/\u0307/g, '');
 }
 
 function normalizeComparableSubject(text: string): string {
-  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+  return makeCaseInsensitiveAdvisoryKey(text);
 }
 
 function resolveCanonicalConceptIndex(snapshot: LibrarySnapshot): {

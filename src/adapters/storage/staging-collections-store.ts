@@ -30,6 +30,9 @@ import {
   type StagingCollectionExportEnvelopeV1,
   type StagingCollectionRecord,
   type StagingFieldValues,
+  type StagingPendingPromotionBatchSpec,
+  type StagingPendingPromotionManifest,
+  type StagingPendingPromotionRowOutcomeSpec,
   type StagingPersistenceMode,
   type StagingPromotionBatchReceipt,
   type StagingRowPromotionStatus,
@@ -76,10 +79,14 @@ export interface StagingCollectionsStorePort {
   readAll(): Promise<StagingStoreResult<StagingStoreReadSnapshot>>;
   setPersistenceMode(params: {
     readonly mode: StagingPersistenceMode;
+    readonly expectedStoreEpoch?: number;
+    readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
   }): Promise<StagingStoreResult<StagingStoreMeta>>;
   enableSavedModeWithCollections(params: {
     readonly collections: readonly StagingCollectionRecord[];
+    readonly expectedStoreEpoch?: number;
+    readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
   }): Promise<
     StagingStoreResult<{
@@ -1210,6 +1217,16 @@ export function validateAndBuildAllowlistedCollection(
       const updatedIdsRes = validateIdList(rObj.updatedConceptIds, 'updatedConceptIds', 250);
       if (!updatedIdsRes.ok) return updatedIdsRes;
       if (
+        rObj.batchPayloadDigest !== undefined &&
+        !isSha256Hex(rObj.batchPayloadDigest)
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'Promotion receipt batchPayloadDigest must be a 64-character hex SHA-256 digest.',
+        };
+      }
+      if (
         rObj.recoveredFromCanonicalAudit !== undefined &&
         typeof rObj.recoveredFromCanonicalAudit !== 'boolean'
       ) {
@@ -1223,6 +1240,9 @@ export function validateAndBuildAllowlistedCollection(
         promotionRunId: rObj.promotionRunId,
         batchId: rObj.batchId,
         batchIndex: rObj.batchIndex,
+        ...(rObj.batchPayloadDigest !== undefined
+          ? { batchPayloadDigest: rObj.batchPayloadDigest }
+          : {}),
         opIds: opIdsRes.data,
         promotedRowIds: rowIdsRes.data,
         createdConceptIds: createdIdsRes.data,
@@ -1240,6 +1260,151 @@ export function validateAndBuildAllowlistedCollection(
     }
   }
 
+  let pendingPromotionManifest: StagingPendingPromotionManifest | undefined;
+  if (obj.pendingPromotionManifest !== undefined) {
+    if (
+      !obj.pendingPromotionManifest ||
+      typeof obj.pendingPromotionManifest !== 'object' ||
+      Array.isArray(obj.pendingPromotionManifest)
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'pendingPromotionManifest must be an object.',
+      };
+    }
+    const mObj = obj.pendingPromotionManifest as Record<string, unknown>;
+    if (
+      !isNonEmptyString(mObj.promotionRunId, 160) ||
+      !isSha256Hex(mObj.planDigest) ||
+      !isNonEmptyString(mObj.collectionGeneration, 160) ||
+      !isNonEmptyString(mObj.libraryGeneration, 160) ||
+      !isValidUtcIsoTimestamp(mObj.createdAtIso) ||
+      !Array.isArray(mObj.batches) ||
+      mObj.batches.length === 0 ||
+      mObj.batches.length > 200
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'pendingPromotionManifest metadata or batches array is invalid.',
+      };
+    }
+    const validateManifestIdList = (
+      val: unknown,
+      label: string,
+      maxItems: number,
+    ): StagingStoreResult<string[]> => {
+      if (!Array.isArray(val) || val.length > maxItems) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `pendingPromotionManifest ${label} must be a bounded array.`,
+        };
+      }
+      const list: string[] = [];
+      for (const item of val) {
+        if (!isNonEmptyString(item, 200)) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `pendingPromotionManifest ${label} contains an invalid ID.`,
+          };
+        }
+        list.push(item);
+      }
+      return { ok: true, data: list };
+    };
+
+    const parsedBatches: StagingPendingPromotionBatchSpec[] = [];
+    for (const rawBatch of mObj.batches) {
+      if (!rawBatch || typeof rawBatch !== 'object' || Array.isArray(rawBatch)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'pendingPromotionManifest batch entry must be an object.',
+        };
+      }
+      const bObj = rawBatch as Record<string, unknown>;
+      if (
+        !isNonEmptyString(bObj.batchId, 160) ||
+        typeof bObj.batchIndex !== 'number' ||
+        !Number.isInteger(bObj.batchIndex) ||
+        bObj.batchIndex < 1 ||
+        !isSha256Hex(bObj.batchPayloadDigest) ||
+        !Array.isArray(bObj.rowOutcomes) ||
+        bObj.rowOutcomes.length > STAGING_LIMITS.maxRowsPerCollection
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'pendingPromotionManifest batch spec is invalid.',
+        };
+      }
+      const opIdsRes = validateManifestIdList(bObj.opIds, 'opIds', 250);
+      if (!opIdsRes.ok) return opIdsRes;
+      const rowIdsRes = validateManifestIdList(
+        bObj.promotedRowIds,
+        'promotedRowIds',
+        STAGING_LIMITS.maxRowsPerCollection,
+      );
+      if (!rowIdsRes.ok) return rowIdsRes;
+      const createdIdsRes = validateManifestIdList(bObj.createdConceptIds, 'createdConceptIds', 250);
+      if (!createdIdsRes.ok) return createdIdsRes;
+      const updatedIdsRes = validateManifestIdList(bObj.updatedConceptIds, 'updatedConceptIds', 250);
+      if (!updatedIdsRes.ok) return updatedIdsRes;
+
+      const parsedRowOutcomes: StagingPendingPromotionRowOutcomeSpec[] = [];
+      for (const rawRo of bObj.rowOutcomes) {
+        if (!rawRo || typeof rawRo !== 'object' || Array.isArray(rawRo)) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: 'pendingPromotionManifest rowOutcome must be an object.',
+          };
+        }
+        const roObj = rawRo as Record<string, unknown>;
+        if (
+          !isNonEmptyString(roObj.rowId, 160) ||
+          typeof roObj.status !== 'string' ||
+          !VALID_PROMOTION_STATUSES.has(roObj.status as StagingRowPromotionStatus) ||
+          (roObj.conceptId !== null && !isNonEmptyString(roObj.conceptId, 160))
+        ) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: 'pendingPromotionManifest rowOutcome has invalid fields.',
+          };
+        }
+        parsedRowOutcomes.push({
+          rowId: roObj.rowId,
+          status: roObj.status as StagingRowPromotionStatus,
+          conceptId: (roObj.conceptId as string | null) ?? null,
+        });
+      }
+
+      parsedBatches.push({
+        batchId: bObj.batchId,
+        batchIndex: bObj.batchIndex,
+        batchPayloadDigest: bObj.batchPayloadDigest,
+        opIds: opIdsRes.data,
+        promotedRowIds: rowIdsRes.data,
+        createdConceptIds: createdIdsRes.data,
+        updatedConceptIds: updatedIdsRes.data,
+        rowOutcomes: parsedRowOutcomes,
+      });
+    }
+
+    pendingPromotionManifest = {
+      promotionRunId: mObj.promotionRunId,
+      planDigest: mObj.planDigest,
+      collectionGeneration: mObj.collectionGeneration,
+      libraryGeneration: mObj.libraryGeneration,
+      createdAtIso: mObj.createdAtIso,
+      batches: parsedBatches,
+    };
+  }
+
   return {
     ok: true,
     data: {
@@ -1254,6 +1419,7 @@ export function validateAndBuildAllowlistedCollection(
       sources,
       rows,
       ...(promotionReceipts ? { promotionReceipts } : {}),
+      ...(pendingPromotionManifest ? { pendingPromotionManifest } : {}),
     },
   };
 }
@@ -1528,6 +1694,7 @@ interface StoredCollectionHeaderRow {
   readonly updatedAtIso: string;
   readonly sources: readonly StagingSourceReceipt[];
   readonly promotionReceipts?: readonly StagingPromotionBatchReceipt[];
+  readonly pendingPromotionManifest?: StagingPendingPromotionManifest;
   readonly rowCount: number;
 }
 
@@ -1631,16 +1798,40 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
   async readAll(): Promise<StagingStoreResult<StagingStoreReadSnapshot>> {
     try {
       let discardedCorruptedCount = 0;
-      const metaRow = await this.db.meta.get('staging-store-meta');
-      const meta: StagingStoreMeta =
-        metaRow &&
-        metaRow.schemaVersion === STAGING_SCHEMA_VERSION &&
-        VALID_MODES.has(metaRow.persistenceMode) &&
-        typeof metaRow.storeEpoch === 'number' &&
-        Number.isInteger(metaRow.storeEpoch) &&
-        metaRow.storeEpoch >= 0
-          ? metaRow
-          : defaultMeta();
+      const { meta, rawHeaders, rawRowRecords } = await this.db.transaction(
+        'r',
+        this.db.meta,
+        this.db.collections,
+        this.db.rows,
+        async () => {
+          const metaRow = await this.db.meta.get('staging-store-meta');
+          const resolvedMeta: StagingStoreMeta =
+            metaRow &&
+            metaRow.schemaVersion === STAGING_SCHEMA_VERSION &&
+            VALID_MODES.has(metaRow.persistenceMode) &&
+            typeof metaRow.storeEpoch === 'number' &&
+            Number.isInteger(metaRow.storeEpoch) &&
+            metaRow.storeEpoch >= 0
+              ? metaRow
+              : defaultMeta();
+
+          if (resolvedMeta.persistenceMode === 'ram-only') {
+            return {
+              meta: resolvedMeta,
+              rawHeaders: [] as StoredCollectionHeaderRow[],
+              rawRowRecords: [] as StoredStagedRowRecord[],
+            };
+          }
+
+          const headers = await this.db.collections.toArray();
+          const rowRecords = await this.db.rows.toArray();
+          return {
+            meta: resolvedMeta,
+            rawHeaders: headers,
+            rawRowRecords: rowRecords,
+          };
+        },
+      );
 
       if (meta.persistenceMode === 'ram-only') {
         return {
@@ -1653,9 +1844,6 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
           },
         };
       }
-
-      const rawHeaders = await this.db.collections.toArray();
-      const rawRowRecords = await this.db.rows.toArray();
 
       const headerIds = new Set<string>();
       for (const h of rawHeaders) {
@@ -1754,6 +1942,9 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
           updatedAtIso: header.updatedAtIso,
           sources: header.sources,
           ...(header.promotionReceipts ? { promotionReceipts: header.promotionReceipts } : {}),
+          ...(header.pendingPromotionManifest
+            ? { pendingPromotionManifest: header.pendingPromotionManifest }
+            : {}),
           rows: colRows,
         });
         if (!assembled.ok) {
@@ -1849,6 +2040,8 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
 
   async setPersistenceMode(params: {
     readonly mode: StagingPersistenceMode;
+    readonly expectedStoreEpoch?: number;
+    readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
   }): Promise<StagingStoreResult<StagingStoreMeta>> {
     if (!VALID_MODES.has(params.mode)) {
@@ -1860,13 +2053,33 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
     }
     const nowIso = params.nowIso ?? new Date().toISOString();
     try {
-      const nextMeta = await this.db.transaction(
+      const outcome = await this.db.transaction(
         'rw',
         this.db.meta,
         this.db.collections,
         this.db.rows,
-        async () => {
+        async (): Promise<StagingStoreResult<StagingStoreMeta>> => {
           const current = await this.ensureMetaInTx();
+          if (
+            params.expectedStoreEpoch !== undefined &&
+            current.storeEpoch !== params.expectedStoreEpoch
+          ) {
+            return {
+              ok: false,
+              errorCode: 'EPOCH_CONFLICT',
+              errorMessage: `Staging store changed in another tab (expected epoch ${params.expectedStoreEpoch}, current ${current.storeEpoch}). Reload latest staging state before switching persistence mode.`,
+            };
+          }
+          if (
+            params.expectedPersistenceMode !== undefined &&
+            current.persistenceMode !== params.expectedPersistenceMode
+          ) {
+            return {
+              ok: false,
+              errorCode: 'EPOCH_CONFLICT',
+              errorMessage: `Staging persistence mode changed concurrently (expected ${params.expectedPersistenceMode}, current ${current.persistenceMode}).`,
+            };
+          }
           const updated: StagingStoreMeta = {
             key: 'staging-store-meta',
             schemaVersion: STAGING_SCHEMA_VERSION,
@@ -1879,15 +2092,17 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
             await this.db.rows.clear();
           }
           await this.db.meta.put(updated);
-          return updated;
+          return { ok: true, data: updated };
         },
       );
-      this.emitSync({
-        kind: 'mode-changed',
-        persistenceMode: nextMeta.persistenceMode,
-        storeEpoch: nextMeta.storeEpoch,
-      });
-      return { ok: true, data: nextMeta };
+      if (outcome.ok) {
+        this.emitSync({
+          kind: 'mode-changed',
+          persistenceMode: outcome.data.persistenceMode,
+          storeEpoch: outcome.data.storeEpoch,
+        });
+      }
+      return outcome;
     } catch (err) {
       return {
         ok: false,
@@ -1900,6 +2115,8 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
 
   async enableSavedModeWithCollections(params: {
     readonly collections: readonly StagingCollectionRecord[];
+    readonly expectedStoreEpoch?: number;
+    readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
   }): Promise<
     StagingStoreResult<{
@@ -1928,13 +2145,38 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
 
     const nowIso = params.nowIso ?? new Date().toISOString();
     try {
-      const nextMeta = await this.db.transaction(
+      const outcome = await this.db.transaction(
         'rw',
         this.db.meta,
         this.db.collections,
         this.db.rows,
-        async () => {
+        async (): Promise<
+          StagingStoreResult<{
+            readonly meta: StagingStoreMeta;
+            readonly usage: StagingStoreUsageStats;
+          }>
+        > => {
           const current = await this.ensureMetaInTx();
+          if (
+            params.expectedStoreEpoch !== undefined &&
+            current.storeEpoch !== params.expectedStoreEpoch
+          ) {
+            return {
+              ok: false,
+              errorCode: 'EPOCH_CONFLICT',
+              errorMessage: `Staging store changed in another tab (expected epoch ${params.expectedStoreEpoch}, current ${current.storeEpoch}). Reload latest staging state before enabling saved mode.`,
+            };
+          }
+          if (
+            params.expectedPersistenceMode !== undefined &&
+            current.persistenceMode !== params.expectedPersistenceMode
+          ) {
+            return {
+              ok: false,
+              errorCode: 'EPOCH_CONFLICT',
+              errorMessage: `Staging persistence mode changed concurrently (expected ${params.expectedPersistenceMode}, current ${current.persistenceMode}).`,
+            };
+          }
           await this.db.collections.clear();
           await this.db.rows.clear();
 
@@ -1950,6 +2192,9 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
               updatedAtIso: col.updatedAtIso,
               sources: col.sources,
               ...(col.promotionReceipts ? { promotionReceipts: col.promotionReceipts } : {}),
+              ...(col.pendingPromotionManifest
+                ? { pendingPromotionManifest: col.pendingPromotionManifest }
+                : {}),
               rowCount: col.rows.length,
             });
             if (col.rows.length > 0) {
@@ -1973,15 +2218,17 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
             updatedAtIso: nowIso,
           };
           await this.db.meta.put(updated);
-          return updated;
+          return { ok: true, data: { meta: updated, usage: quotaCheck.data } };
         },
       );
-      this.emitSync({
-        kind: 'mode-changed',
-        persistenceMode: nextMeta.persistenceMode,
-        storeEpoch: nextMeta.storeEpoch,
-      });
-      return { ok: true, data: { meta: nextMeta, usage: quotaCheck.data } };
+      if (outcome.ok) {
+        this.emitSync({
+          kind: 'mode-changed',
+          persistenceMode: outcome.data.meta.persistenceMode,
+          storeEpoch: outcome.data.meta.storeEpoch,
+        });
+      }
+      return outcome;
     } catch (err) {
       return {
         ok: false,
@@ -2109,6 +2356,10 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
               createdAtIso: h.createdAtIso,
               updatedAtIso: h.updatedAtIso,
               sources: h.sources,
+              ...(h.promotionReceipts ? { promotionReceipts: h.promotionReceipts } : {}),
+              ...(h.pendingPromotionManifest
+                ? { pendingPromotionManifest: h.pendingPromotionManifest }
+                : {}),
               rows: hRows,
             });
           }
@@ -2130,6 +2381,9 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
             updatedAtIso: nowIso,
             sources: col.sources,
             ...(col.promotionReceipts ? { promotionReceipts: col.promotionReceipts } : {}),
+            ...(col.pendingPromotionManifest
+              ? { pendingPromotionManifest: col.pendingPromotionManifest }
+              : {}),
             rowCount: col.rows.length,
           };
           await this.db.collections.put(headerToStore);
@@ -2356,6 +2610,10 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
                 createdAtIso: h.createdAtIso,
                 updatedAtIso: h.updatedAtIso,
                 sources: h.sources,
+                ...(h.promotionReceipts ? { promotionReceipts: h.promotionReceipts } : {}),
+                ...(h.pendingPromotionManifest
+                  ? { pendingPromotionManifest: h.pendingPromotionManifest }
+                  : {}),
                 rows: existingRows.filter((r) => r.collectionId === h.collectionId).map((r) => r.row),
               });
             }
@@ -2383,6 +2641,9 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
               updatedAtIso: nowIso,
               sources: col.sources,
               ...(col.promotionReceipts ? { promotionReceipts: col.promotionReceipts } : {}),
+              ...(col.pendingPromotionManifest
+                ? { pendingPromotionManifest: col.pendingPromotionManifest }
+                : {}),
               rowCount: col.rows.length,
             });
             if (col.rows.length > 0) {
@@ -2507,6 +2768,8 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
 
   async setPersistenceMode(params: {
     readonly mode: StagingPersistenceMode;
+    readonly expectedStoreEpoch?: number;
+    readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
   }): Promise<StagingStoreResult<StagingStoreMeta>> {
     if (!VALID_MODES.has(params.mode)) {
@@ -2514,6 +2777,26 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
         ok: false,
         errorCode: 'VALIDATION_ERROR',
         errorMessage: `Unsupported mode "${String(params.mode)}".`,
+      };
+    }
+    if (
+      params.expectedStoreEpoch !== undefined &&
+      this.meta.storeEpoch !== params.expectedStoreEpoch
+    ) {
+      return {
+        ok: false,
+        errorCode: 'EPOCH_CONFLICT',
+        errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+      };
+    }
+    if (
+      params.expectedPersistenceMode !== undefined &&
+      this.meta.persistenceMode !== params.expectedPersistenceMode
+    ) {
+      return {
+        ok: false,
+        errorCode: 'EPOCH_CONFLICT',
+        errorMessage: `Expected persistence mode ${params.expectedPersistenceMode}, found ${this.meta.persistenceMode}.`,
       };
     }
     if (params.mode === 'ram-only') {
@@ -2536,6 +2819,8 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
 
   async enableSavedModeWithCollections(params: {
     readonly collections: readonly StagingCollectionRecord[];
+    readonly expectedStoreEpoch?: number;
+    readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
   }): Promise<
     StagingStoreResult<{
@@ -2543,6 +2828,26 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
       readonly usage: StagingStoreUsageStats;
     }>
   > {
+    if (
+      params.expectedStoreEpoch !== undefined &&
+      this.meta.storeEpoch !== params.expectedStoreEpoch
+    ) {
+      return {
+        ok: false,
+        errorCode: 'EPOCH_CONFLICT',
+        errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+      };
+    }
+    if (
+      params.expectedPersistenceMode !== undefined &&
+      this.meta.persistenceMode !== params.expectedPersistenceMode
+    ) {
+      return {
+        ok: false,
+        errorCode: 'EPOCH_CONFLICT',
+        errorMessage: `Expected persistence mode ${params.expectedPersistenceMode}, found ${this.meta.persistenceMode}.`,
+      };
+    }
     const validated: StagingCollectionRecord[] = [];
     const seenIds = new Set<string>();
     for (const raw of params.collections) {

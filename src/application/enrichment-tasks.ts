@@ -108,7 +108,15 @@ export function discoverMissingFieldTasks(
     validSnapshot.provenance.map((p) => [p.expressionId, p.kind]),
   );
 
+  const activeConceptIdSet = new Set(
+    validSnapshot.concepts
+      .filter((c) => c.lifecycleStatus === 'active')
+      .map((c) => c.id),
+  );
+
   for (const expr of validSnapshot.expressions) {
+    if (expr.lifecycleStatus !== 'active') continue;
+    if (!activeConceptIdSet.has(expr.conceptId)) continue;
     const protectedFlag = isExpressionProtected(expr, validSnapshot.assertions);
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push({
@@ -130,7 +138,9 @@ export function discoverMissingFieldTasks(
   }
 
   const allCandidates: EnrichmentTaskCandidate[] = [];
-  const sortedConcepts = [...validSnapshot.concepts].sort((a, b) => compareCodeUnits(a.id, b.id));
+  const sortedConcepts = validSnapshot.concepts
+    .filter((c) => c.lifecycleStatus === 'active')
+    .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   for (const concept of sortedConcepts) {
     const expressions = [...(exprsByConcept.get(concept.id) ?? [])].sort((a, b) =>
@@ -245,9 +255,15 @@ export function selectEnrichmentTargets(
     );
   }
 
-  const conceptsById = new Map(validSnapshot.concepts.map((c) => [c.id, c]));
+  const conceptsById = new Map(
+    validSnapshot.concepts
+      .filter((c) => c.lifecycleStatus === 'active')
+      .map((c) => [c.id, c]),
+  );
   const exprsByConcept = new Map<string, ScopedConceptExpression[]>();
   for (const expr of validSnapshot.expressions) {
+    if (expr.lifecycleStatus !== 'active') continue;
+    if (!conceptsById.has(expr.conceptId)) continue;
     const protectedFlag = isExpressionProtected(expr, validSnapshot.assertions);
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push({

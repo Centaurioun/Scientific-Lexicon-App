@@ -241,8 +241,8 @@ export function ExportWorkspace() {
                   onClick={() => setImportMode('staging-collections')}
                 >
                   {locale === 'tr'
-                    ? 'Hazırlık Koleksiyonları, AI İnceleme ve Aktarım (G04/G05)'
-                    : 'Staging Collections, AI Review & Promotion (G04/G05)'}
+                    ? 'Hazırlık Koleksiyonları, AI İnceleme ve Aktarım'
+                    : 'Staging Collections, AI Review & Promotion'}
                 </button>
               </div>
               <span className="muted small">

@@ -47,7 +47,17 @@ export async function POST(request: Request): Promise<NextResponse> {
     prompt: 'Return exactly this JSON object and nothing else: {"termforge_connection_test":"ok"}',
     requestSignal: request.signal,
   });
-  if (!result.ok) return json({ ok: false, errorCode: result.errorCode, message: result.message }, result.status);
+  if (!result.ok) {
+    return json(
+      {
+        ok: false,
+        errorCode: result.errorCode,
+        message: result.message,
+        ...(result.diagnostic ? { stageDiagnostic: result.diagnostic } : {}),
+      },
+      result.status,
+    );
+  }
   if (session.credentialEpoch !== credentialEpoch || session.credentials?.credentialEpoch !== credentialEpoch || session.credentials?.accountRef !== accountRef) {
     return json({ ok: false, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during the synthetic test. The result was discarded.' }, 409);
   }

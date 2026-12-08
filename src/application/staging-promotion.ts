@@ -12,6 +12,7 @@ import {
   type StagingCollectionReconciliationReport,
 } from './staging-reconciliation';
 import {
+  canonicalJson,
   MAX_CHANGE_OPS_PER_BATCH,
   type Approval,
   type ChangeOp,
@@ -24,6 +25,11 @@ import {
   evaluateCandidateDuplicatePreflight,
 } from '@/domain/duplicate-policy';
 import type { LibraryRepository } from '@/domain/repository';
+import {
+  createValidatedPreCommitBackupOffer,
+  type PreCommitBackupProof,
+  type ValidatedPreCommitBackupOffer,
+} from '@/domain/review-guard';
 import {
   createConceptRecord,
   createExpressionRecord,
@@ -45,6 +51,8 @@ import type {
   SharedReviewTargetEvaluation,
 } from '@/domain/shared-terminology-review';
 import {
+  attachPendingPromotionManifestToCollection,
+  computeStagedRowWorkingDigestSync,
   createStagingId,
   getPrimaryDisplaySurface,
   recordStagingPromotionBatchReceiptOnCollection,
@@ -53,6 +61,8 @@ import {
   type StagedReconciliationDecisionKind,
   type StagingCollectionRecord,
   type StagingFieldValues,
+  type StagingPendingPromotionBatchSpec,
+  type StagingPendingPromotionManifest,
   type StagingPromotionBatchReceipt,
   type StagingRowPromotionStatus,
   type StagingSourceReceipt,
@@ -138,6 +148,7 @@ export interface StagingPromotionExcludedRow {
 export interface StagingPromotionBatchPlan {
   readonly batchIndex: number;
   readonly batchId: string;
+  readonly batchPayloadDigest?: string;
   readonly batchPayload: ChangePayload;
   readonly rowIds: readonly string[];
   readonly rowOutcomes: Readonly<
@@ -164,6 +175,7 @@ export interface StagingPromotionPlan {
   readonly baseLibraryRevision: number;
   readonly backupProofAvailable: boolean;
   readonly existingBackupCount: number;
+  readonly backupProof?: PreCommitBackupProof | null;
   readonly batches: readonly StagingPromotionBatchPlan[];
   readonly previewRows: readonly StagingPromotionPreviewRow[];
   readonly skippedDuplicates: readonly {
@@ -182,6 +194,29 @@ export interface StagingPromotionPlan {
     readonly totalOps: number;
     readonly batchCount: number;
   };
+}
+
+export interface StagingPromotionPlanApproval {
+  readonly kind: 'staging-promotion-plan-approval-v1';
+  readonly approvalId: string;
+  readonly promotionRunId: string;
+  readonly planDigest: string;
+  readonly collectionId: string;
+  readonly collectionGeneration: string;
+  readonly collectionRevision: number;
+  readonly collectionContentDigest: string;
+  readonly libraryGeneration: string;
+  readonly baseLibraryRevision: number;
+  readonly batchPayloadDigests: readonly {
+    readonly batchIndex: number;
+    readonly batchId: string;
+    readonly batchPayloadDigest: string;
+  }[];
+  readonly rowWorkingDigests: Readonly<Record<string, string>>;
+  readonly backupDigest: string | null;
+  readonly preCommitBackupAcknowledged: boolean;
+  readonly approvedAtIso: string;
+  readonly approvalSignatureDigest: string;
 }
 
 export interface StagingPromotionReconciliationCheck {
@@ -231,6 +266,111 @@ function inferRowLang(values: StagingFieldValues): LanguageTag {
   return /[ğüşıöçĞÜŞİÖÇ]/.test(probe) ? 'tr' : 'en';
 }
 
+export function computeStagingEvaluationCompositeKey(params: {
+  readonly collectionId: string;
+  readonly collectionGeneration: string;
+  readonly row: Pick<StagedCollectionRow, 'rowId' | 'groupKey' | 'originalValues' | 'workingValues'>;
+}): string {
+  const rowWorkingDigest = computeStagedRowWorkingDigestSync(params.row);
+  return `${params.collectionId}::${params.collectionGeneration}::${params.row.rowId}::${rowWorkingDigest}`;
+}
+
+export function isStagingRowEvaluationFresh(params: {
+  readonly evaluation: SharedReviewTargetEvaluation | null | undefined;
+  readonly row: StagedCollectionRow;
+  readonly collectionGeneration?: string;
+  readonly snapshot: LibrarySnapshot;
+}): boolean {
+  const ev = params.evaluation;
+  if (!ev) return false;
+  if (ev.identity.targetId !== params.row.rowId) return false;
+  if (
+    ev.identity.libraryGeneration &&
+    ev.identity.libraryGeneration !== params.snapshot.libraryGeneration
+  ) {
+    return false;
+  }
+  if (
+    ev.identity.sourceRunId &&
+    params.row.collectionId &&
+    ev.identity.sourceRunId !== params.row.collectionId
+  ) {
+    return false;
+  }
+  if (
+    params.collectionGeneration &&
+    ev.identity.sourceTextDigest &&
+    ev.identity.sourceTextDigest !== params.collectionGeneration
+  ) {
+    return false;
+  }
+  if (ev.identity.contentDigest) {
+    const currentRowDigest = computeStagedRowWorkingDigestSync(params.row);
+    if (ev.identity.contentDigest !== currentRowDigest) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function hasValidStagingSourceProvenance(
+  sourceReceipt: StagingSourceReceipt | undefined,
+): sourceReceipt is StagingSourceReceipt {
+  return Boolean(
+    sourceReceipt &&
+      typeof sourceReceipt.rawByteSha256 === 'string' &&
+      /^[0-9a-f]{64}$/i.test(sourceReceipt.rawByteSha256) &&
+      typeof sourceReceipt.mappingDigest === 'string' &&
+      /^[0-9a-f]{64}$/i.test(sourceReceipt.mappingDigest),
+  );
+}
+
+export function isStagingBackupProofValidForPlan(params: {
+  readonly backupProof: PreCommitBackupProof | null | undefined;
+  readonly snapshot: Pick<LibrarySnapshot, 'libraryGeneration' | 'libraryRevision'>;
+  readonly expectedPlanDigest?: string;
+}): boolean {
+  const proof = params.backupProof;
+  if (!proof) return false;
+  if (
+    typeof proof.backupDigest !== 'string' ||
+    !/^[0-9a-f]{64}$/i.test(proof.backupDigest) ||
+    typeof proof.byteLength !== 'number' ||
+    proof.byteLength <= 0
+  ) {
+    return false;
+  }
+  if (
+    proof.snapshotGeneration !== params.snapshot.libraryGeneration ||
+    proof.snapshotRevision !== params.snapshot.libraryRevision
+  ) {
+    return false;
+  }
+  if (
+    params.expectedPlanDigest &&
+    proof.reviewIntentDigest !== params.expectedPlanDigest &&
+    proof.proposalDigest !== params.expectedPlanDigest
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export async function createStagingPromotionBackupOffer(params: {
+  readonly snapshot: LibrarySnapshot;
+  readonly plan: StagingPromotionPlan;
+  readonly nowIso?: string;
+}): Promise<ValidatedPreCommitBackupOffer> {
+  return createValidatedPreCommitBackupOffer({
+    snapshot: params.snapshot,
+    proposalDigest: params.plan.planDigest,
+    batchId: params.plan.batches[0]?.batchId ?? params.plan.promotionRunId,
+    reviewIntentDigest: params.plan.planDigest,
+    filenamePrefix: 'termforge-pre-promotion-backup',
+    now: params.nowIso,
+  });
+}
+
 function resolveHumanSelectedFieldValue(params: {
   readonly fieldKind: ReviewFieldKind;
   readonly workingValue: string | null;
@@ -245,7 +385,20 @@ function resolveHumanSelectedFieldValue(params: {
       (p) => p.fieldKind === params.fieldKind,
     );
     if (fp) {
-      if (fp.humanDecision === 'reject' || fp.humanDecision === 'defer') {
+      if (fp.humanDecision === 'exclude' || fp.humanDecision === 'defer') {
+        return null;
+      }
+      if (fp.humanDecision === 'reject') {
+        const proposedClean = fp.proposedValue?.trim() || null;
+        if (proposedClean !== null && workingClean !== null && proposedClean !== workingClean) {
+          if (
+            params.restrictByComplementarySelection &&
+            !params.selectedComplementaryFields.includes(params.fieldKind)
+          ) {
+            return null;
+          }
+          return workingClean;
+        }
         return null;
       }
       if (fp.humanDecision === 'edit') {
@@ -288,10 +441,19 @@ export function projectRowToFiveLayerInspector(params: {
   readonly row: StagedCollectionRow;
   readonly reconciliation: StagedRowReconciliationResult;
   readonly evaluation?: SharedReviewTargetEvaluation | null;
+  readonly collectionGeneration?: string;
+  readonly sourceReceipt?: StagingSourceReceipt;
   readonly snapshot: LibrarySnapshot;
 }): FiveLayerRowInspectorView {
   const { row, reconciliation, snapshot } = params;
-  const evaluation = params.evaluation ?? null;
+  const evaluation = isStagingRowEvaluationFresh({
+    evaluation: params.evaluation,
+    row,
+    collectionGeneration: params.collectionGeneration,
+    snapshot,
+  })
+    ? (params.evaluation ?? null)
+    : null;
   const dec = row.reconciliationDecision;
 
   const primaryMatch =
@@ -454,23 +616,26 @@ export function projectRowToFiveLayerInspector(params: {
 }
 
 function buildStagedImportProvenanceRef(params: {
-  readonly sourceReceipt?: StagingSourceReceipt;
+  readonly sourceReceipt: StagingSourceReceipt;
   readonly row: StagedCollectionRow;
   readonly reviewedAction: 'create-new-concept' | 'link-existing-concept';
   readonly targetConceptId?: string;
 }): StructuredProvenanceRef {
+  if (!hasValidStagingSourceProvenance(params.sourceReceipt)) {
+    throw new Error(
+      `Cannot build canonical staged-import provenance for row "${params.row.rowId}" without a verified source receipt (rawByteSha256 and mappingDigest required).`,
+    );
+  }
   return {
     origin: 'staged-import',
-    importFormat: params.sourceReceipt?.delimiter === '\t' ? 'tsv' : 'csv',
-    fileDigest:
-      params.sourceReceipt?.rawByteSha256 ?? sha256Utf8Sync(`missing-src:${params.row.sourceId}`),
-    mappingDigest:
-      params.sourceReceipt?.mappingDigest ?? sha256Utf8Sync('default-staging-mapping'),
+    importFormat: params.sourceReceipt.delimiter === '\t' ? 'tsv' : 'csv',
+    fileDigest: params.sourceReceipt.rawByteSha256,
+    mappingDigest: params.sourceReceipt.mappingDigest,
     rowIndex: params.row.rowNumber,
     rowId: params.row.rowId,
     reviewedAction: params.reviewedAction,
     ...(params.targetConceptId ? { targetConceptId: params.targetConceptId } : {}),
-    sourceLabel: (params.sourceReceipt?.sourceName ?? params.row.sourceName).slice(0, 512),
+    sourceLabel: (params.sourceReceipt.sourceName || params.row.sourceName).slice(0, 512),
   };
 }
 
@@ -514,7 +679,8 @@ export function buildStagingPromotionPlan(params: {
   readonly evaluationsByRowIdRAM?: ReadonlyMap<string, SharedReviewTargetEvaluation>;
   readonly selectedRowIds?: ReadonlySet<string>;
   readonly otherCollections?: readonly StagingCollectionRecord[];
-  readonly hasBackupProof?: boolean;
+  readonly backupProof?: PreCommitBackupProof | null;
+  readonly verifiedBackupCount?: number;
   readonly nowIso?: string;
 }): StagingPromotionPlan {
   const nowIso = params.nowIso ?? new Date().toISOString();
@@ -595,11 +761,29 @@ export function buildStagingPromotionPlan(params: {
     if (!rec) continue;
     const rowDisplaySurface = getPrimaryDisplaySurface(row.workingValues);
 
-    const evaluation = params.evaluationsByRowIdRAM?.get(row.rowId) ?? null;
+    const compositeKey = computeStagingEvaluationCompositeKey({
+      collectionId: params.collection.collectionId,
+      collectionGeneration: params.collection.collectionGeneration,
+      row,
+    });
+    const candidateEval =
+      params.evaluationsByRowIdRAM?.get(compositeKey) ??
+      params.evaluationsByRowIdRAM?.get(row.rowId) ??
+      null;
+    const evaluation = isStagingRowEvaluationFresh({
+      evaluation: candidateEval,
+      row,
+      collectionGeneration: params.collection.collectionGeneration,
+      snapshot: params.snapshot,
+    })
+      ? candidateEval
+      : null;
+
     const inspector = projectRowToFiveLayerInspector({
       row,
       reconciliation: rec,
       evaluation,
+      collectionGeneration: params.collection.collectionGeneration,
       snapshot: params.snapshot,
     });
     const { layer5FinalSelected: finalSel } = inspector;
@@ -643,6 +827,16 @@ export function buildStagingPromotionPlan(params: {
     }
 
     const src = sourcesById.get(row.sourceId);
+    if (!hasValidStagingSourceProvenance(src)) {
+      excludedRows.push({
+        rowId: row.rowId,
+        rowNumber: row.rowNumber,
+        displaySurface: rowDisplaySurface,
+        reason:
+          'Missing or unverified source receipt provenance (rawByteSha256 and mappingDigest are required for canonical staged-import provenance).',
+      });
+      continue;
+    }
 
     if (finalSel.readiness === 'ready-create') {
       // Ambiguity & unresolved conflict guard before creating a brand new concept
@@ -1196,8 +1390,11 @@ export function buildStagingPromotionPlan(params: {
   const flushBatch = () => {
     if (currentOps.length === 0) return;
     const batchIndex = batches.length + 1;
-    const opIdsDigest = sha256Utf8Sync(currentOps.map((o) => o.opId).join('|')).slice(0, 12);
-    const batchId = `stg-batch-${params.collection.collectionId.slice(0, 10)}-r${params.collection.collectionRevision}-b${batchIndex}-${opIdsDigest}`;
+    const opsCanonicalDigest = sha256Utf8Sync(canonicalJson(currentOps)).slice(0, 14);
+    const colGenHash = sha256Utf8Sync(
+      `${params.collection.collectionId}:${params.collection.collectionGeneration}`,
+    ).slice(0, 10);
+    const batchId = `stg-batch-${colGenHash}-r${params.collection.collectionRevision}-b${batchIndex}-${opsCanonicalDigest}`;
     const batchPayload: ChangePayload = {
       schemaVersion: 2,
       libraryGeneration: params.snapshot.libraryGeneration,
@@ -1205,9 +1402,11 @@ export function buildStagingPromotionPlan(params: {
       baseLibraryRevision: params.snapshot.libraryRevision + (batchIndex - 1),
       ops: currentOps,
     };
+    const batchPayloadDigest = sha256Utf8Sync(canonicalJson(batchPayload));
     batches.push({
       batchIndex,
       batchId,
+      batchPayloadDigest,
       batchPayload,
       rowIds: currentRowIds,
       rowOutcomes: currentRowOutcomes,
@@ -1256,7 +1455,7 @@ export function buildStagingPromotionPlan(params: {
 
   const totalOps = batches.reduce((acc, b) => acc + b.batchPayload.ops.length, 0);
   const planDigest = sha256Utf8Sync(
-    JSON.stringify({
+    canonicalJson({
       collectionId: params.collection.collectionId,
       collectionGeneration: params.collection.collectionGeneration,
       collectionRevision: params.collection.collectionRevision,
@@ -1264,11 +1463,28 @@ export function buildStagingPromotionPlan(params: {
       libraryGeneration: params.snapshot.libraryGeneration,
       baseLibraryRevision: params.snapshot.libraryRevision,
       batches: batches.map((b) => ({
+        batchIndex: b.batchIndex,
         batchId: b.batchId,
-        opIds: b.batchPayload.ops.map((o) => o.opId),
+        batchPayloadDigest:
+          b.batchPayloadDigest ?? sha256Utf8Sync(canonicalJson(b.batchPayload)),
+        batchPayload: b.batchPayload,
+        rowIds: b.rowIds,
+        rowOutcomes: b.rowOutcomes,
+        createdConceptIds: b.createdConceptIds,
+        updatedConceptIds: b.updatedConceptIds,
       })),
+      skippedDuplicates,
+      alreadyPromotedRowIds,
+      excludedRows,
     }),
   );
+
+  const verifiedBackupProof = isStagingBackupProofValidForPlan({
+    backupProof: params.backupProof,
+    snapshot: params.snapshot,
+  })
+    ? params.backupProof!
+    : null;
 
   return {
     promotionRunId,
@@ -1279,8 +1495,10 @@ export function buildStagingPromotionPlan(params: {
     collectionContentDigest: params.collection.contentDigest,
     libraryGeneration: params.snapshot.libraryGeneration,
     baseLibraryRevision: params.snapshot.libraryRevision,
-    backupProofAvailable: Boolean(params.hasBackupProof),
-    existingBackupCount: params.hasBackupProof ? 1 : 0,
+    backupProofAvailable: verifiedBackupProof !== null,
+    existingBackupCount:
+      verifiedBackupProof !== null ? Math.max(1, params.verifiedBackupCount ?? 1) : 0,
+    backupProof: verifiedBackupProof,
     batches,
     previewRows,
     skippedDuplicates,
@@ -1298,26 +1516,299 @@ export function buildStagingPromotionPlan(params: {
   };
 }
 
+function computePlanApprovalSignatureDigest(params: {
+  readonly approvalId: string;
+  readonly promotionRunId: string;
+  readonly planDigest: string;
+  readonly collectionId: string;
+  readonly collectionGeneration: string;
+  readonly collectionRevision: number;
+  readonly collectionContentDigest: string;
+  readonly libraryGeneration: string;
+  readonly baseLibraryRevision: number;
+  readonly batchPayloadDigests: readonly {
+    readonly batchIndex: number;
+    readonly batchId: string;
+    readonly batchPayloadDigest: string;
+  }[];
+  readonly rowWorkingDigests: Readonly<Record<string, string>>;
+  readonly backupDigest: string | null;
+  readonly preCommitBackupAcknowledged: boolean;
+  readonly approvedAtIso: string;
+}): string {
+  return sha256Utf8Sync(
+    canonicalJson({
+      kind: 'staging-promotion-plan-approval-v1',
+      ...params,
+    }),
+  );
+}
+
+/**
+ * Creates an explicit immutable `StagingPromotionPlanApproval` bound to the exact
+ * `planDigest`, batch payload digests, row working digests, collection state,
+ * canonical library snapshot, and optional verified backup proof (SYN-F02 / SYN-F03).
+ */
+export function approveStagingPromotionPlan(params: {
+  readonly plan: StagingPromotionPlan;
+  readonly collection: StagingCollectionRecord;
+  readonly snapshot: LibrarySnapshot;
+  readonly backupProof?: PreCommitBackupProof | null;
+  readonly preCommitBackupAcknowledged?: boolean;
+  readonly nowIso?: string;
+}): StagingPromotionPlanApproval {
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const rowById = new Map(params.collection.rows.map((r) => [r.rowId, r]));
+  const rowWorkingDigests: Record<string, string> = {};
+  for (const b of params.plan.batches) {
+    for (const rowId of b.rowIds) {
+      const row = rowById.get(rowId);
+      if (row) {
+        rowWorkingDigests[rowId] = computeStagedRowWorkingDigestSync(row);
+      }
+    }
+  }
+  const batchPayloadDigests = params.plan.batches.map((b) => ({
+    batchIndex: b.batchIndex,
+    batchId: b.batchId,
+    batchPayloadDigest:
+      b.batchPayloadDigest ?? sha256Utf8Sync(canonicalJson(b.batchPayload)),
+  }));
+  const resolvedProof = params.backupProof ?? params.plan.backupProof ?? null;
+  const verifiedBackup = isStagingBackupProofValidForPlan({
+    backupProof: resolvedProof,
+    snapshot: params.snapshot,
+  })
+    ? resolvedProof
+    : null;
+  const approvalId = createStagingId('stgapp');
+  const core = {
+    approvalId,
+    promotionRunId: params.plan.promotionRunId,
+    planDigest: params.plan.planDigest,
+    collectionId: params.plan.collectionId,
+    collectionGeneration: params.plan.collectionGeneration,
+    collectionRevision: params.plan.collectionRevision,
+    collectionContentDigest: params.plan.collectionContentDigest,
+    libraryGeneration: params.plan.libraryGeneration,
+    baseLibraryRevision: params.plan.baseLibraryRevision,
+    batchPayloadDigests,
+    rowWorkingDigests,
+    backupDigest: verifiedBackup?.backupDigest ?? null,
+    preCommitBackupAcknowledged: Boolean(params.preCommitBackupAcknowledged),
+    approvedAtIso: nowIso,
+  };
+  const approvalSignatureDigest = computePlanApprovalSignatureDigest(core);
+  return Object.freeze({
+    kind: 'staging-promotion-plan-approval-v1',
+    ...core,
+    approvalSignatureDigest,
+  });
+}
+
+export function verifyStagingPromotionPlanApproval(params: {
+  readonly approval: StagingPromotionPlanApproval | null | undefined;
+  readonly plan: StagingPromotionPlan;
+  readonly collection: StagingCollectionRecord;
+  readonly snapshot: LibrarySnapshot;
+  readonly pendingBatches: readonly StagingPromotionBatchPlan[];
+  readonly requireVerifiedBackupProof?: boolean;
+}): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
+  const { approval, plan, collection, snapshot, pendingBatches } = params;
+  if (!approval || approval.kind !== 'staging-promotion-plan-approval-v1') {
+    return {
+      ok: false,
+      reason: 'Missing or invalid StagingPromotionPlanApproval token.',
+    };
+  }
+  const expectedSig = computePlanApprovalSignatureDigest({
+    approvalId: approval.approvalId,
+    promotionRunId: approval.promotionRunId,
+    planDigest: approval.planDigest,
+    collectionId: approval.collectionId,
+    collectionGeneration: approval.collectionGeneration,
+    collectionRevision: approval.collectionRevision,
+    collectionContentDigest: approval.collectionContentDigest,
+    libraryGeneration: approval.libraryGeneration,
+    baseLibraryRevision: approval.baseLibraryRevision,
+    batchPayloadDigests: approval.batchPayloadDigests,
+    rowWorkingDigests: approval.rowWorkingDigests,
+    backupDigest: approval.backupDigest,
+    preCommitBackupAcknowledged: approval.preCommitBackupAcknowledged,
+    approvedAtIso: approval.approvedAtIso,
+  });
+  if (approval.approvalSignatureDigest !== expectedSig) {
+    return {
+      ok: false,
+      reason: 'StagingPromotionPlanApproval signature digest mismatch (tampered approval).',
+    };
+  }
+  if (
+    approval.planDigest !== plan.planDigest ||
+    approval.promotionRunId !== plan.promotionRunId ||
+    approval.collectionId !== plan.collectionId ||
+    approval.collectionGeneration !== plan.collectionGeneration ||
+    approval.libraryGeneration !== plan.libraryGeneration ||
+    approval.baseLibraryRevision !== plan.baseLibraryRevision
+  ) {
+    return {
+      ok: false,
+      reason:
+        'StagingPromotionPlanApproval does not match the active promotion plan digest, collection generation, or base library revision.',
+    };
+  }
+  if (
+    collection.collectionId !== approval.collectionId ||
+    collection.collectionGeneration !== approval.collectionGeneration
+  ) {
+    return {
+      ok: false,
+      reason: 'Active staging collection identity or generation differs from the approved plan.',
+    };
+  }
+  if (snapshot.libraryGeneration !== approval.libraryGeneration) {
+    return {
+      ok: false,
+      reason: 'Canonical libraryGeneration changed after plan approval.',
+    };
+  }
+  if (approval.batchPayloadDigests.length !== plan.batches.length) {
+    return {
+      ok: false,
+      reason: 'Approved batch count does not match promotion plan batches.',
+    };
+  }
+  for (let i = 0; i < plan.batches.length; i += 1) {
+    const b = plan.batches[i]!;
+    const a = approval.batchPayloadDigests[i]!;
+    const actualPayloadDigest = sha256Utf8Sync(canonicalJson(b.batchPayload));
+    if (
+      a.batchIndex !== b.batchIndex ||
+      a.batchId !== b.batchId ||
+      a.batchPayloadDigest !== actualPayloadDigest ||
+      (b.batchPayloadDigest !== undefined && b.batchPayloadDigest !== actualPayloadDigest)
+    ) {
+      return {
+        ok: false,
+        reason: `Batch #${b.batchIndex} (${b.batchId}) canonical payload was modified after approval.`,
+      };
+    }
+  }
+  const rowById = new Map(collection.rows.map((r) => [r.rowId, r]));
+  for (const pb of pendingBatches) {
+    for (const rowId of pb.rowIds) {
+      const row = rowById.get(rowId);
+      const expectedDigest = approval.rowWorkingDigests[rowId];
+      if (!row || !expectedDigest) {
+        return {
+          ok: false,
+          reason: `Staged row "${rowId}" is missing from the collection or approval manifest.`,
+        };
+      }
+      const actualDigest = computeStagedRowWorkingDigestSync(row);
+      if (actualDigest !== expectedDigest) {
+        return {
+          ok: false,
+          reason: `Staged row "${rowId}" working values changed after the promotion plan was approved.`,
+        };
+      }
+      if (
+        row.reconciliationDecision.decidedAgainstRowDigest &&
+        row.reconciliationDecision.decidedAgainstRowDigest !== actualDigest
+      ) {
+        return {
+          ok: false,
+          reason: `Staged row "${rowId}" reconciliation decision is stale relative to its working values.`,
+        };
+      }
+    }
+  }
+  if (params.requireVerifiedBackupProof) {
+    if (!approval.backupDigest || !approval.preCommitBackupAcknowledged) {
+      return {
+        ok: false,
+        reason:
+          'A verified pre-commit portable backup offer and explicit user acknowledgment are required before executing promotion.',
+      };
+    }
+  }
+  return { ok: true };
+}
+
+function verifyBatchInCanonicalSnapshot(params: {
+  readonly batchId: string;
+  readonly expectedOps: readonly { readonly opId: string; readonly kind?: string }[];
+  readonly expectedPayloadDigest?: string;
+  readonly snapshot: LibrarySnapshot;
+}):
+  | {
+      readonly verified: true;
+      readonly committedRevision: number;
+      readonly committedAtIso: string;
+    }
+  | { readonly verified: false } {
+  if (params.expectedOps.length === 0) {
+    return { verified: false };
+  }
+  const canonicalBatch = params.snapshot.batches.find(
+    (b) =>
+      b.generation === params.snapshot.libraryGeneration &&
+      b.batchId === params.batchId,
+  );
+  if (!canonicalBatch) {
+    return { verified: false };
+  }
+  const auditForBatch = new Map<
+    string,
+    {
+      readonly opId: string;
+      readonly kind: string;
+      readonly appliedRevision: number;
+      readonly approvedAt: string;
+    }
+  >();
+  for (const entry of params.snapshot.audit) {
+    if (entry.batchId === params.batchId) {
+      auditForBatch.set(entry.opId, entry);
+    }
+  }
+  if (auditForBatch.size === 0) {
+    return { verified: false };
+  }
+  let committedAtIso = new Date().toISOString();
+  for (let i = 0; i < params.expectedOps.length; i += 1) {
+    const exp = params.expectedOps[i]!;
+    const a = auditForBatch.get(exp.opId);
+    if (!a) return { verified: false };
+    if (exp.kind && a.kind !== exp.kind) return { verified: false };
+    if (a.appliedRevision !== canonicalBatch.appliedRevision) {
+      return { verified: false };
+    }
+    if (i === 0 && a.approvedAt) {
+      committedAtIso = a.approvedAt;
+    }
+  }
+  return {
+    verified: true,
+    committedRevision: canonicalBatch.appliedRevision,
+    committedAtIso,
+  };
+}
+
 /**
  * Deterministic cross-store reconciliation:
  * Inspects existing staging `promotionReceipts` AND canonical `snapshot.batches` +
- * `snapshot.audit` (`opId` / `batchId`) BEFORE submitting or retrying any batch.
- * If a canonical batch was committed just before a crash/interruption before its
- * staging receipt was persisted, recovers that receipt without duplicating canonical ops!
+ * `snapshot.audit` (`batchId` + complete `opId` & `kind` membership in `libraryGeneration`)
+ * BEFORE submitting or retrying any batch (SYN-F01).
+ * Never treats an unverified receipt or a foreign batch ID / partial audit match as committed.
  */
 export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
   readonly collection: StagingCollectionRecord;
   readonly plan: StagingPromotionPlan;
   readonly snapshot: LibrarySnapshot;
 }): StagingPromotionReconciliationCheck {
-  const existingReceiptBatchIds = new Set(
-    (params.collection.promotionReceipts ?? []).map((r) => r.batchId),
-  );
-  const canonicalBatchById = new Map(
-    params.snapshot.batches.map((b) => [b.batchId, b]),
-  );
-  const auditByOpId = new Map(
-    params.snapshot.audit.map((a) => [a.opId, a]),
+  const existingReceiptsByBatchId = new Map(
+    (params.collection.promotionReceipts ?? []).map((r) => [r.batchId, r]),
   );
 
   const alreadyReceiptedBatchIds: string[] = [];
@@ -1328,41 +1819,49 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
   const pendingBatches: StagingPromotionBatchPlan[] = [];
 
   for (const b of params.plan.batches) {
-    if (existingReceiptBatchIds.has(b.batchId)) {
+    if (b.batchPayload.libraryGeneration !== params.snapshot.libraryGeneration) {
+      pendingBatches.push(b);
+      continue;
+    }
+
+    const expectedOps = b.batchPayload.ops.map((o) => ({
+      opId: o.opId,
+      kind: o.kind,
+    }));
+    const canonicalVerification = verifyBatchInCanonicalSnapshot({
+      batchId: b.batchId,
+      expectedOps,
+      expectedPayloadDigest: b.batchPayloadDigest,
+      snapshot: params.snapshot,
+    });
+
+    const existingReceipt = existingReceiptsByBatchId.get(b.batchId);
+    if (
+      existingReceipt &&
+      existingReceipt.committedLibraryGeneration === params.snapshot.libraryGeneration &&
+      canonicalVerification.verified
+    ) {
       alreadyReceiptedBatchIds.push(b.batchId);
       continue;
     }
 
-    const opIds = b.batchPayload.ops.map((o) => o.opId);
-    const matchingBatchRec = canonicalBatchById.get(b.batchId);
-    const matchedAudits = opIds
-      .map((opId) => auditByOpId.get(opId))
-      .filter((a): a is NonNullable<typeof a> => Boolean(a));
-
-    const allOpsPresentInAudit =
-      opIds.length > 0 && matchedAudits.length === opIds.length;
-
-    if (matchingBatchRec || allOpsPresentInAudit) {
-      const committedRevision =
-        matchingBatchRec?.appliedRevision ??
-        matchedAudits[0]?.appliedRevision ??
-        params.snapshot.libraryRevision;
-      const committedAtIso =
-        matchedAudits[0]?.approvedAt ?? new Date().toISOString();
-
+    if (canonicalVerification.verified) {
+      const batchPayloadDigest =
+        b.batchPayloadDigest ?? sha256Utf8Sync(canonicalJson(b.batchPayload));
       recoveredReceipts.push({
         batchPlan: b,
         receipt: {
           promotionRunId: params.plan.promotionRunId,
           batchId: b.batchId,
           batchIndex: b.batchIndex,
-          opIds,
+          batchPayloadDigest,
+          opIds: b.batchPayload.ops.map((o) => o.opId),
           promotedRowIds: b.rowIds,
           createdConceptIds: b.createdConceptIds,
           updatedConceptIds: b.updatedConceptIds,
           committedLibraryGeneration: params.snapshot.libraryGeneration,
-          committedLibraryRevision: committedRevision,
-          committedAtIso,
+          committedLibraryRevision: canonicalVerification.committedRevision,
+          committedAtIso: canonicalVerification.committedAtIso,
           recoveredFromCanonicalAudit: true,
         },
       });
@@ -1379,10 +1878,85 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
 }
 
 /**
+ * Reconstructs any missing `StagingPromotionBatchReceipt` and per-row `promotionStatus`
+ * (`promoted-new` / `promoted-enriched`) and `promotedConceptId` after reload from a
+ * pre-commit `pendingPromotionManifest` persisted on `StagingCollectionRecord` (SYN-F01).
+ */
+export async function recoverPendingPromotionManifestFromSnapshot(params: {
+  readonly collection: StagingCollectionRecord;
+  readonly snapshot: LibrarySnapshot;
+}): Promise<{
+  readonly collection: StagingCollectionRecord;
+  readonly recoveredReceipts: readonly StagingPromotionBatchReceipt[];
+}> {
+  const manifest = params.collection.pendingPromotionManifest;
+  if (
+    !manifest ||
+    manifest.collectionGeneration !== params.collection.collectionGeneration ||
+    manifest.libraryGeneration !== params.snapshot.libraryGeneration
+  ) {
+    return { collection: params.collection, recoveredReceipts: [] };
+  }
+
+  let workingCollection = params.collection;
+  const recoveredReceipts: StagingPromotionBatchReceipt[] = [];
+  const existingReceiptIds = new Set(
+    (workingCollection.promotionReceipts ?? []).map((r) => r.batchId),
+  );
+
+  for (const batchSpec of manifest.batches) {
+    if (existingReceiptIds.has(batchSpec.batchId)) continue;
+    const verification = verifyBatchInCanonicalSnapshot({
+      batchId: batchSpec.batchId,
+      expectedOps: batchSpec.opIds.map((opId) => ({ opId })),
+      expectedPayloadDigest: batchSpec.batchPayloadDigest,
+      snapshot: params.snapshot,
+    });
+    if (!verification.verified) continue;
+
+    const receipt: StagingPromotionBatchReceipt = {
+      promotionRunId: manifest.promotionRunId,
+      batchId: batchSpec.batchId,
+      batchIndex: batchSpec.batchIndex,
+      batchPayloadDigest: batchSpec.batchPayloadDigest,
+      opIds: batchSpec.opIds,
+      promotedRowIds: batchSpec.promotedRowIds,
+      createdConceptIds: batchSpec.createdConceptIds,
+      updatedConceptIds: batchSpec.updatedConceptIds,
+      committedLibraryGeneration: params.snapshot.libraryGeneration,
+      committedLibraryRevision: verification.committedRevision,
+      committedAtIso: verification.committedAtIso,
+      recoveredFromCanonicalAudit: true,
+    };
+
+    const rowOutcomesMap = new Map(
+      batchSpec.rowOutcomes.map((ro) => [
+        ro.rowId,
+        { status: ro.status, conceptId: ro.conceptId },
+      ]),
+    );
+    workingCollection = await recordStagingPromotionBatchReceiptOnCollection({
+      collection: workingCollection,
+      receipt,
+      rowOutcomes: rowOutcomesMap,
+      nowIso: verification.committedAtIso,
+    });
+    recoveredReceipts.push(receipt);
+  }
+
+  return {
+    collection: workingCollection,
+    recoveredReceipts,
+  };
+}
+
+/**
  * Executes a `StagingPromotionPlan` through the authoritative canonical gateway
- * (`proposeChange` -> `approveChange` -> `applyChange`), updating staging batch receipts
- * sequentially via `persistCollectionUpdate` so partial failures preserve earlier batches
- * and crash recovery can resume deterministically without duplicate canonical writes.
+ * (`proposeChange` -> `approveChange` -> `applyChange`), requiring an explicit
+ * verified `planApproval` or `confirmBatchApproval`, blocking unexpected external
+ * canonical drift between batches, and updating staging batch receipts sequentially
+ * via `persistCollectionUpdate` so partial failures preserve earlier batches and
+ * crash recovery can resume deterministically without duplicate canonical writes.
  */
 export async function executeStagingPromotionPlan(params: {
   readonly repo: LibraryRepository;
@@ -1395,7 +1969,16 @@ export async function executeStagingPromotionPlan(params: {
     | { readonly ok: true; readonly collection: StagingCollectionRecord }
     | { readonly ok: false; readonly errorMessage: string }
   >;
+  readonly persistPendingManifest?: (
+    nextCollection: StagingCollectionRecord,
+    expectedRevision: number,
+  ) => Promise<
+    | { readonly ok: true; readonly collection: StagingCollectionRecord }
+    | { readonly ok: false; readonly errorMessage: string }
+  >;
   readonly getLatestSnapshot?: () => Promise<LibrarySnapshot>;
+  readonly planApproval?: StagingPromotionPlanApproval | null;
+  readonly requireVerifiedBackupProof?: boolean;
   readonly confirmBatchApproval?: (args: {
     readonly batchPlan: StagingPromotionBatchPlan;
     readonly proposal: ProposedChange;
@@ -1410,6 +1993,18 @@ export async function executeStagingPromotionPlan(params: {
   let latestSnapshot = await fetchSnapshot();
   let workingCollection = params.collection;
 
+  if (!params.planApproval && !params.confirmBatchApproval) {
+    return {
+      status: 'stale-blocked',
+      committedReceipts: [],
+      recoveredReceipts: [],
+      updatedCollection: workingCollection,
+      latestSnapshot,
+      errorMessage:
+        'Canonical promotion execution requires an explicit verified StagingPromotionPlanApproval or per-batch confirmBatchApproval callback.',
+    };
+  }
+
   if (latestSnapshot.libraryGeneration !== params.plan.libraryGeneration) {
     return {
       status: 'stale-blocked',
@@ -1421,10 +2016,21 @@ export async function executeStagingPromotionPlan(params: {
     };
   }
 
+  const reconciliation = reconcileStagingPromotionWithCanonicalSnapshot({
+    collection: workingCollection,
+    plan: params.plan,
+    snapshot: latestSnapshot,
+  });
+
+  const hasPriorPlanProgress =
+    reconciliation.alreadyReceiptedBatchIds.length > 0 ||
+    reconciliation.recoveredReceipts.length > 0;
+
   if (
     workingCollection.collectionGeneration !== params.plan.collectionGeneration ||
-    workingCollection.collectionRevision !== params.plan.collectionRevision ||
-    workingCollection.contentDigest !== params.plan.collectionContentDigest
+    (!hasPriorPlanProgress &&
+      (workingCollection.collectionRevision !== params.plan.collectionRevision ||
+        workingCollection.contentDigest !== params.plan.collectionContentDigest))
   ) {
     return {
       status: 'stale-blocked',
@@ -1437,11 +2043,36 @@ export async function executeStagingPromotionPlan(params: {
     };
   }
 
-  const reconciliation = reconcileStagingPromotionWithCanonicalSnapshot({
-    collection: workingCollection,
-    plan: params.plan,
-    snapshot: latestSnapshot,
-  });
+  if (params.planApproval) {
+    const approvalCheck = verifyStagingPromotionPlanApproval({
+      approval: params.planApproval,
+      plan: params.plan,
+      collection: workingCollection,
+      snapshot: latestSnapshot,
+      pendingBatches: reconciliation.pendingBatches,
+      requireVerifiedBackupProof: params.requireVerifiedBackupProof,
+    });
+    if (!approvalCheck.ok) {
+      return {
+        status: 'stale-blocked',
+        committedReceipts: [],
+        recoveredReceipts: [],
+        updatedCollection: workingCollection,
+        latestSnapshot,
+        errorMessage: approvalCheck.reason,
+      };
+    }
+  } else if (params.requireVerifiedBackupProof && !params.plan.backupProofAvailable) {
+    return {
+      status: 'stale-blocked',
+      committedReceipts: [],
+      recoveredReceipts: [],
+      updatedCollection: workingCollection,
+      latestSnapshot,
+      errorMessage:
+        'A verified pre-commit portable backup offer is required before executing promotion.',
+    };
+  }
 
   const recoveredReceipts: StagingPromotionBatchReceipt[] = [];
   for (const rec of reconciliation.recoveredReceipts) {
@@ -1481,6 +2112,124 @@ export async function executeStagingPromotionPlan(params: {
     };
   }
 
+  // Persist or attach pendingPromotionManifest before committing canonical batches (SYN-F01)
+  const manifestSpecs: StagingPendingPromotionBatchSpec[] =
+    reconciliation.pendingBatches.map((b) => ({
+      batchId: b.batchId,
+      batchIndex: b.batchIndex,
+      batchPayloadDigest:
+        b.batchPayloadDigest ?? sha256Utf8Sync(canonicalJson(b.batchPayload)),
+      opIds: b.batchPayload.ops.map((o) => o.opId),
+      promotedRowIds: b.rowIds,
+      createdConceptIds: b.createdConceptIds,
+      updatedConceptIds: b.updatedConceptIds,
+      rowOutcomes: Object.entries(b.rowOutcomes).map(([rowId, ro]) => ({
+        rowId,
+        status: ro.status,
+        conceptId: ro.conceptId,
+      })),
+    }));
+  const pendingManifest: StagingPendingPromotionManifest = {
+    promotionRunId: params.plan.promotionRunId,
+    planDigest: params.plan.planDigest,
+    collectionGeneration: workingCollection.collectionGeneration,
+    libraryGeneration: params.plan.libraryGeneration,
+    createdAtIso: new Date().toISOString(),
+    batches: manifestSpecs,
+  };
+
+  if (params.persistPendingManifest) {
+    const manifestCol = await attachPendingPromotionManifestToCollection({
+      collection: workingCollection,
+      manifest: pendingManifest,
+    });
+    const manifestSaved = await params.persistPendingManifest(
+      manifestCol,
+      workingCollection.collectionRevision,
+    );
+    if (!manifestSaved.ok) {
+      return {
+        status: 'stale-blocked',
+        committedReceipts: [],
+        recoveredReceipts,
+        updatedCollection: workingCollection,
+        latestSnapshot,
+        errorMessage: `Failed persisting pre-commit promotion manifest: ${manifestSaved.errorMessage}`,
+      };
+    }
+    workingCollection = manifestSaved.collection;
+  } else {
+    workingCollection = {
+      ...workingCollection,
+      pendingPromotionManifest: pendingManifest,
+    };
+  }
+
+  // Compute expected libraryRevision and expectedConceptRevisions after any prior self-committed batches
+  // so unexpected external canonical writes fail closed instead of silently rebasing (SYN-F04).
+  const priorCommittedCount =
+    reconciliation.alreadyReceiptedBatchIds.length + recoveredReceipts.length;
+  let expectedLibraryRevision =
+    params.plan.baseLibraryRevision + priorCommittedCount;
+
+  const planBatchIdSet = new Set(params.plan.batches.map((b) => b.batchId));
+  const foreignCommittedBatch = latestSnapshot.batches.find(
+    (b) =>
+      b.generation === latestSnapshot.libraryGeneration &&
+      b.appliedRevision > params.plan.baseLibraryRevision &&
+      !planBatchIdSet.has(b.batchId),
+  );
+  if (
+    foreignCommittedBatch ||
+    latestSnapshot.libraryRevision !== expectedLibraryRevision
+  ) {
+    return {
+      status: priorCommittedCount > 0 ? 'partial-failed' : 'stale-blocked',
+      committedReceipts: [],
+      recoveredReceipts,
+      updatedCollection: workingCollection,
+      latestSnapshot,
+      errorMessage: `Canonical library revision changed externally since plan creation (expected revision ${expectedLibraryRevision}, active revision ${latestSnapshot.libraryRevision}). Re-reconcile and rebuild the promotion plan.`,
+    };
+  }
+
+  const expectedConceptRevisions = new Map<string, number>();
+  const committedPlanBatchIds = new Set<string>([
+    ...reconciliation.alreadyReceiptedBatchIds,
+    ...recoveredReceipts.map((r) => r.batchId),
+  ]);
+  for (const b of params.plan.batches) {
+    for (const op of b.batchPayload.ops) {
+      if (op.kind === 'createConcept') {
+        if (committedPlanBatchIds.has(b.batchId)) {
+          expectedConceptRevisions.set(op.concept.id, 0);
+        }
+      } else if (op.kind === 'addExpression') {
+        const cid = op.expression.conceptId;
+        if (!expectedConceptRevisions.has(cid)) {
+          expectedConceptRevisions.set(cid, op.expectedConceptRevision);
+        }
+        if (committedPlanBatchIds.has(b.batchId)) {
+          expectedConceptRevisions.set(
+            cid,
+            (expectedConceptRevisions.get(cid) ?? op.expectedConceptRevision) + 1,
+          );
+        }
+      } else if (op.kind === 'updateConceptMetadata') {
+        const cid = op.conceptId;
+        if (!expectedConceptRevisions.has(cid)) {
+          expectedConceptRevisions.set(cid, op.expectedRevision);
+        }
+        if (committedPlanBatchIds.has(b.batchId)) {
+          expectedConceptRevisions.set(
+            cid,
+            (expectedConceptRevisions.get(cid) ?? op.expectedRevision) + 1,
+          );
+        }
+      }
+    }
+  }
+
   const committedReceipts: StagingPromotionBatchReceipt[] = [];
   const totalBatches = params.plan.batches.length;
 
@@ -1489,6 +2238,11 @@ export async function executeStagingPromotionPlan(params: {
     const reconciledBatch = reconcileSharedReviewBatchAgainstSnapshot(
       batchPlan.batchPayload,
       latestSnapshot,
+      {
+        expectedLibraryRevision,
+        expectedConceptRevisions,
+        disallowExternalConceptDrift: true,
+      },
     );
     if (!reconciledBatch.ok) {
       return {
@@ -1525,8 +2279,10 @@ export async function executeStagingPromotionPlan(params: {
 
     const approval = params.confirmBatchApproval
       ? await params.confirmBatchApproval({ batchPlan, proposal })
-      : approveChange(proposal);
-    if (!approval) {
+      : params.planApproval
+        ? approveChange(proposal)
+        : null;
+    if (!approval || approval.digest !== proposal.digest) {
       return {
         status: committedReceipts.length > 0 || recoveredReceipts.length > 0
           ? 'partial-failed'
@@ -1536,7 +2292,7 @@ export async function executeStagingPromotionPlan(params: {
         updatedCollection: workingCollection,
         latestSnapshot,
         failedBatchId: batchPlan.batchId,
-        errorMessage: 'Canonical batch approval was declined or cancelled.',
+        errorMessage: 'Canonical batch approval was declined, cancelled, or did not match proposal digest.',
       };
     }
 
@@ -1558,12 +2314,34 @@ export async function executeStagingPromotionPlan(params: {
       };
     }
 
+    expectedLibraryRevision = applyResult.revision;
+    for (const op of reconciledBatch.payload.ops) {
+      if (op.kind === 'createConcept') {
+        expectedConceptRevisions.set(op.concept.id, 0);
+      } else if (op.kind === 'addExpression') {
+        const cid = op.expression.conceptId;
+        expectedConceptRevisions.set(
+          cid,
+          (expectedConceptRevisions.get(cid) ?? op.expectedConceptRevision) + 1,
+        );
+      } else if (op.kind === 'updateConceptMetadata') {
+        const cid = op.conceptId;
+        expectedConceptRevisions.set(
+          cid,
+          (expectedConceptRevisions.get(cid) ?? op.expectedRevision) + 1,
+        );
+      }
+    }
+
     latestSnapshot = await fetchSnapshot();
     const nowIso = new Date().toISOString();
+    const batchPayloadDigest =
+      batchPlan.batchPayloadDigest ?? sha256Utf8Sync(canonicalJson(batchPlan.batchPayload));
     const receipt: StagingPromotionBatchReceipt = {
       promotionRunId: params.plan.promotionRunId,
       batchId: batchPlan.batchId,
       batchIndex: batchPlan.batchIndex,
+      batchPayloadDigest,
       opIds: reconciledBatch.payload.ops.map((o) => o.opId),
       promotedRowIds: batchPlan.rowIds,
       createdConceptIds: batchPlan.createdConceptIds,

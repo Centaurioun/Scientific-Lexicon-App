@@ -38,7 +38,29 @@ export function AppHeader({
   const activeDestination = getWorkspaceDestination(pathname ?? '');
   const activeLabel = activeDestination ? t(activeDestination.labelKey) : t('shell.workspace');
 
-  useEffect(() => { setMenuOpen(false); }, [pathname]);
+  useEffect(() => {
+    setMenuOpen(false);
+    if (typeof document !== 'undefined') {
+      const mainEl = document.querySelector('main');
+      if (mainEl && !mainEl.id) {
+        mainEl.id = 'main-workspace';
+      }
+    }
+  }, [pathname]);
+
+  function handleSkipToMain(event: MouseEvent<HTMLAnchorElement>) {
+    if (typeof document === 'undefined') return;
+    const mainEl =
+      document.getElementById('main-workspace') ?? document.querySelector('main');
+    if (mainEl instanceof HTMLElement) {
+      event.preventDefault();
+      if (!mainEl.id) mainEl.id = 'main-workspace';
+      if (!mainEl.hasAttribute('tabindex')) {
+        mainEl.setAttribute('tabindex', '-1');
+      }
+      mainEl.focus();
+    }
+  }
 
   function followWorkspace(event: MouseEvent<HTMLAnchorElement>, href: string, label: string) {
     // Preserve real link semantics for opening a separate tab or window.
@@ -72,6 +94,14 @@ export function AppHeader({
           closeMenu();
         }
       }}>
+      <a
+        href="#main-workspace"
+        className="skip-to-main-link"
+        data-testid="skip-to-main-link"
+        onClick={handleSkipToMain}
+      >
+        {locale === 'tr' ? 'Ana içeriğe geç' : 'Skip to main content'}
+      </a>
       <div className="unified-rail" data-testid="workspace-navigation-rail">
         <div className="brand-group">
           <Link href="/" className="brand-mark"

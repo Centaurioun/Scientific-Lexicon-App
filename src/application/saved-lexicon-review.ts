@@ -677,6 +677,11 @@ export async function buildSavedLexiconAiReviewPacketPlan(params: {
       ) {
         break;
       }
+      if (tentativeBytes > MAX_DISCOVER_AI_REVIEW_PACKET_BYTES) {
+        throw new Error(
+          `Saved Lexicon concept "${nextCg.displaySurface.slice(0, 80)}" (${nextCg.groupKey}) exceeds the 256 KiB (262,144-byte) outbound packet limit (${tentativeBytes} bytes). Reduce overly long definition or expression text before external send.`,
+        );
+      }
       batchCandidates.push(nextCg);
       batchLexiconSummaries.push(nextLexSummary);
       cursor += 1;

@@ -1057,7 +1057,11 @@ export async function invokeApprovedProviderJsonPrompt(params: {
     });
 
     const parsedUpstreamRes = await parseUpstreamProviderJsonResponse<{
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      promptFeedback?: { blockReason?: string };
+      candidates?: Array<{
+        finishReason?: string;
+        content?: { parts?: Array<{ text?: string }> };
+      }>;
     }>(upstream, `${params.labelPrefix ?? 'Gemini API'}`);
     if (!parsedUpstreamRes.ok) {
       const isClientUpstreamError =
@@ -1074,8 +1078,50 @@ export async function invokeApprovedProviderJsonPrompt(params: {
       };
     }
 
+    const blockReason = parsedUpstreamRes.data.promptFeedback?.blockReason;
+    if (typeof blockReason === 'string' && blockReason.trim().length > 0) {
+      return {
+        ok: false,
+        httpStatus: 422,
+        errorCode: 'PROVIDER_CONTENT_FILTERED',
+        errorMessage: `Gemini blocked the request before completion (blockReason: ${blockReason}).`,
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'upstream-provider',
+      };
+    }
+
+    const firstCandidate = parsedUpstreamRes.data.candidates?.[0];
+    const finishReason = firstCandidate?.finishReason;
+    if (finishReason === 'MAX_TOKENS') {
+      return {
+        ok: false,
+        httpStatus: 422,
+        errorCode: 'PROVIDER_OUTPUT_TRUNCATED',
+        errorMessage:
+          'Gemini output was truncated at the token limit (finishReason: MAX_TOKENS). Partial output was discarded; reduce packet size or group count.',
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'upstream-provider',
+      };
+    }
+    if (
+      finishReason === 'SAFETY' ||
+      finishReason === 'RECITATION' ||
+      finishReason === 'BLOCKLIST' ||
+      finishReason === 'PROHIBITED_CONTENT' ||
+      finishReason === 'SPII'
+    ) {
+      return {
+        ok: false,
+        httpStatus: 422,
+        errorCode: 'PROVIDER_CONTENT_FILTERED',
+        errorMessage: `Gemini stopped generation due to safety or policy filtering (finishReason: ${finishReason}). Partial output was discarded.`,
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'upstream-provider',
+      };
+    }
+
     const rawText = (
-      parsedUpstreamRes.data.candidates?.[0]?.content?.parts
+      firstCandidate?.content?.parts
         ?.map((p) => p.text ?? '')
         .join('') ?? ''
     ).trim();
@@ -1127,6 +1173,7 @@ export async function invokeApprovedProviderJsonPrompt(params: {
     });
 
     const parsedUpstream = await parseUpstreamProviderJsonResponse<{
+      status?: string;
       output_text?: string;
       output?: Array<{ content?: Array<{ text?: string }> }>;
     }>(upstream, 'OpenAI Responses API');
@@ -1141,10 +1188,34 @@ export async function invokeApprovedProviderJsonPrompt(params: {
       };
     }
 
+    if (parsedUpstream.data?.status === 'incomplete') {
+      return {
+        ok: false,
+        httpStatus: 422,
+        errorCode: 'PROVIDER_OUTPUT_TRUNCATED',
+        errorMessage:
+          'OpenAI Responses API returned an incomplete (truncated) response. Partial output was discarded.',
+        reachabilityStatus: 'unverified',
+        errorBoundary: 'upstream-provider',
+      };
+    }
+
+    const nestedTexts: string[] = [];
+    if (Array.isArray(parsedUpstream.data?.output)) {
+      for (const item of parsedUpstream.data.output) {
+        if (item && Array.isArray(item.content)) {
+          for (const part of item.content) {
+            if (part && typeof part.text === 'string') {
+              nestedTexts.push(part.text);
+            }
+          }
+        }
+      }
+    }
+
     const outputText = (
       parsedUpstream.data?.output_text ??
-      parsedUpstream.data?.output?.[0]?.content?.[0]?.text ??
-      ''
+      nestedTexts.join('')
     ).trim();
     if (!outputText) {
       return {
@@ -1200,6 +1271,7 @@ export async function invokeApprovedProviderJsonPrompt(params: {
   });
 
   const parsedUpstream = await parseUpstreamProviderJsonResponse<{
+    stop_reason?: string;
     content?: Array<{ type?: string; text?: string }>;
   }>(upstream, 'Anthropic Messages API');
   if (!parsedUpstream.ok) {
@@ -1210,6 +1282,18 @@ export async function invokeApprovedProviderJsonPrompt(params: {
       errorMessage: parsedUpstream.errorMessage,
       reachabilityStatus: parsedUpstream.reachabilityStatus,
       errorBoundary: parsedUpstream.errorBoundary,
+    };
+  }
+
+  if (parsedUpstream.data?.stop_reason === 'max_tokens') {
+    return {
+      ok: false,
+      httpStatus: 422,
+      errorCode: 'PROVIDER_OUTPUT_TRUNCATED',
+      errorMessage:
+        'Anthropic Messages API truncated the response at max_tokens. Partial output was discarded.',
+      reachabilityStatus: 'unverified',
+      errorBoundary: 'upstream-provider',
     };
   }
 

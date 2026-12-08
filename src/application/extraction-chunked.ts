@@ -10,8 +10,10 @@ import {
   type ParsedDocument,
 } from '@/domain/document-input';
 import {
+  CANDIDATE_GRAMMAR_VERSION,
   compareOccurrences,
   makeOccurrenceId,
+  MATCH_BOUNDARY_POLICY,
   type ExtractionRun,
   type NlpEngine,
   type RegisteredMatcher,
@@ -29,7 +31,12 @@ import {
   type ProcessingLimits,
 } from '@/domain/processing-limits';
 import { activeCanonicalExpressions, type LibrarySnapshot, type Occurrence } from '@/domain/schema';
-import { analyzeText, InputLimitError, type AnalyzeTextOptions } from './extraction';
+import {
+  analyzeText,
+  formatExtractionAlgorithmVersion,
+  InputLimitError,
+  type AnalyzeTextOptions,
+} from './extraction';
 
 /**
  * R2 (H04) & FC02 — Safe Bounded Block-Aware Extraction Orchestration
@@ -711,7 +718,7 @@ export async function analyzeTextInBoundedBlocks(
   const run: ExtractionRun = {
     id: crypto.randomUUID(),
     text,
-    algorithmVersion: algorithmVersion || `${options.grammarMode ?? 's1-grammar-1'}+exact-boundary-v1`,
+    algorithmVersion: algorithmVersion || formatExtractionAlgorithmVersion(options),
     libraryGeneration: snapshot.libraryGeneration,
     libraryRevision: snapshot.libraryRevision,
     occurrences,

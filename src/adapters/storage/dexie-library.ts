@@ -658,6 +658,28 @@ export class DexieLibraryRepository implements RecoveryRepository {
           }
         }
 
+        for (const assertion of outcome.updatedAssertions) {
+          const prevAssertion = snapshot.assertions.find((a) => a.id === assertion.id);
+          if (!prevAssertion) {
+            throw new Error(`Assertion update failed: missing existing assertion ${assertion.id}`);
+          }
+          const modified = await this.db.assertions
+            .where('id')
+            .equals(assertion.id)
+            .and(
+              (row) =>
+                row.expressionId === prevAssertion.expressionId &&
+                row.recordRevision === prevAssertion.recordRevision &&
+                row.status === prevAssertion.status,
+            )
+            .modify((_row, ref) => {
+              ref.value = assertion;
+            });
+          if (modified !== 1) {
+            throw new Error(`Status-checked update failed for assertion ${assertion.id}`);
+          }
+        }
+
         for (const prov of outcome.updatedProvenance) {
           const modified = await this.db.provenance
             .where('id')
@@ -672,7 +694,16 @@ export class DexieLibraryRepository implements RecoveryRepository {
         for (const row of outcome.updatedDomainProfiles) await this.db.domainProfiles.put(row);
         for (const row of outcome.updatedDecisions) await this.db.decisions.put(row);
 
-        // Explicit retained source deletion cleanup
+        // Explicit unreferenced record and retained source deletion cleanup
+        for (const provId of outcome.deletedProvenanceIdList) {
+          await this.db.provenance.delete(provId);
+        }
+        for (const exprId of outcome.deletedExpressionIdList) {
+          await this.db.expressions.delete(exprId);
+        }
+        for (const conceptId of outcome.deletedConceptIdList) {
+          await this.db.concepts.delete(conceptId);
+        }
         for (const runId of outcome.deletedRunIdList) {
           await this.db.runs.delete(runId);
         }

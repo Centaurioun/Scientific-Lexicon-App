@@ -84,8 +84,8 @@ export function getDecisionKindLabel(
       tr: 'Yinelenen / gereksiz satırı atla',
     },
     'prepare-complementary-fields': {
-      en: 'Stage complementary fields for G05 review',
-      tr: 'Tamamlayıcı alanları G05 incelemesine hazırla',
+      en: 'Stage complementary fields for promotion review',
+      tr: 'Tamamlayıcı alanları aktarım incelemesine hazırla',
     },
     'retain-distinct-concept': {
       en: 'Retain as distinct concept (homonym / protected)',
@@ -96,16 +96,16 @@ export function getDecisionKindLabel(
       tr: 'Çakışma çözüldü: mevcut kanonik değeri koru',
     },
     'resolve-conflict-prefer-staged': {
-      en: 'Conflict resolved: stage imported value for G05 review',
-      tr: 'Çakışma çözüldü: içe aktarılan değeri G05 için hazırla',
+      en: 'Conflict resolved: stage imported value for promotion review',
+      tr: 'Çakışma çözüldü: içe aktarılan değeri aktarım için hazırla',
     },
     'defer-conflict': {
       en: 'Defer conflict for further scientific review',
       tr: 'Çakışmayı ileri bilimsel incelemeye ertele',
     },
     'prepare-new-concept': {
-      en: 'Stage as potentially new concept for G05 review',
-      tr: 'Potansiyel yeni kavram olarak G05 için hazırla',
+      en: 'Stage as potentially new concept for promotion review',
+      tr: 'Potansiyel yeni kavram olarak aktarım için hazırla',
     },
     defer: {
       en: 'Defer row for later review',
@@ -171,7 +171,8 @@ export function getHumanDecisionLabel(
     pending: { en: 'Pending', tr: 'Bekliyor' },
     accept: { en: 'Accepted', tr: 'Kabul' },
     edit: { en: 'Edited', tr: 'Düzenlendi' },
-    reject: { en: 'Rejected', tr: 'Reddedildi' },
+    reject: { en: 'Rejected (Keep Working)', tr: 'Reddedildi (Çalışma Değerini Koru)' },
+    exclude: { en: 'Excluded (Omit Field)', tr: 'Hariç Tutuldu (Alanı Atla)' },
     defer: { en: 'Deferred', tr: 'Ertelendi' },
   };
   return map[decision]?.[locale] ?? decision;

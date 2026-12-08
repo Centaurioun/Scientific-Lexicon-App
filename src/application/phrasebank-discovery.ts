@@ -74,6 +74,25 @@ function compareVariantOrder(a: PhraseVariantRecord, b: PhraseVariantRecord): nu
  * Optional `advisoryFoldedSearch` uses lowercase ASCII/Unicode comparison for display lookup ONLY
  * without ever mutating or merging stored variants.
  */
+function foldStandardDottedI(text: string): string {
+  return text
+    .replace(/I\u0307/g, 'i')
+    .replace(/\u0130/g, 'i')
+    .replace(/i\u0307/g, 'i')
+    .toLowerCase()
+    .replace(/\u0307/g, '');
+}
+
+function foldTurkishAwareCase(text: string): string {
+  return text
+    .replace(/I\u0307/g, 'i')
+    .replace(/\u0130/g, 'i')
+    .replace(/i\u0307/g, 'i')
+    .replace(/I/g, 'ı')
+    .toLocaleLowerCase('tr')
+    .replace(/\u0307/g, '');
+}
+
 export function searchPhrasebank(
   snapshot: PhraseEditorialWorkspaceSnapshot,
   filters: PhraseSearchFilters = {},
@@ -82,7 +101,8 @@ export function searchPhrasebank(
   const matchMode: 'exact' | 'advisory-case-folded' = filters.advisoryFoldedSearch
     ? 'advisory-case-folded'
     : 'exact';
-  const foldedQuery = matchMode === 'advisory-case-folded' ? query.toLowerCase() : query;
+  const foldedQueryStd = matchMode === 'advisory-case-folded' ? foldStandardDottedI(query) : query;
+  const foldedQueryTr = matchMode === 'advisory-case-folded' ? foldTurkishAwareCase(query) : query;
 
   const variantsByPhrase = new Map<string, PhraseVariantRecord[]>();
   for (const variant of snapshot.variants) {
@@ -105,7 +125,10 @@ export function searchPhrasebank(
     if (matchMode === 'exact') {
       return haystack.includes(query);
     }
-    return haystack.toLowerCase().includes(foldedQuery);
+    return (
+      foldStandardDottedI(haystack).includes(foldedQueryStd) ||
+      foldTurkishAwareCase(haystack).includes(foldedQueryTr)
+    );
   };
 
   const entries: PhraseSearchEntry[] = [];

@@ -1,9 +1,11 @@
 import { DexieLibraryRepository } from '@/adapters/storage/dexie-library';
 import { applyChange, approveChange, proposeChange } from '@/application/library';
-import type { ChangePayload } from '@/domain/changes';
+import { createBackup, validateAnyBackup } from '@/domain/backup';
+import { canonicalJson, evaluateChangeOnSnapshot, type ChangePayload } from '@/domain/changes';
 import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
+const TS_REVOKE = '2026-11-26T12:05:00.000Z';
 
 export interface StorageVerificationReport {
   emptyRevision: number;
@@ -25,6 +27,16 @@ export interface StorageVerificationReport {
   simultaneousStaleCount: number;
   simultaneousNoSilentDataLoss: boolean;
   persistenceSupport: boolean;
+  revokedAssertionDurableStatus: string | null;
+  revokedAssertionDurableReason: string | null;
+  revokedAssertionDurableAt: string | null;
+  revokedAssertionPureSnapshotParity: boolean;
+  revokedAssertionReplayStatus: string;
+  revokedAssertionAlreadyRevokedStatus: string;
+  revokedAssertionAbortRollbackUnchanged: boolean;
+  revokedAssertionBackupRoundtripValid: boolean;
+  sameBatchCreateRevokeStatus: string | null;
+  durableDeleteParity: boolean;
 }
 
 export async function runDexieStorageInvariants(dbName: string): Promise<StorageVerificationReport> {
@@ -294,8 +306,6 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
         },
       ],
     });
-    // Launch both independently approved Rev 3 proposals in the same turn so
-    // digesting and IndexedDB transaction acquisition overlap in real Chromium.
     const [resConnA, resConnB] = await Promise.all([
       applyChange(repoA, propA, approveChange(propA)),
       applyChange(repoB, propB, approveChange(propB)),
@@ -306,6 +316,182 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
     const concurrentNoSilentDataLoss = concurrentSnapshot.concepts.filter(
       (concept) => concept.id === 'c-conn-a' || concept.id === 'c-conn-b',
     ).length === 1;
+
+    // 12. SYN-F25: Mid-transaction abort on revokeAssertion rolls back cleanly, then committed revokeAssertion persists across DB reopen
+    const e1BeforeRevoke = concurrentSnapshot.expressions.find((e) => e.id === 'e1')!;
+    const revokePayload: ChangePayload = {
+      schemaVersion: 2,
+      libraryGeneration: concurrentSnapshot.libraryGeneration,
+      batchId: 'batch-revoke-a1',
+      baseLibraryRevision: concurrentSnapshot.libraryRevision,
+      ops: [
+        {
+          kind: 'revokeAssertion',
+          opId: 'op-revoke-a1',
+          assertionId: 'a1',
+          expressionId: 'e1',
+          expectedExpressionRevision: e1BeforeRevoke.revision,
+          reason: 'Superseded by updated clinical consensus',
+        },
+      ],
+    };
+    const revokeProp = await proposeChange(concurrentSnapshot, revokePayload);
+    const revokeApproval = { ...approveChange(revokeProp), approvedAt: TS_REVOKE };
+
+    const abortRevokeRepo = new DexieLibraryRepository(dbName, {
+      afterWritesBeforeCommit: () => {
+        throw new Error('Injected abort during revokeAssertion');
+      },
+    });
+    const abortRevokeRes = await applyChange(abortRevokeRepo, revokeProp, revokeApproval);
+    abortRevokeRepo.close();
+    const snapAfterAbortRevoke = await repoA.snapshot();
+    const revokedAssertionAbortRollbackUnchanged =
+      abortRevokeRes.status === 'aborted' &&
+      canonicalJson(snapAfterAbortRevoke) === canonicalJson(concurrentSnapshot) &&
+      snapAfterAbortRevoke.assertions.find((a) => a.id === 'a1')?.status === 'active';
+
+    // Apply revokeAssertion and verify pure evaluator vs reopened IndexedDB snapshot parity
+    const pureRevokeOutcome = evaluateChangeOnSnapshot(concurrentSnapshot, revokePayload, revokeApproval);
+    if (pureRevokeOutcome.kind !== 'apply') {
+      throw new Error(`Expected pure revokeAssertion apply, got ${pureRevokeOutcome.kind}`);
+    }
+    const revokeApplyRes = await applyChange(repoA, revokeProp, revokeApproval);
+    if (revokeApplyRes.status !== 'applied') {
+      throw new Error(`Expected durable revokeAssertion applied, got ${revokeApplyRes.status}`);
+    }
+    const revokeReplayRes = await applyChange(repoA, revokeProp, revokeApproval);
+
+    repoA.close();
+    const reopenedRepo = new DexieLibraryRepository(dbName);
+    const reopenedSnap = await reopenedRepo.snapshot();
+    const persistedAssertion = reopenedSnap.assertions.find((a) => a.id === 'a1') ?? null;
+    const revokedAssertionPureSnapshotParity =
+      canonicalJson(reopenedSnap) === canonicalJson(pureRevokeOutcome.nextSnapshot);
+
+    // Attempting to revoke an already-revoked assertion must return conflict
+    const e1AfterRevoke = reopenedSnap.expressions.find((e) => e.id === 'e1')!;
+    const secondRevokeProp = await proposeChange(reopenedSnap, {
+      schemaVersion: 2,
+      libraryGeneration: reopenedSnap.libraryGeneration,
+      batchId: 'batch-revoke-a1-again',
+      baseLibraryRevision: reopenedSnap.libraryRevision,
+      ops: [
+        {
+          kind: 'revokeAssertion',
+          opId: 'op-revoke-a1-again',
+          assertionId: 'a1',
+          expressionId: 'e1',
+          expectedExpressionRevision: e1AfterRevoke.revision,
+          reason: 'Duplicate revoke attempt',
+        },
+      ],
+    });
+    const alreadyRevokedRes = await applyChange(
+      reopenedRepo,
+      secondRevokeProp,
+      approveChange(secondRevokeProp),
+    );
+
+    // Same-batch assertExpression + revokeAssertion and validated backup roundtrip
+    const snapForSameBatch = await reopenedRepo.snapshot();
+    const e2Current = snapForSameBatch.expressions.find((e) => e.id === 'e2')!;
+    const sameBatchProp = await proposeChange(snapForSameBatch, {
+      schemaVersion: 2,
+      libraryGeneration: snapForSameBatch.libraryGeneration,
+      batchId: 'batch-create-and-revoke',
+      baseLibraryRevision: snapForSameBatch.libraryRevision,
+      ops: [
+        {
+          kind: 'assertExpression',
+          opId: 'op-assert-e2',
+          id: 'e2',
+          expectedRevision: e2Current.revision,
+          assertion: assertionFixture('a2', 'e2', e2Current.text, e2Current.revision + 1, TS),
+        },
+        {
+          kind: 'revokeAssertion',
+          opId: 'op-revoke-a2-same-batch',
+          assertionId: 'a2',
+          expressionId: 'e2',
+          expectedExpressionRevision: e2Current.revision + 1,
+          reason: 'Immediate same-batch correction',
+        },
+      ],
+    });
+    const sameBatchApproval = { ...approveChange(sameBatchProp), approvedAt: TS_REVOKE };
+    const sameBatchRes = await applyChange(reopenedRepo, sameBatchProp, sameBatchApproval);
+    if (sameBatchRes.status !== 'applied') {
+      throw new Error(`Expected same-batch assert+revoke applied, got ${sameBatchRes.status}`);
+    }
+
+    // Physical deletion parity across separate transactions (deleteUnreferencedRecord on persisted expression)
+    const snapBeforeDeleteSetup = await reopenedRepo.snapshot();
+    const deleteSetupProp = await proposeChange(snapBeforeDeleteSetup, {
+      schemaVersion: 2,
+      libraryGeneration: snapBeforeDeleteSetup.libraryGeneration,
+      batchId: 'batch-del-setup',
+      baseLibraryRevision: snapBeforeDeleteSetup.libraryRevision,
+      ops: [
+        {
+          kind: 'createConcept',
+          opId: 'op-del-c',
+          concept: conceptFixture('c-del', { createdAt: TS }),
+          firstExpression: expressionFixture('e-del-1', 'c-del', 'TempPrimary', { createdAt: TS }),
+          provenance: provenanceFixture('p-del-1', 'e-del-1', { kind: 'manual', createdAt: TS }),
+        },
+        {
+          kind: 'addExpression',
+          opId: 'op-del-e2',
+          expectedConceptRevision: 0,
+          expression: expressionFixture('e-del-2', 'c-del', 'TempSecondary', { role: 'alternative', createdAt: TS }),
+          provenance: provenanceFixture('p-del-2', 'e-del-2', { kind: 'manual', createdAt: TS }),
+        },
+      ],
+    });
+    await applyChange(reopenedRepo, deleteSetupProp, approveChange(deleteSetupProp));
+    const snapWithDelRecords = await reopenedRepo.snapshot();
+    const backupBeforeDel = await createBackup(snapWithDelRecords);
+    const delPayload: ChangePayload = {
+      schemaVersion: 2,
+      libraryGeneration: snapWithDelRecords.libraryGeneration,
+      batchId: 'batch-del-exec',
+      baseLibraryRevision: snapWithDelRecords.libraryRevision,
+      ops: [
+        {
+          kind: 'deleteUnreferencedRecord',
+          opId: 'op-del-exec-e2',
+          targetKind: 'expression',
+          id: 'e-del-2',
+          expectedRevision: 0,
+          verifiedBackupDigest: backupBeforeDel.digest,
+        },
+      ],
+    };
+    const delProp = await proposeChange(snapWithDelRecords, delPayload);
+    const delApproval = { ...approveChange(delProp), approvedAt: TS_REVOKE };
+    const pureDelOutcome = evaluateChangeOnSnapshot(snapWithDelRecords, delPayload, delApproval);
+    if (pureDelOutcome.kind !== 'apply') {
+      throw new Error(`Expected pure deleteUnreferencedRecord apply, got ${pureDelOutcome.kind}`);
+    }
+    const delRes = await applyChange(reopenedRepo, delProp, delApproval);
+    if (delRes.status !== 'applied') {
+      throw new Error(`Expected durable deleteUnreferencedRecord applied, got ${delRes.status}`);
+    }
+    reopenedRepo.close();
+    const verifyRepo = new DexieLibraryRepository(dbName);
+    const finalSnap = await verifyRepo.snapshot();
+    const durableDeleteParity =
+      canonicalJson(finalSnap) === canonicalJson(pureDelOutcome.nextSnapshot) &&
+      finalSnap.expressions.find((e) => e.id === 'e-del-2') === undefined &&
+      finalSnap.provenance.find((p) => p.id === 'p-del-2') === undefined;
+    const backupEnvelope = await createBackup(finalSnap);
+    const validatedBackup = await validateAnyBackup(backupEnvelope);
+    const revokedAssertionBackupRoundtripValid =
+      validatedBackup.snapshot.assertions.find((a) => a.id === 'a1') === undefined &&
+      validatedBackup.snapshot.assertions.find((a) => a.id === 'a2')?.value === 'Alveolar bone loss';
+    const sameBatchAssertion = finalSnap.assertions.find((a) => a.id === 'a2') ?? null;
+    verifyRepo.close();
 
     return {
       emptyRevision: empty.libraryRevision,
@@ -327,6 +513,16 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
       simultaneousStaleCount: concurrentStaleCount,
       simultaneousNoSilentDataLoss: concurrentNoSilentDataLoss,
       persistenceSupport: typeof navigator !== 'undefined' && Boolean(navigator.storage?.persist),
+      revokedAssertionDurableStatus: persistedAssertion?.status ?? null,
+      revokedAssertionDurableReason: persistedAssertion?.revocationReason ?? null,
+      revokedAssertionDurableAt: persistedAssertion?.revokedAt ?? null,
+      revokedAssertionPureSnapshotParity,
+      revokedAssertionReplayStatus: revokeReplayRes.status,
+      revokedAssertionAlreadyRevokedStatus: alreadyRevokedRes.status,
+      revokedAssertionAbortRollbackUnchanged,
+      revokedAssertionBackupRoundtripValid,
+      sameBatchCreateRevokeStatus: sameBatchAssertion?.status ?? null,
+      durableDeleteParity,
     };
   } finally {
     repoA.close();

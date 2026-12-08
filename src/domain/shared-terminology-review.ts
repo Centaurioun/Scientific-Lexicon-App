@@ -111,6 +111,7 @@ export type HumanFieldDecisionKind =
   | 'accept'
   | 'edit'
   | 'reject'
+  | 'exclude'
   | 'defer';
 
 export interface DecisionMemoryAdvisoryMatch {

@@ -180,6 +180,7 @@ export interface StagingPromotionBatchReceipt {
   readonly promotionRunId: string;
   readonly batchId: string;
   readonly batchIndex: number;
+  readonly batchPayloadDigest?: string;
   readonly opIds: readonly string[];
   readonly promotedRowIds: readonly string[];
   readonly createdConceptIds: readonly string[];
@@ -188,6 +189,32 @@ export interface StagingPromotionBatchReceipt {
   readonly committedLibraryRevision: number;
   readonly committedAtIso: string;
   readonly recoveredFromCanonicalAudit?: boolean;
+}
+
+export interface StagingPendingPromotionRowOutcomeSpec {
+  readonly rowId: string;
+  readonly status: StagingRowPromotionStatus;
+  readonly conceptId: string | null;
+}
+
+export interface StagingPendingPromotionBatchSpec {
+  readonly batchId: string;
+  readonly batchIndex: number;
+  readonly batchPayloadDigest: string;
+  readonly opIds: readonly string[];
+  readonly promotedRowIds: readonly string[];
+  readonly createdConceptIds: readonly string[];
+  readonly updatedConceptIds: readonly string[];
+  readonly rowOutcomes: readonly StagingPendingPromotionRowOutcomeSpec[];
+}
+
+export interface StagingPendingPromotionManifest {
+  readonly promotionRunId: string;
+  readonly planDigest: string;
+  readonly collectionGeneration: string;
+  readonly libraryGeneration: string;
+  readonly createdAtIso: string;
+  readonly batches: readonly StagingPendingPromotionBatchSpec[];
 }
 
 export interface StagedCollectionRow {
@@ -243,6 +270,7 @@ export interface StagingCollectionRecord {
   readonly sources: readonly StagingSourceReceipt[];
   readonly rows: readonly StagedCollectionRow[];
   readonly promotionReceipts?: readonly StagingPromotionBatchReceipt[];
+  readonly pendingPromotionManifest?: StagingPendingPromotionManifest;
 }
 
 export interface StagingCollectionExportEnvelopeV1 {
@@ -1240,6 +1268,23 @@ export async function renameStagingCollectionRecord(params: {
   return { ...nextDraft, contentDigest };
 }
 
+export async function attachPendingPromotionManifestToCollection(params: {
+  readonly collection: StagingCollectionRecord;
+  readonly manifest: StagingPendingPromotionManifest | undefined;
+  readonly nowIso?: string;
+}): Promise<StagingCollectionRecord> {
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const { pendingPromotionManifest: _prevManifest, ...restCollection } = params.collection;
+  const nextDraft: Omit<StagingCollectionRecord, 'contentDigest'> = {
+    ...restCollection,
+    collectionRevision: params.collection.collectionRevision + 1,
+    updatedAtIso: nowIso,
+    ...(params.manifest ? { pendingPromotionManifest: params.manifest } : {}),
+  };
+  const contentDigest = await computeStagingCollectionContentDigest(nextDraft);
+  return { ...nextDraft, contentDigest };
+}
+
 export async function recordStagingPromotionBatchReceiptOnCollection(params: {
   readonly collection: StagingCollectionRecord;
   readonly receipt: StagingPromotionBatchReceipt;
@@ -1277,12 +1322,27 @@ export async function recordStagingPromotionBatchReceiptOnCollection(params: {
     };
   });
 
+  const recordedBatchIdSet = new Set(nextReceipts.map((r) => r.batchId));
+  const currentManifest = params.collection.pendingPromotionManifest;
+  const remainingManifestBatches = currentManifest
+    ? currentManifest.batches.filter((b) => !recordedBatchIdSet.has(b.batchId))
+    : [];
+  const nextManifest: StagingPendingPromotionManifest | undefined =
+    currentManifest && remainingManifestBatches.length > 0
+      ? {
+          ...currentManifest,
+          batches: remainingManifestBatches,
+        }
+      : undefined;
+
+  const { pendingPromotionManifest: _prevManifest, ...restCollection } = params.collection;
   const nextDraft: Omit<StagingCollectionRecord, 'contentDigest'> = {
-    ...params.collection,
+    ...restCollection,
     collectionRevision: params.collection.collectionRevision + 1,
     updatedAtIso: nowIso,
     rows: nextRows,
     promotionReceipts: nextReceipts,
+    ...(nextManifest ? { pendingPromotionManifest: nextManifest } : {}),
   };
   const contentDigest = await computeStagingCollectionContentDigest(nextDraft);
   return { ...nextDraft, contentDigest };

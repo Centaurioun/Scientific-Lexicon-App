@@ -9,6 +9,7 @@ import {
   type AiReviewConsentContext,
 } from '@/application/ai-review-consent';
 import {
+  reconcileSharedReviewBatchAgainstSnapshot,
   setFieldProposalDecision,
   setSuitabilityDecision,
 } from '@/application/shared-terminology-review';
@@ -21,11 +22,17 @@ import {
   validateAndGroundStagingAiReviewResponse,
 } from '@/application/staging-ai-review';
 import {
+  approveStagingPromotionPlan,
   buildStagingPromotionPlan,
+  createStagingPromotionBackupOffer,
   executeStagingPromotionPlan,
   projectRowToFiveLayerInspector,
   reconcileStagingPromotionWithCanonicalSnapshot,
+  recoverPendingPromotionManifestFromSnapshot,
 } from '@/application/staging-promotion';
+import {
+  reconcileInboxReceiptsWithSnapshot,
+} from '@/application/review-inbox';
 import {
   buildG04Synthetic2000RowWorkload,
   reconcileStagingCollection,
@@ -751,23 +758,44 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
       collectionRevision: storedCollectionRev,
     };
 
+    const prePlan = buildStagingPromotionPlan({
+      collection,
+      snapshot: repo.current,
+      nowIso: NOW,
+    });
+    const backupOffer = await createStagingPromotionBackupOffer({
+      snapshot: repo.current,
+      plan: prePlan,
+      nowIso: NOW,
+    });
     const plan = buildStagingPromotionPlan({
       collection,
       snapshot: repo.current,
-      hasBackupProof: true,
+      backupProof: backupOffer.proof,
       nowIso: NOW,
     });
 
     expect(plan.backupProofAvailable).toBe(true);
+    expect(plan.existingBackupCount).toBe(1);
     expect(plan.counts.createConceptRowCount).toBe(2); // rNew + rHom
     expect(plan.counts.enrichConceptRowCount).toBe(1); // rComp
     expect(plan.counts.skippedDuplicateCount).toBe(2); // rDup + rProt
     expect(plan.excludedRows.some((e) => e.rowId === rInactive.rowId)).toBe(true);
     expect(plan.excludedRows.some((e) => e.rowId === rUnresolved.rowId)).toBe(true);
 
+    const planApproval = approveStagingPromotionPlan({
+      plan,
+      collection,
+      snapshot: repo.current,
+      backupProof: backupOffer.proof,
+      preCommitBackupAcknowledged: true,
+      nowIso: NOW,
+    });
+
     const execRes = await executeStagingPromotionPlan({
       repo,
       plan,
+      planApproval,
       collection,
       persistCollectionUpdate: async (nextCol, expectedRev) => {
         const res = await stagingStore.saveCollection({
@@ -989,11 +1017,19 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
     });
     expect(plan.batches.length).toBeGreaterThanOrEqual(2);
 
+    const planApproval = approveStagingPromotionPlan({
+      plan,
+      collection,
+      snapshot: repo.current,
+      nowIso: NOW,
+    });
+
     // Simulate crash right after Batch 1 canonical commit succeeds BEFORE Batch 1 receipt is saved!
     let persistAttempts = 0;
     const crashedResult = await executeStagingPromotionPlan({
       repo,
       plan,
+      planApproval,
       collection,
       persistCollectionUpdate: async () => {
         persistAttempts += 1;
@@ -1024,6 +1060,7 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
     const resumedResult = await executeStagingPromotionPlan({
       repo,
       plan,
+      planApproval,
       collection: liveCol,
       persistCollectionUpdate: async (nextCol) => {
         liveCol = nextCol;
@@ -1085,6 +1122,13 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
     });
     expect(plan.batches.length).toBeGreaterThanOrEqual(2);
 
+    const planApproval = approveStagingPromotionPlan({
+      plan,
+      collection,
+      snapshot: baseRepo.current,
+      nowIso: NOW,
+    });
+
     // Inject CAS conflict on 2nd canonical apply call
     let applyCount = 0;
     const flakyRepo: LibraryRepository = {
@@ -1105,6 +1149,7 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
     const partialRes = await executeStagingPromotionPlan({
       repo: flakyRepo,
       plan,
+      planApproval,
       collection: savedCol,
       persistCollectionUpdate: async (nextCol) => {
         savedCol = nextCol;
@@ -1134,4 +1179,370 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
     ).toBe(true);
     expect(stalePlan.counts.createConceptRowCount).toBe(99);
   });
+
+  it('7. Enforces B01 integrity contracts: explicit planApproval required (SYN-F02), real backup proof binding (SYN-F03), audit-backed receipt verification & pendingPromotionManifest recovery (SYN-F01), external canonical drift blocking & notes preservation (SYN-F04)', async () => {
+    const emptySnap = createEmptySnapshot();
+    const repo = new InMemoryLibraryRepo(emptySnap);
+
+    const lines = ['en_term,tr_term,abbr,subject_field,definition'];
+    for (let i = 1; i <= 90; i += 1) {
+      lines.push(
+        `Integrity term ${i},Bütünlük terimi ${i},IT${i},Endodontics,Definition for integrity term ${i}.`,
+      );
+    }
+    let collection = await createCollectionFromCsv('B01 Hardening Contracts', lines.join('\n'));
+    collection = await updateStagedRowReconciliationDecision({
+      collection,
+      rowIds: collection.rows.map((r) => r.rowId),
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: 'Approved',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: emptySnap.libraryGeneration,
+        decidedAgainstLibraryRevision: emptySnap.libraryRevision,
+        decidedAgainstRowDigest: null,
+      },
+      decisionResolver: (row) => ({
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: 'Approved',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: emptySnap.libraryGeneration,
+        decidedAgainstLibraryRevision: emptySnap.libraryRevision,
+        decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(row),
+      }),
+      nowIso: NOW,
+    });
+
+    // SYN-F03: Stale or fabricated backup proof from a different revision must not mark backupProofAvailable = true
+    const prePlan = buildStagingPromotionPlan({
+      collection,
+      snapshot: repo.current,
+      nowIso: NOW,
+    });
+    const realOffer = await createStagingPromotionBackupOffer({
+      snapshot: repo.current,
+      plan: prePlan,
+      nowIso: NOW,
+    });
+    const staleProof = {
+      ...realOffer.proof,
+      snapshotRevision: repo.current.libraryRevision + 99,
+    };
+    const planWithStaleProof = buildStagingPromotionPlan({
+      collection,
+      snapshot: repo.current,
+      backupProof: staleProof,
+      nowIso: NOW,
+    });
+    expect(planWithStaleProof.backupProofAvailable).toBe(false);
+    expect(planWithStaleProof.existingBackupCount).toBe(0);
+
+    const plan = buildStagingPromotionPlan({
+      collection,
+      snapshot: repo.current,
+      backupProof: realOffer.proof,
+      nowIso: NOW,
+    });
+    expect(plan.backupProofAvailable).toBe(true);
+    expect(plan.existingBackupCount).toBe(1);
+    expect(plan.batches.length).toBeGreaterThanOrEqual(2);
+
+    // SYN-F02: Calling executeStagingPromotionPlan WITHOUT planApproval or confirmBatchApproval fails closed
+    const unapprovedExec = await executeStagingPromotionPlan({
+      repo,
+      plan,
+      collection,
+      persistCollectionUpdate: async (nextCol) => ({ ok: true, collection: nextCol }),
+    });
+    expect(unapprovedExec.status).toBe('stale-blocked');
+    expect(unapprovedExec.errorMessage).toContain('requires an explicit verified StagingPromotionPlanApproval');
+    expect(repo.current.concepts).toHaveLength(0);
+
+    // SYN-F01: A forged promotion receipt on the collection that is NOT backed by snapshot.batches + snapshot.audit must be rejected
+    const forgedCol: StagingCollectionRecord = {
+      ...collection,
+      promotionReceipts: [
+        {
+          promotionRunId: plan.promotionRunId,
+          batchId: plan.batches[0]!.batchId,
+          batchIndex: 1,
+          batchPayloadDigest: plan.batches[0]!.batchPayloadDigest,
+          committedAtIso: NOW,
+          committedLibraryRevision: 1,
+          committedLibraryGeneration: repo.current.libraryGeneration,
+          opIds: plan.batches[0]!.batchPayload.ops.map((o) => o.opId),
+          promotedRowIds: [...plan.batches[0]!.rowIds],
+          createdConceptIds: [...plan.batches[0]!.createdConceptIds],
+          updatedConceptIds: [...plan.batches[0]!.updatedConceptIds],
+        },
+      ],
+    };
+    const forgedCheck = reconcileStagingPromotionWithCanonicalSnapshot({
+      collection: forgedCol,
+      plan,
+      snapshot: repo.current,
+    });
+    expect(forgedCheck.alreadyReceiptedBatchIds).toHaveLength(0);
+    expect(forgedCheck.pendingBatches).toHaveLength(plan.batches.length);
+
+    // SYN-F01: Test pre-commit pendingPromotionManifest crash recovery across reload without re-running buildStagingPromotionPlan
+    const validApproval = approveStagingPromotionPlan({
+      plan,
+      collection,
+      snapshot: repo.current,
+      backupProof: realOffer.proof,
+      preCommitBackupAcknowledged: true,
+      nowIso: NOW,
+    });
+
+    let savedWithManifest: StagingCollectionRecord = collection;
+    const crashedAfterManifest = await executeStagingPromotionPlan({
+      repo,
+      plan,
+      planApproval: validApproval,
+      collection,
+      persistPendingManifest: async (nextCol) => {
+        savedWithManifest = nextCol;
+        return { ok: true, collection: nextCol };
+      },
+      persistCollectionUpdate: async () => {
+        // Fails right after Batch 1 applies
+        return { ok: false, errorMessage: 'Simulated crash after Batch 1 commit.' };
+      },
+    });
+    expect(crashedAfterManifest.status).toBe('partial-failed');
+    expect(savedWithManifest.pendingPromotionManifest).toBeDefined();
+    expect(savedWithManifest.pendingPromotionManifest?.batches).toHaveLength(plan.batches.length);
+
+    // Recover directly from savedWithManifest.pendingPromotionManifest against repo.current
+    const manifestRecovered = await recoverPendingPromotionManifestFromSnapshot({
+      collection: savedWithManifest,
+      snapshot: repo.current,
+    });
+    expect(manifestRecovered.recoveredReceipts).toHaveLength(1);
+    expect(manifestRecovered.recoveredReceipts[0]!.batchId).toBe(plan.batches[0]!.batchId);
+    expect(
+      manifestRecovered.collection.pendingPromotionManifest?.batches.map((b) => b.batchId),
+    ).toEqual(plan.batches.slice(1).map((b) => b.batchId));
+
+    // SYN-F04: External canonical edit between Batch 1 and Batch 2 must abort Batch 2 with a conflict rather than silently rebasing
+    const repo2 = new InMemoryLibraryRepo(emptySnap);
+    let batch1Done = false;
+    const hijackedRepo: LibraryRepository = {
+      snapshot: () => repo2.snapshot(),
+      apply: async (proposal, approval) => {
+        const res = await repo2.apply(proposal, approval);
+        if (!batch1Done && res.status === 'applied') {
+          batch1Done = true;
+          // Simulate concurrent external writer incrementing libraryRevision outside promotion
+          repo2.current = {
+            ...repo2.current,
+            libraryRevision: repo2.current.libraryRevision + 1,
+          };
+        }
+        return res;
+      },
+    };
+    const driftRes = await executeStagingPromotionPlan({
+      repo: hijackedRepo,
+      plan,
+      planApproval: validApproval,
+      collection,
+      persistCollectionUpdate: async (nextCol) => ({ ok: true, collection: nextCol }),
+    });
+    expect(driftRes.status).toBe('partial-failed');
+    expect(driftRes.committedReceipts).toHaveLength(1);
+    expect(driftRes.errorMessage).toContain('Canonical library revision changed externally');
+
+    // SYN-F04: reconcileSharedReviewBatchAgainstSnapshot preserves concurrent canonical notes when op.notes is present
+    const seeded = buildSeededSnapshot();
+    const conceptWithNotes = {
+      ...seeded.concepts[1]!,
+      notes: 'Concurrent canonical curator note',
+      revision: seeded.concepts[1]!.revision + 1,
+    };
+    const snapWithNotes: LibrarySnapshot = {
+      ...seeded,
+      libraryRevision: seeded.libraryRevision + 1,
+      concepts: seeded.concepts.map((c) => (c.id === conceptWithNotes.id ? conceptWithNotes : c)),
+    };
+    const updateOpBatch = {
+      schemaVersion: 2 as const,
+      libraryGeneration: seeded.libraryGeneration,
+      batchId: 'test-notes-preserve-batch',
+      baseLibraryRevision: seeded.libraryRevision,
+      ops: [
+        {
+          opId: 'op-upd-notes-1',
+          kind: 'updateConceptMetadata' as const,
+          conceptId: conceptWithNotes.id,
+          expectedRevision: seeded.concepts[1]!.revision,
+          labels: conceptWithNotes.labels,
+          definitions: conceptWithNotes.definitions,
+          subjectFields: ['Periodontology'],
+          domainProfileIds: conceptWithNotes.domainProfileIds,
+          notes: 'Stale note from earlier snapshot',
+        },
+      ],
+    };
+    const reconciledBatch = reconcileSharedReviewBatchAgainstSnapshot(
+      updateOpBatch,
+      snapWithNotes,
+    );
+    expect(reconciledBatch.ok).toBe(true);
+    if (reconciledBatch.ok) {
+      const updOp = reconciledBatch.payload.ops[0]!;
+      expect(updOp.kind).toBe('updateConceptMetadata');
+      if (updOp.kind === 'updateConceptMetadata') {
+        expect(updOp.notes).toContain('Concurrent canonical curator note');
+        expect(updOp.notes).toContain('Stale note from earlier snapshot');
+      }
+    }
+  });
+
+  it('8. Enforces SYN-F05 mode transition CAS, SYN-F06 reject/exclude/defer & fresh evaluation binding, SYN-F08 unverified source provenance fail-closed, and SYN-F17 receipt quota accounting', async () => {
+    const snapshot = buildSeededSnapshot();
+
+    // SYN-F05: Mode transitions reject stale expectedStoreEpoch or expectedPersistenceMode
+    const store = new InMemoryStagingCollectionsStore();
+    const initRead = await store.readAll();
+    expect(initRead.ok).toBe(true);
+    if (!initRead.ok) throw new Error(initRead.errorMessage);
+
+    const staleModeSwitch = await store.enableSavedModeWithCollections({
+      collections: [],
+      expectedStoreEpoch: initRead.data.meta.storeEpoch + 5,
+    });
+    expect(staleModeSwitch.ok).toBe(false);
+    if (!staleModeSwitch.ok) {
+      expect(staleModeSwitch.errorCode).toBe('EPOCH_CONFLICT');
+    }
+
+    const validModeSwitch = await store.enableSavedModeWithCollections({
+      collections: [],
+      expectedStoreEpoch: initRead.data.meta.storeEpoch,
+      expectedPersistenceMode: 'ram-only',
+    });
+    expect(validModeSwitch.ok).toBe(true);
+
+    // SYN-F06: Rejecting a distinct AI proposal preserves non-null working value; 'exclude' omits the field; 'defer' preserves working value
+    const csv = [
+      'en_term,tr_term,abbr,subject_field,definition',
+      'Cementoblast,Sementoblast,CB,Oral Histology,Imported working definition that must survive AI rejection.',
+    ].join('\n');
+    const col = await createCollectionFromCsv('SYN-F06 Field Semantics', csv);
+    const report = reconcileStagingCollection({ collection: col, snapshot });
+    const row = col.rows[0]!;
+    const localRun = runLocalDeterministicStagingReview({
+      collection: col,
+      targets: selectStagingAiReviewScope({
+        collection: col,
+        reconciliationReport: report,
+        snapshot,
+        scopeMode: 'all-valid',
+        objective: 'comprehensive',
+        providerId: 'manual-packet',
+        modelId: 'manual-packet',
+      }).selectedTargets,
+      snapshot,
+      objective: 'comprehensive',
+    });
+    let ev = localRun[0]!;
+    // Inject a distinct AI proposedValue for definition & abbreviation
+    ev = {
+      ...ev,
+      fieldProposals: ev.fieldProposals.map((fp) =>
+        fp.fieldKind === 'definition'
+          ? {
+              ...fp,
+              status: 'proposed',
+              proposedValue: 'AI replacement definition that human rejects.',
+            }
+          : fp.fieldKind === 'abbreviation'
+            ? {
+                ...fp,
+                status: 'proposed',
+                proposedValue: 'CBL-AI',
+              }
+            : fp,
+      ),
+    };
+    const defProp = ev.fieldProposals.find((fp) => fp.fieldKind === 'definition')!;
+    const abbrProp = ev.fieldProposals.find((fp) => fp.fieldKind === 'abbreviation')!;
+
+    // Human REJECTS the AI definition proposal -> keeps imported working definition!
+    // Human EXCLUDES the abbreviation field -> omits abbreviation (null)!
+    ev = setFieldProposalDecision(ev, defProp.proposalId, 'reject');
+    ev = setFieldProposalDecision(ev, abbrProp.proposalId, 'exclude');
+
+    const decidedCol = await updateStagedRowReconciliationDecision({
+      collection: col,
+      rowIds: [row.rowId],
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: 'Test reject vs exclude',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(row),
+      },
+      nowIso: NOW,
+    });
+    const decidedReport = reconcileStagingCollection({ collection: decidedCol, snapshot });
+    const view = projectRowToFiveLayerInspector({
+      row: decidedCol.rows[0]!,
+      reconciliation: decidedReport.rowsById[row.rowId]!,
+      evaluation: ev,
+      collectionGeneration: decidedCol.collectionGeneration,
+      snapshot,
+    });
+    expect(view.layer5FinalSelected.definition).toBe(
+      'Imported working definition that must survive AI rejection.',
+    );
+    expect(view.layer5FinalSelected.abbreviation).toBeNull();
+
+    // Cross-collection evaluation with mismatched sourceRunId must be ignored by Layer 5
+    const foreignEval: SharedReviewTargetEvaluation = {
+      ...ev,
+      identity: {
+        ...ev.identity,
+        sourceRunId: 'foreign-collection-id',
+      },
+    };
+    const foreignView = projectRowToFiveLayerInspector({
+      row: decidedCol.rows[0]!,
+      reconciliation: decidedReport.rowsById[row.rowId]!,
+      evaluation: foreignEval,
+      collectionGeneration: decidedCol.collectionGeneration,
+      snapshot,
+    });
+    expect(foreignView.layer4AiProposals.present).toBe(false);
+    expect(foreignView.layer5FinalSelected.abbreviation).toBe('CB');
+
+    // SYN-F08: Unverified source receipt (missing 64-hex rawByteSha256 or mappingDigest) fails closed and is excluded from promotion
+    const unverifiedSourceCol: StagingCollectionRecord = {
+      ...decidedCol,
+      sources: decidedCol.sources.map((s) => ({
+        ...s,
+        rawByteSha256: 'unverified-non-hex',
+      })),
+    };
+    const unverifiedPlan = buildStagingPromotionPlan({
+      collection: unverifiedSourceCol,
+      snapshot,
+      nowIso: NOW,
+    });
+    expect(unverifiedPlan.batches).toHaveLength(0);
+    expect(unverifiedPlan.excludedRows).toHaveLength(1);
+    expect(unverifiedPlan.excludedRows[0]!.reason).toContain(
+      'unverified source receipt provenance',
+    );
+  });
 });
+

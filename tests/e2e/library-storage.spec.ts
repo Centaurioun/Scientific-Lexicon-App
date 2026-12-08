@@ -66,5 +66,15 @@ test('Dexie repository enforces all atomic transaction and integrity invariants 
     simultaneousAppliedCount: 1,
     simultaneousStaleCount: 1,
     simultaneousNoSilentDataLoss: true,
+    revokedAssertionDurableStatus: 'revoked',
+    revokedAssertionDurableReason: 'Superseded by updated clinical consensus',
+    revokedAssertionDurableAt: '2026-11-26T12:05:00.000Z',
+    revokedAssertionPureSnapshotParity: true,
+    revokedAssertionReplayStatus: 'replay',
+    revokedAssertionAlreadyRevokedStatus: 'conflict',
+    revokedAssertionAbortRollbackUnchanged: true,
+    revokedAssertionBackupRoundtripValid: true,
+    sameBatchCreateRevokeStatus: 'revoked',
+    durableDeleteParity: true,
   });
 });

@@ -94,6 +94,31 @@ export interface ProviderReviewInvokeResponse {
   stageDiagnostic?: SanitizedProviderStageDiagnostic;
 }
 
+export function formatSanitizedStageDiagnostic(
+  diag: SanitizedProviderStageDiagnostic | undefined,
+): string {
+  if (!diag) return '';
+  const parts = [
+    `stage=${diag.stage}`,
+    `outcome=${diag.outcomeClassification}`,
+    `duration=${Math.max(0, Math.round(diag.durationMs))}ms`,
+    `req=${Math.max(0, Math.round(diag.requestByteLength))}B`,
+  ];
+  if (typeof diag.responseByteLength === 'number') {
+    parts.push(`res=${Math.max(0, Math.round(diag.responseByteLength))}B`);
+  }
+  if (typeof diag.httpStatus === 'number') {
+    parts.push(`http=${diag.httpStatus}`);
+  }
+  if (typeof diag.errorCode === 'string' && /^[a-zA-Z0-9_.-]{1,120}$/.test(diag.errorCode)) {
+    parts.push(`code=${diag.errorCode}`);
+  }
+  if (diag.aborted) {
+    parts.push('aborted=true');
+  }
+  return `[${parts.join(', ')}]`;
+}
+
 export const ALLOWED_PROVIDER_MODELS: Record<DiscoverAiProviderId, readonly string[]> = {
   'manual-packet': ['local-scientific-prioritizer-v1'],
   gemini: [

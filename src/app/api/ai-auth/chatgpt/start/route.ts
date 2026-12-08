@@ -37,13 +37,19 @@ export async function POST(request: Request): Promise<NextResponse> {
   const body = await readBoundedUtf8RequestBody(request, 4096);
   if (!body.ok) return json({ ok: false, errorCode: body.errorCode, message: body.errorMessage }, body.httpStatus);
   let accountRef: string | null = null;
+  let forceRestart = false;
   try {
     const parsed = JSON.parse(body.text) as unknown;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) throw new Error('Invalid request.');
-    const value = (parsed as Record<string, unknown>).accountRef;
+    const rec = parsed as Record<string, unknown>;
+    const value = rec.accountRef;
     if (value !== undefined && value !== null) {
       if (typeof value !== 'string' || !/^[0-9a-f-]{36}$/i.test(value)) throw new Error('Invalid account selection.');
       accountRef = value;
+    }
+    if (rec.forceRestart !== undefined) {
+      if (typeof rec.forceRestart !== 'boolean') throw new Error('Invalid forceRestart flag.');
+      forceRestart = rec.forceRestart;
     }
   } catch {
     return json({ ok: false, errorCode: 'INVALID_ACCOUNT_SELECTION', message: 'Select a saved ChatGPT account or start a new sign-in.' }, 400);
@@ -52,8 +58,13 @@ export async function POST(request: Request): Promise<NextResponse> {
   try {
     const metadata = await loadOrInitializeSiwcMetadata();
     const found = getOrCreateSiwcSession(request, metadata.accounts);
-    if (found.session.exchangeInFlight || found.session.pendingAuthorization) {
-      return json({ ok: false, errorCode: 'SIGN_IN_ALREADY_IN_PROGRESS', message: 'A ChatGPT sign-in is already in progress for this browser session.' }, 409, found.setCookie);
+    if (found.session.exchangeInFlight || (found.session.pendingAuthorization && !forceRestart)) {
+      return json({
+        ok: false,
+        errorCode: 'SIGN_IN_ALREADY_IN_PROGRESS',
+        canForceRestart: !found.session.exchangeInFlight,
+        message: 'A ChatGPT sign-in is already in progress for this browser session.',
+      }, 409, found.setCookie);
     }
     const registration = accountRef
       ? metadata.accounts.find((account) => account.accountRef === accountRef)

@@ -52,7 +52,7 @@ export interface RunScientificWritingQaInput {
 const DEFAULT_LIMITATIONS: readonly string[] = Object.freeze([
   'Session-only deterministic advisory checks; all inputs and findings clear on reload and zero canonical writes occur.',
   'No scientific accuracy, translation quality, or grammar score is produced (G4 NOT READY, G5 NOT ESTABLISHED).',
-  'Turkish morphological inflection, lemmatization, and deep NLP are intentionally deferred to WP07.',
+  'Turkish morphological inflection is evaluated only as opt-in bounded suffix advisories; deep syntactic lemmatization and generative NLP are out of scope.',
   'Markdown code fences, inline code, and link destinations are conservatively excluded from text scanning.',
   'DOCX, PDF, XML/TBX/TMX, and external network/AI lookups are out of scope.',
 ]);

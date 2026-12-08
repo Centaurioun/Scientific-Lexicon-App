@@ -28,6 +28,18 @@ export function SettingsWorkspace() {
   const [focusRequest, setFocusRequest] = useState<number | null>(null);
   const token = globalSearch.pendingFocusIntent?.token ?? null;
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('chatgpt') || params.get('openSettings') === 'ai-connections') {
+      setSection('ai-connection-settings');
+      return;
+    }
+    const requestedSection = params.get('section');
+    if (requestedSection && (SECTIONS as readonly string[]).includes(requestedSection)) {
+      setSection(requestedSection as SettingsSection);
+    }
+  }, []);
+  useEffect(() => {
     if (token === null) return;
     const intent = globalSearch.consumeFocusIntent(
       (candidate): candidate is SettingsIntent =>

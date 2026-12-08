@@ -178,6 +178,7 @@ const VALID_HUMAN_FIELD_DECISION = new Set([
   'accept',
   'edit',
   'reject',
+  'exclude',
   'defer',
 ]);
 

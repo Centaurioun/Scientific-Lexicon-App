@@ -6,6 +6,7 @@ import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
 import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import type { LibrarySnapshot } from '@/domain/schema';
@@ -130,6 +131,21 @@ export function TurkishWorkspace() {
   const [exportError, setExportError] = useState<UiMessageKey | null>(null);
 
   const t = COPY[locale];
+
+  const globalSearch = useOptionalGlobalSearch();
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  useEffect(() => {
+    if (!globalSearch) return;
+    return globalSearch.registerUnsavedGuard({
+      id: 'turkish-workspace',
+      route: '/turkish',
+      hasUnsavedChanges: () => stateRef.current.text.trim().length > 0,
+      summary: () =>
+        'Turkish Word Analysis has active session manuscript text in memory.',
+    });
+  }, [globalSearch]);
 
   useEffect(() => {
     controller.activate();

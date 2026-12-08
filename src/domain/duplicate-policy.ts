@@ -100,7 +100,8 @@ export function computeConservativeDuplicateKey(
 ): { readonly kind: 'exact' | 'en-case-fold' | 'tr-case-fold'; readonly canonicalKey: string } {
   const trimmed = surface.trim();
   if (language.kind === 'language' && language.tag === 'tr') {
-    const tokens = trimmed.split(/\s+/).filter((t) => t.length > 0);
+    const normalizedTr = trimmed.replace(/I\u0307/g, '\u0130').replace(/i\u0307/g, 'i');
+    const tokens = normalizedTr.split(/\s+/).filter((t) => t.length > 0);
     if (tokens.length === 0) {
       return { kind: 'exact', canonicalKey: trimmed };
     }
@@ -117,7 +118,16 @@ export function computeConservativeDuplicateKey(
     if (allOrdinaryTurkish) {
       return {
         kind: 'tr-case-fold',
-        canonicalKey: tokens.map((t) => t.toLocaleLowerCase('tr')).join(' '),
+        canonicalKey: tokens
+          .map((t) =>
+            t
+              .replace(/I\u0307/g, 'i')
+              .replace(/\u0130/g, 'i')
+              .replace(/I/g, 'ı')
+              .toLocaleLowerCase('tr')
+              .replace(/\u0307/g, ''),
+          )
+          .join(' '),
       };
     }
     return { kind: 'exact', canonicalKey: trimmed };

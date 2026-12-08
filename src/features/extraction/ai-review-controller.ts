@@ -781,9 +781,20 @@ export class DiscoverAiPlanExecutionController {
         }
 
         if (!res.ok || !data.ok || !data.rawResponseJson) {
+          const diagSuffix = data.stageDiagnostic
+            ? ` [stage=${data.stageDiagnostic.stage}, outcome=${data.stageDiagnostic.outcomeClassification}, duration=${Math.max(0, Math.round(data.stageDiagnostic.durationMs))}ms, req=${Math.max(0, Math.round(data.stageDiagnostic.requestByteLength))}B${
+                typeof data.stageDiagnostic.responseByteLength === 'number'
+                  ? `, res=${Math.max(0, Math.round(data.stageDiagnostic.responseByteLength))}B`
+                  : ''
+              }${
+                typeof data.stageDiagnostic.errorCode === 'string'
+                  ? `, code=${data.stageDiagnostic.errorCode}`
+                  : ''
+              }]`
+            : '';
           const errText = `${data.errorMessage || 'Provider request failed.'}${
             data.setupInstructions ? ` (${data.setupInstructions})` : ''
-          }`;
+          }${diagSuffix}`;
           const targetStatus = classifyFailedOrUnknownResponse({
             httpStatus: res.status,
             data,

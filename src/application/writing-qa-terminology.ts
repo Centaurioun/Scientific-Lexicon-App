@@ -136,9 +136,8 @@ export function selectBoundedCanonicalExpressions(
     const group = exprsByConcept.get(cid) ?? [];
     if (selected.length + group.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
       selected.push(...group);
-    } else if (selected.length < WRITING_QA_LIMITS.maxSelectedExpressions) {
-      const remaining = WRITING_QA_LIMITS.maxSelectedExpressions - selected.length;
-      selected.push(...group.slice(0, remaining));
+    } else if (selected.length === 0) {
+      selected.push(...group.slice(0, WRITING_QA_LIMITS.maxSelectedExpressions));
       break;
     } else {
       break;

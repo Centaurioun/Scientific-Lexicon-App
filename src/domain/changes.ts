@@ -686,3 +686,46 @@ export function evaluateChangeOnSnapshot(
 
   return finalizeTransitionOutcome(currentSnapshot, payload, approval, state);
 }
+
+export interface HistoricalAssertionAuditInconsistency {
+  readonly assertionId: string;
+  readonly expressionId: string;
+  readonly conceptId: string | null;
+  readonly auditId: string;
+  readonly batchId: string;
+  readonly opId: string;
+  readonly appliedRevision: number;
+  readonly currentAssertionStatus: VerificationAssertion['status'];
+}
+
+/**
+ * Read-only diagnostic helper to detect historical libraries where a `revokeAssertion`
+ * audit entry was committed before SYN-F25 without persisting the revoked assertion row.
+ * Never mutates or auto-reconstructs canonical records.
+ */
+export function detectHistoricalAssertionAuditInconsistencies(
+  snapshot: LibrarySnapshot,
+): readonly HistoricalAssertionAuditInconsistency[] {
+  const assertionsById = new Map(snapshot.assertions.map((a) => [a.id, a]));
+  const expressionsById = new Map(snapshot.expressions.map((e) => [e.id, e]));
+  const findings: HistoricalAssertionAuditInconsistency[] = [];
+  for (const entry of snapshot.audit) {
+    if (entry.kind !== 'revokeAssertion') continue;
+    const assertionId = entry.recordIds[0] ?? '';
+    const assertion = assertionsById.get(assertionId);
+    if (assertion && assertion.status !== 'revoked') {
+      const expr = expressionsById.get(assertion.expressionId);
+      findings.push({
+        assertionId: assertion.id,
+        expressionId: assertion.expressionId,
+        conceptId: expr?.conceptId ?? entry.recordIds[2] ?? null,
+        auditId: entry.id,
+        batchId: entry.batchId,
+        opId: entry.opId,
+        appliedRevision: entry.appliedRevision,
+        currentAssertionStatus: assertion.status,
+      });
+    }
+  }
+  return findings;
+}

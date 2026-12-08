@@ -785,7 +785,8 @@ export function retrieveRelevantLexiconContextForGroupsWithSummary(params: {
     if (Math.abs(b.advisoryRelevanceScore - a.advisoryRelevanceScore) > 1e-6) {
       return b.advisoryRelevanceScore - a.advisoryRelevanceScore;
     }
-    const labelCmp = a.summary.preferredLabel.localeCompare(
+    const labelCmp = compareCodeUnits(
+      a.summary.preferredLabel,
       b.summary.preferredLabel,
     );
     if (labelCmp !== 0) return labelCmp;
@@ -1258,7 +1259,7 @@ export function computeAiReviewCoverageSummary(params: {
       pendingCount,
       runningCount,
       reviewedCount,
-      failedCount: failedCount + unknownCount,
+      failedCount,
       unknownCount,
       excludedOrCancelledCount,
       isComplete: total > 0 && reviewedCount === total,
