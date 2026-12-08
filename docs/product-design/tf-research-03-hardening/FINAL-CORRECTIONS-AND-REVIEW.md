@@ -137,3 +137,25 @@ Every defect below was discovered during code audit, static typechecking, unit t
 - `npm run test:gate`: **PARTIAL (`1/4` PASS in Studio container; `package-lock.json` absent per Studio environment)**
 - Real Chromium E2E (closure + adjacent specs): **PASS (`6/6` across 5 specs)**
 
+---
+
+## 5. Pre-Modularization Qualification (`PRE-MODULARIZATION-QUALIFICATION-DISPATCH.md` — `Q01`–`Q03`)
+
+**Reviewer Mode Disclosure:** Executed in Google AI Studio main-synchronized workspace (`033137bb6922fa065d6931101658275a896dd3e9`) with **documented adversarial self-review** (no independent subagent runtime invoked; zero live AI calls, real data, or CodeScene metrics). See full register in `PRE-MODULARIZATION-QUALIFICATION-REPORT.md`.
+
+### Six-Cycle Refinement Summary (`Q01`–`Q03`)
+1. **Frame & Investigate:** Executed checkpoints `Q01`–`Q03` strictly before any `M01`–`M06` extraction out of `AiReviewPanel.tsx` (`4,328` lines), holding `M01`–`M06` and `AX-01`.
+2. **Adversarial Challenges Resolved (`RED -> GREEN`):**
+   - **`Q01-A` (`src/application/staging-promotion.ts` & Exchange UI):** Added strict historical row/field evidence & in-session payload tracking (`verifyRecordedStagingPromotionStatusAgainstSnapshot`, `staging-promotion-unverified-receipts-banner`) so altered working values and contradicted field claims refuse automatic attribution.
+   - **`Q01-B` (`tests/browser/tf-research-03-q01b-harness.tsx`, `tf-research-03-independent-review-closure-idb.spec.ts`):** Added real executor crash/manifest IDB fault injection, `restoreCollections`-vs-promotion `navigator.locks`/`storeEpoch` CAS interleaving, and mounted changed-digest panel verification (confirming `definition` update on duplicate-`subjectFields` stops Batch 2 cleanly while `en-expression` commits cleanly).
+   - **`Q02` (`SC-01`, `SC-02`):** Preserved 1:1 UTF-16 `turkishSurfaceLowercase` while introducing comparison-only `turkishComparisonKey` (`İstanbul` <-> `I\u0307stanbul`) and conservative `ambiguous-locale-separator` detection for ambiguous EN <-> TR numeric strings (`1,000` / `1.000`).
+   - **`Q03` (`UI-01a`, `UI-01b`, `M01`/`M02`):** Reproduced genuine `UI-01a` and `UI-01b` stale async/context races RED in mounted Chromium; fixed at the `AiReviewPanel.tsx` owner boundary along with two genuine owner-boundary defects discovered during `M01`/`M02` characterization (omitted `maxGroupsPerPacket` in `planIsStale` / `runControlledExternalPlan`, and mid-batch `coveredTargetSignatures` shrinkage aborting/wiping active partial multi-packet ledgers, plus skipped result clearing on concurrent `authoritativeEvaluationContextKey` + `eligibleGroupsKey` commits).
+
+### Pre-Modularization Verification Summary (Executed Locally After Final Code & Harness Edits)
+- `npm run typecheck`: **PASS** (`0` errors)
+- `env -u K_SERVICE -u K_REVISION -u GAE_ENV -u VERCEL -u CLOUD_RUN_JOB -u CLOUD_RUN_EXECUTION npm test`: **PASS (`138/138` files, `733/733` tests)**; default Cloud Run env passes **`134/138` files (`724/733` tests)** (`4` loopback-SIWC files / `9` tests fail with `403 LOCAL_SIWC_DISABLED`).
+- `NODE_ENV=production npm run build` & `compile_applet`: **PASS** (`17/17` static pages + API routes).
+- `npm run test:gate`: **PARTIAL (`1/4` PASS in Studio; `package-lock.json` absent in container)**.
+- Real Chromium E2E: **`17/17` PASS** across core/regression 11-spec run (`tf-research-03-independent-review-closure-idb` `5/5`, `tf-research-03-q03-ai-panel` `3/3`, `tf-ai-01-g01`/`g03`/`g04`/`g05`, `s4`, `s6`, `s7`, `uxp04`, `uxp06`), **`7/7` PASS** on `s2-async-races` (`5/5`) + `tf-ai-01-provider-connectivity` + `tf-ai-01-settings-stability`, **`3/3` PASS** on `tf-ou01-semantic-interaction` (`NODE_ENV=production`), plus **`3/3` PASS** final re-verification of `tf-research-03-q03-ai-panel.spec.ts` after the final `tf-research-03-q03-ai-panel-harness.tsx` type fix.
+
+

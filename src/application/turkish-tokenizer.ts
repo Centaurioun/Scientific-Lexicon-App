@@ -102,6 +102,15 @@ export function turkishSurfaceLowercase(input: string): string {
   return out;
 }
 
+/**
+ * Comparison-only Turkish canonical key: composes Unicode canonical equivalents (e.g. I+U+0307 -> İ)
+ * before Turkish case folding while preserving I->ı / İ->i contrast and keeping `turkishSurfaceLowercase`
+ * 1:1 UTF-16 offset-safe for offset-bearing strings.
+ */
+export function turkishComparisonKey(input: string): string {
+  return turkishSurfaceLowercase(input.normalize('NFC'));
+}
+
 export function parseTurkishDocument(
   text: string,
   format: TurkishDocumentFormat,
@@ -221,12 +230,13 @@ function isCoreWordChar(ch: string): boolean {
 }
 
 function looksLikeScientificOrAcronym(stem: string): boolean {
-  if (/[\d+\-]/.test(stem)) return true;
-  if (GREEK_RE.test(stem)) return true;
+  const nfcStem = stem.normalize('NFC');
+  if (/[\d+\-]/.test(nfcStem)) return true;
+  if (GREEK_RE.test(nfcStem)) return true;
   // Mixed lowercase-then-uppercase like p53, mRNA, cDNA, qPCR
-  if (/^[a-zçğıöşü]+[A-ZÇĞIİÖŞÜ]/.test(stem)) return true;
+  if (/^[a-zçğıöşü]+[A-ZÇĞIİÖŞÜ]/.test(nfcStem)) return true;
   // Short all-caps acronym (2..10 chars) like PCR, DNA, RNA, HLA, TNF
-  if (stem.length >= 2 && stem.length <= 10 && /^[A-ZÇĞIİÖŞÜ]+$/.test(stem)) return true;
+  if (nfcStem.length >= 2 && nfcStem.length <= 10 && /^[A-ZÇĞIİÖŞÜ]+$/.test(nfcStem)) return true;
   return false;
 }
 
@@ -384,7 +394,7 @@ export function tokenizeTurkishDocument(
 
         // Trailing '.' for known Turkish/scientific abbreviations (Dr., Prof., vb., vs., bkz., örn., al.)
         if (cur < slice.end && text[cur] === '.') {
-          const candidateAbbr = turkishSurfaceLowercase(`${coreStem}.`);
+          const candidateAbbr = turkishComparisonKey(`${coreStem}.`);
           if (ABBREVIATIONS_WITH_DOT.has(candidateAbbr)) {
             const ok = pushToken(
               pos,

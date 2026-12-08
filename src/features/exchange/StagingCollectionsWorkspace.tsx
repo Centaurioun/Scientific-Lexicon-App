@@ -40,7 +40,9 @@ import {
   isStagingRowEvaluationFresh,
   projectRowToFiveLayerInspector,
   recoverPendingPromotionManifestFromSnapshot,
+  verifyRecordedStagingPromotionStatusAgainstSnapshot,
 } from '@/application/staging-promotion';
+import type { ChangePayload } from '@/domain/changes';
 import type { LibrarySnapshot } from '@/domain/schema';
 import type {
   HumanFieldDecisionKind,
@@ -222,6 +224,12 @@ export function StagingCollectionsWorkspace({
   );
   const [editingAiProposalId, setEditingAiProposalId] = useState<string | null>(null);
   const [editingAiDraftValue, setEditingAiDraftValue] = useState<string>('');
+  const [verifiedPayloadsByScopedKey, setVerifiedPayloadsByScopedKey] = useState<
+    ReadonlyMap<
+      string,
+      { readonly batchPayloadDigest: string; readonly payload: ChangePayload }
+    >
+  >(new Map());
 
   const storeEpochRef = useRef(storeEpoch);
   storeEpochRef.current = storeEpoch;
@@ -239,6 +247,31 @@ export function StagingCollectionsWorkspace({
     [collections, activeCollectionId],
   );
 
+  const handleRecordVerifiedPromotionPayloads = useCallback(
+    (params: {
+      readonly collectionId: string;
+      readonly collectionGeneration: string;
+      readonly entries: readonly {
+        readonly batchId: string;
+        readonly batchPayloadDigest: string;
+        readonly payload: ChangePayload;
+      }[];
+    }) => {
+      if (params.entries.length === 0) return;
+      setVerifiedPayloadsByScopedKey((prev) => {
+        const next = new Map(prev);
+        for (const e of params.entries) {
+          next.set(`${params.collectionId}::${params.collectionGeneration}::${e.batchId}`, {
+            batchPayloadDigest: e.batchPayloadDigest,
+            payload: e.payload,
+          });
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
   const ramEvaluationsByRowId = useMemo(() => {
     const map = new Map<string, SharedReviewTargetEvaluation>();
     if (!activeCollection) return map;
@@ -250,6 +283,26 @@ export function StagingCollectionsWorkspace({
     }
     return map;
   }, [activeCollection, ramEvaluationsByScopedKey]);
+
+  const recordedPromotionVerification = useMemo(() => {
+    if (!activeCollection || !snapshot) return null;
+    const verifiedPayloadsByBatchId = new Map<string, ChangePayload>();
+    const prefix = `${activeCollection.collectionId}::${activeCollection.collectionGeneration}::`;
+    for (const [key, entry] of verifiedPayloadsByScopedKey.entries()) {
+      if (!key.startsWith(prefix)) continue;
+      const batchId = key.slice(prefix.length);
+      const matchingReceipt = activeCollection.promotionReceipts?.find((r) => r.batchId === batchId);
+      if (matchingReceipt && matchingReceipt.batchPayloadDigest === entry.batchPayloadDigest) {
+        verifiedPayloadsByBatchId.set(batchId, entry.payload);
+      }
+    }
+    return verifyRecordedStagingPromotionStatusAgainstSnapshot({
+      collection: activeCollection,
+      snapshot,
+      evaluationsByRowIdRAM: ramEvaluationsByRowId,
+      verifiedPayloadsByBatchId,
+    });
+  }, [activeCollection, snapshot, ramEvaluationsByRowId, verifiedPayloadsByScopedKey]);
 
   const usageStats: StagingStoreUsageStats = useMemo(
     () => computeUsageStats(collections),
@@ -3033,24 +3086,37 @@ export function StagingCollectionsWorkspace({
                                       </div>
                                     )}
                                     {row.reconciliationDecision.promotionStatus &&
-                                      row.reconciliationDecision.promotionStatus !== 'not-promoted' && (
-                                        <div style={{ marginTop: '0.25rem' }}>
-                                          <span
-                                            className={
-                                              row.reconciliationDecision.promotionStatus ===
-                                              'skipped-duplicate'
-                                                ? 'tag'
-                                                : 'tag tag-accent'
-                                            }
-                                            data-testid={`staging-row-promotion-badge-${row.rowNumber}`}
-                                          >
-                                            {getPromotionStatusLabel(
-                                              row.reconciliationDecision.promotionStatus,
-                                              locale,
-                                            )}
-                                          </span>
-                                        </div>
-                                      )}
+                                      row.reconciliationDecision.promotionStatus !== 'not-promoted' && (() => {
+                                        const st = row.reconciliationDecision.promotionStatus!;
+                                        const isSkip = st === 'skipped-duplicate';
+                                        const isVerifiedPromoted =
+                                          !isSkip &&
+                                          Boolean(
+                                            recordedPromotionVerification?.verifiedPromotedRowIds.has(
+                                              row.rowId,
+                                            ),
+                                          );
+                                        return (
+                                          <div style={{ marginTop: '0.25rem' }}>
+                                            <span
+                                              className={
+                                                isSkip
+                                                  ? 'tag'
+                                                  : isVerifiedPromoted
+                                                    ? 'tag tag-accent'
+                                                    : 'tag tag-amber'
+                                              }
+                                              data-testid={`staging-row-promotion-badge-${row.rowNumber}`}
+                                            >
+                                              {isSkip || isVerifiedPromoted
+                                                ? getPromotionStatusLabel(st, locale)
+                                                : tr
+                                                  ? 'Doğrulanmamış aktarım iddiası (yalnızca geçmiş)'
+                                                  : 'Unverified promotion claim (history only)'}
+                                            </span>
+                                          </div>
+                                        );
+                                      })()}
                                   </td>
                                 </tr>
                               );
@@ -3902,6 +3968,8 @@ export function StagingCollectionsWorkspace({
               ramEvaluationsByRowId={ramEvaluationsByRowId}
               ramCoveredCoverageKeys={ramCoveredCoverageKeys}
               ramCoveredFieldKeys={ramCoveredFieldKeys}
+              recordedPromotionVerification={recordedPromotionVerification ?? undefined}
+              onRecordVerifiedPromotionPayloads={handleRecordVerifiedPromotionPayloads}
               onUpsertRamEvaluations={handleUpsertRamEvaluations}
               onClearRamEvaluations={handleClearRamEvaluations}
               onPersistCollectionUpdate={persistCollectionUpdateFromG05}

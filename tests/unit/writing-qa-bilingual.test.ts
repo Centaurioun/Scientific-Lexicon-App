@@ -269,4 +269,369 @@ describe('WP06 Q4 — Paired EN/TR translation consistency QA', () => {
       ),
     ).toBe(true);
   });
+
+  it('SC-01: flags locale-ambiguous 1,000 / 1.000 pairs between EN and TR for human review without silently equating or breaking localized decimals/percentages', async () => {
+    const snapshot = buildBilingualSnapshot();
+    const segments = [
+      {
+        id: 'amb-comma-en-tr',
+        section: 'results' as const,
+        sourceText: 'We counted 1,000 cells in total.',
+        targetText: 'Toplamda 1,000 hücre sayıldı.',
+      },
+      {
+        id: 'amb-dot-en-tr',
+        section: 'results' as const,
+        sourceText: 'A ratio of 1.000 was recorded.',
+        targetText: 'Oran 1.000 olarak kaydedildi.',
+      },
+      {
+        id: 'amb-mixed-group-verbatim',
+        section: 'results' as const,
+        sourceText: 'Total revenue reached 1,234.56 units across 1,000,000 trials.',
+        targetText: 'Toplam 1,000,000 denemede 1,234.56 birime ulaşıldı.',
+      },
+      {
+        id: 'pos-controls',
+        section: 'methods' as const,
+        sourceText: 'p53, HLA-B27, CD4+, p < 0.05 (45%), 1,000 cases, 1,234.56 units, and 5 mg; 1.5e-3 excluded.',
+        targetText: 'p53, HLA-B27, CD4+, p < 0,05 (%45), 1.000 olgu, 1.234,56 birim ve 5 mg; 1,5e-3 excluded.',
+      },
+    ];
+
+    const out = await runBilingualConsistencyQaCheck({
+      snapshot,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments,
+      enableBilingualTerminology: false,
+      enableSurfaceChecks: true,
+      maxFindings: 5000,
+    });
+
+    const segMap = new Map(segments.map((s) => [s.id, s]));
+    for (const f of out.findings) {
+      if (!f.segmentId) continue;
+      const seg = segMap.get(f.segmentId)!;
+      if (f.sourceSpan) {
+        expect(seg.sourceText.slice(f.sourceSpan.start, f.sourceSpan.end)).toBe(
+          f.sourceSpan.surface,
+        );
+      }
+      if (f.targetSpan) {
+        expect(seg.targetText.slice(f.targetSpan.start, f.targetSpan.end)).toBe(
+          f.targetSpan.surface,
+        );
+      }
+      expect(f.advisoryOnly).toBe(true);
+      expect(f.autoRewriteForbidden).toBe(true);
+      expect(f.suggestedForm).toBeNull();
+    }
+
+    // Ambiguous 1,000 <-> 1,000 in EN<->TR must emit human-review numeric finding (NOT silently equate)
+    const commaAmb = out.findings.filter(
+      (f) => f.segmentId === 'amb-comma-en-tr' && f.kind === 'bilingual-numeric-surface-diff',
+    );
+    expect(commaAmb.length).toBeGreaterThanOrEqual(1);
+    expect(commaAmb.some((f) => f.observedSurface.includes('1,000'))).toBe(true);
+
+    // Ambiguous 1.000 <-> 1.000 in EN<->TR must emit human-review numeric finding
+    const dotAmb = out.findings.filter(
+      (f) => f.segmentId === 'amb-dot-en-tr' && f.kind === 'bilingual-numeric-surface-diff',
+    );
+    expect(dotAmb.length).toBeGreaterThanOrEqual(1);
+    expect(dotAmb.some((f) => f.observedSurface.includes('1.000'))).toBe(true);
+
+    // Unlocalized EN grouping/decimal kept verbatim in TR (1,234.56 / 1,000,000) must also flag review
+    const mixedAmb = out.findings.filter(
+      (f) =>
+        f.segmentId === 'amb-mixed-group-verbatim' && f.kind === 'bilingual-numeric-surface-diff',
+    );
+    expect(mixedAmb.length).toBeGreaterThanOrEqual(2);
+
+    // Positive controls (0.05/0,05, 45%/%45, EN 1,000/TR 1.000, EN 1,234.56/TR 1.234,56, 5 mg, p53, HLA-B27, CD4+, 1.5e-3) must NOT warn
+    expect(
+      out.findings.filter(
+        (f) => f.segmentId === 'pos-controls' && f.kind === 'bilingual-numeric-surface-diff',
+      ),
+    ).toEqual([]);
+
+    // Reverse direction (TR -> EN) and repeated ambiguous surfaces
+    const reverseOut = await runBilingualConsistencyQaCheck({
+      snapshot,
+      format: 'txt',
+      sourceLanguage: 'tr',
+      targetLanguage: 'en',
+      segments: [
+        {
+          id: 'rev-repeat',
+          section: 'results',
+          sourceText: 'İlk grupta 1,000 ve ikinci grupta 1,000; oran 1.000.',
+          targetText: 'First group 1,000 and second group 1,000; ratio 1.000.',
+        },
+      ],
+      enableBilingualTerminology: false,
+      enableSurfaceChecks: true,
+      maxFindings: 5000,
+    });
+    const revFindings = reverseOut.findings.filter(
+      (f) => f.kind === 'bilingual-numeric-surface-diff',
+    );
+    expect(revFindings.length).toBe(3);
+
+    // Same-language equality (en -> en) MUST NOT emit ambiguity warning on matching 1,000 <-> 1,000
+    const sameLangOut = await runBilingualConsistencyQaCheck({
+      snapshot,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'en',
+      segments: [
+        {
+          id: 'same-en',
+          section: 'results',
+          sourceText: 'Observed 1,000 cells.',
+          targetText: 'Measured 1,000 cells.',
+        },
+      ],
+      enableBilingualTerminology: false,
+      enableSurfaceChecks: true,
+      maxFindings: 5000,
+    });
+    expect(
+      sameLangOut.findings.filter((f) => f.kind === 'bilingual-numeric-surface-diff'),
+    ).toEqual([]);
+  });
+
+  it('SC-02: recognizes Unicode canonical equivalence (İstanbul <-> I\\u0307stanbul both directions) in derived lexical advisory matching while preserving I/ı distinction and exact UTF-16 slices', async () => {
+    const base = buildBilingualSnapshot();
+    const { conceptFixture, expressionFixture, snapshotFixture } = await import(
+      '../fixtures/canonical-v2'
+    );
+    const composedSnap = snapshotFixture({
+      ...base,
+      concepts: [
+        ...base.concepts,
+        conceptFixture('c-ist', { createdAt: TS, updatedAt: TS }),
+      ],
+      expressions: [
+        ...base.expressions,
+        expressionFixture('e-ist-en', 'c-ist', 'Istanbul cohort', {
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ist-tr-composed', 'c-ist', 'İstanbul', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+    });
+
+    // Direction 1: canonical composed İstanbul (\u0130) matched by decomposed I\u0307stanbul in target text
+    const segDecompInTarget = {
+      id: 'sc02-dir1',
+      section: 'methods' as const,
+      sourceText: 'The Istanbul cohort included p53 cases.',
+      targetText: 'Bu çalışmada I\u0307stanbul ve p53 olguları değerlendirildi.',
+    };
+    const out1 = await runBilingualConsistencyQaCheck({
+      snapshot: composedSnap,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments: [segDecompInTarget],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      enableTurkishMorphologyAdvisories: true,
+      maxFindings: 5000,
+    });
+    expect(
+      out1.findings.some(
+        (f) => f.kind === 'bilingual-missing-target-term' && f.conceptIds.includes('c-ist'),
+      ),
+    ).toBe(false);
+
+    // Negative control: ASCII "Istanbul" (lowercase ıstanbul under Turkish casing) must NOT falsely match "İstanbul"
+    const outNeg = await runBilingualConsistencyQaCheck({
+      snapshot: composedSnap,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments: [
+        {
+          id: 'sc02-neg',
+          section: 'methods',
+          sourceText: 'The Istanbul cohort showed change.',
+          targetText: 'Bu çalışmada Istanbul olguları incelendi.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      enableTurkishMorphologyAdvisories: true,
+      maxFindings: 5000,
+    });
+    expect(
+      outNeg.findings.some(
+        (f) => f.kind === 'bilingual-missing-target-term' && f.conceptIds.includes('c-ist'),
+      ),
+    ).toBe(true);
+
+    // Direction 2: decomposed I\u0307stanbul registered in snapshot, composed İstanbul'da inflected in target text (preserving exact UTF-16 slice)
+    const decompSnap = snapshotFixture({
+      ...base,
+      concepts: [
+        ...base.concepts,
+        conceptFixture('c-ist-decomp', { createdAt: TS, updatedAt: TS }),
+      ],
+      expressions: [
+        ...base.expressions,
+        expressionFixture('e-ist-d-en', 'c-ist-decomp', 'Istanbul protocol', {
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ist-d-tr', 'c-ist-decomp', 'I\u0307stanbul', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+    });
+    const inflectedSeg = {
+      id: 'sc02-dir2-inflected',
+      section: 'methods' as const,
+      sourceText: 'Follow the Istanbul protocol.',
+      targetText: "Bu yöntem İstanbul'da uygulandı.",
+    };
+    const out2 = await runBilingualConsistencyQaCheck({
+      snapshot: decompSnap,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments: [inflectedSeg],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      enableTurkishMorphologyAdvisories: true,
+      maxFindings: 5000,
+    });
+    expect(
+      out2.findings.some(
+        (f) =>
+          f.kind === 'bilingual-missing-target-term' && f.conceptIds.includes('c-ist-decomp'),
+      ),
+    ).toBe(false);
+    const inflectedFinding = out2.findings.find(
+      (f) =>
+        f.kind === 'bilingual-possible-inflected-target' &&
+        f.conceptIds.includes('c-ist-decomp'),
+    );
+    expect(inflectedFinding).toBeDefined();
+    expect(inflectedFinding?.targetSpan?.surface).toBe("İstanbul'da");
+    expect(
+      inflectedSeg.targetText.slice(
+        inflectedFinding!.targetSpan!.start,
+        inflectedFinding!.targetSpan!.end,
+      ),
+    ).toBe("İstanbul'da");
+
+    // Reverse inflected: composed İstanbul in snapshot, decomposed I\u0307stanbul'da in target text -> exact 12-char UTF-16 slice
+    const decompInflectedSeg = {
+      id: 'sc02-dir3-decomp-inflected',
+      section: 'methods' as const,
+      sourceText: 'Follow the Istanbul cohort.',
+      targetText: "Bu yöntem I\u0307stanbul'da uygulandı.",
+    };
+    const out3 = await runBilingualConsistencyQaCheck({
+      snapshot: composedSnap,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments: [decompInflectedSeg],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      enableTurkishMorphologyAdvisories: true,
+      maxFindings: 5000,
+    });
+    const out3Inflected = out3.findings.find(
+      (f) =>
+        f.kind === 'bilingual-possible-inflected-target' && f.conceptIds.includes('c-ist'),
+    );
+    expect(out3Inflected).toBeDefined();
+    expect(out3Inflected?.targetSpan?.surface).toBe("I\u0307stanbul'da");
+    expect(out3Inflected?.targetSpan?.surface.length).toBe("I\u0307stanbul'da".length);
+    expect(
+      decompInflectedSeg.targetText.slice(
+        out3Inflected!.targetSpan!.start,
+        out3Inflected!.targetSpan!.end,
+      ),
+    ).toBe("I\u0307stanbul'da");
+
+    // Reverse language pair (TR -> EN): decomposed I\u0307stanbul on Turkish source side matches composed İstanbul in canonical snapshot
+    const trSourceOut = await runBilingualConsistencyQaCheck({
+      snapshot: composedSnap,
+      format: 'txt',
+      sourceLanguage: 'tr',
+      targetLanguage: 'en',
+      segments: [
+        {
+          id: 'sc02-tr-src',
+          section: 'methods',
+          sourceText: 'I\u0307stanbul olguları değerlendirildi.',
+          targetText: 'The Istanbul cohort was evaluated.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      enableTurkishMorphologyAdvisories: true,
+      maxFindings: 5000,
+    });
+    expect(
+      trSourceOut.findings.some(
+        (f) => f.kind === 'bilingual-target-only-term' && f.conceptIds.includes('c-ist'),
+      ),
+    ).toBe(false);
+
+    // SC-01 negative numbers & full Writing QA engine emitted summary check
+    const { runScientificWritingQaAudit } = await import('@/application/writing-qa-engine');
+    const engineAmbRes = await runScientificWritingQaAudit({
+      request: {
+        schemaVersion: 1,
+        mode: 'bilingual-pair',
+        format: 'txt',
+        sourceLanguage: 'en',
+        targetLanguage: 'tr',
+        declaredSection: 'results',
+        singleText: null,
+        pairedSegments: [
+          {
+            id: 'eng-amb-1',
+            section: 'results',
+            sourceText: 'Counts were 1,000 (delta -0.05).',
+            targetText: 'Sayılar 1,000 idi (fark -0,05).',
+          },
+        ],
+        enabledChecks: ['bilingual-surface-checks'],
+        libraryRevision: composedSnap.libraryRevision,
+        selectedExpressionIds: null,
+        policyProfileId: null,
+        policyWorkspaceRevision: null,
+        policyDigest: null,
+        maxFindings: 100,
+      },
+      snapshot: composedSnap,
+      policy: null,
+    });
+    const surfaceCov = engineAmbRes.coverage.find(
+      (c) => c.checkId === 'bilingual-surface-checks',
+    );
+    expect(surfaceCov?.findingCount).toBe(1);
+    expect(surfaceCov?.summary).toContain('1 localized EN/TR');
+    expect(engineAmbRes.findings[0]?.observedSurface).toBe('1,000 ↔ 1,000');
+  });
 });

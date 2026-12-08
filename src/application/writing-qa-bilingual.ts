@@ -4,7 +4,7 @@ import {
 import { analyzeTurkishMorphologyAndExact } from '@/application/turkish-morphology';
 import {
   tokenizeTurkishDocument,
-  turkishSurfaceLowercase,
+  turkishComparisonKey,
   type TurkishToken,
 } from '@/application/turkish-tokenizer';
 import {
@@ -98,43 +98,121 @@ function extractPlaceholders(text: string, parsedDoc: ParsedDocument): SurfaceTo
   return tokens;
 }
 
-const DISALLOWED_NUM_LEFT_RE = /^[A-Za-z0-9_\u00C0-\u024F-]$/;
-const DISALLOWED_NUM_RIGHT_RE = /^[A-Za-z0-9_\u00C0-\u024F]$/;
-const NUMERIC_CANDIDATE_RE = /%\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?%?/g;
+interface NumericSurfaceToken extends SurfaceToken {
+  readonly ambiguousSeparator: ',' | '.' | null;
+  readonly groupSeparatorUsed: ',' | '.' | null;
+}
 
-function normalizeNumericSurface(surface: string): string {
-  const isPercent = surface.startsWith('%') || surface.endsWith('%');
-  const core = surface.replace(/^%|%$/g, '');
-  // Normalize EN/TR decimal comma <-> dot for conservative numeric comparison ONLY
-  const normalizedNum = core.replace(',', '.');
-  return isPercent ? `pct:${normalizedNum}` : `num:${normalizedNum}`;
+const DISALLOWED_NUM_LEFT_RE = /^[A-Za-z0-9_\u00C0-\u024F]$/;
+const DISALLOWED_NUM_ID_BEFORE_MINUS_RE = /^[A-Za-z0-9_\u00C0-\u024F-]$/;
+const DISALLOWED_NUM_RIGHT_RE = /^[A-Za-z0-9_\u00C0-\u024F]$/;
+const NUMERIC_CANDIDATE_RE = /%\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*%?/g;
+
+function normalizeNumericSurface(surface: string): {
+  readonly normalizedKey: string;
+  readonly ambiguousSeparator: ',' | '.' | null;
+  readonly groupSeparatorUsed: ',' | '.' | null;
+} {
+  const hasLeadingMinus = surface.startsWith('-');
+  const unsigned = hasLeadingMinus ? surface.slice(1) : surface;
+  const isPercent = unsigned.startsWith('%') || unsigned.endsWith('%');
+  const core = unsigned.replace(/^%|%$/g, '');
+  const prefix = `${isPercent ? 'pct:' : 'num:'}${hasLeadingMinus ? '-' : ''}`;
+
+  const seps = core.match(/[.,]/g);
+  if (!seps || seps.length === 0) {
+    return {
+      normalizedKey: `${prefix}${core}`,
+      ambiguousSeparator: null,
+      groupSeparatorUsed: null,
+    };
+  }
+
+  const parts = core.split(/[.,]/);
+  if (seps.length === 1 && parts.length === 2) {
+    const sep = seps[0] as ',' | '.';
+    const [intPart, fracPart] = parts;
+    const isAmbiguousGroupedOrDecimal =
+      !/^0+$/.test(intPart) && intPart.length <= 3 && fracPart.length === 3;
+    return {
+      normalizedKey: `${prefix}${intPart}.${fracPart}`,
+      ambiguousSeparator: isAmbiguousGroupedOrDecimal ? sep : null,
+      groupSeparatorUsed: null,
+    };
+  }
+
+  // Multi-separator: either repeated identical thousands separators (1,000,000) or mixed thousands + decimal (1,234.56)
+  const lastSep = seps[seps.length - 1] as ',' | '.';
+  const priorSeps = seps.slice(0, -1);
+  const firstSep = priorSeps[0] as ',' | '.';
+  const allSameSep = seps.every((s) => s === firstSep);
+  const leadingOk = !/^0+$/.test(parts[0]) && parts[0].length <= 3;
+
+  if (allSameSep && leadingOk && parts.slice(1).every((p) => p.length === 3)) {
+    return {
+      normalizedKey: `${prefix}${parts.join('')}`,
+      ambiguousSeparator: null,
+      groupSeparatorUsed: firstSep,
+    };
+  }
+
+  if (
+    lastSep !== firstSep &&
+    priorSeps.every((s) => s === firstSep) &&
+    leadingOk &&
+    parts.slice(1, -1).every((p) => p.length === 3)
+  ) {
+    return {
+      normalizedKey: `${prefix}${parts.slice(0, -1).join('')}.${parts[parts.length - 1]}`,
+      ambiguousSeparator: null,
+      groupSeparatorUsed: firstSep,
+    };
+  }
+
+  return {
+    normalizedKey: `${prefix}${core}`,
+    ambiguousSeparator: null,
+    groupSeparatorUsed: null,
+  };
 }
 
 function extractNumericTokens(
   text: string,
   parsedDoc: ParsedDocument,
   placeholderTokens: readonly SurfaceToken[],
-): SurfaceToken[] {
-  const tokens: SurfaceToken[] = [];
+): NumericSurfaceToken[] {
+  const tokens: NumericSurfaceToken[] = [];
   NUMERIC_CANDIDATE_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = NUMERIC_CANDIDATE_RE.exec(text)) !== null) {
-    const start = m.index;
+    let start = m.index;
     const end = start + m[0].length;
     if (!isSpanEligibleForNumericOrStatisticalQa(start, end, parsedDoc)) continue;
     // Skip numbers inside placeholders
     if (placeholderTokens.some((p) => start >= p.start && end <= p.end)) continue;
-    // Skip numbers glued to letters/identifiers (e.g. p53, HLA-B27, CD4+)
+    // Skip numbers glued to letters/identifiers (e.g. p53, HLA-B27, CD4+, 1.5e-3)
     const leftChar = start > 0 ? text.slice(start - 1, start) : '';
     const rightChar = end < text.length ? text.slice(end, end + 1) : '';
-    if (leftChar && DISALLOWED_NUM_LEFT_RE.test(leftChar)) continue;
     if (rightChar && DISALLOWED_NUM_RIGHT_RE.test(rightChar)) continue;
+    if (leftChar === '-') {
+      const beforeMinus = start >= 2 ? text.slice(start - 2, start - 1) : '';
+      if (beforeMinus && DISALLOWED_NUM_ID_BEFORE_MINUS_RE.test(beforeMinus)) continue;
+      if (!m[0].startsWith('%')) {
+        start -= 1;
+      }
+    } else if (leftChar && DISALLOWED_NUM_LEFT_RE.test(leftChar)) {
+      continue;
+    }
 
+    const surface = text.slice(start, end);
+    const meta = normalizeNumericSurface(surface);
     tokens.push({
       start,
       end,
-      surface: m[0],
-      normalizedKey: normalizeNumericSurface(m[0]),
+      surface,
+      normalizedKey: meta.normalizedKey,
+      ambiguousSeparator: meta.ambiguousSeparator,
+      groupSeparatorUsed: meta.groupSeparatorUsed,
     });
   }
   return tokens;
@@ -207,7 +285,7 @@ function findTurkishCaseInsensitiveLexicalMatches(input: {
       .trim()
       .split(/\s+/)
       .filter(Boolean)
-      .map((p) => turkishSurfaceLowercase(p));
+      .map((p) => turkishComparisonKey(p));
     const len = partsLower.length;
     const isProtected = isExpressionProtected(expr, input.assertions);
 
@@ -223,7 +301,7 @@ function findTurkishCaseInsensitiveLexicalMatches(input: {
       let ok = true;
       for (let k = 0; k < len; k += 1) {
         const tok = input.tokens[i + k];
-        if (tok.isSymbolOrAcronym || tok.lowerSurface !== partsLower[k]) {
+        if (tok.isSymbolOrAcronym || turkishComparisonKey(tok.surface) !== partsLower[k]) {
           ok = false;
           break;
         }
@@ -1000,18 +1078,22 @@ export async function runBilingualConsistencyQaCheck(
         const srcNums = extractNumericTokens(seg.sourceText, sourceDoc, srcPlaceholders);
         const tgtNums = extractNumericTokens(seg.targetText, targetDoc, tgtPlaceholders);
 
-        const tgtNumByNorm = new Map<string, SurfaceToken[]>();
+        const tgtNumByNorm = new Map<string, NumericSurfaceToken[]>();
         for (const t of tgtNums) {
           const list = tgtNumByNorm.get(t.normalizedKey) ?? [];
           list.push(t);
           tgtNumByNorm.set(t.normalizedKey, list);
         }
-        const srcNumByNorm = new Map<string, SurfaceToken[]>();
+        const srcNumByNorm = new Map<string, NumericSurfaceToken[]>();
         for (const s of srcNums) {
           const list = srcNumByNorm.get(s.normalizedKey) ?? [];
           list.push(s);
           srcNumByNorm.set(s.normalizedKey, list);
         }
+
+        const isEnTrCrossPair =
+          (input.sourceLanguage === 'en' && input.targetLanguage === 'tr') ||
+          (input.sourceLanguage === 'tr' && input.targetLanguage === 'en');
 
         const consumedTgt = new Map<string, number>();
         for (const s of srcNums) {
@@ -1020,8 +1102,49 @@ export async function runBilingualConsistencyQaCheck(
           if (used < list.length) {
             const matchedTarget = list[used];
             consumedTgt.set(s.normalizedKey, used + 1);
-            if (matchedTarget.surface !== s.surface) {
-              // Intentional localized decimal (0.05 <-> 0,05) or percentage (45% <-> %45) equivalence
+            const sameAmbigSep =
+              isEnTrCrossPair &&
+              s.ambiguousSeparator !== null &&
+              s.ambiguousSeparator === matchedTarget.ambiguousSeparator;
+            const sameGroupSep =
+              isEnTrCrossPair &&
+              s.groupSeparatorUsed !== null &&
+              s.groupSeparatorUsed === matchedTarget.groupSeparatorUsed;
+
+            if (sameAmbigSep || sameGroupSep) {
+              const ok = pushFinding(
+                parseQaFinding({
+                  key: `bi-num-amb:${seg.id}:${s.start}:${s.end}:${matchedTarget.start}:${matchedTarget.end}`,
+                  category: 'surface',
+                  kind: 'bilingual-numeric-surface-diff',
+                  severity: 'warning',
+                  advisoryOnly: true,
+                  autoRewriteForbidden: true,
+                  side: 'pair',
+                  segmentId: seg.id,
+                  section: seg.section,
+                  sourceSpan: { start: s.start, end: s.end, surface: s.surface },
+                  targetSpan: {
+                    start: matchedTarget.start,
+                    end: matchedTarget.end,
+                    surface: matchedTarget.surface,
+                  },
+                  missingSpanReason: null,
+                  observedSurface: `${s.surface} ↔ ${matchedTarget.surface}`,
+                  conceptIds: [],
+                  expressionIds: [],
+                  ruleIds: [],
+                  phraseIds: [],
+                  protectedOverlap: false,
+                  suggestedForm: null,
+                  rationale: sameAmbigSep
+                    ? `Locale-ambiguous numeric surface "${s.surface}" (${input.sourceLanguage.toUpperCase()}) vs "${matchedTarget.surface}" (${input.targetLanguage.toUpperCase()}) uses identical "${s.ambiguousSeparator}" separator (thousands grouping vs 3-digit decimal across EN/TR); human review required without assuming equality.`
+                    : `Unlocalized thousands grouping/decimal separator "${s.surface}" (${input.sourceLanguage.toUpperCase()}) vs "${matchedTarget.surface}" (${input.targetLanguage.toUpperCase()}) uses identical "${s.groupSeparatorUsed}" grouping across EN/TR; human review required to verify locale formatting.`,
+                }),
+              );
+              if (!ok) break;
+            } else if (matchedTarget.surface !== s.surface) {
+              // Intentional localized decimal (0.05 <-> 0,05), grouping (1,234.56 <-> 1.234,56), or percentage (45% <-> %45) equivalence
               localizedNumericEquivalencesObserved += 1;
             }
           } else {

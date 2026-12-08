@@ -33,11 +33,14 @@ import {
   executeStagingPromotionPlan,
   isStagingBackupProofValidForPlan,
   reconcileStagingPromotionWithCanonicalSnapshot,
+  verifyRecordedStagingPromotionStatusAgainstSnapshot,
   type AuthoritativeStagingCollectionState,
   type StagingPromotionExecutionResult,
   type StagingPromotionPlan,
   type StagingPromotionPlanApproval,
+  type StagingRecordedPromotionStatusVerification,
 } from '@/application/staging-promotion';
+import type { ChangePayload } from '@/domain/changes';
 import type { PreCommitBackupProof } from '@/domain/review-guard';
 import type { StagingCollectionReconciliationReport } from '@/application/staging-reconciliation';
 import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
@@ -86,6 +89,16 @@ export interface StagingPromotionAndAiPanelProps {
   readonly ramEvaluationsByRowId: ReadonlyMap<string, SharedReviewTargetEvaluation>;
   readonly ramCoveredCoverageKeys: ReadonlySet<string>;
   readonly ramCoveredFieldKeys?: ReadonlySet<string>;
+  readonly recordedPromotionVerification?: StagingRecordedPromotionStatusVerification;
+  readonly onRecordVerifiedPromotionPayloads?: (params: {
+    readonly collectionId: string;
+    readonly collectionGeneration: string;
+    readonly entries: readonly {
+      readonly batchId: string;
+      readonly batchPayloadDigest: string;
+      readonly payload: ChangePayload;
+    }[];
+  }) => void;
   readonly onUpsertRamEvaluations: (
     nextEvaluations: readonly SharedReviewTargetEvaluation[],
     newlyCoveredKeys: readonly string[],
@@ -155,6 +168,8 @@ export function StagingPromotionAndAiPanel({
   ramEvaluationsByRowId,
   ramCoveredCoverageKeys,
   ramCoveredFieldKeys,
+  recordedPromotionVerification,
+  onRecordVerifiedPromotionPayloads,
   onUpsertRamEvaluations,
   onClearRamEvaluations,
   onPersistCollectionUpdate,
@@ -219,6 +234,9 @@ export function StagingPromotionAndAiPanel({
   const [promotionNotice, setPromotionNotice] = useState<string | null>(null);
   const [lastExecutionResult, setLastExecutionResult] =
     useState<StagingPromotionExecutionResult | null>(null);
+  const [localVerifiedPayloadsByKey, setLocalVerifiedPayloadsByKey] = useState<
+    ReadonlyMap<string, { readonly batchPayloadDigest: string; readonly payload: ChangePayload }>
+  >(new Map());
 
   const controllerRef = useRef<DiscoverAiPlanExecutionController | null>(null);
   if (!controllerRef.current) {
@@ -1066,9 +1084,36 @@ export function StagingPromotionAndAiPanel({
         collection,
         plan: promotionPlan,
         snapshot,
+        evaluationsByRowIdRAM: ramEvaluationsByRowId,
       }),
-    [collection, promotionPlan, snapshot],
+    [collection, promotionPlan, snapshot, ramEvaluationsByRowId],
   );
+
+  const effectiveRecordedVerification = useMemo(() => {
+    if (recordedPromotionVerification) return recordedPromotionVerification;
+    const verifiedPayloadsByBatchId = new Map<string, ChangePayload>();
+    const prefix = `${collection.collectionId}::${collection.collectionGeneration}::`;
+    for (const [k, v] of localVerifiedPayloadsByKey.entries()) {
+      if (!k.startsWith(prefix)) continue;
+      const batchId = k.slice(prefix.length);
+      const matchingReceipt = collection.promotionReceipts?.find((r) => r.batchId === batchId);
+      if (matchingReceipt && matchingReceipt.batchPayloadDigest === v.batchPayloadDigest) {
+        verifiedPayloadsByBatchId.set(batchId, v.payload);
+      }
+    }
+    return verifyRecordedStagingPromotionStatusAgainstSnapshot({
+      collection,
+      snapshot,
+      evaluationsByRowIdRAM: ramEvaluationsByRowId,
+      verifiedPayloadsByBatchId,
+    });
+  }, [
+    recordedPromotionVerification,
+    collection,
+    snapshot,
+    ramEvaluationsByRowId,
+    localVerifiedPayloadsByKey,
+  ]);
 
   const isCurrentBackupOfferValid = useMemo(() => {
     if (!verifiedBackupProof || !offeredBackupMeta) return false;
@@ -1299,11 +1344,13 @@ export function StagingPromotionAndAiPanel({
           coordinationLockHeld: Boolean(withCoordinationLock),
         });
 
+      const approvedBatchesSnapshot = capturedApprovedPlan!.batches;
       const result = await executeStagingPromotionPlan({
         repo,
         plan: capturedApprovedPlan!,
         planApproval: capturedPlanApproval!,
         requireVerifiedBackupProof: true,
+        evaluationsByRowIdRAM: ramEvaluationsByRowId,
         collection,
         readAuthoritativeCollectionState,
         withCoordinationLock,
@@ -1317,6 +1364,50 @@ export function StagingPromotionAndAiPanel({
           );
         },
       });
+
+      if (result.committedReceipts.length > 0) {
+        const verifiedEntries = result.committedReceipts
+          .map((receipt) => {
+            const batchPlan = approvedBatchesSnapshot.find((b) => b.batchId === receipt.batchId);
+            if (!batchPlan || batchPlan.batchPayloadDigest !== receipt.batchPayloadDigest) {
+              return null;
+            }
+            return {
+              batchId: receipt.batchId,
+              batchPayloadDigest: receipt.batchPayloadDigest,
+              payload: batchPlan.batchPayload,
+            };
+          })
+          .filter(
+            (
+              entry,
+            ): entry is {
+              readonly batchId: string;
+              readonly batchPayloadDigest: string;
+              readonly payload: ChangePayload;
+            } => entry !== null,
+          );
+        if (verifiedEntries.length > 0) {
+          onRecordVerifiedPromotionPayloads?.({
+            collectionId: collection.collectionId,
+            collectionGeneration: collection.collectionGeneration,
+            entries: verifiedEntries,
+          });
+          setLocalVerifiedPayloadsByKey((prev) => {
+            const next = new Map(prev);
+            for (const entry of verifiedEntries) {
+              next.set(
+                `${collection.collectionId}::${collection.collectionGeneration}::${entry.batchId}`,
+                {
+                  batchPayloadDigest: entry.batchPayloadDigest,
+                  payload: entry.payload,
+                },
+              );
+            }
+            return next;
+          });
+        }
+      }
 
       setLastExecutionResult(result);
       await onCanonicalSnapshotChanged?.(result.latestSnapshot);
@@ -2321,40 +2412,72 @@ export function StagingPromotionAndAiPanel({
                 ? `Kayıtlı Kanonik Aktarım Makbuzları (${existingReceipts.length})`
                 : `Recorded Canonical Promotion Receipts (${existingReceipts.length})`}
             </strong>
+            {effectiveRecordedVerification.unverifiedBatchIds.size > 0 && (
+              <div
+                className="notice-banner"
+                data-testid="staging-promotion-unverified-receipts-banner"
+                style={{
+                  borderColor: 'var(--amber)',
+                  background: 'color-mix(in srgb, var(--amber) 12%, transparent)',
+                }}
+              >
+                {tr
+                  ? `${effectiveRecordedVerification.unverifiedBatchIds.size} aktarım makbuzu etkin kanonik Sözlük geçmişiyle veya oturum dışı RAM seçimleriyle bağımsız olarak doğrulanamadı (tarihsel iddia olarak tutuluyor; kanonik Sözlüğe dokunulmadı).`
+                  : `${effectiveRecordedVerification.unverifiedBatchIds.size} recorded promotion receipt(s) could not be independently verified against active canonical Lexicon history or persisted row inputs (shown as unverified historical claims; canonical Lexicon unchanged).`}
+              </div>
+            )}
             <div className="stack-xs">
-              {existingReceipts.map((r) => (
-                <div
-                  key={r.batchId}
-                  className="concept-card row-inline"
-                  style={{
-                    justifyContent: 'space-between',
-                    flexWrap: 'wrap',
-                    padding: '0.5rem 0.7rem',
-                  }}
-                >
-                  <span className="small">
-                    <strong>Batch #{r.batchIndex}</strong> · Rev{' '}
-                    <code>{r.committedLibraryRevision}</code> ·{' '}
-                    {r.promotedRowIds.length} {tr ? 'satır' : 'rows'} ·{' '}
-                    {r.createdConceptIds.length} {tr ? 'yeni' : 'new'} ·{' '}
-                    {r.updatedConceptIds.length} {tr ? 'güncellenen' : 'updated'}
-                  </span>
-                  <div className="row-inline" style={{ gap: '0.35rem' }}>
-                    {r.recoveredFromCanonicalAudit && (
-                      <span className="tag tag-amber">
-                        {tr ? 'Denetimden Kurtarıldı' : 'Recovered'}
-                      </span>
-                    )}
-                    <span className="tag tag-accent">
-                      {getPromotionStatusLabel('promoted-enriched', locale).replace(
-                        /\(.*\)/,
-                        '',
-                      ).trim()}{' '}
-                      ({r.opIds.length} ops)
+              {existingReceipts.map((r) => {
+                const isVerified = effectiveRecordedVerification.verifiedBatchIds.has(r.batchId);
+                const statusLabel = isVerified
+                  ? r.createdConceptIds.length > 0 && r.updatedConceptIds.length === 0
+                    ? getPromotionStatusLabel('promoted-new', locale)
+                    : r.createdConceptIds.length === 0 && r.updatedConceptIds.length > 0
+                      ? getPromotionStatusLabel('promoted-enriched', locale)
+                      : tr
+                        ? 'Aktarıldı (Karma Grup)'
+                        : 'Promoted (Mixed)'
+                  : effectiveRecordedVerification.unverifiedReasonByBatchId[r.batchId] ===
+                      'no-canonical-batch'
+                    ? tr
+                      ? 'Doğrulanmamış İddia (Kanonik Kanıt Yok)'
+                      : 'Unverified Receipt Claim (No Canonical Backing)'
+                    : tr
+                      ? 'Doğrulanmamış / RAM Dışı Aktarım Makbuzu'
+                      : 'Unverified Attribution Receipt';
+                return (
+                  <div
+                    key={r.batchId}
+                    className="concept-card row-inline"
+                    style={{
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      padding: '0.5rem 0.7rem',
+                    }}
+                  >
+                    <span className="small">
+                      <strong>Batch #{r.batchIndex}</strong> · Rev{' '}
+                      <code>{r.committedLibraryRevision}</code> ·{' '}
+                      {r.promotedRowIds.length} {tr ? 'satır' : 'rows'} ·{' '}
+                      {r.createdConceptIds.length} {tr ? 'yeni' : 'new'} ·{' '}
+                      {r.updatedConceptIds.length} {tr ? 'güncellenen' : 'updated'}
                     </span>
+                    <div className="row-inline" style={{ gap: '0.35rem' }}>
+                      {r.recoveredFromCanonicalAudit && (
+                        <span className="tag tag-amber">
+                          {tr ? 'Denetimden Kurtarıldı' : 'Recovered'}
+                        </span>
+                      )}
+                      <span
+                        className={isVerified ? 'tag tag-accent' : 'tag tag-amber'}
+                        data-testid={`staging-promotion-receipt-status-${r.batchIndex}`}
+                      >
+                        {statusLabel.replace(/\(.*\)/, '').trim()} ({r.opIds.length} ops)
+                      </span>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}

@@ -224,10 +224,21 @@ export function AiReviewPanel({
   const [deepReview, setDeepReview] = useState<boolean>(false);
   const [requestedPacketCap, setRequestedPacketCap] = useState<number | 'auto'>('auto');
 
-  // Session coverage set: `${contentDigest}::${objective}`
-  const [coveredTargetSignatures, setCoveredTargetSignatures] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
+  // Session coverage set: `${contentDigest}::${objective}`.
+  // Freeze the active queue's excluded snapshot per planCoverageTriggerKey so completing
+  // packets inside a running/partial multi-packet batch never shrinks eligibleGroups mid-run
+  // and wipes the active ledger or aborts in-flight packets.
+  const [coveredTargetSignaturesState, setCoveredTargetSignaturesState] = useState<{
+    readonly runId: string;
+    readonly triggerKey: string;
+    readonly allCovered: ReadonlySet<string>;
+    readonly queueSnapshot: ReadonlySet<string>;
+  }>(() => ({
+    runId: run.id,
+    triggerKey: '',
+    allCovered: new Set(),
+    queueSnapshot: new Set(),
+  }));
   const [appliedTargetGroupKeys, setAppliedTargetGroupKeys] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
@@ -287,9 +298,8 @@ export function AiReviewPanel({
     });
   }, [replaceInboxSourceEvaluations, sharedEvaluations]);
 
-  // Reset session coverage when run changes
+  // Reset applied target tracking when run changes
   useEffect(() => {
-    setCoveredTargetSignatures(new Set());
     setAppliedTargetGroupKeys(new Set());
   }, [run.id]);
 
@@ -303,17 +313,112 @@ export function AiReviewPanel({
     return new Set(source.slice(0, CURRENT_PAGE_DEFAULT_GROUP_COUNT).map((g) => g.key));
   }, [visibleGroups, groups]);
 
+  const planCoverageTriggerKey = useMemo(() => {
+    const rejectedKey = rejectedOccurrenceIds
+      ? Array.from(rejectedOccurrenceIds).sort().join('\u0001')
+      : '';
+    const subsetKey =
+      scopeMode === 'selected-subset' && explicitSelectedGroupKeys
+        ? Array.from(explicitSelectedGroupKeys).sort().join('\u0001')
+        : scopeMode === 'active-filter'
+          ? Array.from(activeFilterGroupKeys).join('\u0001')
+          : scopeMode === 'current-page'
+            ? Array.from(currentPageGroupKeys).join('\u0001')
+            : '';
+    return [
+      run.id,
+      run.text.length,
+      snapshot.libraryGeneration,
+      snapshot.libraryRevision,
+      sourceLanguage,
+      researchField ?? '',
+      selectedProvider,
+      chatgptConnectionMode,
+      localChatgptAccountRef ?? '',
+      localChatgptCredentialEpoch,
+      localChatgptSelectedModelId ?? '',
+      reviewObjective,
+      deepReview,
+      refinementInstruction,
+      requestedPacketCap,
+      sessionEpoch,
+      scopeMode,
+      excludeAlreadyCovered,
+      maxSelectedCount,
+      groups.length,
+      rejectedKey,
+      subsetKey,
+    ].join('::');
+  }, [
+    run.id,
+    run.text.length,
+    snapshot.libraryGeneration,
+    snapshot.libraryRevision,
+    sourceLanguage,
+    researchField,
+    selectedProvider,
+    chatgptConnectionMode,
+    localChatgptAccountRef,
+    localChatgptCredentialEpoch,
+    localChatgptSelectedModelId,
+    reviewObjective,
+    deepReview,
+    refinementInstruction,
+    requestedPacketCap,
+    sessionEpoch,
+    scopeMode,
+    excludeAlreadyCovered,
+    maxSelectedCount,
+    groups.length,
+    rejectedOccurrenceIds,
+    explicitSelectedGroupKeys,
+    activeFilterGroupKeys,
+    currentPageGroupKeys,
+  ]);
+
+  useEffect(() => {
+    setCoveredTargetSignaturesState((prev) => {
+      if (prev.runId !== run.id) {
+        return {
+          runId: run.id,
+          triggerKey: planCoverageTriggerKey,
+          allCovered: new Set(),
+          queueSnapshot: new Set(),
+        };
+      }
+      if (prev.triggerKey === planCoverageTriggerKey) {
+        return prev;
+      }
+      return {
+        runId: run.id,
+        triggerKey: planCoverageTriggerKey,
+        allCovered: prev.allCovered,
+        queueSnapshot: prev.allCovered,
+      };
+    });
+  }, [run.id, planCoverageTriggerKey]);
+
+  const activeQueueCoveredSignatures = useMemo(() => {
+    if (coveredTargetSignaturesState.runId !== run.id) {
+      return new Set<string>();
+    }
+    if (coveredTargetSignaturesState.triggerKey !== planCoverageTriggerKey) {
+      return coveredTargetSignaturesState.allCovered;
+    }
+    return coveredTargetSignaturesState.queueSnapshot;
+  }, [coveredTargetSignaturesState, run.id, planCoverageTriggerKey]);
+
   const coveredGroupKeysForActiveObjective = useMemo(() => {
-    if (coveredTargetSignatures.size === 0) return new Set<string>();
+    if (activeQueueCoveredSignatures.size === 0) return new Set<string>();
     const set = new Set<string>();
     for (const group of groups) {
       const sig = `${computeDiscoverGroupSignature(group)}::${reviewObjective}`;
-      if (coveredTargetSignatures.has(sig)) {
+      if (activeQueueCoveredSignatures.has(sig)) {
         set.add(group.key);
       }
     }
     return set;
-  }, [groups, coveredTargetSignatures, reviewObjective]);
+  }, [groups, activeQueueCoveredSignatures, reviewObjective]);
 
   const resolvedScope = useMemo(() => {
     return resolveDiscoverAiReviewScope({
@@ -502,16 +607,34 @@ export function AiReviewPanel({
   const semanticContextAbortRef = useRef<AbortController | null>(null);
   const semanticContextSeqRef = useRef(0);
   const planRefreshSeqRef = useRef(0);
+  const isMountedRef = useRef(true);
+  const localReviewSeqRef = useRef(0);
+  const importResponseSeqRef = useRef(0);
+  const liveEligibleGroupsKeyRef = useRef(eligibleGroupsKey);
+  liveEligibleGroupsKeyRef.current = eligibleGroupsKey;
+  const liveSourceLanguageRef = useRef(sourceLanguage);
+  liveSourceLanguageRef.current = sourceLanguage;
+  const liveResearchFieldRef = useRef(researchField);
+  liveResearchFieldRef.current = researchField;
+  const liveLedgerRef = useRef(ledger);
+  liveLedgerRef.current = ledger;
+  const liveFullRunGroupCountRef = useRef(resolvedScope.fullRunGroupCount);
+  liveFullRunGroupCountRef.current = resolvedScope.fullRunGroupCount;
 
   useEffect(() => {
+    isMountedRef.current = true;
     const controller = controllerRef.current;
     controller?.activate();
     return () => {
+      isMountedRef.current = false;
       controller?.dispose();
+      evalGuardRef.current?.invalidate();
       semanticContextAbortRef.current?.abort();
       semanticContextAbortRef.current = null;
       semanticContextSeqRef.current += 1;
       planRefreshSeqRef.current += 1;
+      localReviewSeqRef.current += 1;
+      importResponseSeqRef.current += 1;
     };
   }, []);
 
@@ -524,6 +647,8 @@ export function AiReviewPanel({
     semanticContextAbortRef.current?.abort();
     semanticContextAbortRef.current = null;
     semanticContextSeqRef.current += 1;
+    localReviewSeqRef.current += 1;
+    importResponseSeqRef.current += 1;
     setPreparingSemanticContext(false);
     setIsRunningProvider(false);
     setPausePending(false);
@@ -553,6 +678,10 @@ export function AiReviewPanel({
       overrideQueryEmbeddings?: ReadonlyMap<string, ValidatedEmbeddingRecord>,
     ) => {
       const seq = ++planRefreshSeqRef.current;
+      const capturedIdentity = liveIdentityRef.current;
+      const capturedEligibleGroupsKey = liveEligibleGroupsKeyRef.current;
+      const capturedSourceLanguage = liveSourceLanguageRef.current;
+      const capturedResearchField = liveResearchFieldRef.current;
       controllerRef.current?.invalidateAndAbort();
       setIsRunningProvider(false);
       setPausePending(false);
@@ -579,14 +708,32 @@ export function AiReviewPanel({
           queryEmbeddingsBySurface:
             overrideQueryEmbeddings ?? preparedQueryEmbeddings,
         });
-        if (seq !== planRefreshSeqRef.current) {
+        const live = liveIdentityRef.current;
+        if (
+          !isMountedRef.current ||
+          seq !== planRefreshSeqRef.current ||
+          live.run.id !== capturedIdentity.run.id ||
+          live.run.text !== capturedIdentity.run.text ||
+          live.snapshot.libraryGeneration !== capturedIdentity.snapshot.libraryGeneration ||
+          live.snapshot.libraryRevision !== capturedIdentity.snapshot.libraryRevision ||
+          live.sessionEpoch !== capturedIdentity.sessionEpoch ||
+          live.providerId !== capturedIdentity.providerId ||
+          live.connectionMode !== capturedIdentity.connectionMode ||
+          live.modelId !== capturedIdentity.modelId ||
+          live.refinementInstruction !== capturedIdentity.refinementInstruction ||
+          live.reviewObjective !== capturedIdentity.reviewObjective ||
+          live.deepReview !== capturedIdentity.deepReview ||
+          liveEligibleGroupsKeyRef.current !== capturedEligibleGroupsKey ||
+          liveSourceLanguageRef.current !== capturedSourceLanguage ||
+          liveResearchFieldRef.current !== capturedResearchField
+        ) {
           return null;
         }
         setLedger(createInitialAiReviewLedger(plan));
         setInspectedPacketIdx(0);
         return plan;
       } catch {
-        if (seq !== planRefreshSeqRef.current) {
+        if (!isMountedRef.current || seq !== planRefreshSeqRef.current) {
           return null;
         }
         setErrorMessage('Failed to build AI review packet plan.');
@@ -658,6 +805,9 @@ export function AiReviewPanel({
         setSharedEvaluations([]);
         return;
       }
+      const capturedRunId = run.id;
+      const capturedLibGen = snapshot.libraryGeneration;
+      const capturedLibRev = snapshot.libraryRevision;
       const seq = guard.begin();
       const packetGroupsByKey = new Map(
         nextEvaluated.packet.candidateGroups.map((cg) => [
@@ -681,7 +831,14 @@ export function AiReviewPanel({
         providerId: originProviderId,
         modelId: effectiveModelId,
       }).then((built) => {
-        if (!guard.isCurrent(seq)) {
+        const live = liveIdentityRef.current;
+        if (
+          !isMountedRef.current ||
+          !guard.isCurrent(seq) ||
+          live.run.id !== capturedRunId ||
+          live.snapshot.libraryGeneration !== capturedLibGen ||
+          live.snapshot.libraryRevision !== capturedLibRev
+        ) {
           return;
         }
         setSharedEvaluations((prev) =>
@@ -696,17 +853,36 @@ export function AiReviewPanel({
         const groupsByKey = new Map(
           nextEvaluated.groundedGroups.map((g) => [g.group.key, g.group]),
         );
-        setCoveredTargetSignatures((prev) => {
-          const next = new Set(prev);
+        setCoveredTargetSignaturesState((prev) => {
+          const base = prev.runId === capturedRunId ? prev.allCovered : new Set<string>();
+          let next: Set<string> | null = null;
           for (const ev of built) {
             if (computeTargetCoverageSignature(ev) !== null) {
               const grp = groupsByKey.get(ev.identity.targetId);
               if (grp) {
-                next.add(`${computeDiscoverGroupSignature(grp)}::${ev.objective}`);
+                const sig = `${computeDiscoverGroupSignature(grp)}::${ev.objective}`;
+                if (!base.has(sig)) {
+                  next ??= new Set(base);
+                  next.add(sig);
+                }
               }
             }
           }
-          return next;
+          if (!next && prev.runId === capturedRunId) {
+            return prev;
+          }
+          const finalAll = next ?? base;
+          return prev.runId === capturedRunId
+            ? {
+                ...prev,
+                allCovered: finalAll,
+              }
+            : {
+                runId: capturedRunId,
+                triggerKey: '',
+                allCovered: finalAll,
+                queueSnapshot: new Set(),
+              };
         });
       });
     },
@@ -722,21 +898,23 @@ export function AiReviewPanel({
 
   // G01-F03: Authoritative context inputs invalidate results, consent, and in-flight evaluations
   useEffect(() => {
-    let cancelled = false;
     evalGuardRef.current?.invalidate();
+    localReviewSeqRef.current += 1;
+    importResponseSeqRef.current += 1;
     setConsentedPlanDigest(null);
     setUnknownRetryConsented(false);
-    void refreshPacketPlan().then((plan) => {
-      if (cancelled || !plan) return;
-      setEvaluatedReview(null);
-      setSharedEvaluations([]);
-      setReviewOriginMode('none');
-      setSelectedGroupKeys(new Set());
-      setSelectedMissingIds(new Set());
-      setSelectedRelationIds(new Set());
-    });
+    setEvaluatedReview(null);
+    setSharedEvaluations([]);
+    setReviewOriginMode('none');
+    setSelectedGroupKeys(new Set());
+    setSelectedMissingIds(new Set());
+    setSelectedRelationIds(new Set());
+    setStatusMessage(null);
+    setErrorMessage(null);
+    void refreshPacketPlan();
     return () => {
-      cancelled = true;
+      localReviewSeqRef.current += 1;
+      importResponseSeqRef.current += 1;
       controllerRef.current?.invalidateAndAbort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -745,6 +923,8 @@ export function AiReviewPanel({
   // G01-F03: Selection / queue scope changes refresh the upcoming packet plan and invalidate consent
   // while preserving valid completed results from the same authoritative context.
   useEffect(() => {
+    localReviewSeqRef.current += 1;
+    importResponseSeqRef.current += 1;
     setConsentedPlanDigest(null);
     setUnknownRetryConsented(false);
     void refreshPacketPlan();
@@ -1120,22 +1300,66 @@ export function AiReviewPanel({
     setErrorMessage(null);
     setStatusMessage(null);
 
+    const myLocalSeq = ++localReviewSeqRef.current;
+    const capturedIdentity = liveIdentityRef.current;
+    const capturedEligibleGroupsKey = liveEligibleGroupsKeyRef.current;
+    const capturedSourceLanguage = liveSourceLanguageRef.current;
+    const capturedResearchField = liveResearchFieldRef.current;
+
+    const isLocalExecutionCurrent = () => {
+      const live = liveIdentityRef.current;
+      return (
+        isMountedRef.current &&
+        localReviewSeqRef.current === myLocalSeq &&
+        live.run.id === capturedIdentity.run.id &&
+        live.run.text === capturedIdentity.run.text &&
+        live.snapshot.libraryGeneration === capturedIdentity.snapshot.libraryGeneration &&
+        live.snapshot.libraryRevision === capturedIdentity.snapshot.libraryRevision &&
+        live.sessionEpoch === capturedIdentity.sessionEpoch &&
+        liveEligibleGroupsKeyRef.current === capturedEligibleGroupsKey &&
+        liveSourceLanguageRef.current === capturedSourceLanguage &&
+        liveResearchFieldRef.current === capturedResearchField
+      );
+    };
+
     try {
       const evaluated = await runCompleteLocalRuleReview({
-        run,
-        groups: eligibleGroups,
+        run: capturedIdentity.run,
+        groups: capturedIdentity.groups,
         qualityByGroupKey,
-        snapshot,
-        sourceLanguage,
-        researchField,
+        snapshot: capturedIdentity.snapshot,
+        sourceLanguage: capturedSourceLanguage,
+        researchField: capturedResearchField,
       });
 
-      if (ledger) {
+      if (!isLocalExecutionCurrent()) {
+        return;
+      }
+
+      const live = liveIdentityRef.current;
+      const latestLedger = liveLedgerRef.current;
+      if (
+        latestLedger &&
+        isDiscoverAiPacketPlanFresh({
+          plan: latestLedger.plan,
+          run: live.run,
+          snapshot: live.snapshot,
+          providerId: live.providerId,
+          connectionMode: live.connectionMode,
+          modelId: live.modelId,
+          refinementInstruction: live.refinementInstruction,
+          reviewObjective: live.reviewObjective,
+          deepReview: live.deepReview,
+          totalEligibleGroups: live.groups.length,
+          maxGroupsPerPacket: live.maxGroupsPerPacket,
+          expectedOrderedTargetIds: live.orderedTargetIds,
+        })
+      ) {
         setLedger({
-          ...ledger,
+          ...latestLedger,
           plan: {
-            ...ledger.plan,
-            packets: ledger.plan.packets.map((p) => ({
+            ...latestLedger.plan,
+            packets: latestLedger.plan.packets.map((p) => ({
               ...p,
               status: 'completed' as DiscoverAiPacketExecutionStatus,
               errorMessage: undefined,
@@ -1154,10 +1378,12 @@ export function AiReviewPanel({
       ).length;
 
       setStatusMessage(
-        `Local rule review complete across all ${evaluated.groundedGroups.length} eligible candidate groups (${recommendedCount} recommended low-risk items; ${resolvedScope.fullRunGroupCount} total in run). Use "Select recommended" or review individual items below.`,
+        `Local rule review complete across all ${evaluated.groundedGroups.length} eligible candidate groups (${recommendedCount} recommended low-risk items; ${liveFullRunGroupCountRef.current} total in run). Use "Select recommended" or review individual items below.`,
       );
     } catch {
-      setErrorMessage('Local rule review could not complete.');
+      if (isLocalExecutionCurrent()) {
+        setErrorMessage('Local rule review could not complete.');
+      }
     }
   };
 
@@ -1202,6 +1428,7 @@ export function AiReviewPanel({
         reviewObjective,
         deepReview,
         totalEligibleGroups: eligibleGroups.length,
+        maxGroupsPerPacket: effectiveMaxGroupsPerPacket,
         expectedOrderedTargetIds: orderedEligibleTargetIds,
       })
     ) {
@@ -1264,6 +1491,8 @@ export function AiReviewPanel({
     const controller = controllerRef.current;
     if (!controller) return;
 
+    localReviewSeqRef.current += 1;
+    importResponseSeqRef.current += 1;
     setIsRunningProvider(true);
     setPausePending(false);
     setReviewOriginMode('external');
@@ -1274,7 +1503,7 @@ export function AiReviewPanel({
         initialLedger: ledger ?? createInitialAiReviewLedger(currentPlan),
         mode,
         endpoint,
-        getLiveIdentity: () => liveIdentityRef.current,
+        getLiveIdentity: () => (isMountedRef.current ? liveIdentityRef.current : null),
         expectedSessionEpoch: sessionEpoch,
         expectedScopeKey:
           selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
@@ -1297,8 +1526,11 @@ export function AiReviewPanel({
             ? localChatgptCredentialEpoch
             : undefined,
         onLedgerUpdate: (nextLedger) => {
+          if (!isMountedRef.current) return;
           setLedger(nextLedger);
           if (nextLedger.mergedEvaluation) {
+            localReviewSeqRef.current += 1;
+            importResponseSeqRef.current += 1;
             setEvaluatedReview(nextLedger.mergedEvaluation);
             syncSharedEvaluations(nextLedger.mergedEvaluation, selectedProvider);
             onProposedRelationsChange?.(
@@ -1306,8 +1538,12 @@ export function AiReviewPanel({
             );
           }
         },
-        onStatusMessage: (msg) => setStatusMessage(msg),
-        onErrorMessage: (msg) => setErrorMessage(msg),
+        onStatusMessage: (msg) => {
+          if (isMountedRef.current) setStatusMessage(msg);
+        },
+        onErrorMessage: (msg) => {
+          if (isMountedRef.current) setErrorMessage(msg);
+        },
         onProviderSuccess: (pid) => {
           if (!(pid === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan')) {
             markProviderSuccess(pid);
@@ -1377,8 +1613,11 @@ export function AiReviewPanel({
   };
 
   const handleDownloadPacketJson = async () => {
-    const packet = activePacket ?? (await refreshPacketPlan())?.packets[0]?.packet;
-    if (!packet) return;
+    const packet =
+      activePacket && !planIsStale
+        ? activePacket
+        : (await refreshPacketPlan())?.packets[0]?.packet;
+    if (!packet || !isMountedRef.current) return;
     const blob = new Blob([JSON.stringify(packet, null, 2)], {
       type: 'application/json',
     });
@@ -1394,11 +1633,15 @@ export function AiReviewPanel({
   };
 
   const handleCopyProviderPrompt = async () => {
-    const packet = activePacket ?? (await refreshPacketPlan())?.packets[0]?.packet;
-    if (!packet) return;
+    const packet =
+      activePacket && !planIsStale
+        ? activePacket
+        : (await refreshPacketPlan())?.packets[0]?.packet;
+    if (!packet || !isMountedRef.current) return;
     const promptText = buildProviderReviewPrompt(packet);
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(promptText);
+      if (!isMountedRef.current) return;
       setStatusMessage(
         `Copied provider prompt + bounded packet ${safeInspectedIdx + 1} JSON to clipboard. Paste into Gemini, ChatGPT, or Claude and import the JSON response below.`,
       );
@@ -1408,17 +1651,89 @@ export function AiReviewPanel({
   const handleImportResponseJson = async () => {
     setErrorMessage(null);
     setStatusMessage(null);
-    const plan = packetPlan ?? (await refreshPacketPlan());
-    if (!plan || plan.packets.length === 0) return;
 
-    if (!importJsonText.trim()) {
+    const rawImportText = importJsonText.trim();
+    if (!rawImportText) {
       setErrorMessage('Paste a DiscoverAiReviewResponseV1 JSON payload to import.');
       return;
     }
 
-    let targetArrayIdx = safeInspectedIdx;
+    const myImportSeq = ++importResponseSeqRef.current;
+    const capturedIdentity = liveIdentityRef.current;
+    const capturedEligibleGroupsKey = liveEligibleGroupsKeyRef.current;
+    const capturedSourceLanguage = liveSourceLanguageRef.current;
+    const capturedResearchField = liveResearchFieldRef.current;
+    const capturedInspectedIdx = safeInspectedIdx;
+
+    const currentPacketPlan = packetPlan;
+    const currentPlanMatchesLive =
+      currentPacketPlan !== null &&
+      isDiscoverAiPacketPlanFresh({
+        plan: currentPacketPlan,
+        run: capturedIdentity.run,
+        snapshot: capturedIdentity.snapshot,
+        providerId: capturedIdentity.providerId,
+        connectionMode: capturedIdentity.connectionMode,
+        modelId: capturedIdentity.modelId,
+        refinementInstruction: capturedIdentity.refinementInstruction,
+        reviewObjective: capturedIdentity.reviewObjective,
+        deepReview: capturedIdentity.deepReview,
+        totalEligibleGroups: capturedIdentity.groups.length,
+        maxGroupsPerPacket:
+          capturedIdentity.maxGroupsPerPacket ?? currentPacketPlan.effectiveMaxGroupsPerPacket,
+        expectedOrderedTargetIds: capturedIdentity.orderedTargetIds,
+      });
+
+    const plan = currentPlanMatchesLive
+      ? currentPacketPlan
+      : await refreshPacketPlan();
+
+    const live = liveIdentityRef.current;
+    if (
+      !isMountedRef.current ||
+      importResponseSeqRef.current !== myImportSeq ||
+      live.run.id !== capturedIdentity.run.id ||
+      live.run.text !== capturedIdentity.run.text ||
+      live.snapshot.libraryGeneration !== capturedIdentity.snapshot.libraryGeneration ||
+      live.snapshot.libraryRevision !== capturedIdentity.snapshot.libraryRevision ||
+      live.sessionEpoch !== capturedIdentity.sessionEpoch ||
+      live.providerId !== capturedIdentity.providerId ||
+      live.connectionMode !== capturedIdentity.connectionMode ||
+      live.modelId !== capturedIdentity.modelId ||
+      live.refinementInstruction !== capturedIdentity.refinementInstruction ||
+      live.reviewObjective !== capturedIdentity.reviewObjective ||
+      live.deepReview !== capturedIdentity.deepReview ||
+      liveEligibleGroupsKeyRef.current !== capturedEligibleGroupsKey ||
+      liveSourceLanguageRef.current !== capturedSourceLanguage ||
+      liveResearchFieldRef.current !== capturedResearchField
+    ) {
+      return;
+    }
+
+    if (
+      !plan ||
+      plan.packets.length === 0 ||
+      !isDiscoverAiPacketPlanFresh({
+        plan,
+        run: live.run,
+        snapshot: live.snapshot,
+        providerId: live.providerId,
+        connectionMode: live.connectionMode,
+        modelId: live.modelId,
+        refinementInstruction: live.refinementInstruction,
+        reviewObjective: live.reviewObjective,
+        deepReview: live.deepReview,
+        totalEligibleGroups: live.groups.length,
+        maxGroupsPerPacket: live.maxGroupsPerPacket ?? plan.effectiveMaxGroupsPerPacket,
+        expectedOrderedTargetIds: live.orderedTargetIds,
+      })
+    ) {
+      return;
+    }
+
+    let targetArrayIdx = Math.min(capturedInspectedIdx, plan.packets.length - 1);
     try {
-      const parsed = JSON.parse(importJsonText.trim()) as { packetDigest?: string };
+      const parsed = JSON.parse(rawImportText) as { packetDigest?: string };
       if (parsed.packetDigest) {
         const matchedIdx = plan.packets.findIndex(
           (p) => p.packet.packetDigest === parsed.packetDigest,
@@ -1432,12 +1747,20 @@ export function AiReviewPanel({
     }
 
     const targetPacketItem = plan.packets[targetArrayIdx]!;
+    if (
+      targetPacketItem.packet.runId !== live.run.id ||
+      targetPacketItem.packet.sourceTextDigest !== plan.sourceTextDigest
+    ) {
+      return;
+    }
+
     const grounded = validateAndGroundDiscoverAiReviewResponse({
-      rawJsonText: importJsonText.trim(),
+      rawJsonText: rawImportText,
       expectedPacket: targetPacketItem.packet,
-      run,
-      groups: eligibleGroups,
-      snapshot,
+      run: live.run,
+      groups: live.groups,
+      snapshot: live.snapshot,
+      sourceLanguage: liveSourceLanguageRef.current,
     });
 
     if (!grounded.ok) {
@@ -1445,6 +1768,7 @@ export function AiReviewPanel({
       return;
     }
 
+    localReviewSeqRef.current += 1;
     const returnedKeys = new Set(
       grounded.evaluated.groundedGroups.map((g) => g.group.key),
     );
@@ -1452,7 +1776,11 @@ export function AiReviewPanel({
       .map((g) => g.groupKey)
       .filter((key) => !returnedKeys.has(key));
 
-    const baseLedger = ledger ?? createInitialAiReviewLedger(plan);
+    const latestLedger = liveLedgerRef.current;
+    const baseLedger =
+      latestLedger && latestLedger.plan.planDigest === plan.planDigest
+        ? latestLedger
+        : createInitialAiReviewLedger(plan);
     const nextLedger = reduceAiReviewLedger(baseLedger, {
       type: 'MARK_COMPLETED',
       packetIndex: targetArrayIdx,
@@ -1880,22 +2208,31 @@ export function AiReviewPanel({
       run,
       snapshot,
       providerId: selectedProvider,
+      connectionMode:
+        selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode
+          ? chatgptConnectionMode
+          : undefined,
       modelId: effectiveModelId,
       refinementInstruction,
       reviewObjective,
       deepReview,
       totalEligibleGroups: eligibleGroups.length,
+      maxGroupsPerPacket: effectiveMaxGroupsPerPacket,
+      expectedOrderedTargetIds: orderedEligibleTargetIds,
     });
   }, [
     packetPlan,
     run,
     snapshot,
     selectedProvider,
+    chatgptConnectionMode,
     effectiveModelId,
     refinementInstruction,
     reviewObjective,
     deepReview,
     eligibleGroups.length,
+    effectiveMaxGroupsPerPacket,
+    orderedEligibleTargetIds,
   ]);
 
   const totalCount = Math.max(1, coverageSummary.totalEligibleGroups);

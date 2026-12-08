@@ -27,7 +27,11 @@ import {
   type TurkishMorphologyPolicyVersion,
   type TurkishUnsupportedNotice,
 } from '@/domain/turkish-analysis';
-import { turkishSurfaceLowercase, type TurkishToken } from './turkish-tokenizer';
+import {
+  turkishComparisonKey,
+  turkishSurfaceLowercase,
+  type TurkishToken,
+} from './turkish-tokenizer';
 
 export interface TurkishMorphologyRule {
   readonly ruleId: string;
@@ -876,14 +880,15 @@ function buildMorphologyIndex(
     if (parts.length === 0 || parts.length > TURKISH_LIMITS.maxTokenNgramWidth) continue;
 
     const lastToken = parts[parts.length - 1];
+    const lastTokenNfc = lastToken.normalize('NFC');
     // Never strip scientific codes, numbers, symbols, hyphens, or all-caps acronyms
-    if (!PURE_TR_LEXICAL_TOKEN_RE.test(lastToken)) continue;
-    if (/^[A-ZÇĞIİÖŞÜ]+$/.test(lastToken)) continue;
+    if (!PURE_TR_LEXICAL_TOKEN_RE.test(lastTokenNfc)) continue;
+    if (/^[A-ZÇĞIİÖŞÜ]+$/.test(lastTokenNfc)) continue;
 
-    const lastTokenLower = turkishSurfaceLowercase(lastToken);
+    const lastTokenLower = turkishComparisonKey(lastTokenNfc);
     if (!inspectStemPhonology(lastTokenLower)) continue;
 
-    const prefixLower = parts.slice(0, -1).map((p) => turkishSurfaceLowercase(p));
+    const prefixLower = parts.slice(0, -1).map((p) => turkishComparisonKey(p));
     const softenedStem = isModern ? VALIDATED_TR_CONSONANT_SOFTENING_STEMS[lastTokenLower] : undefined;
     const lastChar = lastTokenLower[lastTokenLower.length - 1];
     const isCompound = expr.lexicalMetadata.classKind === 'tr-possessive-3sg-compound';
@@ -940,12 +945,12 @@ function buildMorphologyIndex(
       for (const alternate of expr.lexicalMetadata.allowlistedAlternates) {
         const alternateParts = alternate.trim().split(/\s+/).filter(Boolean);
         if (alternateParts.length !== parts.length) continue;
-        const alternateLast = turkishSurfaceLowercase(alternateParts.at(-1) ?? '');
+        const alternateLast = turkishComparisonKey(alternateParts.at(-1) ?? '');
         if (!PURE_TR_LEXICAL_TOKEN_RE.test(alternateLast)) continue;
         addEntry(alternateLast, {
           expr,
           protectedByAssertion: isProtected,
-          prefixLower: alternateParts.slice(0, -1).map(turkishSurfaceLowercase),
+          prefixLower: alternateParts.slice(0, -1).map(turkishComparisonKey),
           lastToken: alternateParts.at(-1) ?? '',
           lastTokenLower: alternateLast,
           stemKeyLower: alternateLast,
@@ -1159,7 +1164,7 @@ export async function analyzeTurkishMorphologyAndExact(
         }
       >();
 
-      const lowerWord = tok.lowerSurface;
+      const lowerWord = turkishComparisonKey(tok.surface);
       for (const rule of TR_MORPH_RULES) {
         if (rule.minPolicyVersion === TURKISH_MORPHOLOGY_POLICY_V2 && !isV2) {
           continue;
@@ -1173,8 +1178,8 @@ export async function analyzeTurkishMorphologyAndExact(
 
         let lowerStem: string | null = null;
         if (tok.tokenClass === 'lexical-apostrophe' && tok.apostropheStem && tok.apostropheSuffix) {
-          if (turkishSurfaceLowercase(tok.apostropheSuffix) !== rule.suffixText) continue;
-          lowerStem = turkishSurfaceLowercase(tok.apostropheStem);
+          if (turkishComparisonKey(tok.apostropheSuffix) !== rule.suffixText) continue;
+          lowerStem = turkishComparisonKey(tok.apostropheStem);
         } else {
           if (!lowerWord.endsWith(rule.suffixText)) continue;
           lowerStem = lowerWord.slice(0, lowerWord.length - rule.suffixText.length);
@@ -1229,7 +1234,7 @@ export async function analyzeTurkishMorphologyAndExact(
             if (
               docTok.sectionIndex !== tok.sectionIndex ||
               docTok.sentenceId !== tok.sentenceId ||
-              docTok.lowerSurface !== base.prefixLower[p]
+              turkishComparisonKey(docTok.surface) !== base.prefixLower[p]
             ) {
               prefixMatched = false;
               break;
@@ -1274,7 +1279,7 @@ export async function analyzeTurkishMorphologyAndExact(
           policyVersion === TURKISH_MORPHOLOGY_POLICY_V3 &&
           group.analyses.some((analysis) =>
             (exprById.get(analysis.baseExpressionId)?.lexicalMetadata.blockedForms ?? []).some(
-              (form) => turkishSurfaceLowercase(form) === turkishSurfaceLowercase(rawSurface),
+              (form) => turkishComparisonKey(form) === turkishComparisonKey(rawSurface),
             ),
           )
         ) {

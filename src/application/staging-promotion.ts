@@ -1513,6 +1513,7 @@ export function buildStagingPromotionPlan(params: {
       kind: spec.kind,
       recordIds: [...spec.recordIds],
       ...(spec.rowId ? { rowId: spec.rowId } : {}),
+      ...(spec.fieldKind ? { fieldKind: spec.fieldKind } : {}),
     }));
     batches.push({
       batchIndex,
@@ -2114,11 +2115,100 @@ function isStagedImportExternalRef(
   );
 }
 
+function deriveExpectedCreateExprSpecs(params: {
+  readonly rowWorkingValues: StagingFieldValues;
+  readonly enExpression: string | null;
+  readonly trExpression: string | null;
+  readonly abbreviation: string | null;
+}): readonly {
+  readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation';
+  readonly text: string;
+  readonly lang: LanguageTag;
+  readonly role: ExpressionRole;
+}[] {
+  const rowDefaultLang = inferRowLang(params.rowWorkingValues);
+  const candidates: Array<{
+    readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation';
+    readonly text: string | null;
+    readonly lang: LanguageTag;
+    readonly role: ExpressionRole;
+  }> =
+    rowDefaultLang === 'tr'
+      ? [
+          {
+            fieldKind: 'tr-expression',
+            text: params.trExpression,
+            lang: 'tr',
+            role: 'preferred',
+          },
+          {
+            fieldKind: 'en-expression',
+            text: params.enExpression,
+            lang: 'en',
+            role: 'preferred',
+          },
+          {
+            fieldKind: 'abbreviation',
+            text: params.abbreviation,
+            lang: 'tr',
+            role: 'abbreviation',
+          },
+        ]
+      : [
+          {
+            fieldKind: 'en-expression',
+            text: params.enExpression,
+            lang: 'en',
+            role: 'preferred',
+          },
+          {
+            fieldKind: 'tr-expression',
+            text: params.trExpression,
+            lang: 'tr',
+            role: 'preferred',
+          },
+          {
+            fieldKind: 'abbreviation',
+            text: params.abbreviation,
+            lang: 'en',
+            role: 'abbreviation',
+          },
+        ];
+
+  const exprSpecs: Array<{
+    readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation';
+    readonly text: string;
+    readonly lang: LanguageTag;
+    readonly role: ExpressionRole;
+  }> = [];
+  for (const item of candidates) {
+    const clean = item.text?.trim();
+    if (!clean) continue;
+    const langUse = toLangUse(item.lang);
+    const dupWithinConcept = exprSpecs.some(
+      (prev) =>
+        prev.text === clean &&
+        formatLanguageUse(toLangUse(prev.lang)) === formatLanguageUse(langUse),
+    );
+    if (!dupWithinConcept) {
+      exprSpecs.push({
+        fieldKind: item.fieldKind,
+        text: clean,
+        lang: item.lang,
+        role: item.role,
+      });
+    }
+  }
+  return exprSpecs;
+}
+
 /**
- * IC-01 / FC-R01: Independently derives and verifies exact `row -> operation -> target/field`
- * attribution from canonical snapshot evidence (`snapshot.batches`, `snapshot.audit`,
- * `snapshot.provenance`, and deterministic IDs) rather than trusting mutable staging
- * `rowOutcomes` or `expectedOps[].rowId`.
+ * IC-01 / FC-R01 / Q01-A: Independently derives and verifies exact
+ * `row -> operation -> target/field -> authorized content` attribution from canonical
+ * snapshot evidence (`snapshot.batches`, `snapshot.audit`, `snapshot.provenance`, immutable
+ * creation revision-0 state, and optional cryptographically verified `batchPayload`), rather
+ * than trusting mutable staging `rowOutcomes`, `expectedOps[].rowId`, or locally recomputed
+ * decision/collection digests.
  */
 function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
   readonly collection: StagingCollectionRecord;
@@ -2131,6 +2221,8 @@ function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
     readonly status: StagingRowPromotionStatus;
     readonly conceptId: string | null;
   }[];
+  readonly verifiedBatchPayload?: ChangePayload;
+  readonly evaluationsByRowIdRAM?: ReadonlyMap<string, SharedReviewTargetEvaluation>;
 }): CanonicalStagingBatchAttributionResult {
   const { collection, snapshot, batchId, expectedOps, claimedPromotedRowIds, claimedRowOutcomes } =
     params;
@@ -2173,8 +2265,25 @@ function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
   }
 
   const provById = new Map(snapshot.provenance.map((p) => [p.id, p]));
+  const conceptById = new Map(snapshot.concepts.map((c) => [c.id, c]));
+  const expressionById = new Map(snapshot.expressions.map((e) => [e.id, e]));
   const rowById = new Map(collection.rows.map((r) => [r.rowId, r]));
   const sourceById = new Map(collection.sources.map((s) => [s.sourceId, s]));
+
+  const canonicalBatchRecord = snapshot.batches.find(
+    (cb) => cb.batchId === batchId && cb.generation === snapshot.libraryGeneration,
+  );
+  const trustedBatchPayload: ChangePayload | null =
+    params.verifiedBatchPayload &&
+    canonicalBatchRecord &&
+    params.verifiedBatchPayload.batchId === batchId &&
+    params.verifiedBatchPayload.libraryGeneration === snapshot.libraryGeneration &&
+    computeCanonicalProposalDigestSync(params.verifiedBatchPayload) === canonicalBatchRecord.digest
+      ? params.verifiedBatchPayload
+      : null;
+  const trustedPayloadOpsByOpId = new Map(
+    (trustedBatchPayload?.ops ?? []).map((op) => [op.opId, op]),
+  );
 
   interface DerivedOpAttribution {
     readonly opId: string;
@@ -2368,6 +2477,22 @@ function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
         if (spec.rowId) ambiguousRowIds.add(spec.rowId);
         continue;
       }
+      // Q01-A: Canonical storage records neither staged-import provenance nor pre/post
+      // per-row field diffs for mutable Concept metadata updates. Without an authentic
+      // ChangePayload verified against immutable snapshot.batches[].digest, safely refuse
+      // automatic attribution rather than relying on opId hash + mutable Concept state.
+      const payloadOp = trustedPayloadOpsByOpId.get(audit.opId);
+      if (
+        !trustedBatchPayload ||
+        !payloadOp ||
+        payloadOp.kind !== 'updateConceptMetadata' ||
+        payloadOp.conceptId !== conceptId
+      ) {
+        unresolvedOpIds.push(spec.opId);
+        ambiguousRowIds.add(matchedRow.rowId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
       derivedByOpId.set(spec.opId, {
         opId: spec.opId,
         rowId: matchedRow.rowId,
@@ -2431,22 +2556,29 @@ function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
       ambiguousRowIds.add(derived.rowId);
       ambiguousRowIds.add(spec.rowId);
     }
-    if (
-      spec.fieldKind !== undefined &&
-      derived.fieldKind !== undefined &&
-      spec.fieldKind !== derived.fieldKind
-    ) {
-      ambiguousRowIds.add(derived.rowId);
+    if (spec.fieldKind !== undefined) {
+      if (derived.kind === 'addExpression') {
+        if (spec.fieldKind !== derived.fieldKind) {
+          ambiguousRowIds.add(derived.rowId);
+        }
+      } else if (derived.kind === 'updateConceptMetadata') {
+        if (spec.fieldKind !== 'subject-field' && spec.fieldKind !== 'definition') {
+          ambiguousRowIds.add(derived.rowId);
+        }
+      } else {
+        ambiguousRowIds.add(derived.rowId);
+      }
     }
   }
 
-  // Aggregate canonically derived outcomes per row and verify consistency + live row decision freshness.
+  // Aggregate canonically derived outcomes per row and verify mandatory freshness + exact content/field binding.
   const derivedByRowId = new Map<
     string,
     {
       readonly status: Extract<StagingRowPromotionStatus, 'promoted-new' | 'promoted-enriched'>;
       readonly conceptId: string;
       hasCreateOp: boolean;
+      readonly ops: DerivedOpAttribution[];
     }
   >();
 
@@ -2457,6 +2589,7 @@ function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
         status: d.status,
         conceptId: d.conceptId,
         hasCreateOp: d.kind === 'createConcept',
+        ops: [d],
       });
     } else {
       if (existing.status !== d.status || existing.conceptId !== d.conceptId) {
@@ -2465,6 +2598,7 @@ function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
       if (d.kind === 'createConcept') {
         existing.hasCreateOp = true;
       }
+      existing.ops.push(d);
     }
   }
 
@@ -2480,40 +2614,352 @@ function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
       continue;
     }
     const dec = row.reconciliationDecision;
+    // Q01-A: All freshness binding fields are mandatory (null/omitted fields must NOT bypass checks).
     if (
-      dec.decidedAgainstCollectionGeneration &&
-      dec.decidedAgainstCollectionGeneration !== collection.collectionGeneration
-    ) {
-      ambiguousRowIds.add(rowId);
-      continue;
-    }
-    if (dec.decidedAgainstSourceId && dec.decidedAgainstSourceId !== row.sourceId) {
-      ambiguousRowIds.add(rowId);
-      continue;
-    }
-    if (dec.decidedAgainstMappingDigest && dec.decidedAgainstMappingDigest !== src.mappingDigest) {
-      ambiguousRowIds.add(rowId);
-      continue;
-    }
-    if (
-      dec.decidedAgainstRowDigest &&
+      !dec.decidedAgainstCollectionGeneration ||
+      dec.decidedAgainstCollectionGeneration !== collection.collectionGeneration ||
+      !dec.decidedAgainstSourceId ||
+      dec.decidedAgainstSourceId !== row.sourceId ||
+      !dec.decidedAgainstMappingDigest ||
+      dec.decidedAgainstMappingDigest !== src.mappingDigest ||
+      !dec.decidedAgainstLibraryGeneration ||
+      dec.decidedAgainstLibraryGeneration !== snapshot.libraryGeneration ||
+      !dec.decidedAgainstRowDigest ||
       dec.decidedAgainstRowDigest !== computeStagedRowWorkingDigestSync(row)
     ) {
       ambiguousRowIds.add(rowId);
       continue;
     }
+
+    const evaluation = params.evaluationsByRowIdRAM?.get(rowId) ?? null;
+    const restrictComplementary =
+      derived.status === 'promoted-enriched' && dec.kind === 'prepare-complementary-fields';
+    const selEn = resolveHumanSelectedFieldValue({
+      fieldKind: 'en-expression',
+      workingValue: row.workingValues.enExpression,
+      evaluation,
+      selectedComplementaryFields: dec.selectedComplementaryFields,
+      restrictByComplementarySelection: restrictComplementary,
+    });
+    const selTr = resolveHumanSelectedFieldValue({
+      fieldKind: 'tr-expression',
+      workingValue: row.workingValues.trExpression,
+      evaluation,
+      selectedComplementaryFields: dec.selectedComplementaryFields,
+      restrictByComplementarySelection: restrictComplementary,
+    });
+    const selAbbr = resolveHumanSelectedFieldValue({
+      fieldKind: 'abbreviation',
+      workingValue: row.workingValues.abbreviation,
+      evaluation,
+      selectedComplementaryFields: dec.selectedComplementaryFields,
+      restrictByComplementarySelection: restrictComplementary,
+    });
+    const selSubj = resolveHumanSelectedFieldValue({
+      fieldKind: 'subject-field',
+      workingValue: row.workingValues.subjectField,
+      evaluation,
+      selectedComplementaryFields: dec.selectedComplementaryFields,
+      restrictByComplementarySelection: restrictComplementary,
+    });
+    const selDef = resolveHumanSelectedFieldValue({
+      fieldKind: 'definition',
+      workingValue: row.workingValues.definition,
+      evaluation,
+      selectedComplementaryFields: dec.selectedComplementaryFields,
+      restrictByComplementarySelection: restrictComplementary,
+    });
+
     if (derived.status === 'promoted-new') {
       if (!PROMOTION_CREATE_DECISIONS.has(dec.kind)) {
         ambiguousRowIds.add(rowId);
         continue;
       }
+
+      const expectedExprSpecs = deriveExpectedCreateExprSpecs({
+        rowWorkingValues: row.workingValues,
+        enExpression: selEn,
+        trExpression: selTr,
+        abbreviation: selAbbr,
+      });
+      if (expectedExprSpecs.length === 0) {
+        ambiguousRowIds.add(rowId);
+        continue;
+      }
+      const createOpAttr = derived.ops.find((o) => o.kind === 'createConcept');
+      const secAddAttrs = derived.ops.filter((o) => o.kind === 'addExpression');
+      const homAttrs = derived.ops.filter((o) => o.kind === 'recordCurationDecision');
+      if (!createOpAttr || secAddAttrs.length !== expectedExprSpecs.length - 1) {
+        ambiguousRowIds.add(rowId);
+        continue;
+      }
+      const expectedSubj = selSubj?.trim() || null;
+      const expectedDef = selDef?.trim() || null;
+
+      if (trustedBatchPayload) {
+        const pCreate = trustedPayloadOpsByOpId.get(createOpAttr.opId);
+        if (!pCreate || pCreate.kind !== 'createConcept' || pCreate.concept.id !== derived.conceptId) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        const primaryExp = expectedExprSpecs[0]!;
+        if (
+          pCreate.firstExpression.text.trim() !== primaryExp.text ||
+          formatLanguageUse(pCreate.firstExpression.language) !==
+            formatLanguageUse(toLangUse(primaryExp.lang)) ||
+          pCreate.firstExpression.role !== primaryExp.role
+        ) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        const actualSubj = pCreate.concept.subjectFields.map((s) => s.trim()).filter(Boolean);
+        if (
+          (expectedSubj === null && actualSubj.length !== 0) ||
+          (expectedSubj !== null && (actualSubj.length !== 1 || actualSubj[0] !== expectedSubj))
+        ) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        const actualDefs = pCreate.concept.definitions.map((d) => d.text.trim()).filter(Boolean);
+        if (
+          (expectedDef === null && actualDefs.length !== 0) ||
+          (expectedDef !== null && (actualDefs.length !== 1 || actualDefs[0] !== expectedDef))
+        ) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+
+        let secMismatch = false;
+        const secAddByExprId = new Map<string, (typeof secAddAttrs)[number]>();
+        for (const sa of secAddAttrs) {
+          const auditEntry = auditByOpId.get(sa.opId);
+          const eid = auditEntry?.recordIds[1];
+          if (eid) secAddByExprId.set(eid, sa);
+        }
+        for (let i = 1; i < expectedExprSpecs.length; i += 1) {
+          const secSpec = expectedExprSpecs[i]!;
+          const expectedSecExprId = `stg-e${i}-${sha256Utf8Sync(`${derived.conceptId}:${i}:${secSpec.fieldKind}`).slice(0, 14)}`;
+          const attr = secAddByExprId.get(expectedSecExprId);
+          const pAdd = attr ? trustedPayloadOpsByOpId.get(attr.opId) : undefined;
+          if (
+            !attr ||
+            !pAdd ||
+            pAdd.kind !== 'addExpression' ||
+            pAdd.expression.id !== expectedSecExprId ||
+            pAdd.expression.text.trim() !== secSpec.text ||
+            formatLanguageUse(pAdd.expression.language) !==
+              formatLanguageUse(toLangUse(secSpec.lang)) ||
+            pAdd.expression.role !== secSpec.role
+          ) {
+            secMismatch = true;
+            break;
+          }
+        }
+        if (secMismatch) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        if (homAttrs.length > 0 || dec.kind === 'retain-distinct-concept') {
+          if (homAttrs.length !== 1 || dec.kind !== 'retain-distinct-concept') {
+            ambiguousRowIds.add(rowId);
+            continue;
+          }
+          const pHom = trustedPayloadOpsByOpId.get(homAttrs[0]!.opId);
+          if (
+            !pHom ||
+            pHom.kind !== 'recordCurationDecision' ||
+            pHom.decision.reason.trim() !== dec.decisionNote.trim()
+          ) {
+            ambiguousRowIds.add(rowId);
+            continue;
+          }
+        }
+      } else {
+        // Without trustedBatchPayload: require immutable unedited creation evidence (revision === 0
+        // on created expressions, concept.revision === secAddAttrs.length). Never trust mutable
+        // canonical equality after subsequent edits!
+        const conceptRec = conceptById.get(derived.conceptId);
+        const createAudit = auditByOpId.get(createOpAttr.opId);
+        const firstExprRec = createAudit ? expressionById.get(createAudit.recordIds[1] ?? '') : undefined;
+        if (
+          !conceptRec ||
+          conceptRec.revision !== secAddAttrs.length ||
+          !firstExprRec ||
+          firstExprRec.revision !== 0
+        ) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        const primaryExp = expectedExprSpecs[0]!;
+        if (
+          firstExprRec.text.trim() !== primaryExp.text ||
+          formatLanguageUse(firstExprRec.language) !==
+            formatLanguageUse(toLangUse(primaryExp.lang)) ||
+          firstExprRec.role !== primaryExp.role
+        ) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        const actualSubj = conceptRec.subjectFields.map((s) => s.trim()).filter(Boolean);
+        if (
+          (expectedSubj === null && actualSubj.length !== 0) ||
+          (expectedSubj !== null && (actualSubj.length !== 1 || actualSubj[0] !== expectedSubj))
+        ) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        const actualDefs = conceptRec.definitions.map((d) => d.text.trim()).filter(Boolean);
+        if (
+          (expectedDef === null && actualDefs.length !== 0) ||
+          (expectedDef !== null && (actualDefs.length !== 1 || actualDefs[0] !== expectedDef))
+        ) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        const secAddByExprId = new Map<string, (typeof secAddAttrs)[number]>();
+        for (const sa of secAddAttrs) {
+          const auditEntry = auditByOpId.get(sa.opId);
+          const eid = auditEntry?.recordIds[1];
+          if (eid) secAddByExprId.set(eid, sa);
+        }
+        let secMismatch = false;
+        for (let i = 1; i < expectedExprSpecs.length; i += 1) {
+          const secSpec = expectedExprSpecs[i]!;
+          const expectedSecExprId = `stg-e${i}-${sha256Utf8Sync(`${derived.conceptId}:${i}:${secSpec.fieldKind}`).slice(0, 14)}`;
+          const attr = secAddByExprId.get(expectedSecExprId);
+          const secExpr = expressionById.get(expectedSecExprId);
+          if (
+            !attr ||
+            !secExpr ||
+            secExpr.revision !== 0 ||
+            secExpr.text.trim() !== secSpec.text ||
+            formatLanguageUse(secExpr.language) !==
+              formatLanguageUse(toLangUse(secSpec.lang)) ||
+            secExpr.role !== secSpec.role
+          ) {
+            secMismatch = true;
+            break;
+          }
+        }
+        if (secMismatch) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+      }
     } else {
       if (
         !PROMOTION_ENRICH_DECISIONS.has(dec.kind) ||
-        (dec.selectedTargetConceptId !== null && dec.selectedTargetConceptId !== derived.conceptId)
+        !dec.selectedTargetConceptId ||
+        dec.selectedTargetConceptId !== derived.conceptId ||
+        (dec.decidedAgainstTargetConceptId !== undefined &&
+          dec.decidedAgainstTargetConceptId !== null &&
+          dec.decidedAgainstTargetConceptId !== derived.conceptId)
       ) {
         ambiguousRowIds.add(rowId);
         continue;
+      }
+
+      if (dec.kind === 'prepare-complementary-fields') {
+        const selectedSet = new Set(dec.selectedComplementaryFields);
+        const addOps = derived.ops.filter((o) => o.kind === 'addExpression');
+        const hasMetaOp = derived.ops.some((o) => o.kind === 'updateConceptMetadata');
+        if (addOps.some((o) => !o.fieldKind || !selectedSet.has(o.fieldKind))) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        if (hasMetaOp && !selectedSet.has('subject-field') && !selectedSet.has('definition')) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+      }
+
+      const addOps = derived.ops.filter((o) => o.kind === 'addExpression');
+      const metaOps = derived.ops.filter((o) => o.kind === 'updateConceptMetadata');
+      const expectedByExprField: Record<'en-expression' | 'tr-expression' | 'abbreviation', string | null> = {
+        'en-expression': selEn?.trim() || null,
+        'tr-expression': selTr?.trim() || null,
+        abbreviation: selAbbr?.trim() || null,
+      };
+
+      if (trustedBatchPayload) {
+        let enrichMismatch = false;
+        for (const ao of addOps) {
+          const fk = ao.fieldKind;
+          const expectedText =
+            fk === 'en-expression' || fk === 'tr-expression' || fk === 'abbreviation'
+              ? expectedByExprField[fk]
+              : null;
+          const pAdd = trustedPayloadOpsByOpId.get(ao.opId);
+          if (
+            !expectedText ||
+            !pAdd ||
+            pAdd.kind !== 'addExpression' ||
+            pAdd.expression.text.trim() !== expectedText
+          ) {
+            enrichMismatch = true;
+            break;
+          }
+        }
+        for (const mo of metaOps) {
+          const pMeta = trustedPayloadOpsByOpId.get(mo.opId);
+          if (!pMeta || pMeta.kind !== 'updateConceptMetadata' || pMeta.conceptId !== derived.conceptId) {
+            enrichMismatch = true;
+            break;
+          }
+          const expectedSubj = selSubj?.trim() || null;
+          const expectedDef = selDef?.trim() || null;
+          if (!expectedSubj && !expectedDef) {
+            enrichMismatch = true;
+            break;
+          }
+          if (expectedSubj && !pMeta.subjectFields.some((s) => s.trim() === expectedSubj)) {
+            enrichMismatch = true;
+            break;
+          }
+          const expectedDefId = `stg-def-${sha256Utf8Sync(`${derived.conceptId}:${rowId}`).slice(0, 14)}`;
+          const rowDefEntry = pMeta.definitions.find((d) => d.id === expectedDefId);
+          if (rowDefEntry) {
+            if (!expectedDef || rowDefEntry.text.trim() !== expectedDef) {
+              enrichMismatch = true;
+              break;
+            }
+          } else if (expectedDef && !pMeta.definitions.some((d) => d.text.trim() === expectedDef)) {
+            enrichMismatch = true;
+            break;
+          }
+        }
+        if (enrichMismatch) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+      } else {
+        if (metaOps.length > 0) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
+        let enrichMismatch = false;
+        for (const ao of addOps) {
+          const fk = ao.fieldKind;
+          const expectedText =
+            fk === 'en-expression' || fk === 'tr-expression' || fk === 'abbreviation'
+              ? expectedByExprField[fk]
+              : null;
+          const auditEntry = auditByOpId.get(ao.opId);
+          const exprRec = auditEntry ? expressionById.get(auditEntry.recordIds[1] ?? '') : undefined;
+          if (
+            !expectedText ||
+            !exprRec ||
+            exprRec.revision !== 0 ||
+            exprRec.text.trim() !== expectedText
+          ) {
+            enrichMismatch = true;
+            break;
+          }
+        }
+        if (enrichMismatch) {
+          ambiguousRowIds.add(rowId);
+          continue;
+        }
       }
     }
   }
@@ -2653,6 +3099,8 @@ function isExistingStagingReceiptFullyVerified(params: {
   readonly expectedPayloadDigest: string;
   readonly expectedOps: readonly StagingExpectedCanonicalOpSpec[];
   readonly canonicalCommittedRevision: number;
+  readonly verifiedBatchPayload?: ChangePayload;
+  readonly evaluationsByRowIdRAM?: ReadonlyMap<string, SharedReviewTargetEvaluation>;
 }): boolean {
   const {
     receipt,
@@ -2722,6 +3170,8 @@ function isExistingStagingReceiptFullyVerified(params: {
     expectedOps: receipt.expectedOps,
     claimedPromotedRowIds: receipt.promotedRowIds,
     claimedRowOutcomes,
+    verifiedBatchPayload: params.verifiedBatchPayload,
+    evaluationsByRowIdRAM: params.evaluationsByRowIdRAM,
   });
 
   if (!attribution.allBatchRowsVerified) return false;
@@ -2742,6 +3192,112 @@ function isExistingStagingReceiptFullyVerified(params: {
   return true;
 }
 
+export interface StagingRecordedPromotionStatusVerification {
+  readonly verifiedBatchIds: ReadonlySet<string>;
+  readonly unverifiedBatchIds: ReadonlySet<string>;
+  readonly verifiedPromotedRowIds: ReadonlySet<string>;
+  readonly unverifiedPromotedRowIds: ReadonlySet<string>;
+  readonly unverifiedReasonByBatchId: Readonly<Record<string, 'no-canonical-batch' | 'unverified-attribution'>>;
+}
+
+/**
+ * Q01-A: Audits persisted or imported `collection.promotionReceipts` and per-row
+ * `promotionStatus` claims against canonical `LibrarySnapshot` history (without rewriting
+ * or deleting canonical history or silently clearing row statuses).
+ * Imported/unverified receipts or rows with altered workingValues / missing canonical
+ * backing are explicitly separated so UI status badges never display false promotion success.
+ */
+export function verifyRecordedStagingPromotionStatusAgainstSnapshot(params: {
+  readonly collection: StagingCollectionRecord;
+  readonly snapshot: LibrarySnapshot;
+  readonly evaluationsByRowIdRAM?: ReadonlyMap<string, SharedReviewTargetEvaluation>;
+  readonly verifiedPayloadsByBatchId?: ReadonlyMap<string, ChangePayload>;
+}): StagingRecordedPromotionStatusVerification {
+  const verifiedBatchIds = new Set<string>();
+  const unverifiedBatchIds = new Set<string>();
+  const verifiedPromotedRowIds = new Set<string>();
+  const unverifiedPromotedRowIds = new Set<string>();
+  const unverifiedReasonByBatchId: Record<string, 'no-canonical-batch' | 'unverified-attribution'> =
+    {};
+
+  const receipts = params.collection.promotionReceipts ?? [];
+  for (const receipt of receipts) {
+    const receiptDigest = receipt.batchPayloadDigest;
+    const canonicalBatch = isSha256HexDigest(receiptDigest)
+      ? params.snapshot.batches.find(
+          (b) =>
+            b.batchId === receipt.batchId &&
+            b.generation === params.snapshot.libraryGeneration &&
+            b.digest === receiptDigest,
+        )
+      : undefined;
+    const expectedOps = (receipt.expectedOps ?? []) as readonly ExpectedCanonicalOpSpec[];
+    const canonicalVerification =
+      canonicalBatch && receiptDigest && expectedOps.length > 0
+        ? verifyBatchInCanonicalSnapshot({
+            batchId: receipt.batchId,
+            expectedOps,
+            expectedPayloadDigest: receiptDigest,
+            expectedAppliedRevision: receipt.committedLibraryRevision,
+            snapshot: params.snapshot,
+          })
+        : { verified: false as const, reason: 'No matching canonical batch digest or expectedOps.' };
+
+    if (!canonicalBatch || !receiptDigest || !canonicalVerification.verified) {
+      unverifiedBatchIds.add(receipt.batchId);
+      unverifiedReasonByBatchId[receipt.batchId] = canonicalBatch
+        ? 'unverified-attribution'
+        : 'no-canonical-batch';
+      for (const rid of receipt.promotedRowIds) {
+        unverifiedPromotedRowIds.add(rid);
+      }
+      continue;
+    }
+
+    const ok = isExistingStagingReceiptFullyVerified({
+      receipt,
+      collection: params.collection,
+      snapshot: params.snapshot,
+      expectedPayloadDigest: receiptDigest,
+      expectedOps: receipt.expectedOps ?? [],
+      canonicalCommittedRevision: canonicalVerification.committedRevision,
+      verifiedBatchPayload: params.verifiedPayloadsByBatchId?.get(receipt.batchId),
+      evaluationsByRowIdRAM: params.evaluationsByRowIdRAM,
+    });
+    if (ok) {
+      verifiedBatchIds.add(receipt.batchId);
+      for (const rid of receipt.promotedRowIds) {
+        verifiedPromotedRowIds.add(rid);
+      }
+    } else {
+      unverifiedBatchIds.add(receipt.batchId);
+      unverifiedReasonByBatchId[receipt.batchId] = 'unverified-attribution';
+      for (const rid of receipt.promotedRowIds) {
+        unverifiedPromotedRowIds.add(rid);
+      }
+    }
+  }
+
+  for (const row of params.collection.rows) {
+    const st = row.reconciliationDecision.promotionStatus;
+    if (st === 'promoted-new' || st === 'promoted-enriched') {
+      const bid = row.reconciliationDecision.promotedBatchId;
+      if (!bid || !verifiedBatchIds.has(bid) || !verifiedPromotedRowIds.has(row.rowId)) {
+        verifiedPromotedRowIds.delete(row.rowId);
+        unverifiedPromotedRowIds.add(row.rowId);
+      }
+    }
+  }
+
+  return {
+    verifiedBatchIds,
+    unverifiedBatchIds,
+    verifiedPromotedRowIds,
+    unverifiedPromotedRowIds,
+    unverifiedReasonByBatchId,
+  };
+}
+
 /**
  * Deterministic fail-closed cross-store reconciliation (TF-HARDEN-01 Task A / SYN-F01 / IC-01):
  * Verifies canonical batch ownership by exact `canonicalBatch.digest === batchPayloadDigest`,
@@ -2754,6 +3310,7 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
   readonly collection: StagingCollectionRecord;
   readonly plan: StagingPromotionPlan;
   readonly snapshot: LibrarySnapshot;
+  readonly evaluationsByRowIdRAM?: ReadonlyMap<string, SharedReviewTargetEvaluation>;
 }): StagingPromotionReconciliationCheck {
   const existingReceiptsByBatchId = new Map(
     (params.collection.promotionReceipts ?? []).map((r) => [r.batchId, r]),
@@ -2806,6 +3363,8 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
           expectedPayloadDigest,
           expectedOps,
           canonicalCommittedRevision: canonicalVerification.committedRevision,
+          verifiedBatchPayload: b.batchPayload,
+          evaluationsByRowIdRAM: params.evaluationsByRowIdRAM,
         });
       if (existingVerified) {
         alreadyReceiptedBatchIds.push(b.batchId);
@@ -2830,6 +3389,8 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
           status: ro.status,
           conceptId: ro.conceptId,
         })),
+        verifiedBatchPayload: b.batchPayload,
+        evaluationsByRowIdRAM: params.evaluationsByRowIdRAM,
       });
 
       if (attribution.verifiedPromotedRowIds.length > 0) {
@@ -3052,6 +3613,7 @@ export async function executeStagingPromotionPlan(params: {
   readonly getLatestSnapshot?: () => Promise<LibrarySnapshot>;
   readonly planApproval?: StagingPromotionPlanApproval | null;
   readonly requireVerifiedBackupProof?: boolean;
+  readonly evaluationsByRowIdRAM?: ReadonlyMap<string, SharedReviewTargetEvaluation>;
   readonly confirmBatchApproval?: (args: {
     readonly batchPlan: StagingPromotionBatchPlan;
     readonly proposal: ProposedChange;
@@ -3207,6 +3769,7 @@ export async function executeStagingPromotionPlan(params: {
     collection: workingCollection,
     plan: params.plan,
     snapshot: latestSnapshot,
+    evaluationsByRowIdRAM: params.evaluationsByRowIdRAM,
   });
 
   if (
@@ -3397,6 +3960,7 @@ export async function executeStagingPromotionPlan(params: {
         kind: spec.kind,
         recordIds: [...spec.recordIds],
         ...(spec.rowId ? { rowId: spec.rowId } : {}),
+        ...(spec.fieldKind ? { fieldKind: spec.fieldKind } : {}),
       })),
       promotedRowIds: b.rowIds,
       createdConceptIds: b.createdConceptIds,
@@ -3861,6 +4425,7 @@ export async function executeStagingPromotionPlan(params: {
           kind: spec.kind,
           recordIds: [...spec.recordIds],
           ...(spec.rowId ? { rowId: spec.rowId } : {}),
+          ...(spec.fieldKind ? { fieldKind: spec.fieldKind } : {}),
         })),
         promotedRowIds: batchPlan.rowIds,
         createdConceptIds: batchPlan.createdConceptIds,

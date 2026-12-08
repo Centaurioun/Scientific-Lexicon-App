@@ -1,4 +1,42 @@
+import path from 'node:path';
 import { expect, test } from '@playwright/test';
+import { build } from 'vite';
+
+async function bundleQ01bHarness(): Promise<string> {
+  const root = process.cwd();
+  const result = await build({
+    configFile: false,
+    mode: 'production',
+    logLevel: 'silent',
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+    oxc: {
+      jsx: {
+        runtime: 'automatic',
+        development: false,
+      },
+    },
+    resolve: {
+      alias: {
+        '@': path.resolve(root, 'src'),
+      },
+    },
+    build: {
+      write: false,
+      minify: false,
+      lib: {
+        entry: path.resolve(root, 'tests/browser/tf-research-03-q01b-harness.tsx'),
+        formats: ['iife'],
+        name: 'TermForgeQ01bHarness',
+        fileName: () => 'q01b-harness.js',
+      },
+    },
+  });
+  const output = Array.isArray(result) ? result[0] : result;
+  if (!('output' in output)) throw new Error('Expected RollupOutput from Vite bundle');
+  const chunk = output.output.find((item) => item.type === 'chunk');
+  if (!chunk || chunk.type !== 'chunk') throw new Error('Missing Q01B harness chunk');
+  return chunk.code;
+}
 
 async function seedCanonicalConcept(page: import('@playwright/test').Page, term: string) {
   await page.goto('/library');
@@ -459,6 +497,290 @@ test.describe('TF-HARDEN-01 Independent Review Closure — Real Chromium Indexed
     expect(savedRow4.row.workingValues.trExpression).not.toBe('Stale tab1 overwrite attempt');
 
     expect(consoleErrors).toEqual([]);
+    await context.close();
+  });
+
+  test('Q01-B (1): real executeStagingPromotionPlan persists pre-commit manifest on fault-injected receipt failure before close/reopen auto-recovery with 0 replay', async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page1 = await context.newPage();
+
+    const consoleErrors: string[] = [];
+    page1.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+
+    await page1.goto('/exchange');
+    await expect(page1.getByTestId('data-operations-panel')).toBeVisible({ timeout: 15000 });
+    const bundleCode = await bundleQ01bHarness();
+    await page1.addScriptTag({ content: bundleCode });
+
+    // Execute REAL executeStagingPromotionPlan against REAL Chromium IndexedDB with test-owned
+    // fault injection ONLY inside persistCollectionUpdate (after canonical applyChange commits).
+    const setupRes = await page1.evaluate(async () => {
+      const h = (
+        window as unknown as {
+          __q01bHarness: {
+            runExecutorInterruptionSetup: () => Promise<Record<string, unknown>>;
+          };
+        }
+      ).__q01bHarness;
+      return h.runExecutorInterruptionSetup();
+    });
+
+    expect(setupRes).toMatchObject({
+      execStatus: 'partial-failed',
+      manifestPersistCalls: 1,
+      receiptPersistAttempted: 1,
+      hasPendingManifestInIdb: true,
+      manifestBatchCount: 1,
+      stagingReceiptsCountInIdb: 0,
+      promotedRowStatusesInIdb: ['not-promoted', 'not-promoted'],
+      canonicalBatchPresentInIdb: true,
+      canonicalBatchDigest: setupRes.expectedBatchDigest,
+      canonicalAuditOpsForBatch: 6,
+      createdExpressionsCount: 2,
+    });
+    expect(setupRes.manifestBatchId).toBeTruthy();
+
+    const revAfterCommit = setupRes.canonicalLibraryRevisionAfterFault as number;
+
+    // Close page1 completely WITHOUT any post-commit manifest reconstruction
+    await page1.close();
+
+    // Open fresh page2 on /exchange -> real app mount loads IndexedDB and runs real auto-recovery
+    const page2 = await context.newPage();
+    page2.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    await page2.goto('/exchange');
+    await page2.getByTestId('import-mode-staging-collections-btn').click();
+
+    await expect(page2.getByTestId('staging-promotion-receipts-list')).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(page2.getByTestId('staging-promotion-receipt-status-1')).toHaveClass(/tag-accent/);
+    await expect(page2.getByTestId('staging-row-promotion-badge-1')).toBeVisible();
+    await expect(page2.getByTestId('staging-row-promotion-badge-2')).toBeVisible();
+
+    // pendingPromotionManifest cleared automatically after receipt persisted cleanly
+    await expect
+      .poll(
+        async () => {
+          const d = await readStagingIdbDump(page2);
+          return (d.headers[0] as { pendingPromotionManifest?: unknown } | undefined)
+            ?.pendingPromotionManifest;
+        },
+        { timeout: 10000 },
+      )
+      .toBeUndefined();
+
+    // Verify zero second canonical apply by reading real termforge-library-v1 metadata/concepts
+    await page2.goto('/library');
+    await expect(page2.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15000 });
+    const libState = await page2.evaluate(async () => {
+      return new Promise<{ revision: number; batchCount: number; pocketCount: number }>(
+        (resolve, reject) => {
+          const req = indexedDB.open('termforge-library-v1');
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction(['meta', 'batches', 'expressions'], 'readonly');
+            const mReq = tx.objectStore('meta').get('library');
+            const bReq = tx.objectStore('batches').getAll();
+            const eReq = tx.objectStore('expressions').getAll();
+            tx.onerror = () => {
+              db.close();
+              reject(tx.error ?? new Error('IDB transaction error'));
+            };
+            tx.oncomplete = () => {
+              db.close();
+              const meta = mReq.result as { libraryRevision?: number } | undefined;
+              if (!meta || typeof meta.libraryRevision !== 'number') {
+                reject(new Error('Missing library meta record in termforge-library-v1'));
+                return;
+              }
+              resolve({
+                revision: meta.libraryRevision,
+                batchCount: (bReq.result ?? []).length,
+                pocketCount: (eReq.result as Array<{ text: string }>).filter(
+                  (e) => e.text === 'Periodontal pocket',
+                ).length,
+              });
+            };
+          };
+        },
+      );
+    });
+    expect(libState.revision).toBe(revAfterCommit);
+    expect(libState.batchCount).toBe(1);
+    expect(libState.pocketCount).toBe(1);
+    expect(consoleErrors).toEqual([]);
+
+    await context.close();
+  });
+
+  test('Q01-B (2): deterministic same-origin restoreCollections vs promotion critical section using real Web Locks and authoritative storeEpoch CAS', async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+
+    await page.goto('/exchange');
+    await expect(page.getByTestId('data-operations-panel')).toBeVisible({ timeout: 15000 });
+    const bundleCode = await bundleQ01bHarness();
+    await page.addScriptTag({ content: bundleCode });
+
+    const res = await page.evaluate(async () => {
+      const h = (
+        window as unknown as {
+          __q01bHarness: {
+            runRestoreVsPromotionCriticalSection: () => Promise<{
+              readonly scenarioA: Record<string, unknown>;
+              readonly scenarioB: Record<string, unknown>;
+              readonly scenarioC: Record<string, unknown>;
+            }>;
+          };
+        }
+      ).__q01bHarness;
+      return h.runRestoreVsPromotionCriticalSection();
+    });
+
+    // Scenario A (replace-all): replacement removed target collection before Batch 1 -> deleted/cleared block, 0 writes
+    expect(res.scenarioA).toMatchObject({
+      restoreOk: true,
+      execStatus: 'stale-blocked',
+      canonicalRevisionAfter: 0,
+      replacementCollectionIntact: true,
+    });
+    expect(res.scenarioA.execErrorMessage as string).toMatch(/deleted or cleared/i);
+
+    // Scenario B: Batch 1 committed, stale-epoch restore rejected EPOCH_CONFLICT, valid-epoch restore won before Batch 2 -> Batch 2 aborted cleanly
+    expect(res.scenarioB).toMatchObject({
+      execStatus: 'partial-failed',
+      committedReceiptsCount: 1,
+      failedBatchId: res.scenarioB.batch2Id,
+      canonicalBatchesAfter: [res.scenarioB.batch1Id],
+      canonicalRevisionAfter: 1,
+      replacementCollectionIntact: true,
+      staleRestoreOutcome: { ok: false, errorCode: 'EPOCH_CONFLICT' },
+      validRestoreOutcome: { ok: true },
+    });
+
+    // Scenario C (merge-by-id keeping collection present): bumped storeEpoch CAS blocks Batch 1 cleanly with 0 writes
+    expect(res.scenarioC).toMatchObject({
+      restoreOk: true,
+      execStatus: 'stale-blocked',
+      canonicalRevisionAfter: res.scenarioC.canonicalRevisionBefore,
+    });
+    expect(res.scenarioC.execErrorMessage as string).toMatch(/storeEpoch changed/i);
+    expect(consoleErrors).toEqual([]);
+
+    await context.close();
+  });
+
+  test('Q01-B (3): mounted StagingPromotionAndAiPanel stops on changed Batch-2 digest, preserves Batch 1, clears stale approval, and commits rebuilt remaining plan', async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') errors.push(msg.text());
+    });
+
+    await page.route('**/__q01b_panel__.html', async (route) => {
+      await route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><html lang="en"><head><link rel="icon" href="data:,"></head><body><div id="q01b-root"></div></body></html>',
+      });
+    });
+
+    await page.goto('/__q01b_panel__.html');
+    const bundleCode = await bundleQ01bHarness();
+    await page.addScriptTag({ content: bundleCode });
+    await page.evaluate(async () => {
+      await (
+        window as unknown as {
+          __q01bHarness: { mountChangedDigestPanel: () => Promise<void> };
+        }
+      ).__q01bHarness.mountChangedDigestPanel();
+    });
+
+    await expect(page.getByTestId('staging-promotion-diff-table')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('staging-promotion-execute-btn')).toContainText('2 Batch');
+
+    // Step 1: Export pre-commit backup, check backup + approval checkboxes, execute 2-batch plan
+    const dl1Promise = page.waitForEvent('download');
+    await page.getByTestId('staging-promotion-export-backup-btn').click();
+    await dl1Promise;
+    await page.getByTestId('staging-promotion-backup-checkbox').check();
+    await page.getByTestId('staging-promotion-confirm-checkbox').check();
+    await page.getByTestId('staging-promotion-execute-btn').click();
+
+    // Batch 1 commits cleanly; Batch 2 hits genuine reconciled digest divergence -> safe partial stop
+    await expect(page.getByTestId('staging-promotion-error')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('staging-promotion-error')).toContainText(/diverged/i);
+    await expect(page.getByTestId('staging-promotion-error')).toContainText(/re-approve/i);
+    await expect(page.getByTestId('staging-promotion-receipts-list')).toContainText('Batch #1');
+    await expect(page.getByTestId('staging-promotion-receipts-list')).not.toContainText('Batch #2');
+
+    // Stale approval & backup readiness must be cleared cleanly
+    await expect(page.getByTestId('staging-promotion-confirm-checkbox')).not.toBeChecked();
+    await expect(page.getByTestId('staging-promotion-backup-checkbox')).not.toBeChecked();
+    await expect(page.getByTestId('staging-promotion-execute-btn')).toBeDisabled();
+
+    // User adjusts row #84 complementary fields to rebuild a valid remaining 1-batch plan
+    await page.evaluate(async () => {
+      await (
+        window as unknown as {
+          __q01bPanel: { narrowLastRowToEnExpressionOnly: () => Promise<void> };
+        }
+      ).__q01bPanel.narrowLastRowToEnExpressionOnly();
+    });
+
+    await expect(page.getByTestId('staging-promotion-execute-btn')).toContainText('1 Batch');
+    const dl2Promise = page.waitForEvent('download');
+    await page.getByTestId('staging-promotion-export-backup-btn').click();
+    await dl2Promise;
+    await page.getByTestId('staging-promotion-backup-checkbox').check();
+    await page.getByTestId('staging-promotion-confirm-checkbox').check();
+    await expect(page.getByTestId('staging-promotion-execute-btn')).toBeEnabled();
+    await page.getByTestId('staging-promotion-execute-btn').click();
+
+    await expect(page.getByTestId('staging-promotion-notice')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByTestId('staging-promotion-receipts-list')).toContainText('(2)');
+    await expect(page.getByTestId('staging-promotion-unverified-receipts-banner')).toHaveCount(0);
+
+    const finalState = await page.evaluate(() => {
+      return (
+        window as unknown as {
+          __q01bPanel: {
+            getState: () => {
+              receiptCount: number;
+              canonicalConceptCount: number;
+              hasAltExprOnSeededConcept: boolean;
+            };
+          };
+        }
+      ).__q01bPanel.getState();
+    });
+    expect(finalState.receiptCount).toBe(2);
+    expect(finalState.canonicalConceptCount).toBe(84); // 1 seeded + 83 newly created
+    expect(finalState.hasAltExprOnSeededConcept).toBe(true);
+    expect(errors).toEqual([]);
+
     await context.close();
   });
 });
