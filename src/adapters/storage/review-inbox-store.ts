@@ -20,6 +20,7 @@ import {
   type PersistedPendingSavedReviewRow,
   type PersistedReviewCoverageReceipt,
   type PersistedTargetBatchReceipt,
+  type PersistedTargetExpectedOpSpec,
   type ReviewInboxExportReceiptV1,
   type ReviewInboxPersistenceMode,
   type ReviewInboxQueueStatus,
@@ -180,6 +181,7 @@ const VALID_HUMAN_FIELD_DECISION = new Set([
   'reject',
   'exclude',
   'defer',
+  'keep-original',
 ]);
 
 const VALID_BATCH_RECEIPT_STATUS = new Set([
@@ -485,19 +487,45 @@ export function sanitizeSavedEvaluationForOptInStorage(
   return res.ok ? res.data : null;
 }
 
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+function buildAllowlistedExpectedOps(
+  expectedOps: readonly PersistedTargetExpectedOpSpec[] | undefined,
+): readonly PersistedTargetExpectedOpSpec[] | undefined {
+  if (!expectedOps || expectedOps.length === 0) return undefined;
+  return expectedOps.slice(0, REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT).map((op) => ({
+    opId: op.opId,
+    kind: op.kind,
+    recordIds: op.recordIds.slice(0, 64),
+  }));
+}
+
 function buildAllowlistedBatchReceipts(
   batchReceipts: readonly PersistedTargetBatchReceipt[] | undefined,
 ): readonly PersistedTargetBatchReceipt[] | undefined {
   if (!batchReceipts || batchReceipts.length === 0) return undefined;
-  return batchReceipts.slice(0, REVIEW_INBOX_MAX_BATCH_RECEIPTS_PER_TARGET).map((br) => ({
-    batchId: br.batchId,
-    status: br.status,
-    opIds: br.opIds.slice(0, REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT),
-    proposalIds: br.proposalIds.slice(0, REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT),
-    ...(br.appliedLibraryRevision !== undefined
-      ? { appliedLibraryRevision: br.appliedLibraryRevision }
-      : {}),
-  }));
+  return batchReceipts.slice(0, REVIEW_INBOX_MAX_BATCH_RECEIPTS_PER_TARGET).map((br) => {
+    const expectedOps = buildAllowlistedExpectedOps(br.expectedOps);
+    return {
+      batchId: br.batchId,
+      status: br.status,
+      ...(br.canonicalProposalDigest !== undefined
+        ? { canonicalProposalDigest: br.canonicalProposalDigest }
+        : {}),
+      ...(br.expectedAppliedRevision !== undefined
+        ? { expectedAppliedRevision: br.expectedAppliedRevision }
+        : {}),
+      ...(br.batchTotalOpCount !== undefined
+        ? { batchTotalOpCount: br.batchTotalOpCount }
+        : {}),
+      opIds: br.opIds.slice(0, REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT),
+      ...(expectedOps ? { expectedOps } : {}),
+      proposalIds: br.proposalIds.slice(0, REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT),
+      ...(br.appliedLibraryRevision !== undefined
+        ? { appliedLibraryRevision: br.appliedLibraryRevision }
+        : {}),
+    };
+  });
 }
 
 function buildAllowlistedReceipt(
@@ -577,6 +605,19 @@ function isStringArrayBounded(
   return arr.every((v) => isBoundedString(v, maxItemLen));
 }
 
+function isExpectedOpSpecValid(op: unknown): op is PersistedTargetExpectedOpSpec {
+  if (!op || typeof op !== 'object' || Array.isArray(op)) return false;
+  const o = op as Record<string, unknown>;
+  return (
+    isBoundedString(o.opId, 200) &&
+    isBoundedString(o.kind, 80) &&
+    Array.isArray(o.recordIds) &&
+    o.recordIds.length > 0 &&
+    o.recordIds.length <= 64 &&
+    o.recordIds.every((id) => isBoundedString(id, 200))
+  );
+}
+
 function isBatchReceiptValid(br: unknown): br is PersistedTargetBatchReceipt {
   if (!br || typeof br !== 'object' || Array.isArray(br)) return false;
   const b = br as Record<string, unknown>;
@@ -584,7 +625,23 @@ function isBatchReceiptValid(br: unknown): br is PersistedTargetBatchReceipt {
     isBoundedString(b.batchId, 160) &&
     typeof b.status === 'string' &&
     VALID_BATCH_RECEIPT_STATUS.has(b.status) &&
+    (b.canonicalProposalDigest === undefined ||
+      (typeof b.canonicalProposalDigest === 'string' &&
+        SHA256_HEX_RE.test(b.canonicalProposalDigest))) &&
+    (b.expectedAppliedRevision === undefined ||
+      (typeof b.expectedAppliedRevision === 'number' &&
+        Number.isInteger(b.expectedAppliedRevision) &&
+        b.expectedAppliedRevision >= 0)) &&
+    (b.batchTotalOpCount === undefined ||
+      (typeof b.batchTotalOpCount === 'number' &&
+        Number.isInteger(b.batchTotalOpCount) &&
+        b.batchTotalOpCount >= 1 &&
+        b.batchTotalOpCount <= 250)) &&
     isStringArrayBounded(b.opIds, REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT, 200) &&
+    (b.expectedOps === undefined ||
+      (Array.isArray(b.expectedOps) &&
+        b.expectedOps.length <= REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT &&
+        b.expectedOps.every(isExpectedOpSpecValid))) &&
     isStringArrayBounded(b.proposalIds, REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT, 200) &&
     (b.appliedLibraryRevision === undefined ||
       (typeof b.appliedLibraryRevision === 'number' &&

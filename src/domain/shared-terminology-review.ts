@@ -112,7 +112,18 @@ export type HumanFieldDecisionKind =
   | 'edit'
   | 'reject'
   | 'exclude'
-  | 'defer';
+  | 'defer'
+  | 'keep-original';
+
+export type FieldCoverageOrigin =
+  | 'ai-reviewed'
+  | 'ai-returned'
+  | 'ai-explicit-no-change'
+  | 'locally-verified-compatible'
+  | 'local-deterministic'
+  | 'omitted'
+  | 'invalid-blocked'
+  | 'deferred';
 
 export interface DecisionMemoryAdvisoryMatch {
   readonly decisionId: string;
@@ -135,6 +146,7 @@ export interface FieldProposal {
   readonly status: FieldProposalStatus;
   readonly abstentionReason?: FieldAbstentionReason;
   readonly coveredByReview?: boolean;
+  readonly coverageOrigin?: FieldCoverageOrigin;
   readonly rationale: string;
   readonly evidenceSnippet?: string;
   readonly verifiedSpan?: { readonly start: number; readonly end: number };

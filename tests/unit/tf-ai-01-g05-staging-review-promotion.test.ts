@@ -1474,10 +1474,9 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
     const defProp = ev.fieldProposals.find((fp) => fp.fieldKind === 'definition')!;
     const abbrProp = ev.fieldProposals.find((fp) => fp.fieldKind === 'abbreviation')!;
 
-    // Human REJECTS the AI definition proposal -> keeps imported working definition!
-    // Human EXCLUDES the abbreviation field -> omits abbreviation (null)!
-    ev = setFieldProposalDecision(ev, defProp.proposalId, 'reject');
-    ev = setFieldProposalDecision(ev, abbrProp.proposalId, 'exclude');
+    // N03 / SYN-F06: Explicit 'keep-original' retains working value; 'reject', 'exclude', and 'defer' omit the field from Layer 5 while preserving immutable originalValues
+    ev = setFieldProposalDecision(ev, defProp.proposalId, 'keep-original');
+    ev = setFieldProposalDecision(ev, abbrProp.proposalId, 'reject');
 
     const decidedCol = await updateStagedRowReconciliationDecision({
       collection: col,
@@ -1486,7 +1485,7 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
         kind: 'prepare-new-concept',
         selectedTargetConceptId: null,
         selectedComplementaryFields: [],
-        decisionNote: 'Test reject vs exclude',
+        decisionNote: 'Test keep-original vs reject',
         decidedAtIso: NOW,
         decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
         decidedAgainstLibraryRevision: snapshot.libraryRevision,
@@ -1506,6 +1505,29 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
       'Imported working definition that must survive AI rejection.',
     );
     expect(view.layer5FinalSelected.abbreviation).toBeNull();
+    expect(view.layer1Original.abbreviation).toBe('CB');
+    expect(view.layer2Working.abbreviation).toBe('CB');
+
+    // Explicit 'exclude' and 'defer' also omit the field from Layer 5
+    const evExcluded = setFieldProposalDecision(ev, defProp.proposalId, 'exclude');
+    const excludedView = projectRowToFiveLayerInspector({
+      row: decidedCol.rows[0]!,
+      reconciliation: decidedReport.rowsById[row.rowId]!,
+      evaluation: evExcluded,
+      collectionGeneration: decidedCol.collectionGeneration,
+      snapshot,
+    });
+    expect(excludedView.layer5FinalSelected.definition).toBeNull();
+
+    const evDeferred = setFieldProposalDecision(ev, defProp.proposalId, 'defer');
+    const deferredView = projectRowToFiveLayerInspector({
+      row: decidedCol.rows[0]!,
+      reconciliation: decidedReport.rowsById[row.rowId]!,
+      evaluation: evDeferred,
+      collectionGeneration: decidedCol.collectionGeneration,
+      snapshot,
+    });
+    expect(deferredView.layer5FinalSelected.definition).toBeNull();
 
     // Cross-collection evaluation with mismatched sourceRunId must be ignored by Layer 5
     const foreignEval: SharedReviewTargetEvaluation = {

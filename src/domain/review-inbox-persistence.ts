@@ -64,15 +64,26 @@ export interface ReviewInboxStoreMeta {
   readonly updatedAtIso: string;
 }
 
+export interface PersistedTargetExpectedOpSpec {
+  readonly opId: string;
+  readonly kind: string;
+  readonly recordIds: readonly string[];
+}
+
 /**
- * Per-batch canonical receipt linked to exact operation and proposal IDs for a target.
- * Allows truthful distinction between staged, approved-pending-commit, partial-commit,
- * and fully committed targets across multi-batch canonical writes.
+ * Per-batch canonical receipt linked to exact canonical proposal digest, operation specs,
+ * and proposal IDs for a target. Allows truthful, fail-closed distinction between staged,
+ * approved-pending-commit, partial-commit, and fully committed targets across multi-batch
+ * canonical writes.
  */
 export interface PersistedTargetBatchReceipt {
   readonly batchId: string;
   readonly status: 'pending' | 'committed' | 'failed-or-cancelled' | 'stale-revision';
+  readonly canonicalProposalDigest?: string;
+  readonly expectedAppliedRevision?: number;
+  readonly batchTotalOpCount?: number;
   readonly opIds: readonly string[];
+  readonly expectedOps?: readonly PersistedTargetExpectedOpSpec[];
   readonly proposalIds: readonly string[];
   readonly appliedLibraryRevision?: number;
 }

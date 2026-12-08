@@ -176,12 +176,21 @@ export interface StagedReconciliationDecision {
   readonly promotedAtIso?: string | null;
 }
 
+export interface StagingExpectedCanonicalOpSpec {
+  readonly opId: string;
+  readonly kind: string;
+  readonly recordIds: readonly string[];
+  readonly rowId?: string;
+  readonly fieldKind?: ReviewFieldKind;
+}
+
 export interface StagingPromotionBatchReceipt {
   readonly promotionRunId: string;
   readonly batchId: string;
   readonly batchIndex: number;
   readonly batchPayloadDigest?: string;
   readonly opIds: readonly string[];
+  readonly expectedOps?: readonly StagingExpectedCanonicalOpSpec[];
   readonly promotedRowIds: readonly string[];
   readonly createdConceptIds: readonly string[];
   readonly updatedConceptIds: readonly string[];
@@ -201,7 +210,9 @@ export interface StagingPendingPromotionBatchSpec {
   readonly batchId: string;
   readonly batchIndex: number;
   readonly batchPayloadDigest: string;
+  readonly expectedAppliedRevision?: number;
   readonly opIds: readonly string[];
+  readonly expectedOps?: readonly StagingExpectedCanonicalOpSpec[];
   readonly promotedRowIds: readonly string[];
   readonly createdConceptIds: readonly string[];
   readonly updatedConceptIds: readonly string[];
@@ -209,6 +220,7 @@ export interface StagingPendingPromotionBatchSpec {
 }
 
 export interface StagingPendingPromotionManifest {
+  readonly schemaVersion?: 2;
   readonly promotionRunId: string;
   readonly planDigest: string;
   readonly collectionGeneration: string;

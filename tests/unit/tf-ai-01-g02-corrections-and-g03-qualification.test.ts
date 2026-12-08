@@ -42,6 +42,10 @@ import {
   verifyProtectedScientificNotation,
 } from '@/application/shared-terminology-review';
 import {
+  buildExpectedCanonicalOpSpecs,
+  computeCanonicalProposalDigestSync,
+} from '@/domain/canonical-audit-ownership';
+import {
   digest,
   evaluateChangeOnSnapshot,
   type Approval,
@@ -709,12 +713,71 @@ describe('G02-F03 — Multi-Batch Canonical Receipts, Partial Commits & Crash Re
       nowIso: NOW,
     });
 
+    const batch1Payload: ChangePayload = {
+      schemaVersion: 2,
+      libraryGeneration: snapshot.libraryGeneration,
+      batchId: 'batch-1',
+      baseLibraryRevision: 1,
+      ops: [
+        {
+          kind: 'updateConceptMetadata',
+          opId: 'op-1',
+          conceptId: target0.conceptId,
+          expectedRevision: 0,
+          labels: [],
+          subjectFields: ['Oncology'],
+          definitions: [],
+          notes: '',
+          domainProfileIds: [],
+        },
+      ],
+    };
+    const batch2Payload: ChangePayload = {
+      schemaVersion: 2,
+      libraryGeneration: snapshot.libraryGeneration,
+      batchId: 'batch-2',
+      baseLibraryRevision: 2,
+      ops: [
+        {
+          kind: 'updateConceptMetadata',
+          opId: 'op-2',
+          conceptId: target0.conceptId,
+          expectedRevision: 1,
+          labels: [],
+          subjectFields: ['Oncology'],
+          definitions: [],
+          notes: '',
+          domainProfileIds: [],
+        },
+      ],
+    };
+    const batch1Digest = computeCanonicalProposalDigestSync(batch1Payload);
+    const batch2Digest = computeCanonicalProposalDigestSync(batch2Payload);
+    const batch1ExpectedOps = buildExpectedCanonicalOpSpecs(batch1Payload, snapshot);
+    const batch2ExpectedOps = buildExpectedCanonicalOpSpecs(batch2Payload, snapshot);
+
     // Attach two planned batches for the same target BEFORE any commit
     const plannedReceipt = attachPlannedCanonicalBatchesToReceipt({
       receipt: baseReceipt,
       targetBatchSpecs: [
-        { batchId: 'batch-1', opIds: ['op-1'], proposalIds: ['prop-1'] },
-        { batchId: 'batch-2', opIds: ['op-2'], proposalIds: ['prop-2'] },
+        {
+          batchId: 'batch-1',
+          canonicalProposalDigest: batch1Digest,
+          expectedAppliedRevision: 2,
+          batchTotalOpCount: 1,
+          opIds: ['op-1'],
+          expectedOps: batch1ExpectedOps,
+          proposalIds: ['prop-1'],
+        },
+        {
+          batchId: 'batch-2',
+          canonicalProposalDigest: batch2Digest,
+          expectedAppliedRevision: 3,
+          batchTotalOpCount: 1,
+          opIds: ['op-2'],
+          expectedOps: batch2ExpectedOps,
+          proposalIds: ['prop-2'],
+        },
       ],
       nowIso: NOW,
     });
@@ -735,7 +798,10 @@ describe('G02-F03 — Multi-Batch Canonical Receipts, Partial Commits & Crash Re
     const afterBatch1 = applyCommittedBatchToReceipt({
       receipt: plannedReceipt,
       batchId: 'batch-1',
+      canonicalProposalDigest: batch1Digest,
+      batchTotalOpCount: 1,
       committedOpIds: ['op-1'],
+      committedExpectedOps: batch1ExpectedOps,
       committedProposalIds: ['prop-1'],
       committedRevision: 2,
       nowIso: NOW,
@@ -751,7 +817,7 @@ describe('G02-F03 — Multi-Batch Canonical Receipts, Partial Commits & Crash Re
       batches: [
         {
           batchId: 'batch-1',
-          digest: 'a'.repeat(64),
+          digest: batch1Digest,
           appliedRevision: 2,
           generation: snapshot.libraryGeneration,
           originSchemaVersion: 2,
@@ -772,6 +838,18 @@ describe('G02-F03 — Multi-Batch Canonical Receipts, Partial Commits & Crash Re
       ],
     };
 
+    // Negative Task A guard: same batchId with wrong digest MUST fail closed (NOT mark committed)
+    const wrongDigestSnapshot: LibrarySnapshot = {
+      ...snapshotAfterBatch1,
+      batches: [{ ...snapshotAfterBatch1.batches[0]!, digest: 'f'.repeat(64) }],
+    };
+    const failClosedWrongDigest = reconcileInboxReceiptsWithSnapshot({
+      receipts: [plannedReceipt],
+      snapshot: wrongDigestSnapshot,
+    })[0]!;
+    expect(failClosedWrongDigest.committedBatchIds).toEqual([]);
+    expect(failClosedWrongDigest.pendingBatchIds).toEqual(['batch-1', 'batch-2']);
+
     const crashRecoveredPartial = reconcileInboxReceiptsWithSnapshot({
       receipts: [plannedReceipt],
       snapshot: snapshotAfterBatch1,
@@ -791,25 +869,7 @@ describe('G02-F03 — Multi-Batch Canonical Receipts, Partial Commits & Crash Re
           targetOpSpecs: {
             [target0.conceptId]: { opIds: ['op-1'], proposalIds: ['prop-1'] },
           },
-          batchPayload: {
-            schemaVersion: 2,
-            libraryGeneration: snapshot.libraryGeneration,
-            batchId: 'batch-1',
-            baseLibraryRevision: 1,
-            ops: [
-              {
-                kind: 'updateConceptMetadata',
-                opId: 'op-1',
-                conceptId: target0.conceptId,
-                expectedRevision: 0,
-                labels: [],
-                subjectFields: ['Oncology'],
-                definitions: [],
-                notes: '',
-                domainProfileIds: [],
-              },
-            ],
-          },
+          batchPayload: batch1Payload,
         },
         {
           targetIds: [target0.conceptId],
@@ -817,25 +877,7 @@ describe('G02-F03 — Multi-Batch Canonical Receipts, Partial Commits & Crash Re
           targetOpSpecs: {
             [target0.conceptId]: { opIds: ['op-2'], proposalIds: ['prop-2'] },
           },
-          batchPayload: {
-            schemaVersion: 2,
-            libraryGeneration: snapshot.libraryGeneration,
-            batchId: 'batch-2',
-            baseLibraryRevision: 2,
-            ops: [
-              {
-                kind: 'updateConceptMetadata',
-                opId: 'op-2',
-                conceptId: target0.conceptId,
-                expectedRevision: 1,
-                labels: [],
-                subjectFields: ['Oncology'],
-                definitions: [],
-                notes: '',
-                domainProfileIds: [],
-              },
-            ],
-          },
+          batchPayload: batch2Payload,
         },
       ],
     });
@@ -854,7 +896,7 @@ describe('G02-F03 — Multi-Batch Canonical Receipts, Partial Commits & Crash Re
         ...snapshotAfterBatch1.batches,
         {
           batchId: 'batch-2',
-          digest: 'b'.repeat(64),
+          digest: batch2Digest,
           appliedRevision: 3,
           generation: snapshot.libraryGeneration,
           originSchemaVersion: 2,

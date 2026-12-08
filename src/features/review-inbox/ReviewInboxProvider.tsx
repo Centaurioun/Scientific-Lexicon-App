@@ -24,9 +24,14 @@ import {
 import type { SavedLexiconReviewTarget } from '@/application/saved-lexicon-review';
 import type { SharedReviewBatchGroup } from '@/application/shared-terminology-review';
 import {
+  buildExpectedCanonicalOpSpecs,
+  computeCanonicalProposalDigestSync,
+} from '@/domain/canonical-audit-ownership';
+import {
   formatReviewReceiptKey,
   REVIEW_INBOX_DEFAULT_TTL_DAYS,
   type PersistedReviewCoverageReceipt,
+  type PersistedTargetExpectedOpSpec,
   type ReviewInboxExportReceiptV1,
   type ReviewInboxPersistenceMode,
   type ReviewInboxQueueStatus,
@@ -72,14 +77,20 @@ export interface ReviewInboxContextValue {
     readonly sourceKind: ReviewTargetSourceKind;
     readonly batchGroups: readonly SharedReviewBatchGroup[];
     readonly libraryGeneration: string;
+    readonly snapshot?: LibrarySnapshot;
   }) => Promise<void>;
   readonly recordCanonicalCommitReceipt: (params: {
     readonly sourceKind: ReviewTargetSourceKind;
     readonly targetIds: readonly string[];
     readonly batchId: string;
+    readonly canonicalProposalDigest?: string;
+    readonly batchTotalOpCount?: number;
     readonly committedRevision: number;
     readonly libraryGeneration: string;
     readonly committedOpIdsByTarget?: Readonly<Record<string, readonly string[]>>;
+    readonly committedExpectedOpsByTarget?: Readonly<
+      Record<string, readonly PersistedTargetExpectedOpSpec[]>
+    >;
     readonly committedProposalIdsByTarget?: Readonly<Record<string, readonly string[]>>;
   }) => Promise<void>;
   readonly markCanonicalPlanStopped: (params: {
@@ -513,6 +524,7 @@ export function ReviewInboxProvider({
       readonly sourceKind: ReviewTargetSourceKind;
       readonly batchGroups: readonly SharedReviewBatchGroup[];
       readonly libraryGeneration: string;
+      readonly snapshot?: LibrarySnapshot;
     }) => {
       if (params.batchGroups.length === 0) return;
       mutationSeqRef.current += 1;
@@ -521,18 +533,45 @@ export function ReviewInboxProvider({
         string,
         Array<{
           readonly batchId: string;
+          readonly canonicalProposalDigest: string;
+          readonly batchTotalOpCount: number;
           readonly opIds: readonly string[];
+          readonly expectedOps: readonly PersistedTargetExpectedOpSpec[];
           readonly proposalIds: readonly string[];
         }>
       >();
 
       for (const group of params.batchGroups) {
+        const canonicalProposalDigest = computeCanonicalProposalDigestSync(
+          group.batchPayload,
+        );
+        const allBatchOps = buildExpectedCanonicalOpSpecs(
+          group.batchPayload,
+          params.snapshot,
+        );
+        const opSpecById = new Map(allBatchOps.map((o) => [o.opId, o]));
+
         for (const targetId of group.targetIds) {
           const spec = group.targetOpSpecs?.[targetId];
+          const targetOpIds = spec?.opIds ?? [];
+          const targetExpectedOps: PersistedTargetExpectedOpSpec[] = [];
+          for (const opId of targetOpIds) {
+            const matched = opSpecById.get(opId);
+            if (matched) {
+              targetExpectedOps.push({
+                opId: matched.opId,
+                kind: matched.kind,
+                recordIds: [...matched.recordIds],
+              });
+            }
+          }
           const list = specsByTarget.get(targetId) ?? [];
           list.push({
             batchId: group.batchPayload.batchId,
-            opIds: spec?.opIds ?? [],
+            canonicalProposalDigest,
+            batchTotalOpCount: group.batchPayload.ops.length,
+            opIds: targetOpIds,
+            expectedOps: targetExpectedOps,
             proposalIds: spec?.proposalIds ?? [],
           });
           specsByTarget.set(targetId, list);
@@ -609,9 +648,14 @@ export function ReviewInboxProvider({
       readonly sourceKind: ReviewTargetSourceKind;
       readonly targetIds: readonly string[];
       readonly batchId: string;
+      readonly canonicalProposalDigest?: string;
+      readonly batchTotalOpCount?: number;
       readonly committedRevision: number;
       readonly libraryGeneration: string;
       readonly committedOpIdsByTarget?: Readonly<Record<string, readonly string[]>>;
+      readonly committedExpectedOpsByTarget?: Readonly<
+        Record<string, readonly PersistedTargetExpectedOpSpec[]>
+      >;
       readonly committedProposalIdsByTarget?: Readonly<Record<string, readonly string[]>>;
     }) => {
       mutationSeqRef.current += 1;
@@ -655,7 +699,12 @@ export function ReviewInboxProvider({
         const updatedReceipt = applyCommittedBatchToReceipt({
           receipt: existing,
           batchId: params.batchId,
+          canonicalProposalDigest: params.canonicalProposalDigest,
+          expectedAppliedRevision: params.committedRevision,
+          batchTotalOpCount: params.batchTotalOpCount,
           committedOpIds: params.committedOpIdsByTarget?.[ev.identity.targetId],
+          committedExpectedOps:
+            params.committedExpectedOpsByTarget?.[ev.identity.targetId],
           committedProposalIds:
             params.committedProposalIdsByTarget?.[ev.identity.targetId],
           committedRevision: params.committedRevision,

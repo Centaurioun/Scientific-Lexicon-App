@@ -17,11 +17,23 @@ test('application shell exposes workspace destinations and sends no document dat
   await expect(page.getByRole('link', { name: 'Manuscript & Translation Review', exact: true })).toHaveAttribute('href', '/writing-qa');
   await expect(page.getByRole('link', { name: 'Data Management', exact: true })).toHaveAttribute('href', '/exchange');
 
-  // Direct links expose all supported legacy routes from the hub overview.
-  const hrefs = await page.getByRole('link').evaluateAll((els) =>
-    els.map((el) => el.getAttribute('href') ?? ''),
+  // Verify keyboard-accessible skip-to-main-link explicitly while keeping route links strictly whitelisted.
+  const skipLink = page.getByTestId('skip-to-main-link');
+  await expect(skipLink).toHaveCount(1);
+  await expect(skipLink).toHaveAttribute('href', '#main-workspace');
+  await skipLink.focus();
+  await expect(skipLink).toBeFocused();
+  await skipLink.press('Enter');
+  await expect(page.locator('#main-workspace')).toBeVisible();
+
+  // Direct route links expose all supported routes from the hub overview (excluding the skip anchor).
+  const routeHrefs = await page.getByRole('link').evaluateAll((els) =>
+    els
+      .filter((el) => el.getAttribute('data-testid') !== 'skip-to-main-link')
+      .map((el) => el.getAttribute('href') ?? ''),
   );
-  for (const href of hrefs) {
+  expect(routeHrefs.length).toBeGreaterThan(0);
+  for (const href of routeHrefs) {
     expect([
       '/',
       '/library',

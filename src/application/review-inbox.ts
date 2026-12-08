@@ -1,10 +1,17 @@
 import {
+  buildExpectedCanonicalOpSpecs,
+  computeCanonicalProposalDigestSync,
+  verifyCanonicalBatchOwnership,
+  type ExpectedCanonicalOpSpec,
+} from '@/domain/canonical-audit-ownership';
+import {
   computeExpiryIso,
   formatReviewReceiptKey,
   REVIEW_INBOX_SCHEMA_VERSION,
   type PersistedPendingSavedReviewRow,
   type PersistedReviewCoverageReceipt,
   type PersistedTargetBatchReceipt,
+  type PersistedTargetExpectedOpSpec,
   type ReviewInboxQueueStatus,
 } from '@/domain/review-inbox-persistence';
 import type { LibrarySnapshot } from '@/domain/schema';
@@ -197,7 +204,11 @@ export function attachPlannedCanonicalBatchesToReceipt(params: {
   readonly receipt: PersistedReviewCoverageReceipt;
   readonly targetBatchSpecs: readonly {
     readonly batchId: string;
+    readonly canonicalProposalDigest?: string;
+    readonly expectedAppliedRevision?: number;
+    readonly batchTotalOpCount?: number;
     readonly opIds: readonly string[];
+    readonly expectedOps?: readonly PersistedTargetExpectedOpSpec[];
     readonly proposalIds: readonly string[];
   }[];
   readonly nowIso?: string;
@@ -220,7 +231,25 @@ export function attachPlannedCanonicalBatchesToReceipt(params: {
       existingBatchMap.set(spec.batchId, {
         batchId: spec.batchId,
         status: 'pending',
+        ...(spec.canonicalProposalDigest !== undefined
+          ? { canonicalProposalDigest: spec.canonicalProposalDigest }
+          : {}),
+        ...(spec.expectedAppliedRevision !== undefined
+          ? { expectedAppliedRevision: spec.expectedAppliedRevision }
+          : {}),
+        ...(spec.batchTotalOpCount !== undefined
+          ? { batchTotalOpCount: spec.batchTotalOpCount }
+          : {}),
         opIds: [...uniqueStrings(spec.opIds)],
+        ...(spec.expectedOps && spec.expectedOps.length > 0
+          ? {
+              expectedOps: spec.expectedOps.map((op) => ({
+                opId: op.opId,
+                kind: op.kind,
+                recordIds: [...op.recordIds],
+              })),
+            }
+          : {}),
         proposalIds: [...uniqueStrings(spec.proposalIds)],
       });
     }
@@ -257,7 +286,11 @@ export function attachPlannedCanonicalBatchesToReceipt(params: {
 export function applyCommittedBatchToReceipt(params: {
   readonly receipt: PersistedReviewCoverageReceipt;
   readonly batchId: string;
+  readonly canonicalProposalDigest?: string;
+  readonly expectedAppliedRevision?: number;
+  readonly batchTotalOpCount?: number;
   readonly committedOpIds?: readonly string[];
+  readonly committedExpectedOps?: readonly PersistedTargetExpectedOpSpec[];
   readonly committedProposalIds?: readonly string[];
   readonly committedRevision: number;
   readonly nowIso?: string;
@@ -281,11 +314,37 @@ export function applyCommittedBatchToReceipt(params: {
     ...(existingBatch?.proposalIds ?? []),
     ...(params.committedProposalIds ?? []),
   ]);
+  const mergedDigest =
+    params.canonicalProposalDigest ?? existingBatch?.canonicalProposalDigest;
+  const mergedExpectedRevision =
+    params.expectedAppliedRevision ??
+    existingBatch?.expectedAppliedRevision ??
+    params.committedRevision;
+  const mergedTotalOpCount =
+    params.batchTotalOpCount ?? existingBatch?.batchTotalOpCount;
+  const mergedExpectedOps =
+    params.committedExpectedOps && params.committedExpectedOps.length > 0
+      ? params.committedExpectedOps.map((op) => ({
+          opId: op.opId,
+          kind: op.kind,
+          recordIds: [...op.recordIds],
+        }))
+      : existingBatch?.expectedOps;
 
   existingBatchMap.set(params.batchId, {
     batchId: params.batchId,
     status: 'committed',
+    ...(mergedDigest !== undefined ? { canonicalProposalDigest: mergedDigest } : {}),
+    ...(mergedExpectedRevision !== undefined
+      ? { expectedAppliedRevision: mergedExpectedRevision }
+      : {}),
+    ...(mergedTotalOpCount !== undefined
+      ? { batchTotalOpCount: mergedTotalOpCount }
+      : {}),
     opIds: [...batchOpIds],
+    ...(mergedExpectedOps && mergedExpectedOps.length > 0
+      ? { expectedOps: mergedExpectedOps }
+      : {}),
     proposalIds: [...batchPropIds],
     appliedLibraryRevision: params.committedRevision,
   });
@@ -340,49 +399,27 @@ export function applyCommittedBatchToReceipt(params: {
 
 /**
  * Reconciles persisted review receipts against the authoritative canonical `LibrarySnapshot`
- * after reload, multi-batch partial commit, stale-revision abort, or crash between stores:
+ * after reload, multi-batch partial commit, stale-revision abort, or crash between stores.
  *
- * G02-F03 rules:
+ * TF-HARDEN-01 Task A / G02-F03 fail-closed rules:
  * 1. Receipts from another `libraryGeneration` are strictly marked `'outdated'` and never committed.
- * 2. Every candidate batch ID (`committedBatchIds`, `pendingBatchIds`, `batchReceipts`) is
- *    verified against `snapshot.batches` (matching `libraryGeneration`) AND `snapshot.audit`
- *    (`batchId` + `opId` + `appliedRevision`).
- * 3. A pending/proposed `batchId` that is NOT in `snapshot.batches` is NEVER treated as proof.
- * 4. A target is marked `'committed'` ONLY when ALL relevant approved operations (`expectedOpIds`)
- *    and ALL planned batches are confirmed present in `snapshot.batches` + `snapshot.audit`.
- * 5. If SOME approved operations/batches are confirmed in `snapshot` and others are NOT,
- *    the target is strictly marked `'partial-commit'` with exact confirmed `appliedOpIds`,
- *    `committedBatchIds`, and `appliedLibraryRevision` — never `'committed'`.
+ * 2. Every tracked `PersistedTargetBatchReceipt` MUST verify via `verifyCanonicalBatchOwnership`:
+ *    - exact `canonicalProposalDigest` matching `snapshot.batches[].digest`
+ *    - matching `generation === snapshot.libraryGeneration`
+ *    - matching `appliedRevision` (when expected/recorded)
+ *    - exact total batch audit count (when recorded)
+ *    - exact `opId`, `kind`, `recordIds`, and `appliedRevision` for EVERY expected op of the target
+ * 3. Legacy or missing-metadata receipts (missing `canonicalProposalDigest`, missing `expectedOps`,
+ *    or bare batch-ID-only references without digest/audit specs) strictly FAIL CLOSED and never
+ *    auto-reconcile to `'committed'`.
+ * 4. A target is marked `'committed'` ONLY when ALL expected operations and ALL referenced batches
+ *    pass full cryptographic + audit ownership verification; partial verification produces
+ *    `'partial-commit'` with exact verified operations/revisions only.
  */
 export function reconcileInboxReceiptsWithSnapshot(params: {
   readonly receipts: readonly PersistedReviewCoverageReceipt[];
   readonly snapshot: LibrarySnapshot;
 }): readonly PersistedReviewCoverageReceipt[] {
-  const batchById = new Map(
-    params.snapshot.batches
-      .filter((b) => b.generation === params.snapshot.libraryGeneration)
-      .map((b) => [b.batchId, b]),
-  );
-
-  const auditOpIdsByBatchId = new Map<string, Set<string>>();
-  const committedAuditEntryByOpId = new Map<
-    string,
-    { readonly batchId: string; readonly appliedRevision: number }
-  >();
-  for (const entry of params.snapshot.audit) {
-    if (!batchById.has(entry.batchId)) continue;
-    let opSet = auditOpIdsByBatchId.get(entry.batchId);
-    if (!opSet) {
-      opSet = new Set<string>();
-      auditOpIdsByBatchId.set(entry.batchId, opSet);
-    }
-    opSet.add(entry.opId);
-    committedAuditEntryByOpId.set(entry.opId, {
-      batchId: entry.batchId,
-      appliedRevision: entry.appliedRevision,
-    });
-  }
-
   return params.receipts.map((receipt) => {
     if (receipt.libraryGeneration !== params.snapshot.libraryGeneration) {
       return {
@@ -395,9 +432,9 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
     const batchReceiptsInput = receipt.batchReceipts ?? [];
     for (const br of batchReceiptsInput) {
       for (const opId of br.opIds) expectedOpSet.add(opId);
+      for (const spec of br.expectedOps ?? []) expectedOpSet.add(spec.opId);
     }
 
-    // Collect all batch IDs referenced by this receipt (committed, pending, or per-batch receipts)
     const allReferencedBatchIds = new Set<string>([
       ...receipt.committedBatchIds,
       ...(receipt.pendingBatchIds ?? []),
@@ -410,105 +447,83 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
     const verifiedAppliedPropSet = new Set<string>();
     let maxVerifiedRevision: number | undefined;
 
-    // 1. Verify exact audit opIds if expectedOpIds exist (scoped to referenced batches when present)
-    for (const opId of expectedOpSet) {
-      const auditMatch = committedAuditEntryByOpId.get(opId);
-      if (
-        auditMatch &&
-        (allReferencedBatchIds.size === 0 || allReferencedBatchIds.has(auditMatch.batchId))
-      ) {
-        verifiedAppliedOpSet.add(opId);
-        if (
-          maxVerifiedRevision === undefined ||
-          auditMatch.appliedRevision > maxVerifiedRevision
-        ) {
-          maxVerifiedRevision = auditMatch.appliedRevision;
-        }
-      }
-    }
-
-    // 2. Reconcile each referenced batch receipt against snapshot.batches & snapshot.audit
     const reconciledBatchReceipts: PersistedTargetBatchReceipt[] = [];
     const seenBatchReceipts = new Set<string>();
 
+    // 1. Verify each per-batch receipt with strict fail-closed canonical digest + audit ownership.
     for (const br of batchReceiptsInput) {
       seenBatchReceipts.add(br.batchId);
-      const canonicalBatch = batchById.get(br.batchId);
-      if (canonicalBatch) {
-        const auditOpsForBatch = auditOpIdsByBatchId.get(br.batchId);
-        // Require non-empty committed audit entries for this batch AND complete membership of br.opIds
-        const allBatchOpsConfirmed =
-          Boolean(auditOpsForBatch && auditOpsForBatch.size > 0) &&
-          (br.opIds.length === 0 || br.opIds.every((id) => auditOpsForBatch!.has(id)));
+      const expectedOps = br.expectedOps as readonly ExpectedCanonicalOpSpec[] | undefined;
+      const expectedOpIdsFromSpecs = new Set((expectedOps ?? []).map((o) => o.opId));
+      const allDeclaredOpsHaveSpecs =
+        Boolean(expectedOps && expectedOps.length > 0) &&
+        br.opIds.every((id) => expectedOpIdsFromSpecs.has(id));
 
-        if (allBatchOpsConfirmed) {
-          verifiedCommittedBatchIds.push(br.batchId);
-          for (const opId of br.opIds) verifiedAppliedOpSet.add(opId);
-          for (const pid of br.proposalIds) verifiedAppliedPropSet.add(pid);
-          if (
-            maxVerifiedRevision === undefined ||
-            canonicalBatch.appliedRevision > maxVerifiedRevision
-          ) {
-            maxVerifiedRevision = canonicalBatch.appliedRevision;
-          }
-          reconciledBatchReceipts.push({
-            ...br,
-            status: 'committed',
-            appliedLibraryRevision: canonicalBatch.appliedRevision,
-          });
-        } else {
-          // Batch exists but not all expected ops in this receipt were recorded in audit
-          for (const opId of br.opIds) {
-            if (auditOpsForBatch?.has(opId)) verifiedAppliedOpSet.add(opId);
-          }
-          remainingPendingBatchIds.push(br.batchId);
-          reconciledBatchReceipts.push({
-            ...br,
-            status: br.status === 'committed' ? 'pending' : br.status,
-          });
+      const ownership = allDeclaredOpsHaveSpecs
+        ? verifyCanonicalBatchOwnership({
+            snapshot: params.snapshot,
+            batchId: br.batchId,
+            expectedCanonicalProposalDigest: br.canonicalProposalDigest,
+            expectedLibraryGeneration: params.snapshot.libraryGeneration,
+            expectedAppliedRevision: br.expectedAppliedRevision ?? br.appliedLibraryRevision,
+            expectedOps,
+            mode: 'target-subset',
+            expectedBatchTotalOpCount: br.batchTotalOpCount,
+          })
+        : {
+            verified: false,
+            reason: `Batch receipt ${br.batchId} lacks complete expectedOps metadata; failing closed.`,
+            batchFound: false,
+            digestMatches: false,
+            generationMatches: false,
+            revisionMatches: false,
+            auditComplete: false,
+            appliedRevision: undefined,
+            matchedOpIds: [] as readonly string[],
+          };
+
+      if (ownership.verified && ownership.appliedRevision !== undefined) {
+        verifiedCommittedBatchIds.push(br.batchId);
+        for (const opId of ownership.matchedOpIds) verifiedAppliedOpSet.add(opId);
+        for (const pid of br.proposalIds) verifiedAppliedPropSet.add(pid);
+        if (
+          maxVerifiedRevision === undefined ||
+          ownership.appliedRevision > maxVerifiedRevision
+        ) {
+          maxVerifiedRevision = ownership.appliedRevision;
         }
+        reconciledBatchReceipts.push({
+          ...br,
+          status: 'committed',
+          appliedLibraryRevision: ownership.appliedRevision,
+        });
       } else {
         remainingPendingBatchIds.push(br.batchId);
         reconciledBatchReceipts.push({
           ...br,
           status: br.status === 'committed' ? 'pending' : br.status,
+          appliedLibraryRevision: undefined,
         });
       }
     }
 
-    // 3. Also check referenced batch IDs that were not listed in batchReceipts (backward compatibility)
+    // 2. Any referenced batchId not backed by a verified batchReceipt with digest + expectedOps
+    //    strictly fails closed (legacy batch-ID-only receipts cannot auto-reconcile).
     for (const batchId of allReferencedBatchIds) {
       if (seenBatchReceipts.has(batchId)) continue;
-      const canonicalBatch = batchById.get(batchId);
-      const auditOpsForBatch = auditOpIdsByBatchId.get(batchId);
-      const auditConfirmed =
-        expectedOpSet.size === 0 && params.snapshot.audit.length === 0
-          ? true
-          : Boolean(auditOpsForBatch && auditOpsForBatch.size > 0);
-      if (canonicalBatch && auditConfirmed) {
-        verifiedCommittedBatchIds.push(batchId);
-        if (
-          maxVerifiedRevision === undefined ||
-          canonicalBatch.appliedRevision > maxVerifiedRevision
-        ) {
-          maxVerifiedRevision = canonicalBatch.appliedRevision;
-        }
-      } else {
-        remainingPendingBatchIds.push(batchId);
-      }
+      remainingPendingBatchIds.push(batchId);
     }
 
-    // 4. Determine exact canonicalApplicationStatus
     const expectedOpIds = Array.from(expectedOpSet);
     const hasExpectedOps = expectedOpIds.length > 0;
     const hasTrackedBatches = allReferencedBatchIds.size > 0;
 
     if (!hasExpectedOps && !hasTrackedBatches) {
-      // No batch tracking attached; preserve non-committed status honestly (never fabricate commit)
       if (receipt.canonicalApplicationStatus === 'committed') {
         return {
           ...receipt,
           canonicalApplicationStatus: 'approved-pending-commit' as const,
+          appliedLibraryRevision: undefined,
         };
       }
       return receipt;
@@ -519,7 +534,11 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
       const confirmedCount = expectedOpIds.filter((id) =>
         verifiedAppliedOpSet.has(id),
       ).length;
-      if (confirmedCount === expectedOpIds.length && remainingPendingBatchIds.length === 0) {
+      if (
+        confirmedCount === expectedOpIds.length &&
+        remainingPendingBatchIds.length === 0 &&
+        verifiedCommittedBatchIds.length > 0
+      ) {
         nextCanonicalStatus = 'committed';
       } else if (confirmedCount > 0) {
         nextCanonicalStatus = 'partial-commit';
@@ -532,27 +551,21 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
       } else {
         nextCanonicalStatus = 'approved-pending-commit';
       }
+    } else if (
+      verifiedCommittedBatchIds.length > 0 &&
+      remainingPendingBatchIds.length === 0
+    ) {
+      nextCanonicalStatus = 'committed';
+    } else if (verifiedCommittedBatchIds.length > 0) {
+      nextCanonicalStatus = 'partial-commit';
+    } else if (
+      receipt.canonicalApplicationStatus === 'staged' ||
+      receipt.canonicalApplicationStatus === 'failed-or-cancelled' ||
+      receipt.canonicalApplicationStatus === 'stale-revision'
+    ) {
+      nextCanonicalStatus = receipt.canonicalApplicationStatus;
     } else {
-      // Batch-ID-only reconciliation (no opIds tracked): require ALL referenced batches confirmed
-      if (
-        verifiedCommittedBatchIds.length > 0 &&
-        remainingPendingBatchIds.length === 0
-      ) {
-        nextCanonicalStatus = 'committed';
-      } else if (
-        verifiedCommittedBatchIds.length > 0 &&
-        remainingPendingBatchIds.length > 0
-      ) {
-        nextCanonicalStatus = 'partial-commit';
-      } else if (
-        receipt.canonicalApplicationStatus === 'staged' ||
-        receipt.canonicalApplicationStatus === 'failed-or-cancelled' ||
-        receipt.canonicalApplicationStatus === 'stale-revision'
-      ) {
-        nextCanonicalStatus = receipt.canonicalApplicationStatus;
-      } else {
-        nextCanonicalStatus = 'approved-pending-commit';
-      }
+      nextCanonicalStatus = 'approved-pending-commit';
     }
 
     return {
@@ -565,10 +578,10 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
       ...(expectedOpIds.length > 0 ? { expectedOpIds } : {}),
       ...(verifiedAppliedOpSet.size > 0
         ? { appliedOpIds: Array.from(verifiedAppliedOpSet) }
-        : {}),
+        : { appliedOpIds: undefined }),
       ...(verifiedAppliedPropSet.size > 0
         ? { appliedProposalIds: Array.from(verifiedAppliedPropSet) }
-        : {}),
+        : { appliedProposalIds: undefined }),
       ...(reconciledBatchReceipts.length > 0
         ? { batchReceipts: reconciledBatchReceipts }
         : {}),
@@ -581,10 +594,8 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
 
 /**
  * Filters out any planned canonical batches that have ALREADY been committed in `snapshot`
- * (requiring matching `libraryGeneration`, matching `batchId` in `snapshot.batches`, AND
- * complete `opId` + `kind` membership in `snapshot.audit` under that `batchId`),
- * enabling crash-safe multi-batch continuation without duplicate canonical writes or
- * false-positive skips on foreign batch ID collisions (SYN-F01).
+ * by verifying exact `libraryGeneration`, exact `canonicalProposalDigest`, exact total audit
+ * membership, and exact `opId` + `kind` + `recordIds` + `appliedRevision` (TF-HARDEN-01 Task A).
  */
 export function filterUncommittedSharedReviewBatches(params: {
   readonly batchGroups: readonly SharedReviewBatchGroup[];
@@ -593,36 +604,24 @@ export function filterUncommittedSharedReviewBatches(params: {
   readonly uncommittedBatches: readonly SharedReviewBatchGroup[];
   readonly alreadyCommittedBatches: readonly SharedReviewBatchGroup[];
 } {
-  const committedBatchIds = new Set(
-    params.snapshot.batches
-      .filter((b) => b.generation === params.snapshot.libraryGeneration)
-      .map((b) => b.batchId),
-  );
-  const auditEntryKindsByBatchId = new Map<string, Map<string, string>>();
-  for (const a of params.snapshot.audit) {
-    if (!committedBatchIds.has(a.batchId)) continue;
-    let opMap = auditEntryKindsByBatchId.get(a.batchId);
-    if (!opMap) {
-      opMap = new Map<string, string>();
-      auditEntryKindsByBatchId.set(a.batchId, opMap);
-    }
-    opMap.set(a.opId, a.kind);
-  }
-
   const uncommittedBatches: SharedReviewBatchGroup[] = [];
   const alreadyCommittedBatches: SharedReviewBatchGroup[] = [];
 
   for (const bg of params.batchGroups) {
-    const auditOpsForBatch = auditEntryKindsByBatchId.get(bg.batchPayload.batchId);
-    const batchMatchesCommitted =
-      bg.batchPayload.libraryGeneration === params.snapshot.libraryGeneration &&
-      committedBatchIds.has(bg.batchPayload.batchId) &&
-      bg.batchPayload.ops.length > 0 &&
-      Boolean(auditOpsForBatch) &&
-      bg.batchPayload.ops.every(
-        (op) => auditOpsForBatch!.get(op.opId) === op.kind,
-      );
-    if (batchMatchesCommitted) {
+    const expectedCanonicalProposalDigest = computeCanonicalProposalDigestSync(
+      bg.batchPayload,
+    );
+    const expectedOps = buildExpectedCanonicalOpSpecs(bg.batchPayload, params.snapshot);
+    const ownership = verifyCanonicalBatchOwnership({
+      snapshot: params.snapshot,
+      batchId: bg.batchPayload.batchId,
+      expectedCanonicalProposalDigest,
+      expectedLibraryGeneration: bg.batchPayload.libraryGeneration,
+      expectedOps,
+      mode: 'full-batch',
+    });
+
+    if (ownership.verified) {
       alreadyCommittedBatches.push(bg);
     } else {
       uncommittedBatches.push(bg);

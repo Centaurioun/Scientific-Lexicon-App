@@ -18,9 +18,10 @@ import {
 import {
   buildSharedReviewEvaluationsFromStagingReview,
   buildStagingAiReviewPacketPlan,
-  computeStagingAiCoverageKey,
+  collectVerifiedStagingAiCoverageKeys,
   runLocalDeterministicStagingReview,
   selectStagingAiReviewScope,
+  summarizeStagingAiReviewCoverage,
   validateAndGroundStagingAiReviewResponse,
   type StagingAiReviewScopeMode,
   type StagingAiReviewTarget,
@@ -30,8 +31,12 @@ import {
   buildStagingPromotionPlan,
   createStagingPromotionBackupOffer,
   executeStagingPromotionPlan,
+  isStagingBackupProofValidForPlan,
   reconcileStagingPromotionWithCanonicalSnapshot,
+  type AuthoritativeStagingCollectionState,
   type StagingPromotionExecutionResult,
+  type StagingPromotionPlan,
+  type StagingPromotionPlanApproval,
 } from '@/application/staging-promotion';
 import type { PreCommitBackupProof } from '@/domain/review-guard';
 import type { StagingCollectionReconciliationReport } from '@/application/staging-reconciliation';
@@ -44,7 +49,10 @@ import {
   type ReviewObjective,
   type SharedReviewTargetEvaluation,
 } from '@/domain/shared-terminology-review';
-import type { StagingCollectionRecord } from '@/domain/staging-collections';
+import type {
+  StagingCollectionRecord,
+  StagingPersistenceMode,
+} from '@/domain/staging-collections';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
 import { buildCallerAuthHeaders } from '@/features/ai-session/ai-session-store';
 import {
@@ -69,16 +77,25 @@ export interface StagingPromotionAndAiPanelProps {
   readonly currentPageRowIds: ReadonlySet<string>;
   readonly filteredRowIds: ReadonlySet<string>;
   readonly disabled?: boolean;
+  readonly persistenceMode?: StagingPersistenceMode;
+  readonly storeEpoch?: number;
+  readonly getMutationEpoch?: () => number;
+  readonly getExecutionEpoch?: () => number;
+  readonly readAuthoritativeCollectionState?: () => Promise<AuthoritativeStagingCollectionState>;
+  readonly withCoordinationLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   readonly ramEvaluationsByRowId: ReadonlyMap<string, SharedReviewTargetEvaluation>;
   readonly ramCoveredCoverageKeys: ReadonlySet<string>;
+  readonly ramCoveredFieldKeys?: ReadonlySet<string>;
   readonly onUpsertRamEvaluations: (
     nextEvaluations: readonly SharedReviewTargetEvaluation[],
     newlyCoveredKeys: readonly string[],
+    newlyCoveredFieldKeys?: readonly string[],
   ) => void;
   readonly onClearRamEvaluations: () => void;
   readonly onPersistCollectionUpdate: (
     nextCollection: StagingCollectionRecord,
     expectedRevision: number,
+    options?: { readonly coordinationLockHeld?: boolean },
   ) => Promise<
     | { readonly ok: true; readonly collection: StagingCollectionRecord }
     | { readonly ok: false; readonly errorMessage: string }
@@ -103,6 +120,20 @@ function downloadPacketJson(filename: string, payload: unknown): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function downloadSerializedJsonArtifact(filename: string, serializedJson: string): void {
+  const blob = new Blob([serializedJson], {
+    type: 'application/json;charset=utf-8',
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function StagingPromotionAndAiPanel({
   collection,
   snapshot,
@@ -111,8 +142,15 @@ export function StagingPromotionAndAiPanel({
   currentPageRowIds,
   filteredRowIds,
   disabled = false,
+  persistenceMode,
+  storeEpoch,
+  getMutationEpoch,
+  getExecutionEpoch,
+  readAuthoritativeCollectionState,
+  withCoordinationLock,
   ramEvaluationsByRowId,
   ramCoveredCoverageKeys,
+  ramCoveredFieldKeys,
   onUpsertRamEvaluations,
   onClearRamEvaluations,
   onPersistCollectionUpdate,
@@ -153,11 +191,23 @@ export function StagingPromotionAndAiPanel({
   const [showManualExchange, setShowManualExchange] = useState<boolean>(false);
   const [manualResponseText, setManualResponseText] = useState<string>('');
 
-  // Promotion preview & explicit commit state
+  // Promotion preview & explicit commit state (Tasks B & C)
   const [hasBackupProof, setHasBackupProof] = useState<boolean>(false);
   const [verifiedBackupProof, setVerifiedBackupProof] =
     useState<PreCommitBackupProof | null>(null);
+  const [offeredBackupMeta, setOfferedBackupMeta] = useState<{
+    readonly filename: string;
+    readonly byteLength: number;
+    readonly snapshotGeneration: string;
+    readonly snapshotRevision: number;
+    readonly offeredAt: string;
+  } | null>(null);
+  const [isExportingBackup, setIsExportingBackup] = useState<boolean>(false);
   const [confirmPromotionApproval, setConfirmPromotionApproval] = useState<boolean>(false);
+  const [capturedApprovedPlan, setCapturedApprovedPlan] =
+    useState<StagingPromotionPlan | null>(null);
+  const [capturedPlanApproval, setCapturedPlanApproval] =
+    useState<StagingPromotionPlanApproval | null>(null);
   const [showExcludedDetails, setShowExcludedDetails] = useState<boolean>(false);
   const [isPromoting, setIsPromoting] = useState<boolean>(false);
   const [promotionProgressText, setPromotionProgressText] = useState<string | null>(null);
@@ -202,33 +252,25 @@ export function StagingPromotionAndAiPanel({
     };
   }, []);
 
-  // Reset promotion confirmation whenever collection/snapshot/RAM decisions change
+  // Reset captured promotion confirmation & backup proof whenever collection, snapshot, retention mode, or RAM decisions change
   useEffect(() => {
     setConfirmPromotionApproval(false);
+    setCapturedApprovedPlan(null);
+    setCapturedPlanApproval(null);
+    setVerifiedBackupProof(null);
+    setOfferedBackupMeta(null);
+    setHasBackupProof(false);
   }, [
     collection.collectionId,
     collection.collectionGeneration,
     collection.collectionRevision,
     collection.contentDigest,
+    collection.name,
+    persistenceMode,
     snapshot.libraryGeneration,
     snapshot.libraryRevision,
     ramEvaluationsByRowId,
   ]);
-
-  // Invalidate backup proof when canonical snapshot generation or revision changes
-  useEffect(() => {
-    setVerifiedBackupProof((prev) => {
-      if (
-        prev &&
-        prev.snapshotGeneration === snapshot.libraryGeneration &&
-        prev.snapshotRevision === snapshot.libraryRevision
-      ) {
-        return prev;
-      }
-      return null;
-    });
-    setHasBackupProof(false);
-  }, [snapshot.libraryGeneration, snapshot.libraryRevision]);
 
   // Provider readiness (mirrors Discover & Saved Lexicon — honest, zero fake auth or silent paid fallback)
   const providerCapability = useMemo(() => {
@@ -310,6 +352,7 @@ export function StagingPromotionAndAiPanel({
         snapshot,
         scopeMode,
         objective,
+        deepReview,
         requestedFields,
         providerId,
         modelId: providerCapability.modelId || 'default',
@@ -318,6 +361,7 @@ export function StagingPromotionAndAiPanel({
         filteredRowIds,
         excludeAlreadyCovered,
         coveredCoverageKeys: ramCoveredCoverageKeys,
+        coveredFieldKeys: ramCoveredFieldKeys,
         maxCount: useAllCount ? undefined : countLimit,
       }),
     [
@@ -326,6 +370,7 @@ export function StagingPromotionAndAiPanel({
       snapshot,
       scopeMode,
       objective,
+      deepReview,
       requestedFields,
       providerId,
       providerCapability.modelId,
@@ -334,6 +379,7 @@ export function StagingPromotionAndAiPanel({
       filteredRowIds,
       excludeAlreadyCovered,
       ramCoveredCoverageKeys,
+      ramCoveredFieldKeys,
       useAllCount,
       countLimit,
     ],
@@ -619,7 +665,8 @@ export function StagingPromotionAndAiPanel({
     );
   };
 
-  // Run 100% local deterministic review (0 network calls, RAM-only output)
+  // Run 100% local deterministic review (0 network calls, RAM-only output).
+  // Task D: Local deterministic assessment NEVER marks external AI provider coverage.
   const handleRunLocalDeterministicCheck = useCallback(async () => {
     if (scopeSnapshot.selectedTargets.length === 0) {
       setAiError(
@@ -647,30 +694,11 @@ export function StagingPromotionAndAiPanel({
         currentObjective: objective,
       },
     );
-    const localCoverageKeys = scopeSnapshot.selectedTargets.map((t) => {
-      const matchedId = t.reconciliation.primaryTargetConceptId;
-      const matchedRev = matchedId
-        ? (snapshot.concepts.find((c) => c.id === matchedId)?.revision ?? null)
-        : null;
-      return computeStagingAiCoverageKey({
-        row: t.row,
-        rowWorkingDigest: t.rowWorkingDigest,
-        collectionGeneration: collection.collectionGeneration,
-        mappingDigest: t.sourceReceipt?.mappingDigest,
-        libraryGeneration: snapshot.libraryGeneration,
-        matchedConceptId: matchedId,
-        matchedConceptRevision: matchedRev,
-        objective,
-        requestedFields,
-        providerId: 'manual-packet',
-        modelId: 'local-deterministic-check',
-      });
-    });
-    onUpsertRamEvaluations(reconciled, localCoverageKeys);
+    onUpsertRamEvaluations(reconciled, [], []);
     setAiNotice(
       tr
-        ? `${reconciled.length} hazırlık satırı için yerel deterministik kontrol tamamlandı (0 ağ isteği · yalnızca RAM).`
-        : `Completed local deterministic check for ${reconciled.length} staged row(s) (0 network requests · RAM-only).`,
+        ? `${reconciled.length} hazırlık satırı için yerel deterministik kontrol tamamlandı (0 ağ isteği · yalnızca RAM · dış AI kapsamı olarak işaretlenmez).`
+        : `Completed local deterministic check for ${reconciled.length} staged row(s) (0 network requests · RAM-only · does not mark external AI review coverage).`,
     );
   }, [
     scopeSnapshot.selectedTargets,
@@ -826,6 +854,7 @@ export function StagingPromotionAndAiPanel({
 
         const allEvaluations: SharedReviewTargetEvaluation[] = [];
         const coveredKeys: string[] = [];
+        const coveredFieldKeys: string[] = [];
         for (const pkt of outcome.ledger.plan.packets) {
           if (pkt.status !== 'completed' || !pkt.evaluated) continue;
           const recs = pkt.evaluated.groundedGroups.map((g) => g.recommendation);
@@ -844,7 +873,18 @@ export function StagingPromotionAndAiPanel({
             modelId: planToRun.modelId,
           });
           allEvaluations.push(...built);
-          for (const t of pktTargets) coveredKeys.push(t.coverageKey);
+          // Task D: Record coverage ONLY for grounded, fully covered targets and verified fields
+          const verifiedCoverage = collectVerifiedStagingAiCoverageKeys({
+            targets: pktTargets,
+            evaluations: built,
+            libraryGeneration: capturedGen,
+            objective,
+            deepReview,
+            providerId,
+            modelId: planToRun.modelId,
+          });
+          coveredKeys.push(...verifiedCoverage.coveredTargetKeys);
+          coveredFieldKeys.push(...verifiedCoverage.coveredFieldKeys);
         }
 
         if (
@@ -864,10 +904,11 @@ export function StagingPromotionAndAiPanel({
               currentObjective: objective,
             },
           );
-          onUpsertRamEvaluations(reconciled, coveredKeys);
+          onUpsertRamEvaluations(reconciled, coveredKeys, coveredFieldKeys);
           aiSession.markProviderSuccess(providerId);
         }
 
+        const coverageSummary = summarizeStagingAiReviewCoverage(allEvaluations);
         const completedCount = outcome.ledger.plan.packets.filter(
           (p) => p.status === 'completed',
         ).length;
@@ -880,8 +921,8 @@ export function StagingPromotionAndAiPanel({
         const totalCount = outcome.ledger.plan.packets.length;
         setAiNotice(
           tr
-            ? `Hazırlık AI sırası tamamlandı: ${completedCount}/${totalCount} paket tamamlandı, ${failedCount} başarısız, ${unknownCount} belirsiz (öneriler yalnızca RAM'de tutulur).`
-            : `Staging AI queue finished: ${completedCount}/${totalCount} packet(s) completed, ${failedCount} failed, ${unknownCount} unknown (proposals kept strictly RAM-only).`,
+            ? `Hazırlık AI sırası tamamlandı: ${completedCount}/${totalCount} paket tamamlandı (${failedCount} başarısız, ${unknownCount} belirsiz) · Kapsam: ${coverageSummary.reviewCompleteness === 'complete' ? 'tam' : 'kısmi'} (${coverageSummary.aiReviewedFieldCount} AI alanı, ${coverageSummary.omittedFieldCount} atlanan, ${coverageSummary.omittedTargets} atlanan satır; yalnızca RAM).`
+            : `Staging AI queue finished: ${completedCount}/${totalCount} packet(s) completed (${failedCount} failed, ${unknownCount} unknown) · Review ${coverageSummary.reviewCompleteness} (${coverageSummary.aiReviewedFieldCount} AI-reviewed field(s), ${coverageSummary.omittedFieldCount} omitted, ${coverageSummary.omittedTargets} omitted target(s); RAM-only).`,
         );
       } catch (err) {
         if (isStillLiveForPublication()) {
@@ -955,6 +996,16 @@ export function StagingPromotionAndAiPanel({
       providerId: 'manual-packet',
       modelId: 'manual-packet',
     });
+    const verifiedCoverage = collectVerifiedStagingAiCoverageKeys({
+      targets: pktTargets,
+      evaluations: built,
+      libraryGeneration: snapshot.libraryGeneration,
+      objective,
+      deepReview,
+      providerId: 'manual-packet',
+      modelId: 'manual-packet',
+    });
+    const coverageSummary = summarizeStagingAiReviewCoverage(built);
     const reconciled = reconcileSharedReviewEvaluationsWithPrevious(
       Array.from(ramEvaluationsByRowId.values()),
       built,
@@ -966,14 +1017,15 @@ export function StagingPromotionAndAiPanel({
     );
     onUpsertRamEvaluations(
       reconciled,
-      pktTargets.map((t) => t.coverageKey),
+      verifiedCoverage.coveredTargetKeys,
+      verifiedCoverage.coveredFieldKeys,
     );
     setManualResponseText('');
     setAiError(null);
     setAiNotice(
       tr
-        ? `Manuel yanıt doğrulandı ve ${built.length} satır RAM içi 5-katmanlı denetçiye yüklendi${grounded.rejectedUnknownTargetIds.length > 0 ? ` (${grounded.rejectedUnknownTargetIds.length} bilinmeyen kimlik reddedildi)` : ''}.`
-        : `Validated manual response for ${built.length} staged row(s) into RAM-only Layer 4 proposals${grounded.rejectedUnknownTargetIds.length > 0 ? ` (${grounded.rejectedUnknownTargetIds.length} unknown target ID(s) rejected)` : ''}.`,
+        ? `Manuel yanıt doğrulandı: ${coverageSummary.groundedTargets}/${coverageSummary.totalTargets} satır temel alındı (${coverageSummary.reviewCompleteness === 'complete' ? 'tam' : 'kısmi'}: ${coverageSummary.aiReviewedFieldCount} AI alanı, ${coverageSummary.omittedFieldCount} atlanan)${grounded.rejectedUnknownTargetIds.length > 0 ? ` (${grounded.rejectedUnknownTargetIds.length} bilinmeyen kimlik reddedildi)` : ''}.`
+        : `Validated manual response: ${coverageSummary.groundedTargets}/${coverageSummary.totalTargets} target(s) grounded (review ${coverageSummary.reviewCompleteness}: ${coverageSummary.aiReviewedFieldCount} AI-reviewed field(s), ${coverageSummary.omittedFieldCount} omitted)${grounded.rejectedUnknownTargetIds.length > 0 ? ` (${grounded.rejectedUnknownTargetIds.length} unknown target ID(s) rejected)` : ''}.`,
     );
   }, [
     activePlan,
@@ -989,7 +1041,9 @@ export function StagingPromotionAndAiPanel({
     tr,
   ]);
 
-  // Build selective canonical promotion plan deterministically from decided rows + Layer 5 selections
+  // Build selective canonical promotion plan deterministically from decided rows + Layer 5 selections.
+  // Deliberately excludes verifiedBackupProof from deps so exporting a pre-commit backup does not
+  // re-run buildStagingPromotionPlan with a new timestamp and invalidate its own planDigest/batchId.
   const promotionPlan = useMemo(
     () =>
       buildStagingPromotionPlan({
@@ -997,9 +1051,8 @@ export function StagingPromotionAndAiPanel({
         snapshot,
         reconciliationReport,
         evaluationsByRowIdRAM: ramEvaluationsByRowId,
-        backupProof: verifiedBackupProof,
       }),
-    [collection, snapshot, reconciliationReport, ramEvaluationsByRowId, verifiedBackupProof],
+    [collection, snapshot, reconciliationReport, ramEvaluationsByRowId],
   );
 
   // Crash-recovery check against canonical batches & audit before executing/retrying
@@ -1013,36 +1066,173 @@ export function StagingPromotionAndAiPanel({
     [collection, promotionPlan, snapshot],
   );
 
+  const isCurrentBackupOfferValid = useMemo(() => {
+    if (!verifiedBackupProof || !offeredBackupMeta) return false;
+    return isStagingBackupProofValidForPlan({
+      backupProof: verifiedBackupProof,
+      snapshot,
+      expectedPlanDigest: promotionPlan.planDigest,
+      expectedBatchId: promotionPlan.batches[0]?.batchId ?? promotionPlan.promotionRunId,
+    });
+  }, [
+    verifiedBackupProof,
+    offeredBackupMeta,
+    promotionPlan.planDigest,
+    promotionPlan.batches,
+    promotionPlan.promotionRunId,
+    snapshot,
+  ]);
+
+  // Task B: Explicit pre-commit backup artifact export (creates validated backup, triggers download, keeps proof bound to exact plan & snapshot)
+  const handleExportPreCommitBackup = useCallback(async () => {
+    if (promotionPlan.batches.length === 0) return;
+    setPromotionError(null);
+    setIsExportingBackup(true);
+    try {
+      const capturedPlanDigest = promotionPlan.planDigest;
+      const capturedGen = snapshot.libraryGeneration;
+      const capturedRev = snapshot.libraryRevision;
+      const offer = await createStagingPromotionBackupOffer({
+        snapshot,
+        plan: promotionPlan,
+      });
+      // Offer actual serialized backup JSON artifact via local download
+      downloadSerializedJsonArtifact(offer.filename, offer.serializedBackup);
+      // Keep proof only if snapshot & plan still match
+      if (
+        promotionPlan.planDigest === capturedPlanDigest &&
+        snapshot.libraryGeneration === capturedGen &&
+        snapshot.libraryRevision === capturedRev
+      ) {
+        setVerifiedBackupProof(offer.proof);
+        setOfferedBackupMeta({
+          filename: offer.filename,
+          byteLength: offer.proof.byteLength,
+          snapshotGeneration: offer.proof.snapshotGeneration,
+          snapshotRevision: offer.proof.snapshotRevision,
+          offeredAt: offer.proof.offeredAt,
+        });
+        // Explicit acknowledgment remains a separate user step
+        setHasBackupProof(false);
+        setConfirmPromotionApproval(false);
+        setCapturedApprovedPlan(null);
+        setCapturedPlanApproval(null);
+      }
+    } catch (err) {
+      setVerifiedBackupProof(null);
+      setOfferedBackupMeta(null);
+      setHasBackupProof(false);
+      setPromotionError(
+        err instanceof Error
+          ? err.message
+          : tr
+            ? 'Aktarım öncesi kanonik yedek oluşturulamadı.'
+            : 'Unable to create validated pre-commit canonical backup artifact.',
+      );
+    } finally {
+      setIsExportingBackup(false);
+    }
+  }, [promotionPlan, snapshot, tr]);
+
   const handleToggleBackupProofCheckbox = useCallback(
-    async (checked: boolean) => {
+    (checked: boolean) => {
       if (!checked) {
         setHasBackupProof(false);
-        setVerifiedBackupProof(null);
+        setConfirmPromotionApproval(false);
+        setCapturedApprovedPlan(null);
+        setCapturedPlanApproval(null);
         return;
       }
-      try {
-        const offer = await createStagingPromotionBackupOffer({
-          snapshot,
-          plan: promotionPlan,
-        });
-        setVerifiedBackupProof(offer.proof);
-        setHasBackupProof(true);
-      } catch {
+      if (!isCurrentBackupOfferValid) {
         setHasBackupProof(false);
-        setVerifiedBackupProof(null);
+        setPromotionError(
+          tr
+            ? 'Onaylamadan önce mevcut aktarım planı ve Sözlük revizyonu için kanonik yedek dosyasını (.json) dışa aktarın.'
+            : 'Export a validated canonical backup (.json) for this exact promotion plan and Lexicon revision before acknowledging backup readiness.',
+        );
+        return;
       }
+      setPromotionError(null);
+      setHasBackupProof(true);
     },
-    [snapshot, promotionPlan],
+    [isCurrentBackupOfferValid, tr],
+  );
+
+  // Task C: Freeze immutable reviewed plan + approval at the exact moment of confirmation
+  const handleToggleConfirmPromotionApproval = useCallback(
+    (checked: boolean) => {
+      if (!checked) {
+        setConfirmPromotionApproval(false);
+        setCapturedApprovedPlan(null);
+        setCapturedPlanApproval(null);
+        return;
+      }
+      if (!isCurrentBackupOfferValid || !hasBackupProof || !verifiedBackupProof) {
+        setConfirmPromotionApproval(false);
+        setCapturedApprovedPlan(null);
+        setCapturedPlanApproval(null);
+        setPromotionError(
+          tr
+            ? 'Kanonik aktarım onayından önce güncel yedek dosyasını dışa aktarıp yedekleme onayını işaretleyin.'
+            : 'Export the current pre-commit canonical backup and acknowledge backup readiness before authorizing promotion.',
+        );
+        return;
+      }
+      const approvedPlanSnapshot: StagingPromotionPlan = {
+        ...promotionPlan,
+        backupProofAvailable: true,
+        existingBackupCount: 1,
+        backupProof: verifiedBackupProof,
+      };
+      const approval = approveStagingPromotionPlan({
+        plan: approvedPlanSnapshot,
+        collection,
+        snapshot,
+        backupProof: verifiedBackupProof,
+        preCommitBackupAcknowledged: true,
+        retentionMode: persistenceMode,
+        storeEpoch,
+        mutationEpoch: getMutationEpoch?.(),
+        executionEpoch: getExecutionEpoch?.(),
+      });
+      setPromotionError(null);
+      setCapturedApprovedPlan(approvedPlanSnapshot);
+      setCapturedPlanApproval(approval);
+      setConfirmPromotionApproval(true);
+    },
+    [
+      isCurrentBackupOfferValid,
+      hasBackupProof,
+      verifiedBackupProof,
+      promotionPlan,
+      collection,
+      snapshot,
+      persistenceMode,
+      storeEpoch,
+      getMutationEpoch,
+      getExecutionEpoch,
+      tr,
+    ],
   );
 
   const handleExecutePromotion = async (recoveryOnly = false) => {
-    if (!recoveryOnly && !confirmPromotionApproval) {
-      setPromotionError(
-        tr
-          ? 'Kanonik Sözlüğe yazmadan önce açık aktarım onay kutusunu işaretleyin.'
-          : 'Check the explicit canonical promotion approval box before committing.',
-      );
-      return;
+    if (!recoveryOnly) {
+      if (!isCurrentBackupOfferValid || !hasBackupProof || !verifiedBackupProof) {
+        setPromotionError(
+          tr
+            ? 'Kanonik aktarım için mevcut plan ve revizyona bağlı doğrulanmış yedek dışa aktarımı ve onayı zorunludur.'
+            : 'A validated pre-commit canonical backup export and explicit acknowledgment for this exact plan and revision are required before committing.',
+        );
+        return;
+      }
+      if (!confirmPromotionApproval || !capturedApprovedPlan || !capturedPlanApproval) {
+        setPromotionError(
+          tr
+            ? 'Kanonik Sözlüğe yazmadan önce açık aktarım onay kutusunu işaretleyin.'
+            : 'Check the explicit canonical promotion approval box before committing.',
+        );
+        return;
+      }
     }
 
     setPromotionError(null);
@@ -1085,21 +1275,24 @@ export function StagingPromotionAndAiPanel({
         return;
       }
 
-      const planApproval = approveStagingPromotionPlan({
-        plan: promotionPlan,
-        collection,
-        snapshot,
-        backupProof: verifiedBackupProof,
-        preCommitBackupAcknowledged: hasBackupProof,
-      });
+      const lockedPersist = (
+        nextCol: StagingCollectionRecord,
+        expectedRev: number,
+      ) =>
+        onPersistCollectionUpdate(nextCol, expectedRev, {
+          coordinationLockHeld: Boolean(withCoordinationLock),
+        });
 
       const result = await executeStagingPromotionPlan({
         repo,
-        plan: promotionPlan,
-        planApproval,
+        plan: capturedApprovedPlan!,
+        planApproval: capturedPlanApproval!,
+        requireVerifiedBackupProof: true,
         collection,
-        persistPendingManifest: onPersistCollectionUpdate,
-        persistCollectionUpdate: onPersistCollectionUpdate,
+        readAuthoritativeCollectionState,
+        withCoordinationLock,
+        persistPendingManifest: lockedPersist,
+        persistCollectionUpdate: lockedPersist,
         onBatchProgress: (info) => {
           setPromotionProgressText(
             tr
@@ -1112,6 +1305,8 @@ export function StagingPromotionAndAiPanel({
       setLastExecutionResult(result);
       await onCanonicalSnapshotChanged?.(result.latestSnapshot);
       setConfirmPromotionApproval(false);
+      setCapturedApprovedPlan(null);
+      setCapturedPlanApproval(null);
 
       if (result.status === 'completed') {
         const totalCommittedRows =
@@ -1812,36 +2007,63 @@ export function StagingPromotionAndAiPanel({
           </div>
         </div>
 
-        {/* Backup recommendation / readiness */}
+        {/* Task B: Mandatory pre-commit backup artifact export + separate explicit acknowledgment */}
         <div
-          className={hasBackupProof ? 'banner banner-success' : 'banner banner-warning'}
+          className={
+            isCurrentBackupOfferValid && hasBackupProof
+              ? 'banner banner-success stack-xs'
+              : 'banner banner-warning stack-xs'
+          }
           style={{ marginBottom: 0 }}
           data-testid="staging-promotion-backup-banner"
         >
           <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <span className="small">
-              {hasBackupProof
-                ? tr
-                  ? 'Toplu kanonik aktarım öncesi yedekleme farkındalığı onaylandı.'
-                  : 'Backup readiness confirmed prior to bulk canonical promotion.'
-                : tr
-                  ? 'Öneri: Büyük bir kanonik aktarımdan önce Yedekle sekmesinden kanonik v2 ve hazırlık JSON yedeği alın.'
-                  : 'Recommendation: Export a canonical v2 backup (Backup tab) and staging JSON before large promotions.'}
-            </span>
-            <label className="checkbox-row small">
-              <input
-                type="checkbox"
-                data-testid="staging-promotion-backup-checkbox"
-                checked={hasBackupProof}
-                onChange={(e) => void handleToggleBackupProofCheckbox(e.target.checked)}
-              />
-              <span>
-                {tr
-                  ? 'Güncel Sözlük yedeğim / geri dönüş planım hazır'
-                  : 'I have a current canonical backup / rollback plan'}
+            <div className="stack-xs" style={{ flex: '1 1 24rem' }}>
+              <span className="small" data-testid="staging-promotion-backup-status">
+                {isCurrentBackupOfferValid && offeredBackupMeta
+                  ? tr
+                    ? `Kanonik yedek dosyası sunuldu: ${offeredBackupMeta.filename} (${offeredBackupMeta.byteLength} bayt · Nesil ${offeredBackupMeta.snapshotGeneration.slice(0, 8)} · Rev ${offeredBackupMeta.snapshotRevision}). Tarayıcı indirmesi harici dosya saklamasını garanti etmez; dosyayı güvenle kaydettiğinizi ayrıca onaylayın.`
+                    : `Pre-commit backup artifact offered: ${offeredBackupMeta.filename} (${offeredBackupMeta.byteLength} bytes · Gen ${offeredBackupMeta.snapshotGeneration.slice(0, 8)} · Rev ${offeredBackupMeta.snapshotRevision}). Browser download alone does not prove external storage survival; confirm below after saving it.`
+                  : tr
+                    ? `Aktarımdan önce Sözlük Rev ${snapshot.libraryRevision} (Nesil ${snapshot.libraryGeneration.slice(0, 8)}) için taşınabilir kanonik v2 JSON yedeğini dışa aktarın.`
+                    : `Export a validated portable canonical v2 JSON backup for Lexicon Rev ${snapshot.libraryRevision} (Gen ${snapshot.libraryGeneration.slice(0, 8)}) before committing this promotion plan.`}
               </span>
-            </label>
+            </div>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="staging-promotion-export-backup-btn"
+              disabled={
+                disabled ||
+                isPromoting ||
+                isExportingBackup ||
+                promotionPlan.batches.length === 0
+              }
+              onClick={() => void handleExportPreCommitBackup()}
+            >
+              {isExportingBackup
+                ? tr
+                  ? 'Yedek Hazırlanıyor...'
+                  : 'Preparing Backup...'
+                : tr
+                  ? 'Aktarım Öncesi Yedeği Dışa Aktar (.json)'
+                  : 'Export Pre-Commit Backup (.json)'}
+            </button>
           </div>
+          <label className="checkbox-row small">
+            <input
+              type="checkbox"
+              data-testid="staging-promotion-backup-checkbox"
+              disabled={disabled || isPromoting || !isCurrentBackupOfferValid}
+              checked={isCurrentBackupOfferValid && hasBackupProof}
+              onChange={(e) => handleToggleBackupProofCheckbox(e.target.checked)}
+            />
+            <span>
+              {tr
+                ? 'Bu plan ve revizyon için sunulan kanonik yedek dosyasını aldım / geri dönüş planım hazır'
+                : 'I have saved the offered canonical backup artifact for this plan and revision'}
+            </span>
+          </label>
         </div>
 
         {/* Crash recovery alert when canonical batches exist in snapshot without staging receipts */}
@@ -2034,10 +2256,14 @@ export function StagingPromotionAndAiPanel({
               type="checkbox"
               data-testid="staging-promotion-confirm-checkbox"
               disabled={
-                disabled || isPromoting || promotionPlan.batches.length === 0
+                disabled ||
+                isPromoting ||
+                promotionPlan.batches.length === 0 ||
+                !isCurrentBackupOfferValid ||
+                !hasBackupProof
               }
               checked={confirmPromotionApproval}
-              onChange={(e) => setConfirmPromotionApproval(e.target.checked)}
+              onChange={(e) => handleToggleConfirmPromotionApproval(e.target.checked)}
             />
             <span>
               {tr
@@ -2053,7 +2279,10 @@ export function StagingPromotionAndAiPanel({
             disabled={
               disabled ||
               isPromoting ||
+              !isCurrentBackupOfferValid ||
+              !hasBackupProof ||
               !confirmPromotionApproval ||
+              !capturedPlanApproval ||
               promotionPlan.batches.length === 0
             }
             onClick={() => void handleExecutePromotion(false)}

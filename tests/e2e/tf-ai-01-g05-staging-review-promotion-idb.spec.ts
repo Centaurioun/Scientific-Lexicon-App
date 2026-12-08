@@ -220,6 +220,8 @@ test.describe('TF-AI-01 G05 — Staging AI Review (RAM-Only), 5-Layer Inspector 
     await expect(page.getByTestId('staging-layer5-def')).toHaveText(
       'Human-edited supracrestal definition.',
     );
+    // Layer 1 immutable original value 'STA' remains preserved even after rejecting the abbreviation for promotion
+    await expect(page.getByTestId('staging-original-values-box')).toContainText('STA');
 
     // Decide Row #6 (Case F) -> prepare-new-concept
     await page.getByTestId('staging-decision-kind-select').selectOption('prepare-new-concept');
@@ -237,7 +239,7 @@ test.describe('TF-AI-01 G05 — Staging AI Review (RAM-Only), 5-Layer Inspector 
     await page.getByTestId('staging-decision-note-input').fill('Already in canonical Lexicon');
     await page.getByTestId('staging-save-decision-btn').click();
 
-    // 7. Selective Canonical Promotion Panel: Diff Preview, Excluded Rows, Backup & Approval
+    // 7. Selective Canonical Promotion Panel: Diff Preview, Excluded Rows, Mandatory Backup Export & Approval
     const diffTable = page.getByTestId('staging-promotion-diff-table');
     await expect(diffTable).toBeVisible();
     await expect(diffTable).toContainText('Supracrestal tissue attachment');
@@ -247,8 +249,27 @@ test.describe('TF-AI-01 G05 — Staging AI Review (RAM-Only), 5-Layer Inspector 
     await page.getByTestId('staging-promotion-toggle-excluded-btn').click();
     await expect(page.getByTestId('staging-promotion-excluded-list')).toBeVisible();
 
+    // Backup acknowledgment & promotion confirmation MUST remain disabled until a real backup artifact is exported
+    await expect(page.getByTestId('staging-promotion-backup-checkbox')).toBeDisabled();
+    await expect(page.getByTestId('staging-promotion-confirm-checkbox')).toBeDisabled();
+    await expect(page.getByTestId('staging-promotion-execute-btn')).toBeDisabled();
+
+    // Export actual pre-commit canonical backup artifact (.json) and verify offered status
+    const downloadPromise = page.waitForEvent('download');
+    await page.getByTestId('staging-promotion-export-backup-btn').click();
+    const backupDownload = await downloadPromise;
+    expect(backupDownload.suggestedFilename()).toMatch(
+      /^termforge-pre-promotion-backup-.*\.json$/,
+    );
+    await expect(page.getByTestId('staging-promotion-backup-status')).toContainText(
+      backupDownload.suggestedFilename(),
+    );
+
+    await expect(page.getByTestId('staging-promotion-backup-checkbox')).toBeEnabled();
     await page.getByTestId('staging-promotion-backup-checkbox').check();
+    await expect(page.getByTestId('staging-promotion-confirm-checkbox')).toBeEnabled();
     await page.getByTestId('staging-promotion-confirm-checkbox').check();
+    await expect(page.getByTestId('staging-promotion-execute-btn')).toBeEnabled();
     await page.getByTestId('staging-promotion-execute-btn').click();
 
     await expect(page.getByTestId('staging-promotion-notice')).toBeVisible({ timeout: 15000 });

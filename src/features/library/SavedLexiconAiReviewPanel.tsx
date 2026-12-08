@@ -110,6 +110,7 @@ const HUMAN_DECISION_LABELS: Record<HumanFieldDecisionKind, { en: string; tr: st
   pending: { en: 'Pending', tr: 'Bekliyor' },
   accept: { en: 'Accepted', tr: 'Kabul' },
   edit: { en: 'Edited', tr: 'Düzenlendi' },
+  'keep-original': { en: 'Keep Original', tr: 'Özgünü Koru' },
   reject: { en: 'Rejected', tr: 'Reddedildi' },
   exclude: { en: 'Excluded', tr: 'Hariç Tutuldu' },
   defer: { en: 'Deferred', tr: 'Ertelendi' },

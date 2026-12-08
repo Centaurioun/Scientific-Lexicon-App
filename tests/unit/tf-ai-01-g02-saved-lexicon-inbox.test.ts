@@ -5,6 +5,7 @@ import {
   sanitizeSavedEvaluationForOptInStorage,
 } from '@/adapters/storage/review-inbox-store';
 import {
+  attachPlannedCanonicalBatchesToReceipt,
   buildCoverageIndexFromInbox,
   buildCoverageReceiptFromEvaluation,
   filterSharedReviewInboxItems,
@@ -12,6 +13,10 @@ import {
   reconcileInboxReceiptsWithSnapshot,
   reconcilePendingSavedEvaluationsWithTargets,
 } from '@/application/review-inbox';
+import {
+  buildExpectedCanonicalOpSpecs,
+  computeCanonicalProposalDigestSync,
+} from '@/domain/canonical-audit-ownership';
 import {
   buildSavedLexiconAiReviewPacketPlan,
   buildSharedReviewEvaluationsFromSavedLexiconReview,
@@ -731,13 +736,49 @@ describe('TF-AI-01 G02 — Saved Lexicon AI Review, Shared Inbox & Bounded Opt-I
       modelId: 'gpt-5.4-mini',
     });
 
-    const receipt = buildCoverageReceiptFromEvaluation({
+    const crashBatchPayload = {
+      schemaVersion: 2 as const,
+      libraryGeneration: snapshot.libraryGeneration,
+      batchId: 'batch-crash-001',
+      baseLibraryRevision: 1,
+      ops: [
+        {
+          kind: 'updateConceptMetadata' as const,
+          opId: 'op-crash-001',
+          conceptId: 'c-0001',
+          expectedRevision: 0,
+          labels: [],
+          subjectFields: ['Genetics'],
+          definitions: [],
+          notes: '',
+          domainProfileIds: [],
+        },
+      ],
+    };
+    const crashBatchDigest = computeCanonicalProposalDigestSync(crashBatchPayload);
+    const crashExpectedOps = buildExpectedCanonicalOpSpecs(crashBatchPayload, snapshot);
+
+    const baseReceipt = buildCoverageReceiptFromEvaluation({
       evaluation: evals[0]!,
       queueStatus: 'completed',
-      committedBatchIds: ['batch-crash-001'],
       hasRetainedPendingProposals: true,
       nowIso: NOW,
       ttlDays: 7,
+    });
+    const receipt = attachPlannedCanonicalBatchesToReceipt({
+      receipt: baseReceipt,
+      targetBatchSpecs: [
+        {
+          batchId: 'batch-crash-001',
+          canonicalProposalDigest: crashBatchDigest,
+          expectedAppliedRevision: 2,
+          batchTotalOpCount: 1,
+          opIds: ['op-crash-001'],
+          expectedOps: crashExpectedOps,
+          proposalIds: [evals[0]!.fieldProposals[0]!.proposalId],
+        },
+      ],
+      nowIso: NOW,
     });
 
     // 1. Default RAM-only mode refuses durable writes
@@ -788,7 +829,7 @@ describe('TF-AI-01 G02 — Saved Lexicon AI Review, Shared Inbox & Bounded Opt-I
     expect(okWrite.ok).toBe(true);
     expect(store.getRawRowCounts()).toEqual({ receipts: 1, pending: 1 });
 
-    // 3. Reload + crash reconciliation against snapshot.batches promotes 'batch-crash-001' to committed without duplicate write
+    // 3. Reload + crash reconciliation against snapshot.batches + audit promotes 'batch-crash-001' to committed without duplicate write
     const postCrashSnapshot: LibrarySnapshot = {
       ...snapshot,
       libraryRevision: 2,
@@ -797,12 +838,39 @@ describe('TF-AI-01 G02 — Saved Lexicon AI Review, Shared Inbox & Bounded Opt-I
           batchId: 'batch-crash-001',
           generation: snapshot.libraryGeneration,
           appliedRevision: 2,
-          digest: 'digest-abc',
+          digest: crashBatchDigest,
           originSchemaVersion: 2,
           replayable: true,
         },
       ],
+      audit: [
+        {
+          id: 'audit-crash-001',
+          batchId: 'batch-crash-001',
+          opId: 'op-crash-001',
+          kind: 'updateConceptMetadata',
+          recordIds: ['c-0001'],
+          actor: 'local-user',
+          approvedAt: NOW,
+          appliedRevision: 2,
+        },
+      ],
     };
+
+    // Negative Task A guard: legacy receipt without canonicalProposalDigest/expectedOps MUST fail closed
+    const legacyReceipt = buildCoverageReceiptFromEvaluation({
+      evaluation: evals[0]!,
+      queueStatus: 'completed',
+      committedBatchIds: ['batch-crash-001'],
+      hasRetainedPendingProposals: true,
+      nowIso: NOW,
+      ttlDays: 7,
+    });
+    const reconciledLegacy = reconcileInboxReceiptsWithSnapshot({
+      receipts: [legacyReceipt],
+      snapshot: postCrashSnapshot,
+    });
+    expect(reconciledLegacy[0]!.canonicalApplicationStatus).not.toBe('committed');
 
     const reloadRead = await store.read({
       activeLibraryGeneration: postCrashSnapshot.libraryGeneration,

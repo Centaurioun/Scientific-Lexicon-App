@@ -210,10 +210,14 @@ export function StagingCollectionsWorkspace({
     useState<StagedReconciliationDecisionKind>('skip-duplicate');
 
   // G05 RAM-only in-session AI review state (strictly excluded from termforge-review-inbox-v1 and termforge-library-v1)
-  const [ramEvaluationsByRowId, setRamEvaluationsByRowId] = useState<
+  // Scoped by `${collectionId}::${collectionGeneration}::${rowId}` so rows in different collections never collide (Task D).
+  const [ramEvaluationsByScopedKey, setRamEvaluationsByScopedKey] = useState<
     ReadonlyMap<string, SharedReviewTargetEvaluation>
   >(new Map());
   const [ramCoveredCoverageKeys, setRamCoveredCoverageKeys] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const [ramCoveredFieldKeys, setRamCoveredFieldKeys] = useState<ReadonlySet<string>>(
     new Set(),
   );
   const [editingAiProposalId, setEditingAiProposalId] = useState<string | null>(null);
@@ -228,11 +232,24 @@ export function StagingCollectionsWorkspace({
   const activeCollectionIdRef = useRef(activeCollectionId);
   activeCollectionIdRef.current = activeCollectionId;
   const mutationEpochRef = useRef(0);
+  const executionEpochRef = useRef(0);
 
   const activeCollection = useMemo(
     () => collections.find((c) => c.collectionId === activeCollectionId) ?? null,
     [collections, activeCollectionId],
   );
+
+  const ramEvaluationsByRowId = useMemo(() => {
+    const map = new Map<string, SharedReviewTargetEvaluation>();
+    if (!activeCollection) return map;
+    const prefix = `${activeCollection.collectionId}::${activeCollection.collectionGeneration}::`;
+    for (const [key, ev] of ramEvaluationsByScopedKey.entries()) {
+      if (key.startsWith(prefix)) {
+        map.set(ev.identity.targetId, ev);
+      }
+    }
+    return map;
+  }, [activeCollection, ramEvaluationsByScopedKey]);
 
   const usageStats: StagingStoreUsageStats = useMemo(
     () => computeUsageStats(collections),
@@ -356,6 +373,7 @@ export function StagingCollectionsWorkspace({
       readonly writeMode: StagingSaveWriteMode;
       readonly capturedMode: StagingPersistenceMode;
       readonly capturedMutationEpoch: number;
+      readonly coordinationLockHeld?: boolean;
     }): Promise<boolean> => {
       if (
         mutationEpochRef.current !== params.capturedMutationEpoch ||
@@ -392,6 +410,7 @@ export function StagingCollectionsWorkspace({
         expectedCollectionGeneration: params.expectedCollectionGeneration,
         writeMode: params.writeMode,
         collection: params.nextCol,
+        coordinationLockHeld: params.coordinationLockHeld,
       });
       if (!res.ok) {
         if (
@@ -623,8 +642,9 @@ export function StagingCollectionsWorkspace({
     setSelectedRowId(null);
     setCheckedRowIds(new Set());
     setImportPreview(null);
-    setRamEvaluationsByRowId(new Map());
+    setRamEvaluationsByScopedKey(new Map());
     setRamCoveredCoverageKeys(new Set());
+    setRamCoveredFieldKeys(new Set());
     setEditingAiProposalId(null);
     setStatusNotice(
       tr
@@ -1265,11 +1285,15 @@ export function StagingCollectionsWorkspace({
     (
       nextEvaluations: readonly SharedReviewTargetEvaluation[],
       newlyCoveredKeys: readonly string[],
+      newlyCoveredFieldKeys: readonly string[] = [],
     ) => {
-      setRamEvaluationsByRowId((prev) => {
+      setRamEvaluationsByScopedKey((prev) => {
         const next = new Map(prev);
         for (const ev of nextEvaluations) {
-          next.set(ev.identity.targetId, ev);
+          const colId = ev.identity.sourceRunId ?? activeCollection?.collectionId ?? 'unknown';
+          const colGen =
+            ev.identity.sourceTextDigest ?? activeCollection?.collectionGeneration ?? 'unknown';
+          next.set(`${colId}::${colGen}::${ev.identity.targetId}`, ev);
         }
         return next;
       });
@@ -1280,16 +1304,49 @@ export function StagingCollectionsWorkspace({
           return next;
         });
       }
+      if (newlyCoveredFieldKeys.length > 0) {
+        setRamCoveredFieldKeys((prev) => {
+          const next = new Set(prev);
+          for (const k of newlyCoveredFieldKeys) next.add(k);
+          return next;
+        });
+      }
     },
-    [],
+    [activeCollection?.collectionId, activeCollection?.collectionGeneration],
   );
 
   const handleClearRamEvaluations = useCallback(() => {
-    setRamEvaluationsByRowId(new Map());
-    setRamCoveredCoverageKeys(new Set());
+    if (activeCollection) {
+      const prefix = `${activeCollection.collectionId}::${activeCollection.collectionGeneration}::`;
+      setRamEvaluationsByScopedKey((prev) => {
+        const next = new Map(prev);
+        for (const k of Array.from(next.keys())) {
+          if (k.startsWith(prefix)) next.delete(k);
+        }
+        return next;
+      });
+      setRamCoveredCoverageKeys((prev) => {
+        const next = new Set<string>();
+        for (const k of prev) {
+          if (!k.startsWith(`${activeCollection.collectionId}::`)) next.add(k);
+        }
+        return next;
+      });
+      setRamCoveredFieldKeys((prev) => {
+        const next = new Set<string>();
+        for (const k of prev) {
+          if (!k.startsWith(`field::${activeCollection.collectionId}::`)) next.add(k);
+        }
+        return next;
+      });
+    } else {
+      setRamEvaluationsByScopedKey(new Map());
+      setRamCoveredCoverageKeys(new Set());
+      setRamCoveredFieldKeys(new Set());
+    }
     setEditingAiProposalId(null);
     setEditingAiDraftValue('');
-  }, []);
+  }, [activeCollection]);
 
   const handleRamFieldDecision = useCallback(
     (
@@ -1298,11 +1355,13 @@ export function StagingCollectionsWorkspace({
       decision: HumanFieldDecisionKind,
       editedValue?: string,
     ) => {
-      setRamEvaluationsByRowId((prev) => {
-        const current = prev.get(rowId);
+      if (!activeCollection) return;
+      const scopedKey = `${activeCollection.collectionId}::${activeCollection.collectionGeneration}::${rowId}`;
+      setRamEvaluationsByScopedKey((prev) => {
+        const current = prev.get(scopedKey);
         if (!current) return prev;
         const next = new Map(prev);
-        next.set(rowId, setFieldProposalDecision(current, proposalId, decision, editedValue));
+        next.set(scopedKey, setFieldProposalDecision(current, proposalId, decision, editedValue));
         return next;
       });
       if (editingAiProposalId === proposalId) {
@@ -1310,26 +1369,29 @@ export function StagingCollectionsWorkspace({
         setEditingAiDraftValue('');
       }
     },
-    [editingAiProposalId],
+    [activeCollection, editingAiProposalId],
   );
 
   const handleRamSuitabilityDecision = useCallback(
     (rowId: string, decision: HumanSuitabilityDecision) => {
-      setRamEvaluationsByRowId((prev) => {
-        const current = prev.get(rowId);
+      if (!activeCollection) return;
+      const scopedKey = `${activeCollection.collectionId}::${activeCollection.collectionGeneration}::${rowId}`;
+      setRamEvaluationsByScopedKey((prev) => {
+        const current = prev.get(scopedKey);
         if (!current) return prev;
         const next = new Map(prev);
-        next.set(rowId, setSuitabilityDecision(current, decision));
+        next.set(scopedKey, setSuitabilityDecision(current, decision));
         return next;
       });
     },
-    [],
+    [activeCollection],
   );
 
   const persistCollectionUpdateFromG05 = useCallback(
     async (
       nextCollection: StagingCollectionRecord,
       expectedRevision: number,
+      options?: { readonly coordinationLockHeld?: boolean },
     ): Promise<
       | { readonly ok: true; readonly collection: StagingCollectionRecord }
       | { readonly ok: false; readonly errorMessage: string }
@@ -1345,6 +1407,7 @@ export function StagingCollectionsWorkspace({
         writeMode: 'update-existing',
         capturedMode,
         capturedMutationEpoch,
+        coordinationLockHeld: options?.coordinationLockHeld,
       });
       if (!ok) {
         return {
@@ -1355,12 +1418,66 @@ export function StagingCollectionsWorkspace({
               : 'Staging collection changed concurrently while persisting promotion receipt.',
         };
       }
-      setCollections((prev) =>
-        prev.map((c) => (c.collectionId === nextCollection.collectionId ? nextCollection : c)),
-      );
+      setCollections((prev) => {
+        const updated = prev.map((c) =>
+          c.collectionId === nextCollection.collectionId ? nextCollection : c,
+        );
+        collectionsRef.current = updated;
+        return updated;
+      });
       return { ok: true, collection: nextCollection };
     },
     [persistCollectionIfSaved, tr],
+  );
+
+  const readAuthoritativeStagingStateForPromotion = useCallback(
+    async (collectionId: string) => {
+      const mode = persistenceModeRef.current;
+      if (mode === 'saved-local-collections') {
+        const store = getBrowserStagingCollectionsStore();
+        const res = await store.readAll();
+        if (!res.ok) {
+          return {
+            exists: false,
+            collection: null,
+            retentionMode: mode,
+            storeEpoch: storeEpochRef.current,
+            mutationEpoch: mutationEpochRef.current,
+            executionEpoch: executionEpochRef.current,
+          };
+        }
+        storeEpochRef.current = res.data.meta.storeEpoch;
+        const found =
+          res.data.collections.find((c) => c.collectionId === collectionId) ?? null;
+        return {
+          exists: found !== null,
+          collection: found,
+          retentionMode: res.data.meta.persistenceMode,
+          storeEpoch: res.data.meta.storeEpoch,
+          mutationEpoch: mutationEpochRef.current,
+          executionEpoch: executionEpochRef.current,
+        };
+      }
+      const found =
+        collectionsRef.current.find((c) => c.collectionId === collectionId) ?? null;
+      return {
+        exists: found !== null,
+        collection: found,
+        retentionMode: mode,
+        storeEpoch: storeEpochRef.current,
+        mutationEpoch: mutationEpochRef.current,
+        executionEpoch: executionEpochRef.current,
+      };
+    },
+    [],
+  );
+
+  const withPromotionCoordinationLock = useCallback(
+    <T,>(fn: () => Promise<T>): Promise<T> => {
+      const store = getBrowserStagingCollectionsStore();
+      return store.withCoordinationLock(fn);
+    },
+    [],
   );
 
   // Automatically recover any interrupted pendingPromotionManifest from canonical audit on load
@@ -3471,9 +3588,12 @@ export function StagingCollectionsWorkspace({
                                               fp.humanDecision === 'accept' ||
                                               fp.humanDecision === 'edit'
                                                 ? 'tag tag-accent'
-                                                : fp.humanDecision === 'reject'
-                                                  ? 'tag tag-danger'
-                                                  : 'tag'
+                                                : fp.humanDecision === 'keep-original'
+                                                  ? 'tag tag-indigo'
+                                                  : fp.humanDecision === 'reject' ||
+                                                      fp.humanDecision === 'exclude'
+                                                    ? 'tag tag-danger'
+                                                    : 'tag'
                                             }
                                           >
                                             {getHumanDecisionLabel(fp.humanDecision, locale)}
@@ -3551,6 +3671,22 @@ export function StagingCollectionsWorkspace({
                                               }
                                             >
                                               {tr ? 'Kabul Et' : 'Accept'}
+                                            </button>
+                                          )}
+                                          {fp.originalValue && (
+                                            <button
+                                              type="button"
+                                              className="btn btn-sm"
+                                              data-testid={`staging-ai-field-keep-original-${fp.fieldKind}`}
+                                              onClick={() =>
+                                                handleRamFieldDecision(
+                                                  selectedEntry.row.rowId,
+                                                  fp.proposalId,
+                                                  'keep-original',
+                                                )
+                                              }
+                                            >
+                                              {tr ? 'Özgünü Koru' : 'Keep Original'}
                                             </button>
                                           )}
                                           <button
@@ -3707,8 +3843,17 @@ export function StagingCollectionsWorkspace({
               currentPageRowIds={currentPageRowIdsSet}
               filteredRowIds={filteredRowIdsSet}
               disabled={disabled}
+              persistenceMode={persistenceMode}
+              storeEpoch={storeEpoch}
+              getMutationEpoch={() => mutationEpochRef.current}
+              getExecutionEpoch={() => executionEpochRef.current}
+              readAuthoritativeCollectionState={() =>
+                readAuthoritativeStagingStateForPromotion(activeCollection.collectionId)
+              }
+              withCoordinationLock={withPromotionCoordinationLock}
               ramEvaluationsByRowId={ramEvaluationsByRowId}
               ramCoveredCoverageKeys={ramCoveredCoverageKeys}
+              ramCoveredFieldKeys={ramCoveredFieldKeys}
               onUpsertRamEvaluations={handleUpsertRamEvaluations}
               onClearRamEvaluations={handleClearRamEvaluations}
               onPersistCollectionUpdate={persistCollectionUpdateFromG05}

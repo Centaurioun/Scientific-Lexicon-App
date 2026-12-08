@@ -38,6 +38,7 @@ import type { ExpressionRole, LanguageTag, LibrarySnapshot } from '@/domain/sche
 import {
   STANDARD_ENRICHMENT_FIELD_KINDS,
   type FieldAbstentionReason,
+  type FieldCoverageOrigin,
   type FieldProposal,
   type ReviewFieldKind,
   type ReviewObjective,
@@ -146,17 +147,19 @@ function resolveStagingRowDisplaySurface(row: StagedCollectionRow): string {
 
 /**
  * Computes a deterministic per-row AI coverage identity bound to:
- * - staged row working + original content digest (`rowWorkingDigest`)
- * - collection generation + source mapping digest
+ * - collectionId + collectionGeneration
+ * - staged row identity + working/original content digest (`rowWorkingDigest`)
+ * - sourceId + source mapping digest
  * - canonical libraryGeneration + matched primary target conceptId & revision
- * - objective, sorted requested fields, providerId, and modelId
+ * - objective, deepReview, sorted requested fields, providerId, and modelId
  *
- * Notice: unrelated edits in OTHER rows bump `collectionRevision` without
- * invalidating unchanged already-covered rows, while editing THIS row, its
- * mapping, the matched canonical concept, objective, fields, or provider/model
- * immediately invalidates coverage so stale proposals are never reused!
+ * Unrelated edits in OTHER rows bump `collectionRevision` without invalidating
+ * unchanged already-covered rows, while editing THIS row, its collection, its
+ * source mapping, the matched canonical concept revision, objective, deepReview,
+ * requested fields, or provider/model immediately invalidates coverage.
  */
 export function computeStagingAiCoverageKey(params: {
+  readonly collectionId?: string;
   readonly row: StagedCollectionRow;
   readonly rowWorkingDigest?: string;
   readonly collectionGeneration: string;
@@ -165,6 +168,7 @@ export function computeStagingAiCoverageKey(params: {
   readonly matchedConceptId?: string | null;
   readonly matchedConceptRevision?: number | null;
   readonly objective: ReviewObjective;
+  readonly deepReview?: boolean;
   readonly requestedFields: readonly ReviewFieldKind[];
   readonly providerId: DiscoverAiProviderId;
   readonly modelId: string;
@@ -176,15 +180,59 @@ export function computeStagingAiCoverageKey(params: {
   );
   const sortedFields = [...fields].sort().join(',');
   return [
+    params.collectionId ?? 'no-collection',
     params.collectionGeneration,
     params.row.rowId,
     rowDigest,
+    params.row.sourceId,
     params.mappingDigest ?? 'no-map',
     params.libraryGeneration,
     params.matchedConceptId ?? 'no-concept',
     params.matchedConceptRevision ?? 'no-rev',
     params.objective,
+    params.deepReview ? 'deep' : 'standard',
     sortedFields,
+    params.providerId,
+    params.modelId.trim() || 'default',
+  ].join('::');
+}
+
+/**
+ * Computes a per-field coverage identity separate from the aggregate requested
+ * field set so partial responses (e.g. 3/5 fields covered, 2/5 omitted) can
+ * preserve valid covered fields and request only remaining uncovered fields on
+ * follow-up review without invalidating unaffected rows or collections.
+ */
+export function computeStagingAiFieldCoverageKey(params: {
+  readonly collectionId?: string;
+  readonly row: StagedCollectionRow;
+  readonly rowWorkingDigest?: string;
+  readonly collectionGeneration: string;
+  readonly mappingDigest?: string;
+  readonly libraryGeneration: string;
+  readonly matchedConceptId?: string | null;
+  readonly matchedConceptRevision?: number | null;
+  readonly objective: ReviewObjective;
+  readonly deepReview?: boolean;
+  readonly fieldKind: ReviewFieldKind;
+  readonly providerId: DiscoverAiProviderId;
+  readonly modelId: string;
+}): string {
+  const rowDigest = params.rowWorkingDigest ?? computeStagedRowWorkingDigestSync(params.row);
+  return [
+    'field',
+    params.collectionId ?? 'no-collection',
+    params.collectionGeneration,
+    params.row.rowId,
+    rowDigest,
+    params.row.sourceId,
+    params.mappingDigest ?? 'no-map',
+    params.libraryGeneration,
+    params.matchedConceptId ?? 'no-concept',
+    params.matchedConceptRevision ?? 'no-rev',
+    params.objective,
+    params.deepReview ? 'deep' : 'standard',
+    params.fieldKind,
     params.providerId,
     params.modelId.trim() || 'default',
   ].join('::');
@@ -285,6 +333,7 @@ export function selectStagingAiReviewScope(params: {
   readonly snapshot: LibrarySnapshot;
   readonly scopeMode: StagingAiReviewScopeMode;
   readonly objective: ReviewObjective;
+  readonly deepReview?: boolean;
   readonly requestedFields?: readonly ReviewFieldKind[];
   readonly providerId: DiscoverAiProviderId;
   readonly modelId: string;
@@ -293,12 +342,14 @@ export function selectStagingAiReviewScope(params: {
   readonly filteredRowIds?: ReadonlySet<string>;
   readonly excludeAlreadyCovered?: boolean;
   readonly coveredCoverageKeys?: ReadonlySet<string>;
+  readonly coveredFieldKeys?: ReadonlySet<string>;
   readonly maxCount?: number;
 }): StagingAiScopeSelectionResult {
   const effectiveFields = resolveRequestedFieldsForStagingObjective(
     params.objective,
     params.requestedFields,
   );
+  const deepReview = Boolean(params.deepReview);
   const sourcesById = new Map(params.collection.sources.map((s) => [s.sourceId, s]));
   const rowsById = params.reconciliationReport.rowsById;
 
@@ -338,6 +389,7 @@ export function selectStagingAiReviewScope(params: {
         (m) => m.conceptId === rec.primaryTargetConceptId,
       ) ?? rec.canonicalMatches[0];
     const coverageKey = computeStagingAiCoverageKey({
+      collectionId: params.collection.collectionId,
       row,
       rowWorkingDigest,
       collectionGeneration: params.collection.collectionGeneration,
@@ -346,6 +398,7 @@ export function selectStagingAiReviewScope(params: {
       matchedConceptId: rec.primaryTargetConceptId,
       matchedConceptRevision: primaryMatch?.conceptRevision ?? null,
       objective: params.objective,
+      deepReview,
       requestedFields: effectiveFields,
       providerId: params.providerId,
       modelId: params.modelId,
@@ -359,12 +412,46 @@ export function selectStagingAiReviewScope(params: {
       continue;
     }
 
+    let targetRequestedFields: readonly ReviewFieldKind[] = effectiveFields;
+    if (
+      params.excludeAlreadyCovered !== false &&
+      params.coveredFieldKeys &&
+      params.coveredFieldKeys.size > 0 &&
+      effectiveFields.length > 0
+    ) {
+      const remaining = effectiveFields.filter(
+        (fieldKind) =>
+          !params.coveredFieldKeys!.has(
+            computeStagingAiFieldCoverageKey({
+              collectionId: params.collection.collectionId,
+              row,
+              rowWorkingDigest,
+              collectionGeneration: params.collection.collectionGeneration,
+              mappingDigest: src?.mappingDigest,
+              libraryGeneration: params.snapshot.libraryGeneration,
+              matchedConceptId: rec.primaryTargetConceptId,
+              matchedConceptRevision: primaryMatch?.conceptRevision ?? null,
+              objective: params.objective,
+              deepReview,
+              fieldKind,
+              providerId: params.providerId,
+              modelId: params.modelId,
+            }),
+          ),
+      );
+      if (remaining.length === 0) {
+        alreadyCoveredExcludedCount += 1;
+        continue;
+      }
+      targetRequestedFields = remaining;
+    }
+
     const { omittedCompatibleFields, outboundGapFields } =
       partitionStagingFieldsAfterLocalReconciliation({
         row,
         reconciliation: rec,
         objective: params.objective,
-        requestedFields: effectiveFields,
+        requestedFields: targetRequestedFields,
       });
 
     const sharedTargetProjection = projectStagedRowToSharedReviewTarget({
@@ -385,7 +472,7 @@ export function selectStagingAiReviewScope(params: {
       coverageKey,
       displaySurface: resolveStagingRowDisplaySurface(row),
       languageTag: inferStagingRowLanguage(row),
-      requestedFields: effectiveFields,
+      requestedFields: targetRequestedFields,
       omittedCompatibleFields,
       outboundGapFields,
       sharedTargetProjection,
@@ -1048,6 +1135,15 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       reconciliation.fieldDiffs.map((d) => [d.fieldKind, d]),
     );
 
+    const recTopLevelInjection = rec
+      ? detectPromptInjectionAttempt(`${rec.rationale ?? ''} ${rec.suitabilityRationale ?? ''}`)
+      : { detected: false };
+
+    const targetRequestedFields =
+      target.requestedFields.length > 0 && params.objective !== 'assessment-only'
+        ? target.requestedFields
+        : requestedFields;
+
     const fieldProposals: FieldProposal[] = [];
 
     const addFieldProposal = (spec: {
@@ -1061,7 +1157,7 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
     }) => {
       if (
         params.objective === 'assessment-only' ||
-        (requestedFields.length > 0 && !requestedFields.includes(spec.fieldKind))
+        (targetRequestedFields.length > 0 && !targetRequestedFields.includes(spec.fieldKind))
       ) {
         return;
       }
@@ -1071,14 +1167,16 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       const isLocalDeterministic = Boolean(params.isLocalDeterministic);
       const canonicalDiff = diffByField.get(spec.fieldKind);
       const wasCompatibleOmitted = target.omittedCompatibleFields.includes(spec.fieldKind);
+      const explicitMarkedOmitted = explicit?.abstentionReason === 'omitted-by-provider';
 
-      const wasEvaluatedByProvider =
-        isLocalDeterministic ||
-        wasCompatibleOmitted ||
-        (rec !== undefined &&
-          (!hasExplicitFieldProposalsArray ||
-            explicit !== undefined ||
-            spec.hasTopLevelSignal));
+      // Task D: NEVER assume a field was reviewed merely because the target
+      // appeared in the response without a fieldProposals array. Require an
+      // explicit fieldProposals entry OR a non-empty top-level suggestion.
+      const wasEvaluatedByExternalProvider =
+        !isLocalDeterministic &&
+        rec !== undefined &&
+        !explicitMarkedOmitted &&
+        (explicit !== undefined || spec.hasTopLevelSignal);
 
       const rawCandidate =
         explicit?.proposedValue !== undefined
@@ -1092,6 +1190,9 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       const injectionCheck = detectPromptInjectionAttempt(
         `${trimmedCandidate ?? ''} ${explicit?.rationale ?? ''}`,
       );
+      const isBlockedInvalid =
+        !isLocalDeterministic && (injectionCheck.detected || recTopLevelInjection.detected);
+
       const notationCheck = verifyProtectedScientificNotation({
         originalSurface: spec.workingValue ?? target.displaySurface,
         proposedSurface: trimmedCandidate,
@@ -1127,22 +1228,36 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
         canonicalDiff?.status === 'conflict'
           ? `Canonical "${canonicalExisting}" differs from staged working "${spec.workingValue}".`
           : undefined;
-      let coveredByReview = wasEvaluatedByProvider;
+      let coveredByReview = false;
+      let coverageOrigin: FieldCoverageOrigin = 'omitted';
       let status: FieldProposal['status'];
 
-      if (!wasEvaluatedByProvider) {
+      if (isLocalDeterministic) {
+        coverageOrigin = 'local-deterministic';
         proposedValue = null;
-        abstentionReason = 'omitted-by-provider';
-        coveredByReview = false;
-        status = 'unreviewed';
-      } else if (injectionCheck.detected) {
+        if (hasWorking && !hasConflict) {
+          coveredByReview = true;
+          status = 'kept-existing';
+        } else if (wasCompatibleOmitted && params.objective === 'fill-missing' && !hasConflict) {
+          coveredByReview = true;
+          status = 'kept-existing';
+        } else {
+          coveredByReview = false;
+          abstentionReason = abstentionReason ?? 'unknown';
+          status = hasConflict ? 'conflict-flagged' : 'abstained';
+        }
+      } else if (isBlockedInvalid) {
+        coverageOrigin = 'invalid-blocked';
         proposedValue = null;
         abstentionReason = 'insufficient-evidence';
+        coveredByReview = false;
         hasConflict = true;
         conflictReason =
           'Proposal blocked: untrusted prompt-injection pattern detected in AI output.';
         status = 'conflict-flagged';
       } else if (wasCompatibleOmitted && params.objective === 'fill-missing') {
+        coverageOrigin = 'locally-verified-compatible';
+        coveredByReview = true;
         proposedValue = null;
         if (trimmedCandidate !== null && !isSameAsWorking && !isSameAsCanonical) {
           hasConflict = true;
@@ -1153,41 +1268,49 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
         } else {
           status = 'kept-existing';
         }
-      } else if (hasWorking && params.objective === 'fill-missing') {
+      } else if (!wasEvaluatedByExternalProvider) {
+        coverageOrigin = 'omitted';
         proposedValue = null;
-        if (trimmedCandidate !== null && !isSameAsWorking) {
-          hasConflict = true;
-          conflictReason = notationCheck.hasViolation
-            ? notationCheck.reason
-            : `Working value "${spec.workingValue}" preserved in fill-missing mode (provider suggested "${trimmedCandidate}").`;
-          status = 'conflict-flagged';
-        } else if (hasConflict) {
-          status = 'conflict-flagged';
-        } else {
-          status = 'kept-existing';
-        }
-      } else if (isSameAsCanonical || isSameAsWorking) {
-        proposedValue = null;
-        status = 'kept-existing';
-      } else if ((hasWorking || canonicalExisting !== null) && trimmedCandidate !== null) {
-        hasConflict = true;
-        conflictReason =
-          row.isProtectedNotation || notationCheck.hasViolation
-            ? notationCheck.reason ??
-              `Protected scientific notation present; confirm before replacing "${effectiveOriginal}".`
-            : `Existing value "${effectiveOriginal}" differs from AI proposal "${trimmedCandidate}"; decide explicitly.`;
-        status = 'conflict-flagged';
-      } else if (!trimmedCandidate) {
-        if (hasWorking && !hasConflict) {
-          status = 'kept-existing';
-        } else {
-          abstentionReason =
-            abstentionReason ??
-            (isLocalDeterministic ? 'unknown' : 'insufficient-evidence');
-          status = hasConflict ? 'conflict-flagged' : 'abstained';
-        }
+        abstentionReason = 'omitted-by-provider';
+        coveredByReview = false;
+        status = 'unreviewed';
       } else {
-        status = hasConflict ? 'conflict-flagged' : 'proposed';
+        coverageOrigin = 'ai-reviewed';
+        coveredByReview = true;
+        if (hasWorking && params.objective === 'fill-missing') {
+          proposedValue = null;
+          if (trimmedCandidate !== null && !isSameAsWorking) {
+            hasConflict = true;
+            conflictReason = notationCheck.hasViolation
+              ? notationCheck.reason
+              : `Working value "${spec.workingValue}" preserved in fill-missing mode (provider suggested "${trimmedCandidate}").`;
+            status = 'conflict-flagged';
+          } else if (hasConflict) {
+            status = 'conflict-flagged';
+          } else {
+            status = 'kept-existing';
+          }
+        } else if (isSameAsCanonical || isSameAsWorking) {
+          proposedValue = null;
+          status = 'kept-existing';
+        } else if ((hasWorking || canonicalExisting !== null) && trimmedCandidate !== null) {
+          hasConflict = true;
+          conflictReason =
+            row.isProtectedNotation || notationCheck.hasViolation
+              ? notationCheck.reason ??
+                `Protected scientific notation present; confirm before replacing "${effectiveOriginal}".`
+              : `Existing value "${effectiveOriginal}" differs from AI proposal "${trimmedCandidate}"; decide explicitly.`;
+          status = 'conflict-flagged';
+        } else if (!trimmedCandidate) {
+          if (hasWorking && !hasConflict && explicit?.abstentionReason === undefined) {
+            status = 'kept-existing';
+          } else {
+            abstentionReason = abstentionReason ?? 'insufficient-evidence';
+            status = hasConflict ? 'conflict-flagged' : 'abstained';
+          }
+        } else {
+          status = hasConflict ? 'conflict-flagged' : 'proposed';
+        }
       }
 
       if (
@@ -1211,6 +1334,7 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
         proposedValue,
         status,
         coveredByReview,
+        coverageOrigin,
         abstentionReason,
         rationale:
           explicit?.rationale ||
@@ -1241,7 +1365,9 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       expressionRole: primaryMatch?.canonicalEnExpressions.length ? 'alternative' : 'preferred',
       workingValue: row.workingValues.enExpression?.trim() || null,
       rawProposedValue: rec?.suggestedEnExpression,
-      hasTopLevelSignal: typeof rec?.suggestedEnExpression === 'string',
+      hasTopLevelSignal:
+        typeof rec?.suggestedEnExpression === 'string' &&
+        rec.suggestedEnExpression.trim().length > 0,
     });
 
     addFieldProposal({
@@ -1251,7 +1377,9 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       expressionRole: primaryMatch?.canonicalTrExpressions.length ? 'alternative' : 'preferred',
       workingValue: row.workingValues.trExpression?.trim() || null,
       rawProposedValue: rec?.suggestedTrExpression,
-      hasTopLevelSignal: typeof rec?.suggestedTrExpression === 'string',
+      hasTopLevelSignal:
+        typeof rec?.suggestedTrExpression === 'string' &&
+        rec.suggestedTrExpression.trim().length > 0,
     });
 
     addFieldProposal({
@@ -1261,7 +1389,9 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       expressionRole: 'abbreviation',
       workingValue: row.workingValues.abbreviation?.trim() || null,
       rawProposedValue: rec?.suggestedAbbreviation,
-      hasTopLevelSignal: typeof rec?.suggestedAbbreviation === 'string',
+      hasTopLevelSignal:
+        typeof rec?.suggestedAbbreviation === 'string' &&
+        rec.suggestedAbbreviation.trim().length > 0,
     });
 
     addFieldProposal({
@@ -1269,7 +1399,9 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       fieldLabel: 'Subject Field',
       workingValue: row.workingValues.subjectField?.trim() || null,
       rawProposedValue: rec?.suggestedSubjectField,
-      hasTopLevelSignal: typeof rec?.suggestedSubjectField === 'string',
+      hasTopLevelSignal:
+        typeof rec?.suggestedSubjectField === 'string' &&
+        rec.suggestedSubjectField.trim().length > 0,
     });
 
     addFieldProposal({
@@ -1278,14 +1410,24 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       languageTag: target.languageTag,
       workingValue: row.workingValues.definition?.trim() || null,
       rawProposedValue: rec?.suggestedDefinition,
-      hasTopLevelSignal: typeof rec?.suggestedDefinition === 'string',
+      hasTopLevelSignal:
+        typeof rec?.suggestedDefinition === 'string' &&
+        rec.suggestedDefinition.trim().length > 0,
     });
 
     const coverage = computeFieldCoverageSummary(
       fieldProposals,
       params.objective,
-      requestedFields,
+      targetRequestedFields,
     );
+
+    // An omitted target (rec === undefined) in an external/manual AI run is
+    // NEVER fully covered — even for assessment-only or locally-compatible rows.
+    const isTargetGrounded = Boolean(params.isLocalDeterministic) || rec !== undefined;
+    const isFullyFieldCovered =
+      isTargetGrounded &&
+      !recTopLevelInjection.detected &&
+      coverage.isFullyFieldCovered;
 
     evaluations.push({
       identity: {
@@ -1329,7 +1471,7 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       requestedFields: coverage.requestedFields,
       coveredFields: coverage.coveredFields,
       uncoveredFields: coverage.uncoveredFields,
-      isFullyFieldCovered: coverage.isFullyFieldCovered,
+      isFullyFieldCovered,
       hasAnyConflict: fieldProposals.some((fp) => fp.hasConflict),
       isProtected:
         row.isProtectedNotation ||
@@ -1342,6 +1484,208 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
   }
 
   return evaluations;
+}
+
+export interface StagingAiPerTargetCoverageSummary {
+  readonly targetId: string;
+  readonly wasGrounded: boolean;
+  readonly requestedCount: number;
+  readonly aiReviewedCount: number;
+  readonly locallyCompatibleCount: number;
+  readonly localDeterministicCount: number;
+  readonly omittedCount: number;
+  readonly invalidBlockedCount: number;
+  readonly isFullyFieldCovered: boolean;
+}
+
+export interface StagingAiReviewCoverageSummary {
+  readonly totalTargets: number;
+  readonly groundedTargets: number;
+  readonly omittedTargets: number;
+  readonly fullyCoveredTargets: number;
+  readonly partialTargets: number;
+  readonly requestedFieldCount: number;
+  readonly aiReviewedFieldCount: number;
+  readonly locallyCompatibleFieldCount: number;
+  readonly localDeterministicFieldCount: number;
+  readonly omittedFieldCount: number;
+  readonly invalidBlockedFieldCount: number;
+  readonly reviewCompleteness: 'complete' | 'partial' | 'unreviewed';
+  readonly perTarget: readonly StagingAiPerTargetCoverageSummary[];
+}
+
+/**
+ * Produces a truthful field-level coverage summary distinguishing AI-reviewed,
+ * locally verified compatible, local deterministic, omitted, and invalid-blocked
+ * fields so UI and callers never equate packet completion with full review.
+ */
+export function summarizeStagingAiReviewCoverage(
+  evaluations: readonly SharedReviewTargetEvaluation[],
+): StagingAiReviewCoverageSummary {
+  let groundedTargets = 0;
+  let omittedTargets = 0;
+  let fullyCoveredTargets = 0;
+  let partialTargets = 0;
+  let requestedFieldCount = 0;
+  let aiReviewedFieldCount = 0;
+  let locallyCompatibleFieldCount = 0;
+  let localDeterministicFieldCount = 0;
+  let omittedFieldCount = 0;
+  let invalidBlockedFieldCount = 0;
+  const perTarget: StagingAiPerTargetCoverageSummary[] = [];
+
+  for (const ev of evaluations) {
+    const isLocalDet =
+      ev.fieldProposals.some((fp) => fp.coverageOrigin === 'local-deterministic') ||
+      ev.modelId === 'g04-local-reconciler-v1';
+    const wasGrounded = isLocalDet || ev.sourceRecommendation !== undefined;
+    if (wasGrounded) groundedTargets += 1;
+    else omittedTargets += 1;
+
+    let aiCount = 0;
+    let localCompatCount = 0;
+    let localDetCount = 0;
+    let omittedCount = 0;
+    let invalidCount = 0;
+
+    for (const fp of ev.fieldProposals) {
+      if (fp.coverageOrigin === 'ai-reviewed') aiCount += 1;
+      else if (fp.coverageOrigin === 'locally-verified-compatible') localCompatCount += 1;
+      else if (fp.coverageOrigin === 'local-deterministic') localDetCount += 1;
+      else if (fp.coverageOrigin === 'invalid-blocked') invalidCount += 1;
+      else omittedCount += 1;
+    }
+
+    const reqCount = ev.requestedFields?.length ?? 0;
+    requestedFieldCount += reqCount;
+    aiReviewedFieldCount += aiCount;
+    locallyCompatibleFieldCount += localCompatCount;
+    localDeterministicFieldCount += localDetCount;
+    omittedFieldCount += omittedCount;
+    invalidBlockedFieldCount += invalidCount;
+
+    const isFullyCovered = ev.isFullyFieldCovered === true;
+    if (isFullyCovered) {
+      fullyCoveredTargets += 1;
+    } else if (wasGrounded || aiCount > 0 || localCompatCount > 0) {
+      partialTargets += 1;
+    }
+
+    perTarget.push({
+      targetId: ev.identity.targetId,
+      wasGrounded,
+      requestedCount: reqCount,
+      aiReviewedCount: aiCount,
+      locallyCompatibleCount: localCompatCount,
+      localDeterministicCount: localDetCount,
+      omittedCount,
+      invalidBlockedCount: invalidCount,
+      isFullyFieldCovered: isFullyCovered,
+    });
+  }
+
+  let reviewCompleteness: 'complete' | 'partial' | 'unreviewed' = 'unreviewed';
+  if (evaluations.length > 0) {
+    if (fullyCoveredTargets === evaluations.length && omittedTargets === 0) {
+      reviewCompleteness = 'complete';
+    } else if (groundedTargets > 0 || aiReviewedFieldCount > 0 || locallyCompatibleFieldCount > 0) {
+      reviewCompleteness = 'partial';
+    }
+  }
+
+  return {
+    totalTargets: evaluations.length,
+    groundedTargets,
+    omittedTargets,
+    fullyCoveredTargets,
+    partialTargets,
+    requestedFieldCount,
+    aiReviewedFieldCount,
+    locallyCompatibleFieldCount,
+    localDeterministicFieldCount,
+    omittedFieldCount,
+    invalidBlockedFieldCount,
+    reviewCompleteness,
+    perTarget,
+  };
+}
+
+/**
+ * Collects verified aggregate and per-field coverage keys from grounded
+ * external/manual AI evaluations ONLY:
+ * - Never marks omitted targets or omitted/invalid-blocked fields as covered.
+ * - Never treats local deterministic runs as covering external AI providers.
+ * - Emits aggregate target coverage key ONLY when grounded and fully covered.
+ */
+export function collectVerifiedStagingAiCoverageKeys(params: {
+  readonly targets: readonly StagingAiReviewTarget[];
+  readonly evaluations: readonly SharedReviewTargetEvaluation[];
+  readonly libraryGeneration: string;
+  readonly objective: ReviewObjective;
+  readonly deepReview: boolean;
+  readonly providerId: DiscoverAiProviderId;
+  readonly modelId: string;
+}): {
+  readonly coveredTargetKeys: readonly string[];
+  readonly coveredFieldKeys: readonly string[];
+} {
+  const evalByRowId = new Map(params.evaluations.map((e) => [e.identity.targetId, e]));
+  const coveredTargetKeys: string[] = [];
+  const coveredFieldKeys: string[] = [];
+
+  for (const target of params.targets) {
+    const ev = evalByRowId.get(target.row.rowId);
+    if (!ev) continue;
+    // Never mark local deterministic runs or ungrounded/omitted targets as AI-covered
+    if (!ev.sourceRecommendation) continue;
+    if (ev.fieldProposals.some((fp) => fp.coverageOrigin === 'local-deterministic')) {
+      continue;
+    }
+
+    const primaryMatch =
+      target.reconciliation.canonicalMatches.find(
+        (m) => m.conceptId === target.reconciliation.primaryTargetConceptId,
+      ) ?? target.reconciliation.canonicalMatches[0];
+
+    for (const fp of ev.fieldProposals) {
+      if (
+        fp.coveredByReview &&
+        (fp.coverageOrigin === 'ai-reviewed' ||
+          fp.coverageOrigin === 'locally-verified-compatible')
+      ) {
+        coveredFieldKeys.push(
+          computeStagingAiFieldCoverageKey({
+            collectionId: target.collectionId,
+            row: target.row,
+            rowWorkingDigest: target.rowWorkingDigest,
+            collectionGeneration: target.collectionGeneration,
+            mappingDigest: target.sourceReceipt?.mappingDigest,
+            libraryGeneration: params.libraryGeneration,
+            matchedConceptId: target.reconciliation.primaryTargetConceptId,
+            matchedConceptRevision: primaryMatch?.conceptRevision ?? null,
+            objective: params.objective,
+            deepReview: params.deepReview,
+            fieldKind: fp.fieldKind,
+            providerId: params.providerId,
+            modelId: params.modelId,
+          }),
+        );
+      }
+    }
+
+    const hasUncoveredOrInvalidField = ev.fieldProposals.some(
+      (fp) =>
+        !fp.coveredByReview ||
+        fp.coverageOrigin === 'omitted' ||
+        fp.coverageOrigin === 'invalid-blocked' ||
+        fp.coverageOrigin === 'local-deterministic',
+    );
+    if (ev.isFullyFieldCovered && !hasUncoveredOrInvalidField) {
+      coveredTargetKeys.push(target.coverageKey);
+    }
+  }
+
+  return { coveredTargetKeys, coveredFieldKeys };
 }
 
 /**

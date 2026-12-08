@@ -29,6 +29,7 @@ import {
   type StagingCollectionColumnMapping,
   type StagingCollectionExportEnvelopeV1,
   type StagingCollectionRecord,
+  type StagingExpectedCanonicalOpSpec,
   type StagingFieldValues,
   type StagingPendingPromotionBatchSpec,
   type StagingPendingPromotionManifest,
@@ -43,6 +44,10 @@ import {
 } from '@/domain/staging-collections';
 import type { ReviewFieldKind } from '@/domain/shared-terminology-review';
 import type { StagingRowIssue } from '@/domain/staging-mapping';
+import {
+  buildStagingGlobalLockKey,
+  withStagingCoordinationLock,
+} from './staging-coordination-lock';
 
 export type StagingStoreResult<T> =
   | { readonly ok: true; readonly data: T }
@@ -77,17 +82,20 @@ export type StagingSaveWriteMode = 'create-only' | 'update-existing';
 
 export interface StagingCollectionsStorePort {
   readAll(): Promise<StagingStoreResult<StagingStoreReadSnapshot>>;
+  withCoordinationLock?<T>(fn: () => Promise<T>): Promise<T>;
   setPersistenceMode(params: {
     readonly mode: StagingPersistenceMode;
     readonly expectedStoreEpoch?: number;
     readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<StagingStoreResult<StagingStoreMeta>>;
   enableSavedModeWithCollections(params: {
     readonly collections: readonly StagingCollectionRecord[];
     readonly expectedStoreEpoch?: number;
     readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly meta: StagingStoreMeta;
@@ -101,6 +109,7 @@ export interface StagingCollectionsStorePort {
     readonly writeMode?: StagingSaveWriteMode;
     readonly collection: StagingCollectionRecord;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly storeEpoch: number;
@@ -112,8 +121,12 @@ export interface StagingCollectionsStorePort {
     readonly expectedStoreEpoch: number;
     readonly collectionId: string;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<StagingStoreResult<{ readonly storeEpoch: number; readonly deleted: boolean }>>;
-  clearAll(nowIso?: string): Promise<StagingStoreResult<StagingStoreMeta>>;
+  clearAll(
+    nowIso?: string,
+    options?: { readonly coordinationLockHeld?: boolean },
+  ): Promise<StagingStoreResult<StagingStoreMeta>>;
   restoreCollections(params: {
     readonly expectedStoreEpoch: number;
     readonly collections: readonly StagingCollectionRecord[];
@@ -1149,6 +1162,69 @@ export function validateAndBuildAllowlistedCollection(
     }
   }
 
+  const validateExpectedOpsList = (
+    rawList: unknown,
+    contextLabel: string,
+  ): StagingStoreResult<StagingExpectedCanonicalOpSpec[]> => {
+    if (!Array.isArray(rawList) || rawList.length === 0 || rawList.length > 250) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `${contextLabel} expectedOps must be a bounded non-empty array of at most 250 ops.`,
+      };
+    }
+    const parsed: StagingExpectedCanonicalOpSpec[] = [];
+    for (const rawOp of rawList) {
+      if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `${contextLabel} expectedOps entry must be an object.`,
+        };
+      }
+      const o = rawOp as Record<string, unknown>;
+      if (
+        !isNonEmptyString(o.opId, 200) ||
+        !isNonEmptyString(o.kind, 80) ||
+        !Array.isArray(o.recordIds) ||
+        o.recordIds.length === 0 ||
+        o.recordIds.length > 64 ||
+        !o.recordIds.every((rid) => isNonEmptyString(rid, 200))
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `${contextLabel} expectedOps entry has invalid opId, kind, or recordIds.`,
+        };
+      }
+      if (o.rowId !== undefined && !isNonEmptyString(o.rowId, 160)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `${contextLabel} expectedOps entry has invalid rowId.`,
+        };
+      }
+      if (
+        o.fieldKind !== undefined &&
+        (typeof o.fieldKind !== 'string' || !VALID_FIELD_KINDS.has(o.fieldKind as ReviewFieldKind))
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `${contextLabel} expectedOps entry has invalid fieldKind.`,
+        };
+      }
+      parsed.push({
+        opId: o.opId,
+        kind: o.kind,
+        recordIds: [...(o.recordIds as string[])],
+        ...(o.rowId !== undefined ? { rowId: o.rowId } : {}),
+        ...(o.fieldKind !== undefined ? { fieldKind: o.fieldKind as ReviewFieldKind } : {}),
+      });
+    }
+    return { ok: true, data: parsed };
+  };
+
   let promotionReceipts: StagingPromotionBatchReceipt[] | undefined;
   if (obj.promotionReceipts !== undefined) {
     if (!Array.isArray(obj.promotionReceipts) || obj.promotionReceipts.length > 200) {
@@ -1210,6 +1286,12 @@ export function validateAndBuildAllowlistedCollection(
       }
       const opIdsRes = validateIdList(rObj.opIds, 'opIds', 250);
       if (!opIdsRes.ok) return opIdsRes;
+      let expectedOps: StagingExpectedCanonicalOpSpec[] | undefined;
+      if (rObj.expectedOps !== undefined) {
+        const expectedOpsRes = validateExpectedOpsList(rObj.expectedOps, 'Promotion receipt');
+        if (!expectedOpsRes.ok) return expectedOpsRes;
+        expectedOps = expectedOpsRes.data;
+      }
       const rowIdsRes = validateIdList(rObj.promotedRowIds, 'promotedRowIds', STAGING_LIMITS.maxRowsPerCollection);
       if (!rowIdsRes.ok) return rowIdsRes;
       const createdIdsRes = validateIdList(rObj.createdConceptIds, 'createdConceptIds', 250);
@@ -1244,6 +1326,7 @@ export function validateAndBuildAllowlistedCollection(
           ? { batchPayloadDigest: rObj.batchPayloadDigest }
           : {}),
         opIds: opIdsRes.data,
+        ...(expectedOps ? { expectedOps } : {}),
         promotedRowIds: rowIdsRes.data,
         createdConceptIds: createdIdsRes.data,
         updatedConceptIds: updatedIdsRes.data,
@@ -1275,6 +1358,7 @@ export function validateAndBuildAllowlistedCollection(
     }
     const mObj = obj.pendingPromotionManifest as Record<string, unknown>;
     if (
+      (mObj.schemaVersion !== undefined && mObj.schemaVersion !== 2) ||
       !isNonEmptyString(mObj.promotionRunId, 160) ||
       !isSha256Hex(mObj.planDigest) ||
       !isNonEmptyString(mObj.collectionGeneration, 160) ||
@@ -1332,6 +1416,10 @@ export function validateAndBuildAllowlistedCollection(
         !Number.isInteger(bObj.batchIndex) ||
         bObj.batchIndex < 1 ||
         !isSha256Hex(bObj.batchPayloadDigest) ||
+        (bObj.expectedAppliedRevision !== undefined &&
+          (typeof bObj.expectedAppliedRevision !== 'number' ||
+            !Number.isInteger(bObj.expectedAppliedRevision) ||
+            bObj.expectedAppliedRevision < 0)) ||
         !Array.isArray(bObj.rowOutcomes) ||
         bObj.rowOutcomes.length > STAGING_LIMITS.maxRowsPerCollection
       ) {
@@ -1343,6 +1431,15 @@ export function validateAndBuildAllowlistedCollection(
       }
       const opIdsRes = validateManifestIdList(bObj.opIds, 'opIds', 250);
       if (!opIdsRes.ok) return opIdsRes;
+      let expectedOps: StagingExpectedCanonicalOpSpec[] | undefined;
+      if (bObj.expectedOps !== undefined) {
+        const expectedOpsRes = validateExpectedOpsList(
+          bObj.expectedOps,
+          'pendingPromotionManifest batch',
+        );
+        if (!expectedOpsRes.ok) return expectedOpsRes;
+        expectedOps = expectedOpsRes.data;
+      }
       const rowIdsRes = validateManifestIdList(
         bObj.promotedRowIds,
         'promotedRowIds',
@@ -1387,7 +1484,11 @@ export function validateAndBuildAllowlistedCollection(
         batchId: bObj.batchId,
         batchIndex: bObj.batchIndex,
         batchPayloadDigest: bObj.batchPayloadDigest,
+        ...(bObj.expectedAppliedRevision !== undefined
+          ? { expectedAppliedRevision: bObj.expectedAppliedRevision as number }
+          : {}),
         opIds: opIdsRes.data,
+        ...(expectedOps ? { expectedOps } : {}),
         promotedRowIds: rowIdsRes.data,
         createdConceptIds: createdIdsRes.data,
         updatedConceptIds: updatedIdsRes.data,
@@ -1396,6 +1497,7 @@ export function validateAndBuildAllowlistedCollection(
     }
 
     pendingPromotionManifest = {
+      ...(mObj.schemaVersion === 2 ? { schemaVersion: 2 as const } : {}),
       promotionRunId: mObj.promotionRunId,
       planDigest: mObj.planDigest,
       collectionGeneration: mObj.collectionGeneration,
@@ -1733,12 +1835,14 @@ function defaultMeta(nowIso?: string): StagingStoreMeta {
 
 export class DexieStagingCollectionsStore implements StagingCollectionsStorePort {
   private readonly db: TermForgeStagingDexie;
+  private readonly lockKey: string;
   private readonly tabId: string;
   private channel: BroadcastChannel | null = null;
   private readonly listeners = new Set<StagingStoreSyncListener>();
 
   constructor(dbName: string = STAGING_DB_NAME) {
     this.db = new TermForgeStagingDexie(dbName);
+    this.lockKey = buildStagingGlobalLockKey(dbName);
     this.tabId =
       typeof globalThis.crypto?.randomUUID === 'function'
         ? globalThis.crypto.randomUUID()
@@ -1758,6 +1862,18 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
         this.channel = null;
       }
     }
+  }
+
+  public async withCoordinationLock<T>(fn: () => Promise<T>): Promise<T> {
+    return await withStagingCoordinationLock(this.lockKey, fn);
+  }
+
+  private async runUnderLock<T>(
+    coordinationLockHeld: boolean | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (coordinationLockHeld) return await fn();
+    return await withStagingCoordinationLock(this.lockKey, fn);
   }
 
   private emitSync(event: StagingStoreSyncPayload): void {
@@ -2043,7 +2159,9 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
     readonly expectedStoreEpoch?: number;
     readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<StagingStoreResult<StagingStoreMeta>> {
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
     if (!VALID_MODES.has(params.mode)) {
       return {
         ok: false,
@@ -2111,6 +2229,7 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
           err instanceof Error ? err.message : 'Unable to update staging persistence mode.',
       };
     }
+    });
   }
 
   async enableSavedModeWithCollections(params: {
@@ -2118,12 +2237,14 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
     readonly expectedStoreEpoch?: number;
     readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly meta: StagingStoreMeta;
       readonly usage: StagingStoreUsageStats;
     }>
   > {
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
     const validated: StagingCollectionRecord[] = [];
     const seenIds = new Set<string>();
     for (const raw of params.collections) {
@@ -2239,6 +2360,7 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
             : 'Unable to atomically persist local saved staging collections.',
       };
     }
+    });
   }
 
   async saveCollection(params: {
@@ -2248,6 +2370,7 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
     readonly writeMode?: StagingSaveWriteMode;
     readonly collection: StagingCollectionRecord;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly storeEpoch: number;
@@ -2255,6 +2378,7 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
       readonly usage: StagingStoreUsageStats;
     }>
   > {
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
     const validated = await verifyCollectionIntegrityAsync(params.collection);
     if (!validated.ok) return validated;
     const col = validated.data;
@@ -2433,13 +2557,16 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
           err instanceof Error ? err.message : 'Unable to save staging collection to IndexedDB.',
       };
     }
+    });
   }
 
   async deleteCollection(params: {
     readonly expectedStoreEpoch: number;
     readonly collectionId: string;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<StagingStoreResult<{ readonly storeEpoch: number; readonly deleted: boolean }>> {
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
     const nowIso = params.nowIso ?? new Date().toISOString();
     try {
       const outcome = await this.db.transaction(
@@ -2489,9 +2616,14 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
           err instanceof Error ? err.message : 'Unable to delete staging collection.',
       };
     }
+    });
   }
 
-  async clearAll(nowIso?: string): Promise<StagingStoreResult<StagingStoreMeta>> {
+  async clearAll(
+    nowIso?: string,
+    options?: { readonly coordinationLockHeld?: boolean },
+  ): Promise<StagingStoreResult<StagingStoreMeta>> {
+    return await this.runUnderLock(options?.coordinationLockHeld, async () => {
     const ts = nowIso ?? new Date().toISOString();
     try {
       const nextMeta = await this.db.transaction(
@@ -2524,6 +2656,7 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
         errorMessage: err instanceof Error ? err.message : 'Unable to clear staging store.',
       };
     }
+    });
   }
 
   async restoreCollections(params: {
@@ -2817,11 +2950,18 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
     return { ok: true, data: this.meta };
   }
 
+  private readonly lockKey = buildStagingGlobalLockKey(`in-memory-${Math.random().toString(36).slice(2, 10)}`);
+
+  withCoordinationLock<T>(fn: () => Promise<T>): Promise<T> {
+    return withStagingCoordinationLock(this.lockKey, fn);
+  }
+
   async enableSavedModeWithCollections(params: {
     readonly collections: readonly StagingCollectionRecord[];
     readonly expectedStoreEpoch?: number;
     readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly meta: StagingStoreMeta;

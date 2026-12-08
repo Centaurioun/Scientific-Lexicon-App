@@ -5,6 +5,8 @@ import { presentStorageNotice } from '@/features/ui-locale/controller-notice-cop
 import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { buildExpectedCanonicalOpSpecs } from '@/domain/canonical-audit-ownership';
+import type { PersistedTargetExpectedOpSpec } from '@/domain/review-inbox-persistence';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   applyChange,
@@ -591,6 +593,7 @@ export function LibraryWorkspace() {
         sourceKind: 'saved-lexicon',
         batchGroups: uncommittedBatches,
         libraryGeneration: snapshot.libraryGeneration,
+        snapshot,
       });
     }
 
@@ -661,20 +664,40 @@ export function LibraryWorkspace() {
 
         if (committedGroup && reviewInbox) {
           const committedOpIdsByTarget: Record<string, readonly string[]> = {};
+          const committedExpectedOpsByTarget: Record<
+            string,
+            readonly PersistedTargetExpectedOpSpec[]
+          > = {};
           const committedProposalIdsByTarget: Record<string, readonly string[]> = {};
+          const batchOpSpecs = buildExpectedCanonicalOpSpecs(
+            proposalToCommit.payload,
+            freshSnapshot ?? snapshot ?? undefined,
+          );
+          const opSpecById = new Map(batchOpSpecs.map((o) => [o.opId, o]));
           if (committedGroup.targetOpSpecs) {
             for (const [tid, spec] of Object.entries(committedGroup.targetOpSpecs)) {
               committedOpIdsByTarget[tid] = spec.opIds;
               committedProposalIdsByTarget[tid] = spec.proposalIds;
+              committedExpectedOpsByTarget[tid] = spec.opIds
+                .map((opId) => opSpecById.get(opId))
+                .filter((s): s is NonNullable<typeof s> => Boolean(s))
+                .map((s) => ({
+                  opId: s.opId,
+                  kind: s.kind,
+                  recordIds: [...s.recordIds],
+                }));
             }
           }
           await reviewInbox.recordCanonicalCommitReceipt({
             sourceKind: 'saved-lexicon',
             targetIds: committedGroup.targetIds,
             batchId: proposalToCommit.payload.batchId,
+            canonicalProposalDigest: proposalToCommit.digest,
+            batchTotalOpCount: proposalToCommit.payload.ops.length,
             committedRevision: result.revision,
             libraryGeneration: result.generation,
             committedOpIdsByTarget,
+            committedExpectedOpsByTarget,
             committedProposalIdsByTarget,
           });
         }

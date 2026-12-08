@@ -1,5 +1,5 @@
 import { DexieLibraryRepository } from '@/adapters/storage/dexie-library';
-import { applyChange, approveChange, proposeChange } from '@/application/library';
+import { applyChange, approveChange, approveRestore, proposeChange, restoreEmptyLibrary } from '@/application/library';
 import { createBackup, validateAnyBackup } from '@/domain/backup';
 import { canonicalJson, evaluateChangeOnSnapshot, type ChangePayload } from '@/domain/changes';
 import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
@@ -486,10 +486,66 @@ export async function runDexieStorageInvariants(dbName: string): Promise<Storage
       finalSnap.expressions.find((e) => e.id === 'e-del-2') === undefined &&
       finalSnap.provenance.find((p) => p.id === 'p-del-2') === undefined;
     const backupEnvelope = await createBackup(finalSnap);
-    const validatedBackup = await validateAnyBackup(backupEnvelope);
+    const serializedBackup = JSON.stringify(backupEnvelope);
+    const validatedBackup = await validateAnyBackup(JSON.parse(serializedBackup));
+    const isV2Backup =
+      validatedBackup.version === 2 && validatedBackup.snapshot.schemaVersion === 2;
+    const backupA1 =
+      validatedBackup.version === 2
+        ? validatedBackup.snapshot.assertions.find((a) => a.id === 'a1')
+        : undefined;
+    const backupA2 =
+      validatedBackup.version === 2
+        ? validatedBackup.snapshot.assertions.find((a) => a.id === 'a2')
+        : undefined;
+
+    // Full restore roundtrip into a fresh temporary IndexedDB database to prove
+    // revoked verification assertions survive backup export, validation, and restore intact.
+    const restoreDbName = `${dbName}-restore-roundtrip`;
+    const restoreRepo = new DexieLibraryRepository(restoreDbName);
+    let restoredAssertionsMatch = false;
+    try {
+      const restoreRes = await restoreEmptyLibrary(
+        restoreRepo,
+        validatedBackup,
+        approveRestore(validatedBackup),
+      );
+      restoreRepo.close();
+      const reopenedRestoreRepo = new DexieLibraryRepository(restoreDbName);
+      try {
+        const restoredSnap = await reopenedRestoreRepo.snapshot();
+        const restoredA1 = restoredSnap.assertions.find((a) => a.id === 'a1');
+        const restoredA2 = restoredSnap.assertions.find((a) => a.id === 'a2');
+        restoredAssertionsMatch =
+          restoreRes.status === 'applied' &&
+          canonicalJson(restoredSnap.assertions) === canonicalJson(finalSnap.assertions) &&
+          restoredA1?.status === 'revoked' &&
+          restoredA1.expressionId === 'e1' &&
+          restoredA1.revocationReason === 'Superseded by updated clinical consensus' &&
+          restoredA1.revokedAt === TS_REVOKE &&
+          restoredA2?.status === 'revoked' &&
+          restoredA2.expressionId === 'e2' &&
+          restoredA2.revocationReason === 'Immediate same-batch correction' &&
+          restoredA2.revokedAt === TS_REVOKE;
+      } finally {
+        reopenedRestoreRepo.close();
+      }
+    } finally {
+      await restoreRepo.deleteDatabaseForTest();
+    }
+
     const revokedAssertionBackupRoundtripValid =
-      validatedBackup.snapshot.assertions.find((a) => a.id === 'a1') === undefined &&
-      validatedBackup.snapshot.assertions.find((a) => a.id === 'a2')?.value === 'Alveolar bone loss';
+      isV2Backup &&
+      backupA1?.status === 'revoked' &&
+      backupA1.expressionId === 'e1' &&
+      backupA1.revocationReason === 'Superseded by updated clinical consensus' &&
+      backupA1.revokedAt === TS_REVOKE &&
+      backupA2?.status === 'revoked' &&
+      backupA2.expressionId === 'e2' &&
+      backupA2.revocationReason === 'Immediate same-batch correction' &&
+      backupA2.revokedAt === TS_REVOKE &&
+      canonicalJson(validatedBackup.snapshot.assertions) === canonicalJson(finalSnap.assertions) &&
+      restoredAssertionsMatch;
     const sameBatchAssertion = finalSnap.assertions.find((a) => a.id === 'a2') ?? null;
     verifyRepo.close();
 

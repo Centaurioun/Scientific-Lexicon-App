@@ -171,7 +171,8 @@ export function getHumanDecisionLabel(
     pending: { en: 'Pending', tr: 'Bekliyor' },
     accept: { en: 'Accepted', tr: 'Kabul' },
     edit: { en: 'Edited', tr: 'Düzenlendi' },
-    reject: { en: 'Rejected (Keep Working)', tr: 'Reddedildi (Çalışma Değerini Koru)' },
+    'keep-original': { en: 'Kept Original Working', tr: 'Özgün Çalışma Değeri Korundu' },
+    reject: { en: 'Rejected (Excluded)', tr: 'Reddedildi (Hariç Tutuldu)' },
     exclude: { en: 'Excluded (Omit Field)', tr: 'Hariç Tutuldu (Alanı Atla)' },
     defer: { en: 'Deferred', tr: 'Ertelendi' },
   };
