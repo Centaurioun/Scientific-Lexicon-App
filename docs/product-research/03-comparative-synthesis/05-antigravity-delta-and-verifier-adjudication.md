@@ -1,9 +1,9 @@
 # 05 — Antigravity Swarm delta, verifier adjudication and final research closure recommendation
 
 **Date:** 2026-12-08 | **Status:** comparative analysis; no implementation authorization.
-**Common product baseline:** `a679e7d9d2fe3840757f53520d4765db0b36d85c`, tree `a679e7d9d2fe3840757f53520d4765db0b36d85c`.
+**Common product baseline:** `a679e7d9d2fe3840757f53520d4765db0b36d85c`, tree `20754a442948bc9dc6e83c3180282eec3eedc28a`.
 **Antigravity branch:** [research/tf-research-02-antigravity](https://github.com/Centaurioun/Scientific-Lexicon-App/tree/research/tf-research-02-antigravity/docs/product-research/02-post-tf-ai-01-antigravity/)
-**Exact research head:** `913bcf6cb5e9880cfa719a965d77ce996a8d2b10`, tree `913bcf6cb5e9880cfa719a965d77ce996a8d2b10`.
+**Exact research head:** `913bcf6cb5e9880cfa719a965d77ce996a8d2b10`, tree `6b28f78e8119c241c78b2e2f9272e6a22db3832b`.
 **Prior comparative synthesis:** `03961b5584a49a6e83785cc7d8a0f2069581e6a0` (provenance correction to initial comparative analysis).
 This addendum extends, rather than restarts, [reports 01–04](README.md). Previous SYN-F01–24, R0–R4 and opportunity dispositions remain in force as research proposals except where refined below.
 
