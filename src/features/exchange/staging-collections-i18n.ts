@@ -144,3 +144,82 @@ export function formatBytesMiB(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
+
+export function getReviewFieldLabel(
+  fieldKind: string,
+  locale: UiLocale,
+): string {
+  const map: Record<string, { en: string; tr: string }> = {
+    'en-expression': { en: 'English (EN)', tr: 'İngilizce (EN)' },
+    'tr-expression': { en: 'Turkish (TR)', tr: 'Türkçe (TR)' },
+    abbreviation: { en: 'Abbreviation', tr: 'Kısaltma' },
+    'subject-field': { en: 'Subject Field', tr: 'Konu Alanı' },
+    definition: { en: 'Definition', tr: 'Tanım' },
+    relation: { en: 'Relation', tr: 'İlişki' },
+    'concept-link': { en: 'Concept Link', tr: 'Kavram Bağlantısı' },
+    'concept-creation': { en: 'Concept Creation', tr: 'Kavram Oluşturma' },
+    'duplicate-skip': { en: 'Duplicate Skip', tr: 'Yineleme Atlama' },
+  };
+  return map[fieldKind]?.[locale] ?? fieldKind;
+}
+
+export function getHumanDecisionLabel(
+  decision: string,
+  locale: UiLocale,
+): string {
+  const map: Record<string, { en: string; tr: string }> = {
+    pending: { en: 'Pending', tr: 'Bekliyor' },
+    accept: { en: 'Accepted', tr: 'Kabul' },
+    edit: { en: 'Edited', tr: 'Düzenlendi' },
+    reject: { en: 'Rejected', tr: 'Reddedildi' },
+    defer: { en: 'Deferred', tr: 'Ertelendi' },
+  };
+  return map[decision]?.[locale] ?? decision;
+}
+
+export function getSuitabilityDecisionLabel(
+  decision: string,
+  locale: UiLocale,
+): string {
+  const map: Record<string, { en: string; tr: string }> = {
+    pending: { en: 'Pending Suitability', tr: 'Uygunluk Bekliyor' },
+    'keep-for-lexicon': { en: 'Keep for Lexicon', tr: 'Sözlük İçin Tut' },
+    'route-phrasebank': { en: 'Route to Phrasebank', tr: 'İfade Bankasına Yönlendir' },
+    'reject-session': { en: 'Reject (Session)', tr: 'Reddet (Oturum)' },
+    'resolve-warning': { en: 'Resolve Warning', tr: 'Uyarıyı Çöz' },
+    'retain-warning': { en: 'Retain Warning', tr: 'Uyarıyı Koru' },
+    defer: { en: 'Defer', tr: 'Ertele' },
+  };
+  return map[decision]?.[locale] ?? decision;
+}
+
+export function getPromotionReadinessLabel(
+  readiness: 'ready-create' | 'ready-enrich' | 'skip-duplicate' | 'already-promoted' | 'excluded',
+  locale: UiLocale,
+): string {
+  const map: Record<string, { en: string; tr: string }> = {
+    'ready-create': { en: 'Ready: Create Concept', tr: 'Hazır: Yeni Kavram' },
+    'ready-enrich': { en: 'Ready: Enrich Existing', tr: 'Hazır: Mevcut Kavrama Ekle' },
+    'skip-duplicate': { en: 'Skip Duplicate (No Op)', tr: 'Yineleneni Atla (İşlem Yok)' },
+    'already-promoted': { en: 'Already Promoted', tr: 'Zaten Aktarıldı' },
+    excluded: { en: 'Excluded from Promotion', tr: 'Aktarımdan Hariç' },
+  };
+  return map[readiness][locale];
+}
+
+export function getPromotionStatusLabel(
+  status: string | undefined,
+  locale: UiLocale,
+): string {
+  switch (status) {
+    case 'promoted-new':
+      return locale === 'tr' ? 'Aktarıldı (Yeni)' : 'Promoted (New)';
+    case 'promoted-enriched':
+      return locale === 'tr' ? 'Aktarıldı (Eklendi)' : 'Promoted (Enriched)';
+    case 'skipped-duplicate':
+      return locale === 'tr' ? 'Yinelenen Atlandı' : 'Skipped Duplicate';
+    default:
+      return locale === 'tr' ? 'Henüz Aktarılmadı' : 'Not Promoted';
+  }
+}
+

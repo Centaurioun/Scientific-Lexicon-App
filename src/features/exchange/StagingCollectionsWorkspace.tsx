@@ -6,6 +6,8 @@ import {
   computeUsageStats,
   getBrowserStagingCollectionsStore,
   parseAndValidateStagingRecoveryBundle,
+  verifyAggregateStagingQuotas,
+  type StagingSaveWriteMode,
   type StagingStoreUsageStats,
 } from '@/adapters/storage/staging-collections-store';
 import {
@@ -29,11 +31,21 @@ import {
   GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED,
   stageBoundedGeneralSyntheticDelimitedInput,
 } from '@/domain/general-delimited-intake';
+import {
+  setFieldProposalDecision,
+  setSuitabilityDecision,
+} from '@/application/shared-terminology-review';
+import { projectRowToFiveLayerInspector } from '@/application/staging-promotion';
 import type { LibrarySnapshot } from '@/domain/schema';
-import type { ReviewFieldKind } from '@/domain/shared-terminology-review';
+import type {
+  HumanFieldDecisionKind,
+  HumanSuitabilityDecision,
+  ReviewFieldKind,
+  SharedReviewTargetEvaluation,
+} from '@/domain/shared-terminology-review';
 import {
   appendMappedSourceToCollection,
-  computeStagedRowWorkingDigest,
+  computeStagedRowWorkingDigestSync,
   computeStagingMappingDigest,
   createEmptyStagingCollection,
   detectStagingReimport,
@@ -65,11 +77,18 @@ import {
   getClassificationLabel,
   getClassificationTagClass,
   getDecisionKindLabel,
+  getHumanDecisionLabel,
+  getPromotionReadinessLabel,
+  getPromotionStatusLabel,
+  getReviewFieldLabel,
+  getSuitabilityDecisionLabel,
 } from './staging-collections-i18n';
+import { StagingPromotionAndAiPanel } from './StagingPromotionAndAiPanel';
 
 interface StagingCollectionsWorkspaceProps {
   readonly snapshot: LibrarySnapshot | null;
   readonly disabled?: boolean;
+  readonly onSnapshotChanged?: (providedSnapshot?: LibrarySnapshot) => Promise<void>;
 }
 
 const ROWS_PER_PAGE = 50;
@@ -77,6 +96,9 @@ const ROWS_PER_PAGE = 50;
 type SortMode = 'row-order' | 'classification' | 'surface-asc' | 'unresolved-first';
 
 interface StagedImportPreview {
+  readonly targetCollectionId: string;
+  readonly targetCollectionGeneration: string;
+  readonly targetCollectionRevision: number;
   readonly rawStage: RawDelimitedStage;
   readonly intakeMode: 'sha256-allowlisted-fixture' | 'bounded-general-synthetic-qualification';
   readonly mapping: StagingCollectionColumnMapping;
@@ -115,6 +137,7 @@ function downloadStagingJsonFile(content: string, label: string): string {
 export function StagingCollectionsWorkspace({
   snapshot,
   disabled = false,
+  onSnapshotChanged,
 }: StagingCollectionsWorkspaceProps) {
   const { locale } = useUiLocale();
   const tr = locale === 'tr';
@@ -150,7 +173,10 @@ export function StagingCollectionsWorkspace({
     readonly filename: string;
     readonly collections: readonly StagingCollectionRecord[];
     readonly exportedAtIso: string;
+    readonly envelopeIntegrityVerifiedOnly: true;
+    readonly syntheticSourceNames: readonly string[];
   } | null>(null);
+  const [confirmRecoveryOverwrite, setConfirmRecoveryOverwrite] = useState(false);
 
   // Workbench filter, sort, pagination, cross-page selection, and inspector state
   const [searchQuery, setSearchQuery] = useState('');
@@ -178,10 +204,25 @@ export function StagingCollectionsWorkspace({
   const [batchDecisionKind, setBatchDecisionKind] =
     useState<StagedReconciliationDecisionKind>('skip-duplicate');
 
+  // G05 RAM-only in-session AI review state (strictly excluded from termforge-review-inbox-v1 and termforge-library-v1)
+  const [ramEvaluationsByRowId, setRamEvaluationsByRowId] = useState<
+    ReadonlyMap<string, SharedReviewTargetEvaluation>
+  >(new Map());
+  const [ramCoveredCoverageKeys, setRamCoveredCoverageKeys] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const [editingAiProposalId, setEditingAiProposalId] = useState<string | null>(null);
+  const [editingAiDraftValue, setEditingAiDraftValue] = useState<string>('');
+
   const storeEpochRef = useRef(storeEpoch);
   storeEpochRef.current = storeEpoch;
   const persistenceModeRef = useRef(persistenceMode);
   persistenceModeRef.current = persistenceMode;
+  const collectionsRef = useRef(collections);
+  collectionsRef.current = collections;
+  const activeCollectionIdRef = useRef(activeCollectionId);
+  activeCollectionIdRef.current = activeCollectionId;
+  const mutationEpochRef = useRef(0);
 
   const activeCollection = useMemo(
     () => collections.find((c) => c.collectionId === activeCollectionId) ?? null,
@@ -193,6 +234,24 @@ export function StagingCollectionsWorkspace({
     [collections],
   );
 
+  // Auto-invalidate bound import preview if target collection, generation, or revision changes
+  useEffect(() => {
+    if (!importPreview) return;
+    if (
+      !activeCollection ||
+      activeCollection.collectionId !== importPreview.targetCollectionId ||
+      activeCollection.collectionGeneration !== importPreview.targetCollectionGeneration ||
+      activeCollection.collectionRevision !== importPreview.targetCollectionRevision
+    ) {
+      setImportPreview(null);
+    }
+  }, [
+    importPreview,
+    activeCollection?.collectionId,
+    activeCollection?.collectionGeneration,
+    activeCollection?.collectionRevision,
+  ]);
+
   // Reload from dedicated termforge-staging-v1 store
   const reloadFromLocalStore = useCallback(async (showSyncMessage = false) => {
     const store = getBrowserStagingCollectionsStore();
@@ -202,12 +261,16 @@ export function StagingCollectionsWorkspace({
       return;
     }
     const { meta, collections: storedCols, discardedCorruptedCount } = res.data;
+    mutationEpochRef.current += 1;
     setPersistenceMode(meta.persistenceMode);
+    persistenceModeRef.current = meta.persistenceMode;
     setStoreEpoch(meta.storeEpoch);
+    storeEpochRef.current = meta.storeEpoch;
     setStaleEpochConflict(false);
 
     if (meta.persistenceMode === 'saved-local-collections') {
       setCollections(storedCols);
+      collectionsRef.current = storedCols;
       setActiveCollectionId((prev) =>
         prev && storedCols.some((c) => c.collectionId === prev)
           ? prev
@@ -216,9 +279,11 @@ export function StagingCollectionsWorkspace({
     } else if (showSyncMessage) {
       // Another tab switched to RAM-only or cleared all: reflect cleanly without resurrection
       setCollections([]);
+      collectionsRef.current = [];
       setActiveCollectionId(null);
       setSelectedRowId(null);
       setCheckedRowIds(new Set());
+      setImportPreview(null);
     }
 
     if (discardedCorruptedCount > 0) {
@@ -249,71 +314,114 @@ export function StagingCollectionsWorkspace({
     };
   }, [reloadFromLocalStore]);
 
-  // Helper to persist a mutated collection if user explicitly opted into local saved collections
+  // Strict concurrency-guarded persistence helper (never resurrects deleted collections or writes across epochs)
   const persistCollectionIfSaved = useCallback(
-    async (
-      nextCol: StagingCollectionRecord,
-      expectedCollectionRevision: number | null,
-    ): Promise<boolean> => {
-      if (persistenceModeRef.current !== 'saved-local-collections') {
+    async (params: {
+      readonly nextCol: StagingCollectionRecord;
+      readonly expectedStoreEpoch: number;
+      readonly expectedCollectionRevision: number | null;
+      readonly expectedCollectionGeneration?: string;
+      readonly writeMode: StagingSaveWriteMode;
+      readonly capturedMode: StagingPersistenceMode;
+      readonly capturedMutationEpoch: number;
+    }): Promise<boolean> => {
+      if (
+        mutationEpochRef.current !== params.capturedMutationEpoch ||
+        persistenceModeRef.current !== params.capturedMode
+      ) {
+        setStaleEpochConflict(true);
+        setErrorBanner(
+          tr
+            ? 'Eşzamanlı durum veya saklama modu değişikliği nedeniyle bekleyen yazma işlemi durduruldu. Güncel veriler korundu.'
+            : 'Aborted stale staging write because collection state or retention mode changed while preparing the update.',
+        );
+        return false;
+      }
+
+      if (params.capturedMode !== 'saved-local-collections') {
+        if (
+          params.writeMode === 'update-existing' &&
+          !collectionsRef.current.some((c) => c.collectionId === params.nextCol.collectionId)
+        ) {
+          setErrorBanner(
+            tr
+              ? `Koleksiyon "${params.nextCol.name}" artık mevcut değil; silinmiş koleksiyon yeniden oluşturulamaz.`
+              : `Collection "${params.nextCol.name}" was deleted and cannot be resurrected.`,
+          );
+          return false;
+        }
         return true; // RAM-only mode: zero IndexedDB writes!
       }
+
       const store = getBrowserStagingCollectionsStore();
       const res = await store.saveCollection({
-        expectedStoreEpoch: storeEpochRef.current,
-        expectedCollectionRevision,
-        collection: nextCol,
+        expectedStoreEpoch: params.expectedStoreEpoch,
+        expectedCollectionRevision: params.expectedCollectionRevision,
+        expectedCollectionGeneration: params.expectedCollectionGeneration,
+        writeMode: params.writeMode,
+        collection: params.nextCol,
       });
       if (!res.ok) {
-        if (res.errorCode === 'EPOCH_CONFLICT' || res.errorCode === 'REVISION_CONFLICT') {
+        if (
+          res.errorCode === 'EPOCH_CONFLICT' ||
+          res.errorCode === 'REVISION_CONFLICT' ||
+          res.errorCode === 'NOT_FOUND'
+        ) {
           setStaleEpochConflict(true);
         }
         setErrorBanner(res.errorMessage);
         return false;
       }
+      if (
+        mutationEpochRef.current !== params.capturedMutationEpoch ||
+        persistenceModeRef.current !== 'saved-local-collections'
+      ) {
+        return false;
+      }
       setStoreEpoch(res.data.storeEpoch);
+      storeEpochRef.current = res.data.storeEpoch;
       setStaleEpochConflict(false);
       return true;
     },
-    [],
+    [tr],
   );
 
-  // Switch persistence mode (RAM-only vs opt-in local saved collections)
+  // Switch persistence mode (RAM-only vs atomic opt-in local saved collections)
   const handleSetPersistenceMode = async (nextMode: StagingPersistenceMode) => {
     setErrorBanner(null);
     setWarningBanner(null);
+    const colsSnapshot = collectionsRef.current;
     const store = getBrowserStagingCollectionsStore();
-    const res = await store.setPersistenceMode({ mode: nextMode });
-    if (!res.ok) {
-      setErrorBanner(res.errorMessage);
-      return;
-    }
-    let nextEpoch = res.data.storeEpoch;
-    setPersistenceMode(res.data.persistenceMode);
-    setStoreEpoch(nextEpoch);
-    setStaleEpochConflict(false);
 
     if (nextMode === 'saved-local-collections') {
-      // Persist any currently open in-RAM collections into termforge-staging-v1
-      for (const col of collections) {
-        const saved = await store.saveCollection({
-          expectedStoreEpoch: nextEpoch,
-          expectedCollectionRevision: null,
-          collection: col,
-        });
-        if (!saved.ok) {
-          setErrorBanner(saved.errorMessage);
-          return;
-        }
-        nextEpoch = saved.data.storeEpoch;
-        setStoreEpoch(nextEpoch);
+      const res = await store.enableSavedModeWithCollections({ collections: colsSnapshot });
+      if (!res.ok) {
+        setErrorBanner(res.errorMessage);
+        return;
       }
+      mutationEpochRef.current += 1;
+      setPersistenceMode(res.data.meta.persistenceMode);
+      persistenceModeRef.current = res.data.meta.persistenceMode;
+      setStoreEpoch(res.data.meta.storeEpoch);
+      storeEpochRef.current = res.data.meta.storeEpoch;
+      setStaleEpochConflict(false);
       setStatusNotice(
         tr
           ? `Yerel Hazırlık Koleksiyonları açıldı (${STAGING_DB_NAME}). Koleksiyonlar siz açıkça silene kadar bu tarayıcıda saklanır.`
           : `Local Saved Staging Collections enabled (${STAGING_DB_NAME}). Collections are retained locally until you explicitly delete them or switch back to RAM-only.`,
       );
     } else {
+      const res = await store.setPersistenceMode({ mode: nextMode });
+      if (!res.ok) {
+        setErrorBanner(res.errorMessage);
+        return;
+      }
+      mutationEpochRef.current += 1;
+      setPersistenceMode(res.data.persistenceMode);
+      persistenceModeRef.current = res.data.persistenceMode;
+      setStoreEpoch(res.data.storeEpoch);
+      storeEpochRef.current = res.data.storeEpoch;
+      setStaleEpochConflict(false);
       setStatusNotice(
         tr
           ? `Yalnızca Bellek (RAM) moduna geçildi. ${STAGING_DB_NAME} deposundaki yerel kayıtlar temizlendi.`
@@ -322,7 +430,7 @@ export function StagingCollectionsWorkspace({
     }
   };
 
-  // Create new collection
+  // Create new collection (strict create-only writeMode)
   const handleCreateCollection = async () => {
     setErrorBanner(null);
     setWarningBanner(null);
@@ -335,7 +443,10 @@ export function StagingCollectionsWorkspace({
       );
       return;
     }
-    if (collections.length >= STAGING_LIMITS.maxRetainedCollections) {
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
+    if (collectionsRef.current.length >= STAGING_LIMITS.maxRetainedCollections) {
       setErrorBanner(
         tr
           ? `Koleksiyon sınırına ulaşıldı (${STAGING_LIMITS.maxRetainedCollections}). Mevcut veriler otomatik silinmez; kullanılmayan bir koleksiyonu dışa aktarıp silin.`
@@ -345,7 +456,14 @@ export function StagingCollectionsWorkspace({
     }
     try {
       const created = await createEmptyStagingCollection({ name: trimmed });
-      const ok = await persistCollectionIfSaved(created, null);
+      const ok = await persistCollectionIfSaved({
+        nextCol: created,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: null,
+        writeMode: 'create-only',
+        capturedMode,
+        capturedMutationEpoch,
+      });
       if (!ok) return;
       setCollections((prev) => [created, ...prev]);
       setActiveCollectionId(created.collectionId);
@@ -363,17 +481,30 @@ export function StagingCollectionsWorkspace({
     }
   };
 
-  // Rename active collection
+  // Rename active collection (strict update-existing with captured revision & generation)
   const handleConfirmRename = async () => {
     if (!activeCollection) return;
     setErrorBanner(null);
+    const capturedCol = activeCollection;
+    const prevRev = capturedCol.collectionRevision;
+    const prevGen = capturedCol.collectionGeneration;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
     try {
-      const prevRev = activeCollection.collectionRevision;
       const renamed = await renameStagingCollectionRecord({
-        collection: activeCollection,
+        collection: capturedCol,
         newName: renameDraft,
       });
-      const ok = await persistCollectionIfSaved(renamed, prevRev);
+      const ok = await persistCollectionIfSaved({
+        nextCol: renamed,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: prevRev,
+        expectedCollectionGeneration: prevGen,
+        writeMode: 'update-existing',
+        capturedMode,
+        capturedMutationEpoch,
+      });
       if (!ok) return;
       setCollections((prev) =>
         prev.map((c) => (c.collectionId === renamed.collectionId ? renamed : c)),
@@ -395,11 +526,13 @@ export function StagingCollectionsWorkspace({
     setErrorBanner(null);
     const deletedName = activeCollection.name;
     const deletedId = activeCollection.collectionId;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
 
-    if (persistenceMode === 'saved-local-collections') {
+    if (capturedMode === 'saved-local-collections') {
       const store = getBrowserStagingCollectionsStore();
       const res = await store.deleteCollection({
-        expectedStoreEpoch: storeEpoch,
+        expectedStoreEpoch: capturedStoreEpoch,
         collectionId: deletedId,
       });
       if (!res.ok) {
@@ -408,9 +541,11 @@ export function StagingCollectionsWorkspace({
         return;
       }
       setStoreEpoch(res.data.storeEpoch);
+      storeEpochRef.current = res.data.storeEpoch;
     }
 
-    const remaining = collections.filter((c) => c.collectionId !== deletedId);
+    mutationEpochRef.current += 1;
+    const remaining = collectionsRef.current.filter((c) => c.collectionId !== deletedId);
     setCollections(remaining);
     setActiveCollectionId(remaining[0]?.collectionId ?? null);
     setCompareCollectionIds((prev) => prev.filter((id) => id !== deletedId));
@@ -427,7 +562,7 @@ export function StagingCollectionsWorkspace({
   // Clear all staging collections
   const handleClearAllCollections = async () => {
     setErrorBanner(null);
-    if (persistenceMode === 'saved-local-collections') {
+    if (persistenceModeRef.current === 'saved-local-collections') {
       const store = getBrowserStagingCollectionsStore();
       const res = await store.clearAll();
       if (!res.ok) {
@@ -435,13 +570,18 @@ export function StagingCollectionsWorkspace({
         return;
       }
       setStoreEpoch(res.data.storeEpoch);
+      storeEpochRef.current = res.data.storeEpoch;
     }
+    mutationEpochRef.current += 1;
     setCollections([]);
     setActiveCollectionId(null);
     setCompareCollectionIds([]);
     setSelectedRowId(null);
     setCheckedRowIds(new Set());
     setImportPreview(null);
+    setRamEvaluationsByRowId(new Map());
+    setRamCoveredCoverageKeys(new Set());
+    setEditingAiProposalId(null);
     setStatusNotice(
       tr
         ? 'Tüm hazırlık koleksiyonları temizlendi. Kanonik Sözlük ve İnceleme Gelen Kutusu etkilenmedi.'
@@ -449,9 +589,10 @@ export function StagingCollectionsWorkspace({
     );
   };
 
-  // Build import preview & re-import detection
+  // Build import preview & re-import detection bound to the captured collection generation & revision
   const prepareImportPreview = useCallback(
     async (
+      targetCollection: StagingCollectionRecord,
       rawStage: RawDelimitedStage,
       intakeMode: 'sha256-allowlisted-fixture' | 'bounded-general-synthetic-qualification',
       customMapping?: StagingCollectionColumnMapping,
@@ -459,12 +600,18 @@ export function StagingCollectionsWorkspace({
       const mapping = customMapping ?? inferDefaultCollectionColumnMapping(rawStage.headers);
       const mappingDigest = await computeStagingMappingDigest(mapping);
       const reimportDetection = detectStagingReimport({
-        existingSources: activeCollection?.sources ?? [],
+        existingSources: targetCollection.sources,
         incomingSourceName: rawStage.sourceName,
         incomingRawByteSha256: rawStage.rawByteSha256,
         incomingMappingDigest: mappingDigest,
       });
+      if (activeCollectionIdRef.current !== targetCollection.collectionId) {
+        return;
+      }
       setImportPreview({
+        targetCollectionId: targetCollection.collectionId,
+        targetCollectionGeneration: targetCollection.collectionGeneration,
+        targetCollectionRevision: targetCollection.collectionRevision,
         rawStage,
         intakeMode,
         mapping,
@@ -472,24 +619,38 @@ export function StagingCollectionsWorkspace({
         reimportDetection,
       });
     },
-    [activeCollection],
+    [],
   );
 
   // Update column mapping in preview
   const handleUpdatePreviewMapping = async (
     patch: Partial<StagingCollectionColumnMapping>,
   ) => {
-    if (!importPreview) return;
+    if (!importPreview || !activeCollection) return;
+    if (
+      activeCollection.collectionId !== importPreview.targetCollectionId ||
+      activeCollection.collectionGeneration !== importPreview.targetCollectionGeneration ||
+      activeCollection.collectionRevision !== importPreview.targetCollectionRevision
+    ) {
+      setImportPreview(null);
+      return;
+    }
     const nextMapping: StagingCollectionColumnMapping = {
       ...importPreview.mapping,
       ...patch,
     };
-    await prepareImportPreview(importPreview.rawStage, importPreview.intakeMode, nextMapping);
+    await prepareImportPreview(
+      activeCollection,
+      importPreview.rawStage,
+      importPreview.intakeMode,
+      nextMapping,
+    );
   };
 
   // Stage WP03 SHA-256 allowlisted fixture
   const handleStageWp03Fixture = async () => {
     if (!activeCollection) return;
+    const targetCol = activeCollection;
     setErrorBanner(null);
     setWarningBanner(null);
     setIsImporting(true);
@@ -505,7 +666,7 @@ export function StagingCollectionsWorkspace({
         rawByteSha256: verified.rawByteSha256,
         approvedFixtureId: verified.fixture.id,
       });
-      await prepareImportPreview(stage, 'sha256-allowlisted-fixture');
+      await prepareImportPreview(targetCol, stage, 'sha256-allowlisted-fixture');
       setStatusNotice(
         tr
           ? `Onaylı WP03 sentetik örneği önizlendi (${stage.rows.length} satır). Sütun eşlemesini kontrol edip koleksiyona ekleyin.`
@@ -521,6 +682,7 @@ export function StagingCollectionsWorkspace({
   // Stage controlled G04 Scientific Reconciliation Cases (Cases A-F + edge cases)
   const handleStageG04ScientificCases = async () => {
     if (!activeCollection) return;
+    const targetCol = activeCollection;
     setErrorBanner(null);
     setWarningBanner(null);
     setIsImporting(true);
@@ -533,7 +695,7 @@ export function StagingCollectionsWorkspace({
           allowGeneralSyntheticQualification: true,
         },
       );
-      await prepareImportPreview(report.stage, report.mode);
+      await prepareImportPreview(targetCol, report.stage, report.mode);
       setStatusNotice(
         tr
           ? `G04 Bilimsel Uzlaştırma Örnekleri (Vaka A–F ve uç durumlar, ${report.stage.rows.length} satır) önizlemeye alındı.`
@@ -549,13 +711,19 @@ export function StagingCollectionsWorkspace({
   // Stage & append 2,000-row synthetic scale workload across 3 bounded files (700 + 700 + 600)
   const handleImport2000RowScaleWorkload = async () => {
     if (!activeCollection) return;
+    const capturedCol = activeCollection;
+    const startRev = capturedCol.collectionRevision;
+    const startGen = capturedCol.collectionGeneration;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
+
     setErrorBanner(null);
     setWarningBanner(null);
     setIsImporting(true);
     try {
       const workload = buildG04Synthetic2000RowWorkload();
-      let workingCol = activeCollection;
-      const startRev = activeCollection.collectionRevision;
+      let workingCol = capturedCol;
       for (const file of workload.files) {
         const report = await stageBoundedGeneralSyntheticDelimitedInput(file.rawText, {
           delimiter: file.delimiter,
@@ -575,7 +743,15 @@ export function StagingCollectionsWorkspace({
           incomingRows: mapped.rows,
         });
       }
-      const ok = await persistCollectionIfSaved(workingCol, startRev);
+      const ok = await persistCollectionIfSaved({
+        nextCol: workingCol,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: startRev,
+        expectedCollectionGeneration: startGen,
+        writeMode: 'update-existing',
+        capturedMode,
+        capturedMutationEpoch,
+      });
       if (!ok) return;
       setCollections((prev) =>
         prev.map((c) => (c.collectionId === workingCol.collectionId ? workingCol : c)),
@@ -596,13 +772,24 @@ export function StagingCollectionsWorkspace({
     }
   };
 
-  // Upload allowlisted CSV/TSV file (fail-closed behind GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED = false)
+  // Upload allowlisted CSV/TSV file (pre-read size guard BEFORE arrayBuffer(), fail-closed behind GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED = false)
   const handleUploadAllowlistedFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file || !activeCollection) return;
+    const targetCol = activeCollection;
     setErrorBanner(null);
     setWarningBanner(null);
+
+    if (file.size > DELIMITED_INTAKE_LIMITS.maxFileBytes) {
+      setErrorBanner(
+        tr
+          ? `Dosya "${file.name}" (${formatBytesMiB(file.size)}) 2 MiB sınırını aştığı için okunmadan reddedildi.`
+          : `Rejected file "${file.name}" (${formatBytesMiB(file.size)}) before reading: exceeds 2 MiB intake limit.`,
+      );
+      return;
+    }
+
     setIsImporting(true);
     try {
       const buf = await file.arrayBuffer();
@@ -612,7 +799,7 @@ export function StagingCollectionsWorkspace({
         sourceName: file.name,
         allowGeneralSyntheticQualification: false,
       });
-      await prepareImportPreview(report.stage, report.mode);
+      await prepareImportPreview(targetCol, report.stage, report.mode);
       setStatusNotice(
         tr
           ? `Onaylı dosya "${file.name}" doğrulandı (${report.stage.rows.length} satır).`
@@ -625,26 +812,66 @@ export function StagingCollectionsWorkspace({
     }
   };
 
-  // Confirm appending mapped preview into active collection (ZERO canonical writes!)
+  // Confirm appending mapped preview into bound collection (ZERO canonical writes!)
   const handleAppendPreviewToCollection = async () => {
     if (!activeCollection || !importPreview) return;
+    if (
+      activeCollection.collectionId !== importPreview.targetCollectionId ||
+      activeCollection.collectionGeneration !== importPreview.targetCollectionGeneration ||
+      activeCollection.collectionRevision !== importPreview.targetCollectionRevision
+    ) {
+      setImportPreview(null);
+      setErrorBanner(
+        tr
+          ? 'Hedef hazırlık koleksiyonu önizlemeden sonra değiştiği için içe aktarım önizlemesi sıfırlandı. Yeniden önizleyin.'
+          : 'The target staging collection changed after previewing. Preview invalidated; please preview again before appending.',
+      );
+      return;
+    }
+
+    const capturedCol = activeCollection;
+    const prevRev = capturedCol.collectionRevision;
+    const prevGen = capturedCol.collectionGeneration;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
+    const previewSnapshot = importPreview;
+
     setErrorBanner(null);
     setWarningBanner(null);
     setIsImporting(true);
     try {
-      const prevRev = activeCollection.collectionRevision;
+      // Re-run re-import detection against latest collection sources right before appending
+      const latestReimport = detectStagingReimport({
+        existingSources: capturedCol.sources,
+        incomingSourceName: previewSnapshot.rawStage.sourceName,
+        incomingRawByteSha256: previewSnapshot.rawStage.rawByteSha256,
+        incomingMappingDigest: previewSnapshot.mappingDigest,
+      });
+      if (latestReimport.kind === 'identical-source-and-mapping') {
+        setWarningBanner(latestReimport.message);
+      }
+
       const mapped = await mapDelimitedStageToCollectionRows({
-        collectionId: activeCollection.collectionId,
-        rawStage: importPreview.rawStage,
-        mapping: importPreview.mapping,
-        intakeMode: importPreview.intakeMode,
+        collectionId: capturedCol.collectionId,
+        rawStage: previewSnapshot.rawStage,
+        mapping: previewSnapshot.mapping,
+        intakeMode: previewSnapshot.intakeMode,
       });
       const updated = await appendMappedSourceToCollection({
-        collection: activeCollection,
+        collection: capturedCol,
         sourceReceipt: mapped.sourceReceipt,
         incomingRows: mapped.rows,
       });
-      const ok = await persistCollectionIfSaved(updated, prevRev);
+      const ok = await persistCollectionIfSaved({
+        nextCol: updated,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: prevRev,
+        expectedCollectionGeneration: prevGen,
+        writeMode: 'update-existing',
+        capturedMode,
+        capturedMutationEpoch,
+      });
       if (!ok) return;
       setCollections((prev) =>
         prev.map((c) => (c.collectionId === updated.collectionId ? updated : c)),
@@ -696,13 +923,24 @@ export function StagingCollectionsWorkspace({
     );
   };
 
-  // Independent Staging Recovery upload
+  // Independent Staging Recovery upload (with pre-read file size check)
   const handleSelectRecoveryFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
     setErrorBanner(null);
     setPendingRecoveryBundle(null);
+    setConfirmRecoveryOverwrite(false);
+
+    if (file.size > STAGING_LIMITS.maxAggregateSerializedBytes + 1024 * 1024) {
+      setErrorBanner(
+        tr
+          ? `Kurtarma dosyası "${file.name}" izin verilen azami yapılandırılmış paket boyutunu (17 MiB) aştığı için okunmadan reddedildi.`
+          : `Staging recovery file "${file.name}" rejected before reading: exceeds maximum structured bundle size.`,
+      );
+      return;
+    }
+
     try {
       const text = await file.text();
       const validated = await parseAndValidateStagingRecoveryBundle(text);
@@ -714,6 +952,8 @@ export function StagingCollectionsWorkspace({
         filename: file.name,
         collections: validated.data.collections,
         exportedAtIso: validated.data.exportedAtIso,
+        envelopeIntegrityVerifiedOnly: validated.data.envelopeIntegrityVerifiedOnly,
+        syntheticSourceNames: validated.data.syntheticSourceNames,
       });
       setStatusNotice(
         tr
@@ -725,15 +965,35 @@ export function StagingCollectionsWorkspace({
     }
   };
 
+  const recoveryOverlapIds = useMemo(() => {
+    if (!pendingRecoveryBundle) return [];
+    const existingIds = new Set(collections.map((c) => c.collectionId));
+    return pendingRecoveryBundle.collections
+      .filter((c) => existingIds.has(c.collectionId))
+      .map((c) => c.collectionId);
+  }, [pendingRecoveryBundle, collections]);
+
   const handleApplyRecovery = async (mode: 'merge-by-id' | 'replace-all') => {
     if (!pendingRecoveryBundle) return;
+    const requiresOverwriteConfirm =
+      (mode === 'replace-all' && collectionsRef.current.length > 0) ||
+      (mode === 'merge-by-id' && recoveryOverlapIds.length > 0);
+    if (requiresOverwriteConfirm && !confirmRecoveryOverwrite) {
+      setErrorBanner(
+        tr
+          ? 'Mevcut hazırlık koleksiyonlarının üzerine yazmak veya tümünü değiştirmek için onay kutusunu işaretleyin.'
+          : 'Please check the overwrite confirmation box before replacing or overwriting existing staging collections.',
+      );
+      return;
+    }
+
     setErrorBanner(null);
     const incoming = pendingRecoveryBundle.collections;
 
-    if (persistenceMode === 'saved-local-collections') {
+    if (persistenceModeRef.current === 'saved-local-collections') {
       const store = getBrowserStagingCollectionsStore();
       const res = await store.restoreCollections({
-        expectedStoreEpoch: storeEpoch,
+        expectedStoreEpoch: storeEpochRef.current,
         collections: incoming,
         mode,
       });
@@ -744,14 +1004,27 @@ export function StagingCollectionsWorkspace({
       }
       await reloadFromLocalStore(false);
     } else {
-      setCollections((prev) => {
-        if (mode === 'replace-all') return [...incoming];
-        const incomingIds = new Set(incoming.map((c) => c.collectionId));
-        return [...prev.filter((c) => !incomingIds.has(c.collectionId)), ...incoming];
-      });
+      const combined =
+        mode === 'replace-all'
+          ? [...incoming]
+          : (() => {
+              const incomingIds = new Set(incoming.map((c) => c.collectionId));
+              return [
+                ...collectionsRef.current.filter((c) => !incomingIds.has(c.collectionId)),
+                ...incoming,
+              ];
+            })();
+      const quota = verifyAggregateStagingQuotas(combined);
+      if (!quota.ok) {
+        setErrorBanner(quota.errorMessage);
+        return;
+      }
+      mutationEpochRef.current += 1;
+      setCollections(combined);
       setActiveCollectionId(incoming[0]?.collectionId ?? null);
     }
     setPendingRecoveryBundle(null);
+    setConfirmRecoveryOverwrite(false);
     setStatusNotice(
       tr
         ? `${incoming.length} hazırlık koleksiyonu kurtarıldı (${mode === 'replace-all' ? 'tümü değiştirildi' : 'kimliğe göre birleştirildi'}). Kanonik Sözlük etkilenmedi.`
@@ -911,28 +1184,166 @@ export function StagingCollectionsWorkspace({
         : selectedEntry.result.complementaryFieldsInStaged,
     );
     setDecisionNoteDraft(selectedEntry.row.reconciliationDecision.decisionNote);
+    setEditingAiProposalId(null);
+    setEditingAiDraftValue('');
   }, [selectedEntry?.row.rowId, selectedEntry?.row.updatedAtIso]);
 
-  // Save edited working values (NEVER mutates originalValues!)
+  const fiveLayerView = useMemo(() => {
+    if (!activeCollection || !selectedEntry || !snapshot) return null;
+    return projectRowToFiveLayerInspector({
+      row: selectedEntry.row,
+      reconciliation: selectedEntry.result,
+      evaluation: ramEvaluationsByRowId.get(selectedEntry.row.rowId) ?? null,
+      snapshot,
+    });
+  }, [activeCollection, selectedEntry, snapshot, ramEvaluationsByRowId]);
+
+  const currentPageRowIdsSet = useMemo(
+    () => new Set(pageRows.map((p) => p.row.rowId)),
+    [pageRows],
+  );
+  const filteredRowIdsSet = useMemo(
+    () => new Set(filteredRows.map((f) => f.row.rowId)),
+    [filteredRows],
+  );
+
+  const handleUpsertRamEvaluations = useCallback(
+    (
+      nextEvaluations: readonly SharedReviewTargetEvaluation[],
+      newlyCoveredKeys: readonly string[],
+    ) => {
+      setRamEvaluationsByRowId((prev) => {
+        const next = new Map(prev);
+        for (const ev of nextEvaluations) {
+          next.set(ev.identity.targetId, ev);
+        }
+        return next;
+      });
+      if (newlyCoveredKeys.length > 0) {
+        setRamCoveredCoverageKeys((prev) => {
+          const next = new Set(prev);
+          for (const k of newlyCoveredKeys) next.add(k);
+          return next;
+        });
+      }
+    },
+    [],
+  );
+
+  const handleClearRamEvaluations = useCallback(() => {
+    setRamEvaluationsByRowId(new Map());
+    setRamCoveredCoverageKeys(new Set());
+    setEditingAiProposalId(null);
+    setEditingAiDraftValue('');
+  }, []);
+
+  const handleRamFieldDecision = useCallback(
+    (
+      rowId: string,
+      proposalId: string,
+      decision: HumanFieldDecisionKind,
+      editedValue?: string,
+    ) => {
+      setRamEvaluationsByRowId((prev) => {
+        const current = prev.get(rowId);
+        if (!current) return prev;
+        const next = new Map(prev);
+        next.set(rowId, setFieldProposalDecision(current, proposalId, decision, editedValue));
+        return next;
+      });
+      if (editingAiProposalId === proposalId) {
+        setEditingAiProposalId(null);
+        setEditingAiDraftValue('');
+      }
+    },
+    [editingAiProposalId],
+  );
+
+  const handleRamSuitabilityDecision = useCallback(
+    (rowId: string, decision: HumanSuitabilityDecision) => {
+      setRamEvaluationsByRowId((prev) => {
+        const current = prev.get(rowId);
+        if (!current) return prev;
+        const next = new Map(prev);
+        next.set(rowId, setSuitabilityDecision(current, decision));
+        return next;
+      });
+    },
+    [],
+  );
+
+  const persistCollectionUpdateFromG05 = useCallback(
+    async (
+      nextCollection: StagingCollectionRecord,
+      expectedRevision: number,
+    ): Promise<
+      | { readonly ok: true; readonly collection: StagingCollectionRecord }
+      | { readonly ok: false; readonly errorMessage: string }
+    > => {
+      const capturedMode = persistenceModeRef.current;
+      const capturedStoreEpoch = storeEpochRef.current;
+      const capturedMutationEpoch = mutationEpochRef.current;
+      const ok = await persistCollectionIfSaved({
+        nextCol: nextCollection,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: expectedRevision,
+        expectedCollectionGeneration: nextCollection.collectionGeneration,
+        writeMode: 'update-existing',
+        capturedMode,
+        capturedMutationEpoch,
+      });
+      if (!ok) {
+        return {
+          ok: false,
+          errorMessage:
+            tr
+              ? 'Hazırlık koleksiyonu eşzamanlı olarak değiştiği için makbuz kaydı durduruldu.'
+              : 'Staging collection changed concurrently while persisting promotion receipt.',
+        };
+      }
+      setCollections((prev) =>
+        prev.map((c) => (c.collectionId === nextCollection.collectionId ? nextCollection : c)),
+      );
+      return { ok: true, collection: nextCollection };
+    },
+    [persistCollectionIfSaved, tr],
+  );
+
+  // Save edited working values (NEVER mutates originalValues; preserves workingDraft on save failure)
   const handleSaveWorkingValues = async () => {
     if (!activeCollection || !selectedEntry || !workingDraft) return;
+    const capturedCol = activeCollection;
+    const capturedRow = selectedEntry.row;
+    const prevRev = capturedCol.collectionRevision;
+    const prevGen = capturedCol.collectionGeneration;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
+
     setErrorBanner(null);
     try {
-      const prevRev = activeCollection.collectionRevision;
       const updated = await updateStagedRowWorkingValues({
-        collection: activeCollection,
-        rowId: selectedEntry.row.rowId,
+        collection: capturedCol,
+        rowId: capturedRow.rowId,
         workingValuesPatch: workingDraft,
       });
-      const ok = await persistCollectionIfSaved(updated, prevRev);
+      const ok = await persistCollectionIfSaved({
+        nextCol: updated,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: prevRev,
+        expectedCollectionGeneration: prevGen,
+        writeMode: 'update-existing',
+        capturedMode,
+        capturedMutationEpoch,
+      });
       if (!ok) return;
       setCollections((prev) =>
         prev.map((c) => (c.collectionId === updated.collectionId ? updated : c)),
       );
       setStatusNotice(
         tr
-          ? `Satır #${selectedEntry.row.rowNumber} çalışma değerleri güncellendi. Özgün içe aktarılan değerler korundu.`
-          : `Updated editable working values for row #${selectedEntry.row.rowNumber}. Original imported values remain immutable.`,
+          ? `Satır #${capturedRow.rowNumber} çalışma değerleri güncellendi. Özgün içe aktarılan değerler korundu.`
+          : `Updated editable working values for row #${capturedRow.rowNumber}. Original imported values remain immutable.`,
       );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to save working edits.');
@@ -942,22 +1353,37 @@ export function StagingCollectionsWorkspace({
   // Reset working values back to immutable originalValues
   const handleResetWorkingValues = async () => {
     if (!activeCollection || !selectedEntry) return;
+    const capturedCol = activeCollection;
+    const capturedRow = selectedEntry.row;
+    const prevRev = capturedCol.collectionRevision;
+    const prevGen = capturedCol.collectionGeneration;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
+
     setErrorBanner(null);
     try {
-      const prevRev = activeCollection.collectionRevision;
       const updated = await resetStagedRowWorkingValuesToOriginal({
-        collection: activeCollection,
-        rowId: selectedEntry.row.rowId,
+        collection: capturedCol,
+        rowId: capturedRow.rowId,
       });
-      const ok = await persistCollectionIfSaved(updated, prevRev);
+      const ok = await persistCollectionIfSaved({
+        nextCol: updated,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: prevRev,
+        expectedCollectionGeneration: prevGen,
+        writeMode: 'update-existing',
+        capturedMode,
+        capturedMutationEpoch,
+      });
       if (!ok) return;
       setCollections((prev) =>
         prev.map((c) => (c.collectionId === updated.collectionId ? updated : c)),
       );
       setStatusNotice(
         tr
-          ? `Satır #${selectedEntry.row.rowNumber} özgün içe aktarılan değerlere sıfırlandı.`
-          : `Reset row #${selectedEntry.row.rowNumber} working values back to immutable original values.`,
+          ? `Satır #${capturedRow.rowNumber} özgün içe aktarılan değerlere sıfırlandı.`
+          : `Reset row #${capturedRow.rowNumber} working values back to immutable original values.`,
       );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to reset row values.');
@@ -967,61 +1393,117 @@ export function StagingCollectionsWorkspace({
   // Save human preparatory reconciliation decision for selected row (zero canonical writes!)
   const handleSaveRowDecision = async () => {
     if (!activeCollection || !selectedEntry || !snapshot) return;
+    const capturedCol = activeCollection;
+    const capturedRow = selectedEntry.row;
+    const prevRev = capturedCol.collectionRevision;
+    const prevGen = capturedCol.collectionGeneration;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
+    const targetId = decisionTargetDraft.trim() || null;
+    const matchedTarget = targetId
+      ? snapshot.concepts.find((c) => c.id === targetId) ?? null
+      : null;
+    const srcReceipt = capturedCol.sources.find((s) => s.sourceId === capturedRow.sourceId);
+
     setErrorBanner(null);
     try {
-      const prevRev = activeCollection.collectionRevision;
-      const rowDigest = await computeStagedRowWorkingDigest(selectedEntry.row);
+      const rowDigest = computeStagedRowWorkingDigestSync(capturedRow);
       const updated = await updateStagedRowReconciliationDecision({
-        collection: activeCollection,
-        rowIds: [selectedEntry.row.rowId],
+        collection: capturedCol,
+        rowIds: [capturedRow.rowId],
         decision: {
           kind: decisionKindDraft,
-          selectedTargetConceptId: decisionTargetDraft.trim() || null,
+          selectedTargetConceptId: targetId,
           selectedComplementaryFields: decisionFieldsDraft,
           decisionNote: decisionNoteDraft.trim(),
           decidedAtIso: decisionKindDraft === 'unresolved' ? null : new Date().toISOString(),
           decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
           decidedAgainstLibraryRevision: snapshot.libraryRevision,
           decidedAgainstRowDigest: rowDigest,
+          decidedAgainstSourceId: capturedRow.sourceId,
+          decidedAgainstMappingDigest: srcReceipt?.mappingDigest ?? null,
+          decidedAgainstCollectionGeneration: prevGen,
+          decidedAgainstTargetConceptId: targetId,
+          decidedAgainstTargetRevision: matchedTarget ? matchedTarget.revision : null,
         },
       });
-      const ok = await persistCollectionIfSaved(updated, prevRev);
+      const ok = await persistCollectionIfSaved({
+        nextCol: updated,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: prevRev,
+        expectedCollectionGeneration: prevGen,
+        writeMode: 'update-existing',
+        capturedMode,
+        capturedMutationEpoch,
+      });
       if (!ok) return;
       setCollections((prev) =>
         prev.map((c) => (c.collectionId === updated.collectionId ? updated : c)),
       );
       setStatusNotice(
         tr
-          ? `Satır #${selectedEntry.row.rowNumber} için hazırlık kararı kaydedildi (kanonik Sözlükte değişiklik yapılmaz).`
-          : `Saved preparatory staging decision for row #${selectedEntry.row.rowNumber} (staged only — zero canonical writes in G04).`,
+          ? `Satır #${capturedRow.rowNumber} için hazırlık kararı kaydedildi (kanonik Sözlükte değişiklik yapılmaz).`
+          : `Saved preparatory staging decision for row #${capturedRow.rowNumber} (staged only — zero canonical writes).`,
       );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : 'Unable to save decision.');
     }
   };
 
-  // Batch apply preparatory decision across cross-page selection
+  // Batch apply preparatory decision across cross-page selection with per-row freshness binding
   const handleApplyBatchDecision = async () => {
     if (!activeCollection || !snapshot || checkedRowIds.size === 0) return;
+    const capturedCol = activeCollection;
+    const prevRev = capturedCol.collectionRevision;
+    const prevGen = capturedCol.collectionGeneration;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
+    const sourcesById = new Map(capturedCol.sources.map((s) => [s.sourceId, s]));
+
     setErrorBanner(null);
     try {
-      const prevRev = activeCollection.collectionRevision;
       const targetIds = Array.from(checkedRowIds);
+      const decidedAtIso = batchDecisionKind === 'unresolved' ? null : new Date().toISOString();
       const updated = await updateStagedRowReconciliationDecision({
-        collection: activeCollection,
+        collection: capturedCol,
         rowIds: targetIds,
         decision: {
           kind: batchDecisionKind,
           selectedTargetConceptId: null,
           selectedComplementaryFields: [],
           decisionNote: '',
-          decidedAtIso: batchDecisionKind === 'unresolved' ? null : new Date().toISOString(),
+          decidedAtIso,
           decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
           decidedAgainstLibraryRevision: snapshot.libraryRevision,
           decidedAgainstRowDigest: null,
         },
+        decisionResolver: (row) => ({
+          kind: batchDecisionKind,
+          selectedTargetConceptId: null,
+          selectedComplementaryFields: [],
+          decisionNote: '',
+          decidedAtIso,
+          decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+          decidedAgainstLibraryRevision: snapshot.libraryRevision,
+          decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(row),
+          decidedAgainstSourceId: row.sourceId,
+          decidedAgainstMappingDigest: sourcesById.get(row.sourceId)?.mappingDigest ?? null,
+          decidedAgainstCollectionGeneration: prevGen,
+          decidedAgainstTargetConceptId: null,
+          decidedAgainstTargetRevision: null,
+        }),
       });
-      const ok = await persistCollectionIfSaved(updated, prevRev);
+      const ok = await persistCollectionIfSaved({
+        nextCol: updated,
+        expectedStoreEpoch: capturedStoreEpoch,
+        expectedCollectionRevision: prevRev,
+        expectedCollectionGeneration: prevGen,
+        writeMode: 'update-existing',
+        capturedMode,
+        capturedMutationEpoch,
+      });
       if (!ok) return;
       setCollections((prev) =>
         prev.map((c) => (c.collectionId === updated.collectionId ? updated : c)),
@@ -1253,11 +1735,32 @@ export function StagingCollectionsWorkspace({
                 ? 'Kanonik Sözlük yedeklerinden bağımsızdır ve Sözlüğü değiştirmez.'
                 : 'Independent from canonical Lexicon backups; canonical Lexicon will not be modified.'}
             </div>
+            <p className="muted small" style={{ margin: 0 }}>
+              {tr
+                ? `Bütünlük/Güven Uyarısı: SHA-256 özeti yalnızca dışa aktarım sonrası dosya bütünlüğünü doğrular; haricî gerçek veri yetkilendirmesi sağlamaz (Genel CSV: ${GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED ? 'Açık' : 'Kapalı / Yalnızca Onaylı Sentetik Kaynaklar'}).`
+                : `Integrity vs. Provenance Warning: SHA-256 verifies post-export bundle integrity only, NOT general external real-data authorization (GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED=${String(GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED)} — allowlisted synthetic sources only).`}
+            </p>
+            {(collections.length > 0 || recoveryOverlapIds.length > 0) && (
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  data-testid="staging-recovery-overwrite-checkbox"
+                  checked={confirmRecoveryOverwrite}
+                  onChange={(e) => setConfirmRecoveryOverwrite(e.target.checked)}
+                />
+                <span className="small">
+                  {tr
+                    ? `Üzerine yazma onayı: Tümünü Değiştir mevcut ${collections.length} koleksiyonu siler${recoveryOverlapIds.length > 0 ? `; Kimliğe Göre Birleştir aynı kimliğe sahip ${recoveryOverlapIds.length} koleksiyonun üzerine yazar` : ''}.`
+                    : `Confirm destructive overwrite: Replace All replaces ${collections.length} existing collection(s)${recoveryOverlapIds.length > 0 ? `; Merge by ID overwrites ${recoveryOverlapIds.length} conflicting collection ID(s)` : ''}.`}
+                </span>
+              </label>
+            )}
             <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
                 data-testid="staging-recovery-merge-btn"
+                disabled={recoveryOverlapIds.length > 0 && !confirmRecoveryOverwrite}
                 onClick={() => void handleApplyRecovery('merge-by-id')}
               >
                 {tr ? 'Mevcut Koleksiyonlarla Birleştir' : 'Merge Into Staging Collections'}
@@ -1266,6 +1769,7 @@ export function StagingCollectionsWorkspace({
                 type="button"
                 className="btn btn-sm btn-danger"
                 data-testid="staging-recovery-replace-btn"
+                disabled={collections.length > 0 && !confirmRecoveryOverwrite}
                 onClick={() => void handleApplyRecovery('replace-all')}
               >
                 {tr ? 'Tüm Hazırlık Koleksiyonlarını Değiştir' : 'Replace All Staging Collections'}
@@ -1273,7 +1777,10 @@ export function StagingCollectionsWorkspace({
               <button
                 type="button"
                 className="btn btn-sm"
-                onClick={() => setPendingRecoveryBundle(null)}
+                onClick={() => {
+                  setPendingRecoveryBundle(null);
+                  setConfirmRecoveryOverwrite(false);
+                }}
               >
                 {tr ? 'İptal' : 'Cancel'}
               </button>
@@ -1847,8 +2354,8 @@ export function StagingCollectionsWorkspace({
                 </div>
                 <span className="tag">
                   {tr
-                    ? 'G04: Yalnızca Hazırlık (Kanonik Yazma Yok · AI Yok)'
-                    : 'G04: Staged Only (Zero Canonical Writes · No AI)'}
+                    ? 'G04/G05: Hazırlık · RAM AI · Onaylı Aktarım'
+                    : 'G04/G05: Staged · RAM AI · Selective Promotion'}
                 </span>
               </div>
 
@@ -2282,6 +2789,25 @@ export function StagingCollectionsWorkspace({
                                         {tr ? 'Eski karar — yeniden inceleyin' : 'Stale — re-verify'}
                                       </div>
                                     )}
+                                    {row.reconciliationDecision.promotionStatus &&
+                                      row.reconciliationDecision.promotionStatus !== 'not-promoted' && (
+                                        <div style={{ marginTop: '0.25rem' }}>
+                                          <span
+                                            className={
+                                              row.reconciliationDecision.promotionStatus ===
+                                              'skipped-duplicate'
+                                                ? 'tag'
+                                                : 'tag tag-accent'
+                                            }
+                                            data-testid={`staging-row-promotion-badge-${row.rowNumber}`}
+                                          >
+                                            {getPromotionStatusLabel(
+                                              row.reconciliationDecision.promotionStatus,
+                                              locale,
+                                            )}
+                                          </span>
+                                        </div>
+                                      )}
                                   </td>
                                 </tr>
                               );
@@ -2761,11 +3287,342 @@ export function StagingCollectionsWorkspace({
                             : 'Save Staged Decision (No Canonical Write)'}
                         </button>
                       </div>
+
+                      {/* LAYER 4: RAM-Only AI Proposals (Strict Non-Persistent & Selective Field Decisions) */}
+                      {fiveLayerView && (
+                        <div
+                          className="stack-sm"
+                          data-testid="staging-layer4-ai-proposals"
+                          style={{
+                            paddingTop: '0.75rem',
+                            borderTop: '1px solid var(--line)',
+                          }}
+                        >
+                          <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                            <strong className="small">
+                              {tr
+                                ? 'Katman 4 · RAM İçi AI Önerileri (Kalıcı Değil)'
+                                : 'Layer 4 · RAM-Only AI Proposals (Non-Persistent)'}
+                            </strong>
+                            <span className="tag tag-indigo">
+                              {fiveLayerView.layer4AiProposals.present
+                                ? fiveLayerView.layer4AiProposals.providerId
+                                : tr
+                                  ? 'Henüz AI çalışmadı'
+                                  : 'No AI run'}
+                            </span>
+                          </div>
+
+                          {!fiveLayerView.layer4AiProposals.present ? (
+                            <p className="muted small" style={{ margin: 0 }}>
+                              {tr
+                                ? 'Bu satır için RAM içi AI önerisi yok. Aşağıdaki G05 AI panelinden yerel kontrol veya AI incelemesi çalıştırabilirsiniz.'
+                                : 'No RAM-only AI proposals for this row yet. Run Local Deterministic Check or Bounded AI Review below.'}
+                            </p>
+                          ) : (
+                            <div className="stack-sm">
+                              {fiveLayerView.layer4AiProposals.evaluation && (
+                                <div className="field">
+                                  <label htmlFor="staging-ai-suitability-select" className="small">
+                                    {tr ? 'Bağımsız Uygunluk Kararı' : 'Independent Suitability Decision'}
+                                  </label>
+                                  <select
+                                    id="staging-ai-suitability-select"
+                                    data-testid="staging-ai-suitability-select"
+                                    className="select"
+                                    value={
+                                      fiveLayerView.layer4AiProposals.evaluation.suitability
+                                        .humanDecision
+                                    }
+                                    onChange={(e) =>
+                                      handleRamSuitabilityDecision(
+                                        selectedEntry.row.rowId,
+                                        e.target.value as HumanSuitabilityDecision,
+                                      )
+                                    }
+                                  >
+                                    {(
+                                      [
+                                        'pending',
+                                        'keep-for-lexicon',
+                                        'route-phrasebank',
+                                        'reject-session',
+                                        'resolve-warning',
+                                        'retain-warning',
+                                        'defer',
+                                      ] as const
+                                    ).map((opt) => (
+                                      <option key={opt} value={opt}>
+                                        {getSuitabilityDecisionLabel(opt, locale)}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                              )}
+
+                              {Object.values(fiveLayerView.layer4AiProposals.proposalsByField).map(
+                                (fp) => {
+                                  const isEditingThis = editingAiProposalId === fp.proposalId;
+                                  return (
+                                    <div
+                                      key={fp.proposalId}
+                                      className="concept-card stack-xs"
+                                      data-testid={`staging-ai-proposal-${fp.fieldKind}`}
+                                      style={{ padding: '0.55rem 0.65rem' }}
+                                    >
+                                      <div
+                                        className="row-inline"
+                                        style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.3rem' }}
+                                      >
+                                        <strong className="small">
+                                          {getReviewFieldLabel(fp.fieldKind, locale)}
+                                        </strong>
+                                        <div className="row-inline" style={{ gap: '0.25rem' }}>
+                                          {fp.isProtectedNotation && (
+                                            <span className="tag tag-amber">
+                                              {tr ? 'Korumalı' : 'Protected'}
+                                            </span>
+                                          )}
+                                          {fp.hasConflict && (
+                                            <span className="tag tag-danger">
+                                              {tr ? 'Çakışma' : 'Conflict'}
+                                            </span>
+                                          )}
+                                          <span
+                                            className={
+                                              fp.humanDecision === 'accept' ||
+                                              fp.humanDecision === 'edit'
+                                                ? 'tag tag-accent'
+                                                : fp.humanDecision === 'reject'
+                                                  ? 'tag tag-danger'
+                                                  : 'tag'
+                                            }
+                                          >
+                                            {getHumanDecisionLabel(fp.humanDecision, locale)}
+                                          </span>
+                                        </div>
+                                      </div>
+
+                                      <div className="small">
+                                        {fp.proposedValue ? (
+                                          <span>
+                                            <strong>{tr ? 'Öneri:' : 'Proposed:'}</strong>{' '}
+                                            {fp.proposedValue}
+                                          </span>
+                                        ) : (
+                                          <span className="muted">
+                                            {fp.conflictReason || fp.rationale}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {fp.editedValue && fp.humanDecision === 'edit' && (
+                                        <div className="small" style={{ fontWeight: 600 }}>
+                                          {tr ? 'Düzenlenen Değer:' : 'Edited Value:'}{' '}
+                                          {fp.editedValue}
+                                        </div>
+                                      )}
+
+                                      {isEditingThis ? (
+                                        <div className="row-inline" style={{ gap: '0.35rem' }}>
+                                          <input
+                                            type="text"
+                                            className="input"
+                                            data-testid={`staging-ai-field-edit-input-${fp.fieldKind}`}
+                                            value={editingAiDraftValue}
+                                            onChange={(e) =>
+                                              setEditingAiDraftValue(e.target.value)
+                                            }
+                                          />
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm btn-primary"
+                                            data-testid={`staging-ai-field-edit-save-${fp.fieldKind}`}
+                                            onClick={() =>
+                                              handleRamFieldDecision(
+                                                selectedEntry.row.rowId,
+                                                fp.proposalId,
+                                                'edit',
+                                                editingAiDraftValue,
+                                              )
+                                            }
+                                          >
+                                            {tr ? 'Kaydet' : 'Save'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm"
+                                            onClick={() => setEditingAiProposalId(null)}
+                                          >
+                                            {tr ? 'İptal' : 'Cancel'}
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.25rem' }}>
+                                          {(fp.proposedValue || fp.originalValue) && (
+                                            <button
+                                              type="button"
+                                              className="btn btn-sm"
+                                              data-testid={`staging-ai-field-accept-${fp.fieldKind}`}
+                                              onClick={() =>
+                                                handleRamFieldDecision(
+                                                  selectedEntry.row.rowId,
+                                                  fp.proposalId,
+                                                  'accept',
+                                                )
+                                              }
+                                            >
+                                              {tr ? 'Kabul Et' : 'Accept'}
+                                            </button>
+                                          )}
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm"
+                                            data-testid={`staging-ai-field-edit-${fp.fieldKind}`}
+                                            onClick={() => {
+                                              setEditingAiProposalId(fp.proposalId);
+                                              setEditingAiDraftValue(
+                                                fp.editedValue ||
+                                                  fp.proposedValue ||
+                                                  fp.originalValue ||
+                                                  '',
+                                              );
+                                            }}
+                                          >
+                                            {tr ? 'Düzenle' : 'Edit'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm"
+                                            data-testid={`staging-ai-field-reject-${fp.fieldKind}`}
+                                            onClick={() =>
+                                              handleRamFieldDecision(
+                                                selectedEntry.row.rowId,
+                                                fp.proposalId,
+                                                'reject',
+                                              )
+                                            }
+                                          >
+                                            {tr ? 'Reddet' : 'Reject'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className="btn btn-sm"
+                                            data-testid={`staging-ai-field-defer-${fp.fieldKind}`}
+                                            onClick={() =>
+                                              handleRamFieldDecision(
+                                                selectedEntry.row.rowId,
+                                                fp.proposalId,
+                                                'defer',
+                                              )
+                                            }
+                                          >
+                                            {tr ? 'Ertele' : 'Defer'}
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+                                  );
+                                },
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* LAYER 5: Final Human-Selected Values & Canonical Readiness */}
+                      {fiveLayerView && (
+                        <div
+                          className="stack-sm"
+                          data-testid="staging-layer5-final-values"
+                          style={{
+                            padding: '0.7rem 0.8rem',
+                            borderRadius: 'var(--radius-sm)',
+                            background: 'var(--surface-subtle)',
+                            border: '1px solid var(--line)',
+                          }}
+                        >
+                          <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.35rem' }}>
+                            <strong className="small">
+                              {tr
+                                ? 'Katman 5 · Nihai İnsan Seçimi ve Aktarım Hazırlığı'
+                                : 'Layer 5 · Final Human-Selected Values'}
+                            </strong>
+                            <span
+                              data-testid="staging-layer5-readiness-badge"
+                              className={
+                                fiveLayerView.layer5FinalSelected.readiness === 'excluded'
+                                  ? 'tag tag-danger'
+                                  : fiveLayerView.layer5FinalSelected.readiness === 'skip-duplicate'
+                                    ? 'tag'
+                                    : 'tag tag-accent'
+                              }
+                            >
+                              {getPromotionReadinessLabel(
+                                fiveLayerView.layer5FinalSelected.readiness,
+                                locale,
+                              )}
+                            </span>
+                          </div>
+                          <p className="muted small" style={{ margin: 0 }}>
+                            {fiveLayerView.layer5FinalSelected.readinessReason}
+                          </p>
+                          <dl
+                            style={{
+                              margin: 0,
+                              display: 'grid',
+                              gridTemplateColumns: 'auto 1fr',
+                              gap: '0.2rem 0.6rem',
+                              fontSize: '0.82rem',
+                            }}
+                          >
+                            <dt className="muted">EN:</dt>
+                            <dd style={{ margin: 0 }} data-testid="staging-layer5-en">
+                              {fiveLayerView.layer5FinalSelected.enExpression ?? '—'}
+                            </dd>
+                            <dt className="muted">TR:</dt>
+                            <dd style={{ margin: 0 }} data-testid="staging-layer5-tr">
+                              {fiveLayerView.layer5FinalSelected.trExpression ?? '—'}
+                            </dd>
+                            <dt className="muted">{tr ? 'Kısaltma:' : 'Abbr:'}</dt>
+                            <dd style={{ margin: 0 }} data-testid="staging-layer5-abbr">
+                              {fiveLayerView.layer5FinalSelected.abbreviation ?? '—'}
+                            </dd>
+                            <dt className="muted">{tr ? 'Alan:' : 'Subject:'}</dt>
+                            <dd style={{ margin: 0 }} data-testid="staging-layer5-subj">
+                              {fiveLayerView.layer5FinalSelected.subjectField ?? '—'}
+                            </dd>
+                            <dt className="muted">{tr ? 'Tanım:' : 'Def:'}</dt>
+                            <dd style={{ margin: 0 }} data-testid="staging-layer5-def">
+                              {fiveLayerView.layer5FinalSelected.definition ?? '—'}
+                            </dd>
+                          </dl>
+                        </div>
+                      )}
                     </>
                   )}
                 </aside>
               </div>
             </div>
+          )}
+
+          {activeCollection && snapshot && reconciliationReport && (
+            <StagingPromotionAndAiPanel
+              collection={activeCollection}
+              snapshot={snapshot}
+              reconciliationReport={reconciliationReport}
+              checkedRowIds={checkedRowIds}
+              currentPageRowIds={currentPageRowIdsSet}
+              filteredRowIds={filteredRowIdsSet}
+              disabled={disabled}
+              ramEvaluationsByRowId={ramEvaluationsByRowId}
+              ramCoveredCoverageKeys={ramCoveredCoverageKeys}
+              onUpsertRamEvaluations={handleUpsertRamEvaluations}
+              onClearRamEvaluations={handleClearRamEvaluations}
+              onPersistCollectionUpdate={persistCollectionUpdateFromG05}
+              onCanonicalSnapshotChanged={onSnapshotChanged}
+              onNavigateToRow={(rowId) => setSelectedRowId(rowId)}
+            />
           )}
         </>
       )}

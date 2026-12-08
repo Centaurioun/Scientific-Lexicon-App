@@ -148,6 +148,14 @@ export type StagedReconciliationDecisionKind =
   | 'prepare-new-concept'
   | 'defer';
 
+export type StagingRowPromotionStatus =
+  | 'not-promoted'
+  | 'promoted-new'
+  | 'promoted-enriched'
+  | 'skipped-duplicate'
+  | 'excluded'
+  | 'partial-failed';
+
 export interface StagedReconciliationDecision {
   readonly kind: StagedReconciliationDecisionKind;
   readonly selectedTargetConceptId: string | null;
@@ -157,6 +165,29 @@ export interface StagedReconciliationDecision {
   readonly decidedAgainstLibraryGeneration: string | null;
   readonly decidedAgainstLibraryRevision: number | null;
   readonly decidedAgainstRowDigest: string | null;
+  readonly decidedAgainstSourceId?: string | null;
+  readonly decidedAgainstMappingDigest?: string | null;
+  readonly decidedAgainstCollectionGeneration?: string | null;
+  readonly decidedAgainstTargetConceptId?: string | null;
+  readonly decidedAgainstTargetRevision?: number | null;
+  readonly promotionStatus?: StagingRowPromotionStatus;
+  readonly promotedConceptId?: string | null;
+  readonly promotedBatchId?: string | null;
+  readonly promotedAtIso?: string | null;
+}
+
+export interface StagingPromotionBatchReceipt {
+  readonly promotionRunId: string;
+  readonly batchId: string;
+  readonly batchIndex: number;
+  readonly opIds: readonly string[];
+  readonly promotedRowIds: readonly string[];
+  readonly createdConceptIds: readonly string[];
+  readonly updatedConceptIds: readonly string[];
+  readonly committedLibraryGeneration: string;
+  readonly committedLibraryRevision: number;
+  readonly committedAtIso: string;
+  readonly recoveredFromCanonicalAudit?: boolean;
 }
 
 export interface StagedCollectionRow {
@@ -211,6 +242,7 @@ export interface StagingCollectionRecord {
   readonly updatedAtIso: string;
   readonly sources: readonly StagingSourceReceipt[];
   readonly rows: readonly StagedCollectionRow[];
+  readonly promotionReceipts?: readonly StagingPromotionBatchReceipt[];
 }
 
 export interface StagingCollectionExportEnvelopeV1 {
@@ -243,6 +275,11 @@ export function createDefaultReconciliationDecision(): StagedReconciliationDecis
     decidedAgainstLibraryGeneration: null,
     decidedAgainstLibraryRevision: null,
     decidedAgainstRowDigest: null,
+    decidedAgainstSourceId: null,
+    decidedAgainstMappingDigest: null,
+    decidedAgainstCollectionGeneration: null,
+    decidedAgainstTargetConceptId: null,
+    decidedAgainstTargetRevision: null,
   };
 }
 
@@ -288,10 +325,135 @@ export function getPrimaryDisplaySurface(values: StagingFieldValues): string {
   );
 }
 
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+export function sha256Utf8Sync(input: string): string {
+  const utf8 = new TextEncoder().encode(input);
+  const bitLen = utf8.length * 8;
+  const paddedLen = Math.ceil((utf8.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLen);
+  padded.set(utf8);
+  padded[utf8.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 0x100000000), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i += 1) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i += 1) {
+      const s0 =
+        ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^
+        ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^
+        (w[i - 15] >>> 3);
+      const s1 =
+        ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^
+        ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^
+        (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+
+    for (let i = 0; i < 64; i += 1) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
+    }
+
+    h0 = (h0 + a) >>> 0;
+    h1 = (h1 + b) >>> 0;
+    h2 = (h2 + c) >>> 0;
+    h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0;
+    h5 = (h5 + f) >>> 0;
+    h6 = (h6 + g) >>> 0;
+    h7 = (h7 + h) >>> 0;
+  }
+
+  return [h0, h1, h2, h3, h4, h5, h6, h7]
+    .map((word) => word.toString(16).padStart(8, '0'))
+    .join('');
+}
+
 export async function computeStagingMappingDigest(
   mapping: StagingCollectionColumnMapping,
 ): Promise<string> {
   return digest(mapping);
+}
+
+export function computeStagedRowWorkingDigestSync(
+  row: Pick<StagedCollectionRow, 'rowId' | 'groupKey' | 'originalValues' | 'workingValues'>,
+): string {
+  return sha256Utf8Sync(
+    canonicalJson({
+      rowId: row.rowId,
+      groupKey: row.groupKey,
+      originalValues: row.originalValues,
+      workingValues: row.workingValues,
+    }),
+  );
+}
+
+export function computeStagedRowReviewTargetDigestSync(params: {
+  readonly collectionId: string;
+  readonly collectionGeneration: string;
+  readonly sourceId: string;
+  readonly mappingDigest: string;
+  readonly row: Pick<StagedCollectionRow, 'rowId' | 'rowNumber' | 'groupKey' | 'originalValues' | 'workingValues'>;
+}): string {
+  return sha256Utf8Sync(
+    canonicalJson({
+      collectionId: params.collectionId,
+      collectionGeneration: params.collectionGeneration,
+      sourceId: params.sourceId,
+      mappingDigest: params.mappingDigest,
+      rowId: params.row.rowId,
+      rowNumber: params.row.rowNumber,
+      groupKey: params.row.groupKey,
+      originalValues: params.row.originalValues,
+      workingValues: params.row.workingValues,
+    }),
+  );
 }
 
 export async function computeStagedRowWorkingDigest(
@@ -305,10 +467,51 @@ export async function computeStagedRowWorkingDigest(
   });
 }
 
+function stripUndefinedDecisionKeys(dec: StagedReconciliationDecision): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    kind: dec.kind,
+    selectedTargetConceptId: dec.selectedTargetConceptId,
+    selectedComplementaryFields: dec.selectedComplementaryFields,
+    decisionNote: dec.decisionNote,
+    decidedAtIso: dec.decidedAtIso,
+    decidedAgainstLibraryGeneration: dec.decidedAgainstLibraryGeneration,
+    decidedAgainstLibraryRevision: dec.decidedAgainstLibraryRevision,
+    decidedAgainstRowDigest: dec.decidedAgainstRowDigest,
+  };
+  if (dec.decidedAgainstSourceId !== undefined) {
+    out.decidedAgainstSourceId = dec.decidedAgainstSourceId;
+  }
+  if (dec.decidedAgainstMappingDigest !== undefined) {
+    out.decidedAgainstMappingDigest = dec.decidedAgainstMappingDigest;
+  }
+  if (dec.decidedAgainstCollectionGeneration !== undefined) {
+    out.decidedAgainstCollectionGeneration = dec.decidedAgainstCollectionGeneration;
+  }
+  if (dec.decidedAgainstTargetConceptId !== undefined) {
+    out.decidedAgainstTargetConceptId = dec.decidedAgainstTargetConceptId;
+  }
+  if (dec.decidedAgainstTargetRevision !== undefined) {
+    out.decidedAgainstTargetRevision = dec.decidedAgainstTargetRevision;
+  }
+  if (dec.promotionStatus !== undefined) {
+    out.promotionStatus = dec.promotionStatus;
+  }
+  if (dec.promotedConceptId !== undefined) {
+    out.promotedConceptId = dec.promotedConceptId;
+  }
+  if (dec.promotedBatchId !== undefined) {
+    out.promotedBatchId = dec.promotedBatchId;
+  }
+  if (dec.promotedAtIso !== undefined) {
+    out.promotedAtIso = dec.promotedAtIso;
+  }
+  return out;
+}
+
 export async function computeStagingCollectionContentDigest(
   collection: Pick<
     StagingCollectionRecord,
-    'collectionId' | 'name' | 'description' | 'sources' | 'rows'
+    'collectionId' | 'name' | 'description' | 'sources' | 'rows' | 'promotionReceipts'
   >,
 ): Promise<string> {
   return digest({
@@ -328,8 +531,11 @@ export async function computeStagingCollectionContentDigest(
       groupKey: r.groupKey,
       originalValues: r.originalValues,
       workingValues: r.workingValues,
-      reconciliationDecision: r.reconciliationDecision,
+      reconciliationDecision: stripUndefinedDecisionKeys(r.reconciliationDecision),
     })),
+    ...(collection.promotionReceipts && collection.promotionReceipts.length > 0
+      ? { promotionReceipts: collection.promotionReceipts }
+      : {}),
   });
 }
 
@@ -944,20 +1150,51 @@ export async function updateStagedRowReconciliationDecision(params: {
   readonly collection: StagingCollectionRecord;
   readonly rowIds: readonly string[];
   readonly decision: StagedReconciliationDecision;
+  readonly decisionResolver?: (row: StagedCollectionRow) => StagedReconciliationDecision;
   readonly nowIso?: string;
 }): Promise<StagingCollectionRecord> {
   const nowIso = params.nowIso ?? new Date().toISOString();
   const idSet = new Set(params.rowIds);
+  const sourcesById = new Map(params.collection.sources.map((s) => [s.sourceId, s]));
   let updatedCount = 0;
 
   const nextRows = params.collection.rows.map((row) => {
     if (!idSet.has(row.rowId)) return row;
     updatedCount += 1;
+    const rawDecision = params.decisionResolver ? params.decisionResolver(row) : params.decision;
+    const src = sourcesById.get(row.sourceId);
+    const computedRowDigest = computeStagedRowWorkingDigestSync(row);
+    const targetId = rawDecision.selectedTargetConceptId;
+    const resolvedTargetRev =
+      rawDecision.decidedAgainstTargetRevision !== undefined
+        ? rawDecision.decidedAgainstTargetRevision
+        : null;
     return {
       ...row,
       reconciliationDecision: {
-        ...params.decision,
-        decidedAtIso: params.decision.kind === 'unresolved' ? null : (params.decision.decidedAtIso ?? nowIso),
+        ...rawDecision,
+        decidedAtIso:
+          rawDecision.kind === 'unresolved' ? null : (rawDecision.decidedAtIso ?? nowIso),
+        decidedAgainstRowDigest:
+          rawDecision.decidedAgainstRowDigest ??
+          (rawDecision.kind === 'unresolved' ? null : computedRowDigest),
+        decidedAgainstSourceId:
+          rawDecision.decidedAgainstSourceId !== undefined
+            ? rawDecision.decidedAgainstSourceId
+            : row.sourceId,
+        decidedAgainstMappingDigest:
+          rawDecision.decidedAgainstMappingDigest !== undefined
+            ? rawDecision.decidedAgainstMappingDigest
+            : (src?.mappingDigest ?? null),
+        decidedAgainstCollectionGeneration:
+          rawDecision.decidedAgainstCollectionGeneration !== undefined
+            ? rawDecision.decidedAgainstCollectionGeneration
+            : params.collection.collectionGeneration,
+        decidedAgainstTargetConceptId:
+          rawDecision.decidedAgainstTargetConceptId !== undefined
+            ? rawDecision.decidedAgainstTargetConceptId
+            : targetId,
+        decidedAgainstTargetRevision: resolvedTargetRev,
       },
       updatedAtIso: nowIso,
     };
@@ -998,6 +1235,54 @@ export async function renameStagingCollectionRecord(params: {
       params.newDescription !== undefined ? params.newDescription.trim() : params.collection.description,
     collectionRevision: params.collection.collectionRevision + 1,
     updatedAtIso: nowIso,
+  };
+  const contentDigest = await computeStagingCollectionContentDigest(nextDraft);
+  return { ...nextDraft, contentDigest };
+}
+
+export async function recordStagingPromotionBatchReceiptOnCollection(params: {
+  readonly collection: StagingCollectionRecord;
+  readonly receipt: StagingPromotionBatchReceipt;
+  readonly rowOutcomes: ReadonlyMap<
+    string,
+    {
+      readonly status: StagingRowPromotionStatus;
+      readonly conceptId: string | null;
+    }
+  >;
+  readonly nowIso?: string;
+}): Promise<StagingCollectionRecord> {
+  const nowIso = params.nowIso ?? params.receipt.committedAtIso;
+  const existingReceipts = params.collection.promotionReceipts ?? [];
+  const alreadyRecorded = existingReceipts.some(
+    (r) => r.batchId === params.receipt.batchId,
+  );
+  const nextReceipts = alreadyRecorded
+    ? existingReceipts
+    : [...existingReceipts, params.receipt];
+
+  const nextRows = params.collection.rows.map((row) => {
+    const outcome = params.rowOutcomes.get(row.rowId);
+    if (!outcome) return row;
+    return {
+      ...row,
+      reconciliationDecision: {
+        ...row.reconciliationDecision,
+        promotionStatus: outcome.status,
+        promotedConceptId: outcome.conceptId,
+        promotedBatchId: params.receipt.batchId,
+        promotedAtIso: nowIso,
+      },
+      updatedAtIso: nowIso,
+    };
+  });
+
+  const nextDraft: Omit<StagingCollectionRecord, 'contentDigest'> = {
+    ...params.collection,
+    collectionRevision: params.collection.collectionRevision + 1,
+    updatedAtIso: nowIso,
+    rows: nextRows,
+    promotionReceipts: nextReceipts,
   };
   const contentDigest = await computeStagingCollectionContentDigest(nextDraft);
   return { ...nextDraft, contentDigest };

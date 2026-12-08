@@ -16,6 +16,8 @@ import type {
   SuitabilityClassification,
 } from '@/domain/shared-terminology-review';
 import {
+  computeStagedRowReviewTargetDigestSync,
+  computeStagedRowWorkingDigestSync,
   getPrimaryDisplaySurface,
   hasProtectedScientificNotationInValues,
   type StagedCollectionRow,
@@ -747,18 +749,26 @@ export function reconcileStagingCollection(params: {
   let decidedCount = 0;
   let staleDecisionCount = 0;
 
+  const sourcesById = new Map(collection.sources.map((s) => [s.sourceId, s]));
+
   for (const row of collection.rows) {
     const values = row.workingValues;
     const protectedNotation =
       row.isProtectedNotation || hasProtectedScientificNotationInValues(values);
     if (protectedNotation) protectedNotationCount += 1;
 
-    // Decision freshness check against current canonical Lexicon generation & revision
+    // Decision freshness check against row digest, source/mapping, collection generation,
+    // target concept existence/revision, and canonical Lexicon generation/revision
     const dec = row.reconciliationDecision;
     let isDecisionStale = false;
     let staleDecisionReason: string | null = null;
     if (dec.kind !== 'unresolved') {
       decidedCount += 1;
+      const currentRowDigest = computeStagedRowWorkingDigestSync(row);
+      const currentSource = sourcesById.get(row.sourceId);
+      const boundTargetId = dec.decidedAgainstTargetConceptId ?? dec.selectedTargetConceptId;
+      const boundTargetCanon = boundTargetId ? canonIdx.byId.get(boundTargetId) : undefined;
+
       if (
         dec.decidedAgainstLibraryGeneration !== null &&
         dec.decidedAgainstLibraryGeneration !== snapshot.libraryGeneration
@@ -766,11 +776,52 @@ export function reconcileStagingCollection(params: {
         isDecisionStale = true;
         staleDecisionReason = `Decision was recorded against Lexicon generation "${dec.decidedAgainstLibraryGeneration.slice(0, 8)}", but current generation is "${snapshot.libraryGeneration.slice(0, 8)}".`;
       } else if (
+        dec.decidedAgainstCollectionGeneration !== undefined &&
+        dec.decidedAgainstCollectionGeneration !== null &&
+        dec.decidedAgainstCollectionGeneration !== collection.collectionGeneration
+      ) {
+        isDecisionStale = true;
+        staleDecisionReason = `Decision belonged to collection generation "${dec.decidedAgainstCollectionGeneration.slice(0, 12)}", which differs from "${collection.collectionGeneration.slice(0, 12)}".`;
+      } else if (
+        dec.decidedAgainstSourceId !== undefined &&
+        dec.decidedAgainstSourceId !== null &&
+        dec.decidedAgainstSourceId !== row.sourceId
+      ) {
+        isDecisionStale = true;
+        staleDecisionReason = `Decision source "${dec.decidedAgainstSourceId}" no longer matches row source "${row.sourceId}".`;
+      } else if (
+        dec.decidedAgainstMappingDigest !== undefined &&
+        dec.decidedAgainstMappingDigest !== null &&
+        dec.decidedAgainstMappingDigest !== (currentSource?.mappingDigest ?? null)
+      ) {
+        isDecisionStale = true;
+        staleDecisionReason = 'Source column mapping digest changed since this decision was recorded.';
+      } else if (
+        dec.decidedAgainstRowDigest !== null &&
+        dec.decidedAgainstRowDigest !== currentRowDigest
+      ) {
+        isDecisionStale = true;
+        staleDecisionReason = 'Row working values were edited after this decision was recorded.';
+      } else if (boundTargetId && !boundTargetCanon) {
+        isDecisionStale = true;
+        staleDecisionReason = `Selected canonical target "${boundTargetId}" no longer exists in the Lexicon.`;
+      } else if (boundTargetId && boundTargetCanon && !boundTargetCanon.isActive) {
+        isDecisionStale = true;
+        staleDecisionReason = `Selected canonical target "${boundTargetCanon.preferredLabel}" is now ${boundTargetCanon.concept.lifecycleStatus}.`;
+      } else if (
+        boundTargetCanon &&
+        dec.decidedAgainstTargetRevision !== undefined &&
+        dec.decidedAgainstTargetRevision !== null &&
+        boundTargetCanon.concept.revision !== dec.decidedAgainstTargetRevision
+      ) {
+        isDecisionStale = true;
+        staleDecisionReason = `Target concept "${boundTargetCanon.preferredLabel}" changed from rev ${dec.decidedAgainstTargetRevision} to rev ${boundTargetCanon.concept.revision}.`;
+      } else if (
         dec.decidedAgainstLibraryRevision !== null &&
         dec.decidedAgainstLibraryRevision !== snapshot.libraryRevision
       ) {
         isDecisionStale = true;
-        staleDecisionReason = `Decision was recorded at Lexicon Rev ${dec.decidedAgainstLibraryRevision}, but Lexicon is now at Rev ${snapshot.libraryRevision}. Re-verify before G05 promotion.`;
+        staleDecisionReason = `Decision was recorded at Lexicon Rev ${dec.decidedAgainstLibraryRevision}, but Lexicon is now at Rev ${snapshot.libraryRevision}. Re-verify before promotion.`;
       }
       if (isDecisionStale) staleDecisionCount += 1;
     } else {
@@ -1292,13 +1343,24 @@ export function projectStagedRowToSharedReviewTarget(params: {
         ? 'approve-link-existing'
         : 'approve-create-concept';
 
+  const sourceReceipt = collection.sources.find((s) => s.sourceId === row.sourceId);
+  const perRowDigest = computeStagedRowReviewTargetDigestSync({
+    collectionId: collection.collectionId,
+    collectionGeneration: collection.collectionGeneration,
+    sourceId: row.sourceId,
+    mappingDigest: sourceReceipt?.mappingDigest ?? '',
+    row,
+  });
+
   return {
     identity: {
       sourceKind: 'staging-collection',
       targetId,
       libraryGeneration: snapshot.libraryGeneration,
       baseLibraryRevision: snapshot.libraryRevision,
-      contentDigest: collection.contentDigest,
+      contentDigest: perRowDigest,
+      sourceRunId: collection.collectionId,
+      sourceTextDigest: `${collection.collectionGeneration}:${sourceReceipt?.mappingDigest ?? 'none'}`,
     },
     displaySurface,
     normalizedSurface: displaySurface.trim().toLowerCase(),

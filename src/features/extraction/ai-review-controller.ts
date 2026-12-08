@@ -11,7 +11,10 @@ import {
   type EvaluatedDiscoverAiReview,
 } from '@/application/discover-ai-review';
 import type { ReviewGroup } from '@/application/review-groups';
-import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
+import type {
+  DiscoverAiProviderId,
+  DiscoverAiReviewPacketV1,
+} from '@/domain/discover-ai-review';
 import type { ExtractionRun } from '@/domain/extraction';
 import type { LibrarySnapshot } from '@/domain/schema';
 
@@ -44,6 +47,7 @@ export interface AiReviewLiveIdentity {
   readonly orderedTargetIds?: readonly string[];
   readonly providerReady?: boolean;
   readonly maxGroupsPerPacket?: number;
+  readonly customFreshnessCheck?: () => boolean;
 }
 
 export type AiReviewLedgerAction =
@@ -370,6 +374,13 @@ export interface ExecuteExternalPlanOptions {
   readonly onStatusMessage?: (message: string) => void;
   readonly onErrorMessage?: (message: string) => void;
   readonly onProviderSuccess?: (providerId: DiscoverAiProviderId) => void;
+  readonly customGroundingValidator?: (params: {
+    readonly rawJsonText: string;
+    readonly expectedPacket: DiscoverAiReviewPacketV1;
+    readonly live: AiReviewLiveIdentity;
+  }) =>
+    | { readonly ok: true; readonly evaluated: EvaluatedDiscoverAiReview }
+    | { readonly ok: false; readonly error: string };
 }
 
 export interface ExecutionOutcome {
@@ -461,6 +472,9 @@ export class DiscoverAiPlanExecutionController {
       expectedOrderedTargetIds: live.orderedTargetIds,
     });
     if (!fresh) return { valid: false };
+    if (live.customFreshnessCheck && !live.customFreshnessCheck()) {
+      return { valid: false };
+    }
     return { valid: true, identity: live };
   }
 
@@ -788,13 +802,19 @@ export class DiscoverAiPlanExecutionController {
         }
 
         const live = postBodyCheck.identity;
-        const grounded = validateAndGroundDiscoverAiReviewResponse({
-          rawJsonText: data.rawResponseJson,
-          expectedPacket: item.packet,
-          run: live.run,
-          groups: live.groups,
-          snapshot: live.snapshot,
-        });
+        const grounded = options.customGroundingValidator
+          ? options.customGroundingValidator({
+              rawJsonText: data.rawResponseJson,
+              expectedPacket: item.packet,
+              live,
+            })
+          : validateAndGroundDiscoverAiReviewResponse({
+              rawJsonText: data.rawResponseJson,
+              expectedPacket: item.packet,
+              run: live.run,
+              groups: live.groups,
+              snapshot: live.snapshot,
+            });
 
         if (!grounded.ok) {
           publish(

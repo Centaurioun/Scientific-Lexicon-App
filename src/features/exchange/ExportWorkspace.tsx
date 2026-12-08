@@ -241,15 +241,15 @@ export function ExportWorkspace() {
                   onClick={() => setImportMode('staging-collections')}
                 >
                   {locale === 'tr'
-                    ? 'Hazırlık Koleksiyonları ve Yerel Uzlaştırma (G04)'
-                    : 'Staging Collections & Local Reconciliation (G04)'}
+                    ? 'Hazırlık Koleksiyonları, AI İnceleme ve Aktarım (G04/G05)'
+                    : 'Staging Collections, AI Review & Promotion (G04/G05)'}
                 </button>
               </div>
               <span className="muted small">
                 {importMode === 'staging-collections'
                   ? locale === 'tr'
-                    ? 'Kanonik Sözlükten ayrı çoklu dosya hazırlık ve karşılaştırma çalışma alanı'
-                    : 'Multi-file staging and comparison area strictly isolated from the canonical Lexicon'
+                    ? 'Kanonik Sözlükten ayrı çoklu dosya hazırlık, RAM içi AI incelemesi ve onaylı seçici kanonik aktarım'
+                    : 'Multi-file staging isolated from Lexicon with RAM-only AI review and explicit selective canonical promotion'
                   : locale === 'tr'
                     ? 'Sözlük paketleri ve onaylı tekil sentetik aktarım'
                     : 'Dictionary packs and single-file approved synthetic import'}
@@ -267,7 +267,11 @@ export function ExportWorkspace() {
               hidden={importMode !== 'staging-collections'}
               style={importMode !== 'staging-collections' ? { display: 'none' } : undefined}
             >
-              <StagingCollectionsWorkspace snapshot={snapshot} disabled={loading || Boolean(storageError)} />
+              <StagingCollectionsWorkspace
+                snapshot={snapshot}
+                disabled={loading || Boolean(storageError)}
+                onSnapshotChanged={loadSnapshot}
+              />
             </div>
           </div>
         </div>

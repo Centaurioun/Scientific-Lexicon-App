@@ -1,8 +1,22 @@
 import Dexie, { type Table } from 'dexie';
 import { digest } from '@/domain/changes';
 import {
+  APPROVED_SYNTHETIC_IMPORT_FIXTURES,
+  DELIMITED_INTAKE_LIMITS,
+} from '@/domain/delimited-intake';
+import {
+  CONTROLLED_SYNTHETIC_QUALIFICATION_PRESETS,
+  GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED,
+} from '@/domain/general-delimited-intake';
+import { ExpressionRoleSchema } from '@/domain/schema';
+import {
+  buildG04Synthetic2000RowWorkload,
+  G04_SCIENTIFIC_CASES_CSV_TEXT,
+} from '@/application/staging-reconciliation';
+import {
   computeStagingCollectionContentDigest,
   estimateSerializedBytes,
+  sha256Utf8Sync,
   STAGING_COLLECTION_MAPPING_VERSION,
   STAGING_DB_NAME,
   STAGING_EXPORT_FORMAT_VERSION,
@@ -17,6 +31,8 @@ import {
   type StagingCollectionRecord,
   type StagingFieldValues,
   type StagingPersistenceMode,
+  type StagingPromotionBatchReceipt,
+  type StagingRowPromotionStatus,
   type StagingSourceReceipt,
   type StagingStoreErrorCode,
   type StagingStoreMeta,
@@ -24,24 +40,6 @@ import {
 } from '@/domain/staging-collections';
 import type { ReviewFieldKind } from '@/domain/shared-terminology-review';
 import type { StagingRowIssue } from '@/domain/staging-mapping';
-
-/**
- * TF-AI-01 G04 — Dedicated Opt-In Local Staging Collections Store (`termforge-staging-v1`)
- *
- * Strictly isolated from:
- * - Canonical Lexicon (`termforge-library-v1`)
- * - Phrasebank store
- * - AI Review Inbox (`termforge-review-inbox-v1`)
- *
- * Guarantees:
- * - RAM-only by default (`persistenceMode = 'ram-only'`): zero durable writes until opt-in.
- * - No automatic destructive expiry; saved collections remain until explicitly deleted.
- * - Never silently truncates scientific values (`OVERSIZED_VALUE` on excess length).
- * - Never silently evicts collections on quota breach (`QUOTA_EXCEEDED` with options).
- * - Strict recursive forbidden-key rejection (no raw files, secrets, prompts, raw AI responses, vectors).
- * - Monotonic `storeEpoch` + per-collection `collectionRevision` CAS with `BroadcastChannel` sync.
- * - Independent SHA-256 verified export and recovery envelope (`termforge-staging-export-v1`).
- */
 
 export type StagingStoreResult<T> =
   | { readonly ok: true; readonly data: T }
@@ -72,15 +70,28 @@ type StagingStoreSyncPayload = DistributiveOmit<
   'senderTabId' | 'emittedAtIso'
 >;
 
+export type StagingSaveWriteMode = 'create-only' | 'update-existing';
+
 export interface StagingCollectionsStorePort {
   readAll(): Promise<StagingStoreResult<StagingStoreReadSnapshot>>;
   setPersistenceMode(params: {
     readonly mode: StagingPersistenceMode;
     readonly nowIso?: string;
   }): Promise<StagingStoreResult<StagingStoreMeta>>;
+  enableSavedModeWithCollections(params: {
+    readonly collections: readonly StagingCollectionRecord[];
+    readonly nowIso?: string;
+  }): Promise<
+    StagingStoreResult<{
+      readonly meta: StagingStoreMeta;
+      readonly usage: StagingStoreUsageStats;
+    }>
+  >;
   saveCollection(params: {
     readonly expectedStoreEpoch: number;
     readonly expectedCollectionRevision: number | null;
+    readonly expectedCollectionGeneration?: string;
+    readonly writeMode?: StagingSaveWriteMode;
     readonly collection: StagingCollectionRecord;
     readonly nowIso?: string;
   }): Promise<
@@ -150,6 +161,15 @@ const FORBIDDEN_STAGING_KEYS = new Set<string>([
 
 const VALID_MODES = new Set<StagingPersistenceMode>(['ram-only', 'saved-local-collections']);
 
+const VALID_PROMOTION_STATUSES = new Set<StagingRowPromotionStatus>([
+  'not-promoted',
+  'promoted-new',
+  'promoted-enriched',
+  'skipped-duplicate',
+  'excluded',
+  'partial-failed',
+]);
+
 const VALID_DECISION_KINDS = new Set<StagedReconciliationDecisionKind>([
   'unresolved',
   'keep-existing',
@@ -192,9 +212,60 @@ export function findForbiddenStagingKeyRecursive(value: unknown, depth = 0): str
   return null;
 }
 
-function isNonEmptyString(v: unknown, maxLen: number): v is string {
-  return typeof v === 'string' && v.length > 0 && v.length <= maxLen;
+const UTC_ISO_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+const SHA256_HEX_REGEX = /^[0-9a-f]{64}$/;
+const VALID_LANGUAGE_TAGS = new Set(['en', 'en-US', 'en-GB', 'tr', 'shared', 'undetermined']);
+const VALID_ISSUE_CODES = new Set<string>([
+  'IRREGULAR_COLUMN_COUNT',
+  'BLANK_LINE',
+  'BLANK_TERM_TEXT',
+  'INVALID_LANGUAGE_TAG',
+  'INVALID_EXPRESSION_ROLE',
+  'TEXT_TRANSFORM_APPLIED',
+  'FORMULA_LIKE_TEXT',
+  'AMBIGUOUS_GROUP_CONFLICT',
+]);
+const VALID_ISSUE_SEVERITIES = new Set<string>(['error', 'warning', 'info']);
+
+function isValidUtcIsoTimestamp(v: unknown): v is string {
+  return typeof v === 'string' && UTC_ISO_REGEX.test(v) && !Number.isNaN(Date.parse(v));
 }
+
+function isNonEmptyString(v: unknown, maxLen: number): v is string {
+  return (
+    typeof v === 'string' &&
+    v.length > 0 &&
+    v.length <= maxLen &&
+    v.trim() === v &&
+    !/[\u0000-\u001F\u007F]/.test(v)
+  );
+}
+
+function isSha256Hex(v: unknown): v is string {
+  return typeof v === 'string' && SHA256_HEX_REGEX.test(v);
+}
+
+let cachedTrustedSyntheticRawSha256Set: ReadonlySet<string> | null = null;
+function getTrustedSyntheticRawSha256Set(): ReadonlySet<string> {
+  if (cachedTrustedSyntheticRawSha256Set) return cachedTrustedSyntheticRawSha256Set;
+  const set = new Set<string>();
+  for (const f of APPROVED_SYNTHETIC_IMPORT_FIXTURES) {
+    set.add(f.rawByteSha256);
+  }
+  for (const p of CONTROLLED_SYNTHETIC_QUALIFICATION_PRESETS) {
+    set.add(sha256Utf8Sync(p.rawText));
+  }
+  set.add(sha256Utf8Sync(G04_SCIENTIFIC_CASES_CSV_TEXT));
+  for (const wf of buildG04Synthetic2000RowWorkload().files) {
+    set.add(sha256Utf8Sync(wf.rawText));
+  }
+  cachedTrustedSyntheticRawSha256Set = set;
+  return set;
+}
+
+const APPROVED_FIXTURES_BY_ID = new Map(
+  APPROVED_SYNTHETIC_IMPORT_FIXTURES.map((f) => [f.id, f]),
+);
 
 function validateNullableScientificString(
   value: unknown,
@@ -260,20 +331,30 @@ function validateFieldValuesAllowlist(
   const srcRef = validateNullableScientificString(obj.sourceReference, `${prefix}.sourceReference`, 512);
   if (!srcRef.ok) return srcRef;
 
-  const langVal =
-    obj.languageTag === null || obj.languageTag === undefined
-      ? null
-      : typeof obj.languageTag === 'string' &&
-          ['en', 'en-US', 'en-GB', 'tr', 'shared', 'undetermined'].includes(obj.languageTag)
-        ? (obj.languageTag as StagingFieldValues['languageTag'])
-        : null;
+  let langVal: StagingFieldValues['languageTag'] = null;
+  if (obj.languageTag !== null && obj.languageTag !== undefined) {
+    if (typeof obj.languageTag !== 'string' || !VALID_LANGUAGE_TAGS.has(obj.languageTag)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Invalid languageTag "${String(obj.languageTag)}" in ${prefix}.`,
+      };
+    }
+    langVal = obj.languageTag as StagingFieldValues['languageTag'];
+  }
 
-  const roleVal =
-    obj.expressionRole === null || obj.expressionRole === undefined
-      ? null
-      : typeof obj.expressionRole === 'string' && obj.expressionRole.length <= 32
-        ? (obj.expressionRole as StagingFieldValues['expressionRole'])
-        : null;
+  let roleVal: StagingFieldValues['expressionRole'] = null;
+  if (obj.expressionRole !== null && obj.expressionRole !== undefined) {
+    const parsedRole = ExpressionRoleSchema.safeParse(obj.expressionRole);
+    if (!parsedRole.success) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Invalid expressionRole "${String(obj.expressionRole)}" in ${prefix}.`,
+      };
+    }
+    roleVal = parsedRole.data;
+  }
 
   return {
     ok: true,
@@ -311,39 +392,214 @@ function validateDecisionAllowlist(raw: unknown): StagingStoreResult<StagedRecon
   const note = validateNullableScientificString(obj.decisionNote ?? '', 'decisionNote', STAGING_LIMITS.maxNoteLength);
   if (!note.ok) return note;
 
-  const selectedFields: ReviewFieldKind[] = [];
-  if (Array.isArray(obj.selectedComplementaryFields)) {
-    for (const f of obj.selectedComplementaryFields) {
-      if (typeof f === 'string' && VALID_FIELD_KINDS.has(f as ReviewFieldKind)) {
-        selectedFields.push(f as ReviewFieldKind);
-      }
+  let selectedTargetConceptId: string | null = null;
+  if (obj.selectedTargetConceptId !== null && obj.selectedTargetConceptId !== undefined) {
+    if (!isNonEmptyString(obj.selectedTargetConceptId, 128)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'selectedTargetConceptId must be a valid non-empty identifier or null.',
+      };
     }
+    selectedTargetConceptId = obj.selectedTargetConceptId;
+  }
+
+  const selectedFields: ReviewFieldKind[] = [];
+  if (obj.selectedComplementaryFields !== undefined) {
+    if (!Array.isArray(obj.selectedComplementaryFields)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'selectedComplementaryFields must be an array.',
+      };
+    }
+    for (const f of obj.selectedComplementaryFields) {
+      if (typeof f !== 'string' || !VALID_FIELD_KINDS.has(f as ReviewFieldKind)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Invalid selected complementary field "${String(f)}".`,
+        };
+      }
+      selectedFields.push(f as ReviewFieldKind);
+    }
+  }
+
+  let decidedAtIso: string | null = null;
+  if (obj.decidedAtIso !== null && obj.decidedAtIso !== undefined) {
+    if (!isValidUtcIsoTimestamp(obj.decidedAtIso)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'reconciliationDecision.decidedAtIso must be a valid UTC ISO timestamp or null.',
+      };
+    }
+    decidedAtIso = obj.decidedAtIso;
+  }
+
+  let decidedAgainstLibraryGeneration: string | null = null;
+  if (obj.decidedAgainstLibraryGeneration !== null && obj.decidedAgainstLibraryGeneration !== undefined) {
+    if (!isNonEmptyString(obj.decidedAgainstLibraryGeneration, 128)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'decidedAgainstLibraryGeneration must be a non-empty string or null.',
+      };
+    }
+    decidedAgainstLibraryGeneration = obj.decidedAgainstLibraryGeneration;
+  }
+
+  let decidedAgainstLibraryRevision: number | null = null;
+  if (obj.decidedAgainstLibraryRevision !== null && obj.decidedAgainstLibraryRevision !== undefined) {
+    if (
+      typeof obj.decidedAgainstLibraryRevision !== 'number' ||
+      !Number.isInteger(obj.decidedAgainstLibraryRevision) ||
+      obj.decidedAgainstLibraryRevision < 0
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'decidedAgainstLibraryRevision must be a non-negative integer or null.',
+      };
+    }
+    decidedAgainstLibraryRevision = obj.decidedAgainstLibraryRevision;
+  }
+
+  let decidedAgainstRowDigest: string | null = null;
+  if (obj.decidedAgainstRowDigest !== null && obj.decidedAgainstRowDigest !== undefined) {
+    if (!isNonEmptyString(obj.decidedAgainstRowDigest, 128)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'decidedAgainstRowDigest must be a valid string or null.',
+      };
+    }
+    decidedAgainstRowDigest = obj.decidedAgainstRowDigest;
+  }
+
+  const out: Record<string, unknown> = {
+    kind: obj.kind as StagedReconciliationDecisionKind,
+    selectedTargetConceptId,
+    selectedComplementaryFields: selectedFields,
+    decisionNote: note.value ?? '',
+    decidedAtIso,
+    decidedAgainstLibraryGeneration,
+    decidedAgainstLibraryRevision,
+    decidedAgainstRowDigest,
+  };
+
+  if (obj.decidedAgainstSourceId !== undefined) {
+    if (obj.decidedAgainstSourceId !== null && !isNonEmptyString(obj.decidedAgainstSourceId, 128)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'decidedAgainstSourceId must be a non-empty string or null.',
+      };
+    }
+    out.decidedAgainstSourceId = obj.decidedAgainstSourceId ?? null;
+  }
+  if (obj.decidedAgainstMappingDigest !== undefined) {
+    if (obj.decidedAgainstMappingDigest !== null && !isSha256Hex(obj.decidedAgainstMappingDigest)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'decidedAgainstMappingDigest must be a SHA-256 hex string or null.',
+      };
+    }
+    out.decidedAgainstMappingDigest = obj.decidedAgainstMappingDigest ?? null;
+  }
+  if (obj.decidedAgainstCollectionGeneration !== undefined) {
+    if (
+      obj.decidedAgainstCollectionGeneration !== null &&
+      !isNonEmptyString(obj.decidedAgainstCollectionGeneration, 128)
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'decidedAgainstCollectionGeneration must be a non-empty string or null.',
+      };
+    }
+    out.decidedAgainstCollectionGeneration = obj.decidedAgainstCollectionGeneration ?? null;
+  }
+  if (obj.decidedAgainstTargetConceptId !== undefined) {
+    if (
+      obj.decidedAgainstTargetConceptId !== null &&
+      !isNonEmptyString(obj.decidedAgainstTargetConceptId, 128)
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'decidedAgainstTargetConceptId must be a non-empty string or null.',
+      };
+    }
+    out.decidedAgainstTargetConceptId = obj.decidedAgainstTargetConceptId ?? null;
+  }
+  if (obj.decidedAgainstTargetRevision !== undefined) {
+    if (
+      obj.decidedAgainstTargetRevision !== null &&
+      (typeof obj.decidedAgainstTargetRevision !== 'number' ||
+        !Number.isInteger(obj.decidedAgainstTargetRevision) ||
+        obj.decidedAgainstTargetRevision < 0)
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'decidedAgainstTargetRevision must be a non-negative integer or null.',
+      };
+    }
+    out.decidedAgainstTargetRevision = obj.decidedAgainstTargetRevision ?? null;
+  }
+
+  if (obj.promotionStatus !== undefined) {
+    if (
+      typeof obj.promotionStatus !== 'string' ||
+      !VALID_PROMOTION_STATUSES.has(obj.promotionStatus as StagingRowPromotionStatus)
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Invalid promotionStatus "${String(obj.promotionStatus)}".`,
+      };
+    }
+    out.promotionStatus = obj.promotionStatus;
+  }
+
+  if (obj.promotedConceptId !== undefined) {
+    if (obj.promotedConceptId !== null && !isNonEmptyString(obj.promotedConceptId, 160)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'promotedConceptId must be a non-empty string or null.',
+      };
+    }
+    out.promotedConceptId = obj.promotedConceptId ?? null;
+  }
+
+  if (obj.promotedBatchId !== undefined) {
+    if (obj.promotedBatchId !== null && !isNonEmptyString(obj.promotedBatchId, 160)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'promotedBatchId must be a non-empty string or null.',
+      };
+    }
+    out.promotedBatchId = obj.promotedBatchId ?? null;
+  }
+
+  if (obj.promotedAtIso !== undefined) {
+    if (obj.promotedAtIso !== null && !isValidUtcIsoTimestamp(obj.promotedAtIso)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'promotedAtIso must be a valid UTC ISO timestamp or null.',
+      };
+    }
+    out.promotedAtIso = obj.promotedAtIso ?? null;
   }
 
   return {
     ok: true,
-    data: {
-      kind: obj.kind as StagedReconciliationDecisionKind,
-      selectedTargetConceptId:
-        typeof obj.selectedTargetConceptId === 'string' && obj.selectedTargetConceptId.length <= 128
-          ? obj.selectedTargetConceptId
-          : null,
-      selectedComplementaryFields: selectedFields,
-      decisionNote: note.value ?? '',
-      decidedAtIso: typeof obj.decidedAtIso === 'string' ? obj.decidedAtIso : null,
-      decidedAgainstLibraryGeneration:
-        typeof obj.decidedAgainstLibraryGeneration === 'string'
-          ? obj.decidedAgainstLibraryGeneration
-          : null,
-      decidedAgainstLibraryRevision:
-        typeof obj.decidedAgainstLibraryRevision === 'number' &&
-        Number.isInteger(obj.decidedAgainstLibraryRevision) &&
-        obj.decidedAgainstLibraryRevision >= 0
-          ? obj.decidedAgainstLibraryRevision
-          : null,
-      decidedAgainstRowDigest:
-        typeof obj.decidedAgainstRowDigest === 'string' ? obj.decidedAgainstRowDigest : null,
-    },
+    data: out as unknown as StagedReconciliationDecision,
   };
 }
 
@@ -377,6 +633,34 @@ export function validateAndBuildAllowlistedRow(
       errorMessage: 'Staged row is missing required identity coordinates.',
     };
   }
+  if (obj.collectionId !== undefined && obj.collectionId !== expectedCollectionId) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Staged row "${obj.rowId}" collectionId mismatch.`,
+    };
+  }
+  if (
+    typeof obj.startLine !== 'number' ||
+    !Number.isInteger(obj.startLine) ||
+    obj.startLine < 1 ||
+    typeof obj.endLine !== 'number' ||
+    !Number.isInteger(obj.endLine) ||
+    obj.endLine < obj.startLine
+  ) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Staged row "${obj.rowId}" has invalid physical line coordinates.`,
+    };
+  }
+  if (!isValidUtcIsoTimestamp(obj.updatedAtIso)) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Staged row "${obj.rowId}" has invalid updatedAtIso timestamp.`,
+    };
+  }
 
   const orig = validateFieldValuesAllowlist(obj.originalValues, 'originalValues');
   if (!orig.ok) return orig;
@@ -385,31 +669,68 @@ export function validateAndBuildAllowlistedRow(
   const dec = validateDecisionAllowlist(obj.reconciliationDecision);
   if (!dec.ok) return dec;
 
+  if (!Array.isArray(obj.issues) || obj.issues.length > STAGING_LIMITS.maxIssuesPerRow) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Staged row "${obj.rowId}" issues must be an array within limit.`,
+    };
+  }
   const issues: StagingRowIssue[] = [];
-  if (Array.isArray(obj.issues)) {
-    for (const iss of obj.issues.slice(0, STAGING_LIMITS.maxIssuesPerRow)) {
-      if (
-        iss &&
-        typeof iss === 'object' &&
-        typeof (iss as Record<string, unknown>).code === 'string' &&
-        typeof (iss as Record<string, unknown>).severity === 'string' &&
-        typeof (iss as Record<string, unknown>).message === 'string'
-      ) {
-        const iObj = iss as Record<string, unknown>;
-        if ((iObj.message as string).length > 512) {
-          return {
-            ok: false,
-            errorCode: 'OVERSIZED_VALUE',
-            errorMessage: 'Row issue message exceeds 512 characters.',
-          };
-        }
-        issues.push({
-          code: iObj.code as StagingRowIssue['code'],
-          severity: iObj.severity as StagingRowIssue['severity'],
-          message: iObj.message as string,
-        });
-      }
+  for (const iss of obj.issues) {
+    if (!iss || typeof iss !== 'object' || Array.isArray(iss)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Staged row "${obj.rowId}" contains malformed issue entry.`,
+      };
     }
+    const iObj = iss as Record<string, unknown>;
+    if (
+      typeof iObj.code !== 'string' ||
+      !VALID_ISSUE_CODES.has(iObj.code) ||
+      typeof iObj.severity !== 'string' ||
+      !VALID_ISSUE_SEVERITIES.has(iObj.severity) ||
+      typeof iObj.message !== 'string'
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Staged row "${obj.rowId}" contains invalid issue metadata.`,
+      };
+    }
+    if (iObj.message.length > 512) {
+      return {
+        ok: false,
+        errorCode: 'OVERSIZED_VALUE',
+        errorMessage: 'Row issue message exceeds 512 characters.',
+      };
+    }
+    issues.push({
+      code: iObj.code as StagingRowIssue['code'],
+      severity: iObj.severity as StagingRowIssue['severity'],
+      message: iObj.message,
+    });
+  }
+
+  if (typeof obj.unmappedCellCount !== 'number' || !Number.isInteger(obj.unmappedCellCount) || obj.unmappedCellCount < 0) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Staged row "${obj.rowId}" unmappedCellCount must be a non-negative integer.`,
+    };
+  }
+  if (
+    typeof obj.wasTransformedOnImport !== 'boolean' ||
+    typeof obj.hasFormulaWarning !== 'boolean' ||
+    typeof obj.isProtectedNotation !== 'boolean' ||
+    typeof obj.isValid !== 'boolean'
+  ) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Staged row "${obj.rowId}" boolean flags are invalid.`,
+    };
   }
 
   return {
@@ -420,23 +741,19 @@ export function validateAndBuildAllowlistedRow(
       sourceId: obj.sourceId,
       sourceName: obj.sourceName,
       rowNumber: obj.rowNumber,
-      startLine: typeof obj.startLine === 'number' ? obj.startLine : obj.rowNumber + 1,
-      endLine: typeof obj.endLine === 'number' ? obj.endLine : obj.rowNumber + 1,
+      startLine: obj.startLine,
+      endLine: obj.endLine,
       groupKey: work.data.groupKey,
       originalValues: orig.data,
       workingValues: work.data,
-      wasTransformedOnImport: Boolean(obj.wasTransformedOnImport),
-      hasFormulaWarning: Boolean(obj.hasFormulaWarning),
-      isProtectedNotation: Boolean(obj.isProtectedNotation),
-      unmappedCellCount:
-        typeof obj.unmappedCellCount === 'number' && obj.unmappedCellCount >= 0
-          ? Math.floor(obj.unmappedCellCount)
-          : 0,
+      wasTransformedOnImport: obj.wasTransformedOnImport,
+      hasFormulaWarning: obj.hasFormulaWarning,
+      isProtectedNotation: obj.isProtectedNotation,
+      unmappedCellCount: obj.unmappedCellCount,
       issues,
-      isValid: Boolean(obj.isValid),
+      isValid: obj.isValid,
       reconciliationDecision: dec.data,
-      updatedAtIso:
-        typeof obj.updatedAtIso === 'string' ? obj.updatedAtIso : new Date().toISOString(),
+      updatedAtIso: obj.updatedAtIso,
     },
   };
 }
@@ -462,66 +779,194 @@ function validateSourceReceiptAllowlist(raw: unknown): StagingStoreResult<Stagin
     !isNonEmptyString(obj.sourceId, 128) ||
     !isNonEmptyString(obj.sourceName, STAGING_LIMITS.maxSourceNameLength) ||
     (obj.delimiter !== ',' && obj.delimiter !== '\t') ||
-    !isNonEmptyString(obj.rawByteSha256, 128) ||
-    !isNonEmptyString(obj.mappingDigest, 128) ||
+    !isSha256Hex(obj.rawByteSha256) ||
+    !isSha256Hex(obj.mappingDigest) ||
     typeof obj.rawByteLength !== 'number' ||
-    typeof obj.rowCount !== 'number'
+    !Number.isInteger(obj.rawByteLength) ||
+    obj.rawByteLength < 0 ||
+    obj.rawByteLength > DELIMITED_INTAKE_LIMITS.maxFileBytes ||
+    typeof obj.rowCount !== 'number' ||
+    !Number.isInteger(obj.rowCount) ||
+    obj.rowCount < 0 ||
+    obj.rowCount > DELIMITED_INTAKE_LIMITS.maxDataRows ||
+    typeof obj.validRowCount !== 'number' ||
+    !Number.isInteger(obj.validRowCount) ||
+    obj.validRowCount < 0 ||
+    typeof obj.invalidRowCount !== 'number' ||
+    !Number.isInteger(obj.invalidRowCount) ||
+    obj.invalidRowCount < 0 ||
+    obj.validRowCount + obj.invalidRowCount !== obj.rowCount ||
+    typeof obj.formulaWarningCount !== 'number' ||
+    !Number.isInteger(obj.formulaWarningCount) ||
+    obj.formulaWarningCount < 0 ||
+    !isValidUtcIsoTimestamp(obj.importedAtIso)
   ) {
     return {
       ok: false,
       errorCode: 'VALIDATION_ERROR',
-      errorMessage: 'Source receipt is missing required metadata.',
+      errorMessage: 'Source receipt metadata or bounds validation failed.',
+    };
+  }
+
+  if (
+    obj.intakeMode !== 'sha256-allowlisted-fixture' &&
+    obj.intakeMode !== 'bounded-general-synthetic-qualification'
+  ) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Invalid source intakeMode "${String(obj.intakeMode)}".`,
+    };
+  }
+
+  if (
+    obj.approvedFixtureId !== null &&
+    obj.approvedFixtureId !== undefined &&
+    !isNonEmptyString(obj.approvedFixtureId, 128)
+  ) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: 'Source approvedFixtureId must be a valid string or null.',
     };
   }
 
   const mRaw = obj.mapping as Record<string, unknown> | undefined;
-  if (!mRaw || typeof mRaw !== 'object') {
+  if (!mRaw || typeof mRaw !== 'object' || Array.isArray(mRaw)) {
     return {
       ok: false,
       errorCode: 'VALIDATION_ERROR',
       errorMessage: 'Source receipt mapping is missing.',
     };
   }
-  const toOptCol = (v: unknown): number | null =>
-    typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < 32 ? v : null;
+  if (mRaw.mappingVersion !== STAGING_COLLECTION_MAPPING_VERSION) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Unsupported source mappingVersion "${String(mRaw.mappingVersion)}".`,
+    };
+  }
+  if (mRaw.layout !== 'bilingual-wide' && mRaw.layout !== 'expression-long') {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Invalid source mapping layout "${String(mRaw.layout)}".`,
+    };
+  }
+  if (
+    mRaw.textTransform !== 'none' &&
+    mRaw.textTransform !== 'trim-exterior' &&
+    mRaw.textTransform !== 'trim-collapse-spaces'
+  ) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Invalid source mapping textTransform "${String(mRaw.textTransform)}".`,
+    };
+  }
+
+  const parseOptCol = (v: unknown, label: string): StagingStoreResult<number | null> => {
+    if (v === null || v === undefined) return { ok: true, data: null };
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v >= DELIMITED_INTAKE_LIMITS.maxColumns) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Mapping column "${label}" (${String(v)}) is out of valid bounds (0..31).`,
+      };
+    }
+    return { ok: true, data: v };
+  };
+
+  const enCol = parseOptCol(mRaw.enExpressionColumnIndex, 'enExpressionColumnIndex');
+  if (!enCol.ok) return enCol;
+  const trCol = parseOptCol(mRaw.trExpressionColumnIndex, 'trExpressionColumnIndex');
+  if (!trCol.ok) return trCol;
+  const abbrCol = parseOptCol(mRaw.abbreviationColumnIndex, 'abbreviationColumnIndex');
+  if (!abbrCol.ok) return abbrCol;
+  const subjCol = parseOptCol(mRaw.subjectFieldColumnIndex, 'subjectFieldColumnIndex');
+  if (!subjCol.ok) return subjCol;
+  const defCol = parseOptCol(mRaw.definitionColumnIndex, 'definitionColumnIndex');
+  if (!defCol.ok) return defCol;
+  const termCol = parseOptCol(mRaw.termColumnIndex, 'termColumnIndex');
+  if (!termCol.ok) return termCol;
+  const langCol = parseOptCol(mRaw.languageColumnIndex, 'languageColumnIndex');
+  if (!langCol.ok) return langCol;
+  const roleCol = parseOptCol(mRaw.roleColumnIndex, 'roleColumnIndex');
+  if (!roleCol.ok) return roleCol;
+  const grpCol = parseOptCol(mRaw.groupKeyColumnIndex, 'groupKeyColumnIndex');
+  if (!grpCol.ok) return grpCol;
+  const notesCol = parseOptCol(mRaw.notesColumnIndex, 'notesColumnIndex');
+  if (!notesCol.ok) return notesCol;
+  const refCol = parseOptCol(mRaw.sourceRefColumnIndex, 'sourceRefColumnIndex');
+  if (!refCol.ok) return refCol;
 
   const mapping: StagingCollectionColumnMapping = {
     mappingVersion: STAGING_COLLECTION_MAPPING_VERSION,
-    layout: mRaw.layout === 'expression-long' ? 'expression-long' : 'bilingual-wide',
-    textTransform:
-      mRaw.textTransform === 'trim-exterior' || mRaw.textTransform === 'trim-collapse-spaces'
-        ? mRaw.textTransform
-        : 'none',
-    enExpressionColumnIndex: toOptCol(mRaw.enExpressionColumnIndex),
-    trExpressionColumnIndex: toOptCol(mRaw.trExpressionColumnIndex),
-    abbreviationColumnIndex: toOptCol(mRaw.abbreviationColumnIndex),
-    subjectFieldColumnIndex: toOptCol(mRaw.subjectFieldColumnIndex),
-    definitionColumnIndex: toOptCol(mRaw.definitionColumnIndex),
-    termColumnIndex: toOptCol(mRaw.termColumnIndex),
-    languageColumnIndex: toOptCol(mRaw.languageColumnIndex),
-    roleColumnIndex: toOptCol(mRaw.roleColumnIndex),
-    groupKeyColumnIndex: toOptCol(mRaw.groupKeyColumnIndex),
-    notesColumnIndex: toOptCol(mRaw.notesColumnIndex),
-    sourceRefColumnIndex: toOptCol(mRaw.sourceRefColumnIndex),
+    layout: mRaw.layout,
+    textTransform: mRaw.textTransform,
+    enExpressionColumnIndex: enCol.data,
+    trExpressionColumnIndex: trCol.data,
+    abbreviationColumnIndex: abbrCol.data,
+    subjectFieldColumnIndex: subjCol.data,
+    definitionColumnIndex: defCol.data,
+    termColumnIndex: termCol.data,
+    languageColumnIndex: langCol.data,
+    roleColumnIndex: roleCol.data,
+    groupKeyColumnIndex: grpCol.data,
+    notesColumnIndex: notesCol.data,
+    sourceRefColumnIndex: refCol.data,
   };
 
-  const unmappedColumns: StagingSourceReceipt['unmappedColumns'] = Array.isArray(obj.unmappedColumns)
-    ? obj.unmappedColumns
-        .slice(0, STAGING_LIMITS.maxUnmappedColumnsPerSource)
-        .filter(
-          (u): u is { columnIndex: number; rawName: string; nonEmptyRowCount: number } =>
-            Boolean(u) &&
-            typeof u === 'object' &&
-            typeof (u as Record<string, unknown>).columnIndex === 'number' &&
-            typeof (u as Record<string, unknown>).rawName === 'string' &&
-            typeof (u as Record<string, unknown>).nonEmptyRowCount === 'number',
-        )
-        .map((u) => ({
-          columnIndex: u.columnIndex,
-          rawName: u.rawName.slice(0, 128),
-          nonEmptyRowCount: u.nonEmptyRowCount,
-        }))
-    : [];
+  if (!Array.isArray(obj.unmappedColumns) || obj.unmappedColumns.length > STAGING_LIMITS.maxUnmappedColumnsPerSource) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: 'Source receipt unmappedColumns must be a bounded array.',
+    };
+  }
+  const unmappedColumns: Array<{
+    readonly columnIndex: number;
+    readonly rawName: string;
+    readonly nonEmptyRowCount: number;
+  }> = [];
+  for (const u of obj.unmappedColumns) {
+    if (!u || typeof u !== 'object' || Array.isArray(u)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'Source unmappedColumns contains invalid entry.',
+      };
+    }
+    const uObj = u as Record<string, unknown>;
+    if (
+      typeof uObj.columnIndex !== 'number' ||
+      !Number.isInteger(uObj.columnIndex) ||
+      uObj.columnIndex < 0 ||
+      uObj.columnIndex >= DELIMITED_INTAKE_LIMITS.maxColumns ||
+      typeof uObj.rawName !== 'string' ||
+      typeof uObj.nonEmptyRowCount !== 'number' ||
+      !Number.isInteger(uObj.nonEmptyRowCount) ||
+      uObj.nonEmptyRowCount < 0
+    ) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'Source unmappedColumns metadata is invalid.',
+      };
+    }
+    if (uObj.rawName.length > 256) {
+      return {
+        ok: false,
+        errorCode: 'OVERSIZED_VALUE',
+        errorMessage: 'Unmapped column header name exceeds 256 characters.',
+      };
+    }
+    unmappedColumns.push({
+      columnIndex: uObj.columnIndex,
+      rawName: uObj.rawName,
+      nonEmptyRowCount: uObj.nonEmptyRowCount,
+    });
+  }
 
   return {
     ok: true,
@@ -532,19 +977,15 @@ function validateSourceReceiptAllowlist(raw: unknown): StagingStoreResult<Stagin
       rawByteLength: obj.rawByteLength,
       rawByteSha256: obj.rawByteSha256,
       rowCount: obj.rowCount,
-      validRowCount: typeof obj.validRowCount === 'number' ? obj.validRowCount : obj.rowCount,
-      invalidRowCount: typeof obj.invalidRowCount === 'number' ? obj.invalidRowCount : 0,
-      formulaWarningCount: typeof obj.formulaWarningCount === 'number' ? obj.formulaWarningCount : 0,
+      validRowCount: obj.validRowCount,
+      invalidRowCount: obj.invalidRowCount,
+      formulaWarningCount: obj.formulaWarningCount,
       mappingDigest: obj.mappingDigest,
       mapping,
       unmappedColumns,
-      intakeMode:
-        obj.intakeMode === 'sha256-allowlisted-fixture'
-          ? 'sha256-allowlisted-fixture'
-          : 'bounded-general-synthetic-qualification',
+      intakeMode: obj.intakeMode,
       approvedFixtureId: typeof obj.approvedFixtureId === 'string' ? obj.approvedFixtureId : null,
-      importedAtIso:
-        typeof obj.importedAtIso === 'string' ? obj.importedAtIso : new Date().toISOString(),
+      importedAtIso: obj.importedAtIso,
     },
   };
 }
@@ -571,15 +1012,17 @@ export function validateAndBuildAllowlistedCollection(
   if (
     !isNonEmptyString(obj.collectionId, 128) ||
     !isNonEmptyString(obj.collectionGeneration, 128) ||
-    !isNonEmptyString(obj.contentDigest, 128) ||
+    !isSha256Hex(obj.contentDigest) ||
     typeof obj.collectionRevision !== 'number' ||
     !Number.isInteger(obj.collectionRevision) ||
-    obj.collectionRevision < 0
+    obj.collectionRevision < 0 ||
+    !isValidUtcIsoTimestamp(obj.createdAtIso) ||
+    !isValidUtcIsoTimestamp(obj.updatedAtIso)
   ) {
     return {
       ok: false,
       errorCode: 'VALIDATION_ERROR',
-      errorMessage: 'Staging collection is missing required identity or revision metadata.',
+      errorMessage: 'Staging collection is missing required valid identity, digest, revision, or timestamp metadata.',
     };
   }
   if (typeof obj.name !== 'string' || obj.name.trim().length === 0) {
@@ -611,9 +1054,18 @@ export function validateAndBuildAllowlistedCollection(
     };
   }
   const sources: StagingSourceReceipt[] = [];
+  const sourcesById = new Map<string, StagingSourceReceipt>();
   for (const s of obj.sources) {
     const validated = validateSourceReceiptAllowlist(s);
     if (!validated.ok) return validated;
+    if (sourcesById.has(validated.data.sourceId)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Duplicate sourceId "${validated.data.sourceId}" in collection "${obj.collectionId}".`,
+      };
+    }
+    sourcesById.set(validated.data.sourceId, validated.data);
     sources.push(validated.data);
   }
 
@@ -633,10 +1085,159 @@ export function validateAndBuildAllowlistedCollection(
   }
 
   const rows: StagedCollectionRow[] = [];
+  const seenRowIds = new Set<string>();
+  const seenSourceRowNums = new Set<string>();
+  const rowCountsBySource = new Map<string, number>();
+
   for (const r of obj.rows) {
     const validatedRow = validateAndBuildAllowlistedRow(r, obj.collectionId);
     if (!validatedRow.ok) return validatedRow;
-    rows.push(validatedRow.data);
+    const row = validatedRow.data;
+    if (seenRowIds.has(row.rowId)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Duplicate rowId "${row.rowId}" in collection "${obj.collectionId}".`,
+      };
+    }
+    seenRowIds.add(row.rowId);
+
+    const srcRowKey = `${row.sourceId}::${row.rowNumber}`;
+    if (seenSourceRowNums.has(srcRowKey)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Duplicate (sourceId, rowNumber) "${srcRowKey}" in collection "${obj.collectionId}".`,
+      };
+    }
+    seenSourceRowNums.add(srcRowKey);
+
+    const src = sourcesById.get(row.sourceId);
+    if (!src) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Row "${row.rowId}" references missing sourceId "${row.sourceId}".`,
+      };
+    }
+    if (src.sourceName !== row.sourceName) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Row "${row.rowId}" sourceName "${row.sourceName}" does not match source receipt "${src.sourceName}".`,
+      };
+    }
+    rowCountsBySource.set(row.sourceId, (rowCountsBySource.get(row.sourceId) ?? 0) + 1);
+    rows.push(row);
+  }
+
+  for (const src of sources) {
+    const actualCount = rowCountsBySource.get(src.sourceId) ?? 0;
+    if (actualCount !== src.rowCount) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Source "${src.sourceId}" expects ${src.rowCount} rows but ${actualCount} rows were present.`,
+      };
+    }
+  }
+
+  let promotionReceipts: StagingPromotionBatchReceipt[] | undefined;
+  if (obj.promotionReceipts !== undefined) {
+    if (!Array.isArray(obj.promotionReceipts) || obj.promotionReceipts.length > 200) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'promotionReceipts must be a bounded array of at most 200 receipts.',
+      };
+    }
+    const validateIdList = (val: unknown, label: string, maxItems: number): StagingStoreResult<string[]> => {
+      if (!Array.isArray(val) || val.length > maxItems) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Promotion receipt ${label} must be a bounded array.`,
+        };
+      }
+      const list: string[] = [];
+      for (const item of val) {
+        if (!isNonEmptyString(item, 200)) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `Promotion receipt ${label} contains an invalid ID.`,
+          };
+        }
+        list.push(item);
+      }
+      return { ok: true, data: list };
+    };
+
+    const parsedReceipts: StagingPromotionBatchReceipt[] = [];
+    for (const rawReceipt of obj.promotionReceipts) {
+      if (!rawReceipt || typeof rawReceipt !== 'object' || Array.isArray(rawReceipt)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'Promotion receipt entry must be an object.',
+        };
+      }
+      const rObj = rawReceipt as Record<string, unknown>;
+      if (
+        !isNonEmptyString(rObj.promotionRunId, 160) ||
+        !isNonEmptyString(rObj.batchId, 160) ||
+        typeof rObj.batchIndex !== 'number' ||
+        !Number.isInteger(rObj.batchIndex) ||
+        rObj.batchIndex < 1 ||
+        !isNonEmptyString(rObj.committedLibraryGeneration, 160) ||
+        typeof rObj.committedLibraryRevision !== 'number' ||
+        !Number.isInteger(rObj.committedLibraryRevision) ||
+        rObj.committedLibraryRevision < 0 ||
+        !isValidUtcIsoTimestamp(rObj.committedAtIso)
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'Promotion receipt has invalid run/batch/revision metadata.',
+        };
+      }
+      const opIdsRes = validateIdList(rObj.opIds, 'opIds', 250);
+      if (!opIdsRes.ok) return opIdsRes;
+      const rowIdsRes = validateIdList(rObj.promotedRowIds, 'promotedRowIds', STAGING_LIMITS.maxRowsPerCollection);
+      if (!rowIdsRes.ok) return rowIdsRes;
+      const createdIdsRes = validateIdList(rObj.createdConceptIds, 'createdConceptIds', 250);
+      if (!createdIdsRes.ok) return createdIdsRes;
+      const updatedIdsRes = validateIdList(rObj.updatedConceptIds, 'updatedConceptIds', 250);
+      if (!updatedIdsRes.ok) return updatedIdsRes;
+      if (
+        rObj.recoveredFromCanonicalAudit !== undefined &&
+        typeof rObj.recoveredFromCanonicalAudit !== 'boolean'
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'recoveredFromCanonicalAudit must be a boolean.',
+        };
+      }
+      parsedReceipts.push({
+        promotionRunId: rObj.promotionRunId,
+        batchId: rObj.batchId,
+        batchIndex: rObj.batchIndex,
+        opIds: opIdsRes.data,
+        promotedRowIds: rowIdsRes.data,
+        createdConceptIds: createdIdsRes.data,
+        updatedConceptIds: updatedIdsRes.data,
+        committedLibraryGeneration: rObj.committedLibraryGeneration,
+        committedLibraryRevision: rObj.committedLibraryRevision,
+        committedAtIso: rObj.committedAtIso,
+        ...(rObj.recoveredFromCanonicalAudit !== undefined
+          ? { recoveredFromCanonicalAudit: rObj.recoveredFromCanonicalAudit }
+          : {}),
+      });
+    }
+    if (parsedReceipts.length > 0) {
+      promotionReceipts = parsedReceipts;
+    }
   }
 
   return {
@@ -648,12 +1249,29 @@ export function validateAndBuildAllowlistedCollection(
       collectionGeneration: obj.collectionGeneration,
       collectionRevision: obj.collectionRevision,
       contentDigest: obj.contentDigest,
-      createdAtIso: typeof obj.createdAtIso === 'string' ? obj.createdAtIso : new Date().toISOString(),
-      updatedAtIso: typeof obj.updatedAtIso === 'string' ? obj.updatedAtIso : new Date().toISOString(),
+      createdAtIso: obj.createdAtIso,
+      updatedAtIso: obj.updatedAtIso,
       sources,
       rows,
+      ...(promotionReceipts ? { promotionReceipts } : {}),
     },
   };
+}
+
+export async function verifyCollectionIntegrityAsync(
+  raw: unknown,
+): Promise<StagingStoreResult<StagingCollectionRecord>> {
+  const structural = validateAndBuildAllowlistedCollection(raw);
+  if (!structural.ok) return structural;
+  const expectedDigest = await computeStagingCollectionContentDigest(structural.data);
+  if (expectedDigest !== structural.data.contentDigest) {
+    return {
+      ok: false,
+      errorCode: 'VALIDATION_ERROR',
+      errorMessage: `Collection "${structural.data.name}" contentDigest verification failed (stored record corrupted or tampered).`,
+    };
+  }
+  return structural;
 }
 
 export function computeUsageStats(
@@ -718,9 +1336,18 @@ export async function buildStagingCollectionExportEnvelope(params: {
   readonly nowIso?: string;
 }): Promise<StagingStoreResult<StagingCollectionExportEnvelopeV1>> {
   const validatedCols: StagingCollectionRecord[] = [];
+  const seenIds = new Set<string>();
   for (const col of params.collections) {
-    const v = validateAndBuildAllowlistedCollection(col);
+    const v = await verifyCollectionIntegrityAsync(col);
     if (!v.ok) return v;
+    if (seenIds.has(v.data.collectionId)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Duplicate collectionId "${v.data.collectionId}" cannot be exported.`,
+      };
+    }
+    seenIds.add(v.data.collectionId);
     validatedCols.push(v.data);
   }
   const exportedAtIso = params.nowIso ?? new Date().toISOString();
@@ -742,11 +1369,23 @@ export async function buildStagingCollectionExportEnvelope(params: {
 
 /**
  * Independently validates a serialized Staging Collections export JSON before recovery.
- * Enforces format version, SHA-256 integrity digest, forbidden keys, non-truncation, and quotas.
+ * Enforces format version, SHA-256 integrity digest (integrity only, NOT real-data provenance),
+ * per-collection contentDigest verification, unique collectionIds, fail-closed synthetic
+ * source admission while Gate G4 is NOT READY, non-truncation, and quotas.
  */
 export async function parseAndValidateStagingRecoveryBundle(
   rawJson: string,
-): Promise<StagingStoreResult<StagingCollectionExportEnvelopeV1>> {
+  options?: {
+    readonly allowSyntheticQualificationSources?: boolean;
+  },
+): Promise<
+  StagingStoreResult<
+    StagingCollectionExportEnvelopeV1 & {
+      readonly envelopeIntegrityVerifiedOnly: true;
+      readonly syntheticSourceNames: readonly string[];
+    }
+  >
+> {
   const rawBytes = new TextEncoder().encode(rawJson).byteLength;
   if (rawBytes > STAGING_LIMITS.maxAggregateSerializedBytes + 1024 * 1024) {
     return {
@@ -784,8 +1423,8 @@ export async function parseAndValidateStagingRecoveryBundle(
   if (
     obj.formatVersion !== STAGING_EXPORT_FORMAT_VERSION ||
     obj.schemaVersion !== STAGING_SCHEMA_VERSION ||
-    typeof obj.exportedAtIso !== 'string' ||
-    typeof obj.digest !== 'string' ||
+    !isValidUtcIsoTimestamp(obj.exportedAtIso) ||
+    !isSha256Hex(obj.digest) ||
     !Array.isArray(obj.collections)
   ) {
     return {
@@ -812,15 +1451,51 @@ export async function parseAndValidateStagingRecoveryBundle(
     };
   }
 
+  const trustedSyntheticSet = getTrustedSyntheticRawSha256Set();
+  const allowCustomSynthetic =
+    Boolean(options?.allowSyntheticQualificationSources) || GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED;
   const validatedCols: StagingCollectionRecord[] = [];
+  const seenCollectionIds = new Set<string>();
+  const syntheticSourceNames: string[] = [];
+
   for (const col of obj.collections) {
-    const v = validateAndBuildAllowlistedCollection(col);
-    if (!v.ok) return v;
-    const recomputedContentDigest = await computeStagingCollectionContentDigest(v.data);
-    validatedCols.push({
-      ...v.data,
-      contentDigest: recomputedContentDigest,
-    });
+    const verifiedCol = await verifyCollectionIntegrityAsync(col);
+    if (!verifiedCol.ok) return verifiedCol;
+    const c = verifiedCol.data;
+    if (seenCollectionIds.has(c.collectionId)) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Staging recovery bundle contains duplicate collectionId "${c.collectionId}".`,
+      };
+    }
+    seenCollectionIds.add(c.collectionId);
+
+    // Fail-closed source trust check: JSON SHA-256 proves post-export integrity ONLY,
+    // never real-data authorization while Gate G4 is NOT READY.
+    for (const src of c.sources) {
+      syntheticSourceNames.push(src.sourceName);
+      if (src.intakeMode === 'sha256-allowlisted-fixture') {
+        const matchedFixture = src.approvedFixtureId
+          ? APPROVED_FIXTURES_BY_ID.get(src.approvedFixtureId)
+          : undefined;
+        if (!matchedFixture || matchedFixture.rawByteSha256 !== src.rawByteSha256) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `Staging recovery rejected: source "${src.sourceName}" claims an allowlisted fixture whose SHA-256 or fixture ID is not in the approved WP03 allowlist.`,
+          };
+        }
+      } else if (!allowCustomSynthetic && !trustedSyntheticSet.has(src.rawByteSha256)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Staging recovery rejected: source "${src.sourceName}" (${src.rawByteSha256.slice(0, 12)}…) is not an approved synthetic fixture or verified qualification dataset while GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED is false.`,
+        };
+      }
+    }
+
+    validatedCols.push(c);
   }
 
   const quotaCheck = verifyAggregateStagingQuotas(validatedCols);
@@ -834,6 +1509,8 @@ export async function parseAndValidateStagingRecoveryBundle(
       exportedAtIso: obj.exportedAtIso,
       collections: validatedCols,
       digest: obj.digest,
+      envelopeIntegrityVerifiedOnly: true,
+      syntheticSourceNames,
     },
   };
 }
@@ -850,6 +1527,7 @@ interface StoredCollectionHeaderRow {
   readonly createdAtIso: string;
   readonly updatedAtIso: string;
   readonly sources: readonly StagingSourceReceipt[];
+  readonly promotionReceipts?: readonly StagingPromotionBatchReceipt[];
   readonly rowCount: number;
 }
 
@@ -958,7 +1636,9 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
         metaRow &&
         metaRow.schemaVersion === STAGING_SCHEMA_VERSION &&
         VALID_MODES.has(metaRow.persistenceMode) &&
-        typeof metaRow.storeEpoch === 'number'
+        typeof metaRow.storeEpoch === 'number' &&
+        Number.isInteger(metaRow.storeEpoch) &&
+        metaRow.storeEpoch >= 0
           ? metaRow
           : defaultMeta();
 
@@ -977,8 +1657,18 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
       const rawHeaders = await this.db.collections.toArray();
       const rawRowRecords = await this.db.rows.toArray();
 
+      const headerIds = new Set<string>();
+      for (const h of rawHeaders) {
+        if (h && typeof h === 'object' && isNonEmptyString(h.collectionId, 160)) {
+          headerIds.add(h.collectionId);
+        }
+      }
+
       const rowsByCollection = new Map<string, StagedCollectionRow[]>();
-      const corruptedRowKeys: string[] = [];
+      const corruptedRowSnapshots = new Map<
+        string,
+        { readonly collectionId: string | null; readonly rowId: string | null }
+      >();
 
       for (const rec of rawRowRecords) {
         if (
@@ -986,18 +1676,33 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
           typeof rec !== 'object' ||
           typeof rec.storageRowKey !== 'string' ||
           typeof rec.collectionId !== 'string' ||
-          findForbiddenStagingKeyRecursive(rec) !== null
+          findForbiddenStagingKeyRecursive(rec) !== null ||
+          !headerIds.has(rec.collectionId)
         ) {
           discardedCorruptedCount += 1;
           if (rec && typeof rec.storageRowKey === 'string') {
-            corruptedRowKeys.push(rec.storageRowKey);
+            corruptedRowSnapshots.set(rec.storageRowKey, {
+              collectionId: typeof rec.collectionId === 'string' ? rec.collectionId : null,
+              rowId:
+                rec.row && typeof rec.row === 'object' && typeof rec.row.rowId === 'string'
+                  ? rec.row.rowId
+                  : null,
+            });
           }
           continue;
         }
         const validated = validateAndBuildAllowlistedRow(rec.row, rec.collectionId);
-        if (!validated.ok) {
+        if (
+          !validated.ok ||
+          rec.storageRowKey !== `${rec.collectionId}::${validated.data.rowId}` ||
+          rec.sourceId !== validated.data.sourceId ||
+          rec.rowNumber !== validated.data.rowNumber
+        ) {
           discardedCorruptedCount += 1;
-          corruptedRowKeys.push(rec.storageRowKey);
+          corruptedRowSnapshots.set(rec.storageRowKey, {
+            collectionId: rec.collectionId,
+            rowId: validated.ok ? validated.data.rowId : null,
+          });
           continue;
         }
         const list = rowsByCollection.get(rec.collectionId) ?? [];
@@ -1006,13 +1711,19 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
       }
 
       const validCollections: StagingCollectionRecord[] = [];
-      const corruptedCollectionIds: string[] = [];
+      const corruptedHeaderSnapshots = new Map<
+        string,
+        { readonly collectionRevision: unknown; readonly contentDigest: unknown }
+      >();
 
       for (const header of rawHeaders) {
         if (!header || typeof header !== 'object' || findForbiddenStagingKeyRecursive(header) !== null) {
           discardedCorruptedCount += 1;
-          if (header && typeof header.collectionId === 'string') {
-            corruptedCollectionIds.push(header.collectionId);
+          if (header && isNonEmptyString(header.collectionId, 160)) {
+            corruptedHeaderSnapshots.set(header.collectionId, {
+              collectionRevision: header.collectionRevision,
+              contentDigest: header.contentDigest,
+            });
           }
           continue;
         }
@@ -1020,29 +1731,96 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
           if (a.sourceId !== b.sourceId) return a.sourceId < b.sourceId ? -1 : 1;
           return a.rowNumber - b.rowNumber;
         });
-        const assembled = validateAndBuildAllowlistedCollection({
-          ...header,
+        if (
+          typeof header.rowCount !== 'number' ||
+          !Number.isInteger(header.rowCount) ||
+          header.rowCount !== colRows.length
+        ) {
+          discardedCorruptedCount += 1;
+          corruptedHeaderSnapshots.set(header.collectionId, {
+            collectionRevision: header.collectionRevision,
+            contentDigest: header.contentDigest,
+          });
+          continue;
+        }
+        const assembled = await verifyCollectionIntegrityAsync({
+          collectionId: header.collectionId,
+          name: header.name,
+          description: header.description,
+          collectionGeneration: header.collectionGeneration,
+          collectionRevision: header.collectionRevision,
+          contentDigest: header.contentDigest,
+          createdAtIso: header.createdAtIso,
+          updatedAtIso: header.updatedAtIso,
+          sources: header.sources,
+          ...(header.promotionReceipts ? { promotionReceipts: header.promotionReceipts } : {}),
           rows: colRows,
         });
         if (!assembled.ok) {
           discardedCorruptedCount += 1;
-          corruptedCollectionIds.push(header.collectionId);
+          corruptedHeaderSnapshots.set(header.collectionId, {
+            collectionRevision: header.collectionRevision,
+            contentDigest: header.contentDigest,
+          });
           continue;
         }
         validCollections.push(assembled.data);
       }
 
-      // Purge corrupted rows/headers fail-closed on read
-      if (corruptedRowKeys.length > 0 || corruptedCollectionIds.length > 0) {
-        await this.db.transaction('rw', this.db.collections, this.db.rows, async () => {
-          if (corruptedRowKeys.length > 0) {
-            await this.db.rows.bulkDelete(corruptedRowKeys);
-          }
-          for (const cid of corruptedCollectionIds) {
-            await this.db.collections.delete(cid);
-            await this.db.rows.where('collectionId').equals(cid).delete();
-          }
-        });
+      // Epoch- and revision-guarded fail-closed corruption purge (never deletes concurrent valid writes)
+      if (corruptedRowSnapshots.size > 0 || corruptedHeaderSnapshots.size > 0) {
+        await this.db.transaction(
+          'rw',
+          this.db.meta,
+          this.db.collections,
+          this.db.rows,
+          async () => {
+            const currentMeta = await this.ensureMetaInTx();
+            if (
+              currentMeta.storeEpoch !== meta.storeEpoch ||
+              currentMeta.persistenceMode !== 'saved-local-collections'
+            ) {
+              return;
+            }
+            for (const [storageRowKey] of corruptedRowSnapshots.entries()) {
+              const currentRow = await this.db.rows.get(storageRowKey);
+              if (!currentRow) continue;
+              const currentHeader =
+                typeof currentRow.collectionId === 'string'
+                  ? await this.db.collections.get(currentRow.collectionId)
+                  : undefined;
+              const isOrphan = !currentHeader;
+              const rowValid = validateAndBuildAllowlistedRow(
+                currentRow.row,
+                currentRow.collectionId,
+              );
+              const keyMatches =
+                rowValid.ok &&
+                currentRow.storageRowKey === `${currentRow.collectionId}::${rowValid.data.rowId}` &&
+                currentRow.sourceId === rowValid.data.sourceId &&
+                currentRow.rowNumber === rowValid.data.rowNumber;
+              if (
+                isOrphan ||
+                findForbiddenStagingKeyRecursive(currentRow) !== null ||
+                !rowValid.ok ||
+                !keyMatches
+              ) {
+                await this.db.rows.delete(storageRowKey);
+              }
+            }
+            for (const [cid, snap] of corruptedHeaderSnapshots.entries()) {
+              const currentHeader = await this.db.collections.get(cid);
+              if (!currentHeader) continue;
+              if (
+                currentHeader.collectionRevision === snap.collectionRevision &&
+                currentHeader.contentDigest === snap.contentDigest
+              ) {
+                await this.db.collections.delete(cid);
+                await this.db.rows.where('collectionId').equals(cid).delete();
+              }
+            }
+          },
+        );
       }
 
       validCollections.sort((a, b) => (b.updatedAtIso < a.updatedAtIso ? -1 : 1));
@@ -1120,9 +1898,107 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
     }
   }
 
+  async enableSavedModeWithCollections(params: {
+    readonly collections: readonly StagingCollectionRecord[];
+    readonly nowIso?: string;
+  }): Promise<
+    StagingStoreResult<{
+      readonly meta: StagingStoreMeta;
+      readonly usage: StagingStoreUsageStats;
+    }>
+  > {
+    const validated: StagingCollectionRecord[] = [];
+    const seenIds = new Set<string>();
+    for (const raw of params.collections) {
+      const v = await verifyCollectionIntegrityAsync(raw);
+      if (!v.ok) return v;
+      if (seenIds.has(v.data.collectionId)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Duplicate collectionId "${v.data.collectionId}" cannot be persisted.`,
+        };
+      }
+      seenIds.add(v.data.collectionId);
+      validated.push(v.data);
+    }
+
+    const quotaCheck = verifyAggregateStagingQuotas(validated);
+    if (!quotaCheck.ok) return quotaCheck;
+
+    const nowIso = params.nowIso ?? new Date().toISOString();
+    try {
+      const nextMeta = await this.db.transaction(
+        'rw',
+        this.db.meta,
+        this.db.collections,
+        this.db.rows,
+        async () => {
+          const current = await this.ensureMetaInTx();
+          await this.db.collections.clear();
+          await this.db.rows.clear();
+
+          for (const col of validated) {
+            await this.db.collections.put({
+              collectionId: col.collectionId,
+              name: col.name,
+              description: col.description,
+              collectionGeneration: col.collectionGeneration,
+              collectionRevision: col.collectionRevision,
+              contentDigest: col.contentDigest,
+              createdAtIso: col.createdAtIso,
+              updatedAtIso: col.updatedAtIso,
+              sources: col.sources,
+              ...(col.promotionReceipts ? { promotionReceipts: col.promotionReceipts } : {}),
+              rowCount: col.rows.length,
+            });
+            if (col.rows.length > 0) {
+              await this.db.rows.bulkPut(
+                col.rows.map((r) => ({
+                  storageRowKey: `${col.collectionId}::${r.rowId}`,
+                  collectionId: col.collectionId,
+                  sourceId: r.sourceId,
+                  rowNumber: r.rowNumber,
+                  row: r,
+                })),
+              );
+            }
+          }
+
+          const updated: StagingStoreMeta = {
+            key: 'staging-store-meta',
+            schemaVersion: STAGING_SCHEMA_VERSION,
+            persistenceMode: 'saved-local-collections',
+            storeEpoch: current.storeEpoch + 1,
+            updatedAtIso: nowIso,
+          };
+          await this.db.meta.put(updated);
+          return updated;
+        },
+      );
+      this.emitSync({
+        kind: 'mode-changed',
+        persistenceMode: nextMeta.persistenceMode,
+        storeEpoch: nextMeta.storeEpoch,
+      });
+      return { ok: true, data: { meta: nextMeta, usage: quotaCheck.data } };
+    } catch (err) {
+      return {
+        ok: false,
+        errorCode: 'STORAGE_UNAVAILABLE',
+        errorMessage:
+          err instanceof Error
+            ? err.message
+            : 'Unable to atomically persist local saved staging collections.',
+      };
+    }
+  }
+
   async saveCollection(params: {
     readonly expectedStoreEpoch: number;
     readonly expectedCollectionRevision: number | null;
+    readonly expectedCollectionGeneration?: string;
+    readonly writeMode?: StagingSaveWriteMode;
     readonly collection: StagingCollectionRecord;
     readonly nowIso?: string;
   }): Promise<
@@ -1132,9 +2008,22 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
       readonly usage: StagingStoreUsageStats;
     }>
   > {
-    const validated = validateAndBuildAllowlistedCollection(params.collection);
+    const validated = await verifyCollectionIntegrityAsync(params.collection);
     if (!validated.ok) return validated;
     const col = validated.data;
+
+    const resolvedWriteMode: StagingSaveWriteMode =
+      params.writeMode ??
+      (params.expectedCollectionRevision === null ? 'create-only' : 'update-existing');
+
+    if (resolvedWriteMode === 'update-existing' && params.expectedCollectionRevision === null) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'Updating an existing staging collection requires expectedCollectionRevision.',
+      };
+    }
+
     const nowIso = params.nowIso ?? new Date().toISOString();
 
     try {
@@ -1166,17 +2055,39 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
               errorMessage: `Staging store changed in another tab (expected epoch ${params.expectedStoreEpoch}, current ${meta.storeEpoch}). Reload latest staging state before saving.`,
             };
           }
+
           const existingHeader = await this.db.collections.get(col.collectionId);
-          if (
-            params.expectedCollectionRevision !== null &&
-            existingHeader &&
-            existingHeader.collectionRevision !== params.expectedCollectionRevision
-          ) {
-            return {
-              ok: false,
-              errorCode: 'REVISION_CONFLICT',
-              errorMessage: `Collection "${col.name}" was modified concurrently (expected rev ${params.expectedCollectionRevision}, stored rev ${existingHeader.collectionRevision}).`,
-            };
+          if (resolvedWriteMode === 'create-only') {
+            if (existingHeader) {
+              return {
+                ok: false,
+                errorCode: 'REVISION_CONFLICT',
+                errorMessage: `Collection "${col.name}" (${col.collectionId}) already exists (rev ${existingHeader.collectionRevision}); create-only write cannot overwrite an existing collection.`,
+              };
+            }
+          } else {
+            if (!existingHeader) {
+              return {
+                ok: false,
+                errorCode: 'NOT_FOUND',
+                errorMessage: `Collection "${col.name}" (${col.collectionId}) no longer exists in storage (it was deleted concurrently) and cannot be resurrected.`,
+              };
+            }
+            const expectedGen = params.expectedCollectionGeneration ?? col.collectionGeneration;
+            if (existingHeader.collectionGeneration !== expectedGen) {
+              return {
+                ok: false,
+                errorCode: 'REVISION_CONFLICT',
+                errorMessage: `Collection "${col.name}" generation mismatch (expected ${expectedGen}, stored ${existingHeader.collectionGeneration}).`,
+              };
+            }
+            if (existingHeader.collectionRevision !== params.expectedCollectionRevision) {
+              return {
+                ok: false,
+                errorCode: 'REVISION_CONFLICT',
+                errorMessage: `Collection "${col.name}" was modified concurrently (expected rev ${params.expectedCollectionRevision}, stored rev ${existingHeader.collectionRevision}).`,
+              };
+            }
           }
 
           // Compute exact aggregate quota BEFORE writing (never evict)
@@ -1218,6 +2129,7 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
             createdAtIso: col.createdAtIso,
             updatedAtIso: nowIso,
             sources: col.sources,
+            ...(col.promotionReceipts ? { promotionReceipts: col.promotionReceipts } : {}),
             rowCount: col.rows.length,
           };
           await this.db.collections.put(headerToStore);
@@ -1372,10 +2284,26 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
       readonly usage: StagingStoreUsageStats;
     }>
   > {
+    if (params.mode !== 'merge-by-id' && params.mode !== 'replace-all') {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Unsupported recovery mode "${String(params.mode)}".`,
+      };
+    }
     const validated: StagingCollectionRecord[] = [];
+    const seenIds = new Set<string>();
     for (const c of params.collections) {
-      const v = validateAndBuildAllowlistedCollection(c);
+      const v = await verifyCollectionIntegrityAsync(c);
       if (!v.ok) return v;
+      if (seenIds.has(v.data.collectionId)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Duplicate collectionId "${v.data.collectionId}" cannot be restored.`,
+        };
+      }
+      seenIds.add(v.data.collectionId);
       validated.push(v.data);
     }
     const nowIso = params.nowIso ?? new Date().toISOString();
@@ -1419,7 +2347,15 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
             for (const h of existingHeaders) {
               if (incomingIds.has(h.collectionId)) continue;
               kept.push({
-                ...h,
+                collectionId: h.collectionId,
+                name: h.name,
+                description: h.description,
+                collectionGeneration: h.collectionGeneration,
+                collectionRevision: h.collectionRevision,
+                contentDigest: h.contentDigest,
+                createdAtIso: h.createdAtIso,
+                updatedAtIso: h.updatedAtIso,
+                sources: h.sources,
                 rows: existingRows.filter((r) => r.collectionId === h.collectionId).map((r) => r.row),
               });
             }
@@ -1446,6 +2382,7 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
               createdAtIso: col.createdAtIso,
               updatedAtIso: nowIso,
               sources: col.sources,
+              ...(col.promotionReceipts ? { promotionReceipts: col.promotionReceipts } : {}),
               rowCount: col.rows.length,
             });
             if (col.rows.length > 0) {
@@ -1497,7 +2434,8 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
 
 /**
  * Deterministic in-memory adapter for unit tests (mirrors DexieStagingCollectionsStore semantics,
- * including epoch CAS, revision CAS, non-truncation, quota rejection, corruption purge, and sync).
+ * including epoch CAS, revision/generation CAS, create-only vs update-existing, non-truncation,
+ * quota rejection, async contentDigest verification, corruption purge, and sync).
  */
 export class InMemoryStagingCollectionsStore implements StagingCollectionsStorePort {
   private meta: StagingStoreMeta = defaultMeta();
@@ -1543,8 +2481,8 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
     const corruptedKeys: string[] = [];
 
     for (const [key, raw] of this.storedCollections.entries()) {
-      const v = validateAndBuildAllowlistedCollection(raw);
-      if (!v.ok) {
+      const v = await verifyCollectionIntegrityAsync(raw);
+      if (!v.ok || v.data.collectionId !== key) {
         discardedCorruptedCount += 1;
         corruptedKeys.push(key);
       } else {
@@ -1596,9 +2534,58 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
     return { ok: true, data: this.meta };
   }
 
+  async enableSavedModeWithCollections(params: {
+    readonly collections: readonly StagingCollectionRecord[];
+    readonly nowIso?: string;
+  }): Promise<
+    StagingStoreResult<{
+      readonly meta: StagingStoreMeta;
+      readonly usage: StagingStoreUsageStats;
+    }>
+  > {
+    const validated: StagingCollectionRecord[] = [];
+    const seenIds = new Set<string>();
+    for (const raw of params.collections) {
+      const v = await verifyCollectionIntegrityAsync(raw);
+      if (!v.ok) return v;
+      if (seenIds.has(v.data.collectionId)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Duplicate collectionId "${v.data.collectionId}" cannot be persisted.`,
+        };
+      }
+      seenIds.add(v.data.collectionId);
+      validated.push(v.data);
+    }
+
+    const quota = verifyAggregateStagingQuotas(validated);
+    if (!quota.ok) return quota;
+
+    this.storedCollections.clear();
+    for (const col of validated) {
+      this.storedCollections.set(col.collectionId, col);
+    }
+    this.meta = {
+      key: 'staging-store-meta',
+      schemaVersion: STAGING_SCHEMA_VERSION,
+      persistenceMode: 'saved-local-collections',
+      storeEpoch: this.meta.storeEpoch + 1,
+      updatedAtIso: params.nowIso ?? new Date().toISOString(),
+    };
+    this.broadcast({
+      kind: 'mode-changed',
+      persistenceMode: this.meta.persistenceMode,
+      storeEpoch: this.meta.storeEpoch,
+    });
+    return { ok: true, data: { meta: this.meta, usage: quota.data } };
+  }
+
   async saveCollection(params: {
     readonly expectedStoreEpoch: number;
     readonly expectedCollectionRevision: number | null;
+    readonly expectedCollectionGeneration?: string;
+    readonly writeMode?: StagingSaveWriteMode;
     readonly collection: StagingCollectionRecord;
     readonly nowIso?: string;
   }): Promise<
@@ -1608,9 +2595,21 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
       readonly usage: StagingStoreUsageStats;
     }>
   > {
-    const validated = validateAndBuildAllowlistedCollection(params.collection);
+    const validated = await verifyCollectionIntegrityAsync(params.collection);
     if (!validated.ok) return validated;
     const col = validated.data;
+
+    const resolvedWriteMode: StagingSaveWriteMode =
+      params.writeMode ??
+      (params.expectedCollectionRevision === null ? 'create-only' : 'update-existing');
+
+    if (resolvedWriteMode === 'update-existing' && params.expectedCollectionRevision === null) {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: 'Updating an existing staging collection requires expectedCollectionRevision.',
+      };
+    }
 
     if (this.meta.persistenceMode !== 'saved-local-collections') {
       return {
@@ -1626,19 +2625,42 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
         errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
       };
     }
+
     const existing = this.storedCollections.get(col.collectionId) as
       | StagingCollectionRecord
       | undefined;
-    if (
-      params.expectedCollectionRevision !== null &&
-      existing &&
-      existing.collectionRevision !== params.expectedCollectionRevision
-    ) {
-      return {
-        ok: false,
-        errorCode: 'REVISION_CONFLICT',
-        errorMessage: `Expected collection revision ${params.expectedCollectionRevision}, found ${existing.collectionRevision}.`,
-      };
+
+    if (resolvedWriteMode === 'create-only') {
+      if (existing) {
+        return {
+          ok: false,
+          errorCode: 'REVISION_CONFLICT',
+          errorMessage: `Collection "${col.name}" (${col.collectionId}) already exists (rev ${existing.collectionRevision}).`,
+        };
+      }
+    } else {
+      if (!existing) {
+        return {
+          ok: false,
+          errorCode: 'NOT_FOUND',
+          errorMessage: `Collection "${col.name}" (${col.collectionId}) no longer exists in storage and cannot be resurrected.`,
+        };
+      }
+      const expectedGen = params.expectedCollectionGeneration ?? col.collectionGeneration;
+      if (existing.collectionGeneration !== expectedGen) {
+        return {
+          ok: false,
+          errorCode: 'REVISION_CONFLICT',
+          errorMessage: `Collection "${col.name}" generation mismatch (expected ${expectedGen}, found ${existing.collectionGeneration}).`,
+        };
+      }
+      if (existing.collectionRevision !== params.expectedCollectionRevision) {
+        return {
+          ok: false,
+          errorCode: 'REVISION_CONFLICT',
+          errorMessage: `Expected collection revision ${params.expectedCollectionRevision}, found ${existing.collectionRevision}.`,
+        };
+      }
     }
 
     const nextList: StagingCollectionRecord[] = [];
@@ -1651,7 +2673,11 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
     const quota = verifyAggregateStagingQuotas(nextList);
     if (!quota.ok) return quota;
 
-    this.storedCollections.set(col.collectionId, col);
+    const updatedCol: StagingCollectionRecord = {
+      ...col,
+      updatedAtIso: params.nowIso ?? col.updatedAtIso,
+    };
+    this.storedCollections.set(col.collectionId, updatedCol);
     this.meta = {
       ...this.meta,
       storeEpoch: this.meta.storeEpoch + 1,
@@ -1722,6 +2748,13 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
       readonly usage: StagingStoreUsageStats;
     }>
   > {
+    if (params.mode !== 'merge-by-id' && params.mode !== 'replace-all') {
+      return {
+        ok: false,
+        errorCode: 'VALIDATION_ERROR',
+        errorMessage: `Unsupported recovery mode "${String(params.mode)}".`,
+      };
+    }
     if (this.meta.persistenceMode !== 'saved-local-collections') {
       return {
         ok: false,
@@ -1737,9 +2770,18 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
       };
     }
     const validated: StagingCollectionRecord[] = [];
+    const seenIds = new Set<string>();
     for (const c of params.collections) {
-      const v = validateAndBuildAllowlistedCollection(c);
+      const v = await verifyCollectionIntegrityAsync(c);
       if (!v.ok) return v;
+      if (seenIds.has(v.data.collectionId)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Duplicate collectionId "${v.data.collectionId}" cannot be restored.`,
+        };
+      }
+      seenIds.add(v.data.collectionId);
       validated.push(v.data);
     }
     let combined: StagingCollectionRecord[];

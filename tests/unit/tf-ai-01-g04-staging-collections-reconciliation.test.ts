@@ -4,6 +4,7 @@ import {
   findForbiddenStagingKeyRecursive,
   InMemoryStagingCollectionsStore,
   parseAndValidateStagingRecoveryBundle,
+  validateAndBuildAllowlistedCollection,
 } from '@/adapters/storage/staging-collections-store';
 import {
   buildG04Synthetic2000RowWorkload,
@@ -11,6 +12,7 @@ import {
   projectStagedRowToSharedReviewTarget,
   reconcileStagingCollection,
 } from '@/application/staging-reconciliation';
+import { digest } from '@/domain/changes';
 import { DELIMITED_INTAKE_LIMITS } from '@/domain/delimited-intake';
 import {
   GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED,
@@ -19,6 +21,8 @@ import {
 import { createEmptySnapshot, type Concept, type Expression, type LibrarySnapshot } from '@/domain/schema';
 import {
   appendMappedSourceToCollection,
+  computeStagedRowWorkingDigest,
+  computeStagingCollectionContentDigest,
   createEmptyStagingCollection,
   detectStagingReimport,
   inferDefaultCollectionColumnMapping,
@@ -29,6 +33,7 @@ import {
   STAGING_DB_NAME,
   STAGING_EXPORT_FORMAT_VERSION,
   STAGING_LIMITS,
+  STAGING_SCHEMA_VERSION,
   updateStagedRowReconciliationDecision,
   updateStagedRowWorkingValues,
   type StagingCollectionRecord,
@@ -590,6 +595,7 @@ describe('TF-AI-01 G04 — Staging Collections & Local Reconciliation', () => {
     expect(resetRow.workingValues.trExpression).toBe('Peri-implant mukozit');
 
     // Stale preparatory decision detection after canonical library revision advances
+    const crossRowDigest = await computeStagedRowWorkingDigest(crossRow);
     colA = await updateStagedRowReconciliationDecision({
       collection: colA,
       rowIds: [crossRow.rowId],
@@ -601,7 +607,7 @@ describe('TF-AI-01 G04 — Staging Collections & Local Reconciliation', () => {
         decidedAtIso: NOW,
         decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
         decidedAgainstLibraryRevision: snapshot.libraryRevision,
-        decidedAgainstRowDigest: 'digest-1',
+        decidedAgainstRowDigest: crossRowDigest,
       },
       nowIso: NOW,
     });
@@ -904,5 +910,373 @@ describe('TF-AI-01 G04 — Staging Collections & Local Reconciliation', () => {
     expect(report.counts.invalidRows).toBe(0);
     // O(N + M) local reconciliation should finish well under 2 seconds even in CI
     expect(report.elapsedMs).toBeLessThan(2000);
+  });
+
+  it('G04-F01: enforces create-only vs update-existing write semantics, NOT_FOUND on deleted collection, generation mismatch, and atomic saved-mode switch', async () => {
+    const store = new InMemoryStagingCollectionsStore();
+    const optIn = await store.setPersistenceMode({ mode: 'saved-local-collections', nowIso: NOW });
+    if (!optIn.ok) throw new Error('opt-in failed');
+    let epoch = optIn.data.storeEpoch;
+
+    const col1 = await createEmptyStagingCollection({
+      name: 'Concurrency Col',
+      collectionId: 'col-f01-1',
+      nowIso: NOW,
+    });
+    const created = await store.saveCollection({
+      expectedStoreEpoch: epoch,
+      expectedCollectionRevision: null,
+      writeMode: 'create-only',
+      collection: col1,
+      nowIso: NOW,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error('create failed');
+    epoch = created.data.storeEpoch;
+
+    // Duplicate create-only MUST fail even if expectedCollectionRevision is null
+    const dupCreate = await store.saveCollection({
+      expectedStoreEpoch: epoch,
+      expectedCollectionRevision: null,
+      writeMode: 'create-only',
+      collection: col1,
+      nowIso: NOW,
+    });
+    expect(dupCreate.ok).toBe(false);
+    if (!dupCreate.ok) expect(dupCreate.errorCode).toBe('REVISION_CONFLICT');
+
+    // Update with wrong collectionGeneration MUST fail
+    const renamedWrongGen = {
+      ...(await renameStagingCollectionRecord({ collection: col1, newName: 'New Name', nowIso: NOW })),
+    };
+    const wrongGenSave = await store.saveCollection({
+      expectedStoreEpoch: epoch,
+      expectedCollectionRevision: col1.collectionRevision,
+      expectedCollectionGeneration: 'stale-gen-id',
+      writeMode: 'update-existing',
+      collection: renamedWrongGen,
+      nowIso: NOW,
+    });
+    expect(wrongGenSave.ok).toBe(false);
+    if (!wrongGenSave.ok) expect(wrongGenSave.errorCode).toBe('REVISION_CONFLICT');
+
+    // Delete collection, then try to save update -> MUST return NOT_FOUND (no resurrection!)
+    const delRes = await store.deleteCollection({
+      expectedStoreEpoch: epoch,
+      collectionId: col1.collectionId,
+      nowIso: NOW,
+    });
+    expect(delRes.ok).toBe(true);
+    if (!delRes.ok) throw new Error('delete failed');
+    epoch = delRes.data.storeEpoch;
+
+    const resurrectAttempt = await store.saveCollection({
+      expectedStoreEpoch: epoch,
+      expectedCollectionRevision: col1.collectionRevision,
+      expectedCollectionGeneration: col1.collectionGeneration,
+      writeMode: 'update-existing',
+      collection: renamedWrongGen,
+      nowIso: NOW,
+    });
+    expect(resurrectAttempt.ok).toBe(false);
+    if (!resurrectAttempt.ok) expect(resurrectAttempt.errorCode).toBe('NOT_FOUND');
+
+    // Atomic enableSavedModeWithCollections rolls back completely on quota failure
+    await store.setPersistenceMode({ mode: 'ram-only', nowIso: NOW });
+    const tooManyCols = await Promise.all(
+      Array.from({ length: 21 }, (_, idx) =>
+        createEmptyStagingCollection({
+          name: `Atomic Col ${idx}`,
+          collectionId: `atomic-${idx}`,
+          nowIso: NOW,
+        }),
+      ),
+    );
+    const atomicFail = await store.enableSavedModeWithCollections({
+      collections: tooManyCols,
+      nowIso: NOW,
+    });
+    expect(atomicFail.ok).toBe(false);
+    if (!atomicFail.ok) expect(atomicFail.errorCode).toBe('QUOTA_EXCEEDED');
+    const afterAtomicFail = await store.readAll();
+    expect(afterAtomicFail.ok && afterAtomicFail.data.meta.persistenceMode).toBe('ram-only');
+  });
+
+  it('G04-F02 & G04-F03: fail-closed validation rejects forged recovery provenance, tampered contentDigest, invalid enums/timestamps/columns, and source/row mismatches', async () => {
+    const baseCol = await createEmptyStagingCollection({
+      name: 'Valid Base',
+      collectionId: 'col-f03-1',
+      nowIso: NOW,
+    });
+    const staged = await stageBoundedGeneralSyntheticDelimitedInput(G04_SCIENTIFIC_CASES_CSV_TEXT, {
+      delimiter: ',',
+      sourceName: 'g04-scientific-reconciliation-cases.csv',
+      allowGeneralSyntheticQualification: true,
+    });
+    const mapping = inferDefaultCollectionColumnMapping(staged.stage.headers);
+    const mapped = await mapDelimitedStageToCollectionRows({
+      collectionId: baseCol.collectionId,
+      rawStage: staged.stage,
+      mapping,
+      intakeMode: staged.mode,
+      sourceId: 'src-valid',
+      nowIso: NOW,
+    });
+    const fullCol = await appendMappedSourceToCollection({
+      collection: baseCol,
+      sourceReceipt: mapped.sourceReceipt,
+      incomingRows: mapped.rows,
+      nowIso: NOW,
+    });
+
+    // 1. Bad timestamp rejected fail-closed
+    const badTs = validateAndBuildAllowlistedCollection({
+      ...fullCol,
+      createdAtIso: 'not-a-timestamp',
+    });
+    expect(badTs.ok).toBe(false);
+
+    // 2. Bad hex contentDigest rejected fail-closed
+    const badHex = validateAndBuildAllowlistedCollection({
+      ...fullCol,
+      contentDigest: 'not-64-hex',
+    });
+    expect(badHex.ok).toBe(false);
+
+    // 3. Invalid enum decision kind rejected without silent coercion
+    const badEnum = validateAndBuildAllowlistedCollection({
+      ...fullCol,
+      rows: [
+        {
+          ...fullCol.rows[0]!,
+          reconciliationDecision: {
+            ...fullCol.rows[0]!.reconciliationDecision,
+            kind: 'invented-kind' as unknown as 'unresolved',
+          },
+        },
+        ...fullCol.rows.slice(1),
+      ],
+    });
+    expect(badEnum.ok).toBe(false);
+
+    // 4. Out-of-bounds column index rejected
+    const badColIdx = validateAndBuildAllowlistedCollection({
+      ...fullCol,
+      sources: [
+        {
+          ...fullCol.sources[0]!,
+          mapping: {
+            ...fullCol.sources[0]!.mapping,
+            enExpressionColumnIndex: 32,
+          },
+        },
+      ],
+    });
+    expect(badColIdx.ok).toBe(false);
+
+    // 5. Source rowCount mismatch rejected
+    const badRowCount = validateAndBuildAllowlistedCollection({
+      ...fullCol,
+      sources: [
+        {
+          ...fullCol.sources[0]!,
+          rowCount: 999,
+        },
+      ],
+    });
+    expect(badRowCount.ok).toBe(false);
+
+    // 6. Forged untrusted CSV inside BOTH re-signed contentDigest AND outer SHA-256 recovery envelope rejected fail-closed
+    const forgedColUnsigned: StagingCollectionRecord = {
+      ...fullCol,
+      sources: [
+        {
+          ...fullCol.sources[0]!,
+          intakeMode: 'bounded-general-synthetic-qualification',
+          rawByteSha256: 'f'.repeat(64), // unknown arbitrary file digest
+        },
+      ],
+    };
+    const forgedCol: StagingCollectionRecord = {
+      ...forgedColUnsigned,
+      contentDigest: await computeStagingCollectionContentDigest(forgedColUnsigned),
+    };
+    const forgedPayload = {
+      formatVersion: STAGING_EXPORT_FORMAT_VERSION,
+      schemaVersion: STAGING_SCHEMA_VERSION,
+      exportedAtIso: NOW,
+      collections: [forgedCol],
+    };
+    const forgedEnvelope = JSON.stringify({
+      ...forgedPayload,
+      digest: await digest(forgedPayload),
+    });
+    const forgedResult = await parseAndValidateStagingRecoveryBundle(forgedEnvelope);
+    expect(forgedResult.ok).toBe(false);
+    if (!forgedResult.ok) expect(forgedResult.errorMessage).toMatch(/GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED/i);
+
+    // 7. Re-signed tampered row contentDigest inside valid outer SHA-256 recovery envelope rejected
+    const tamperedInnerCol: StagingCollectionRecord = {
+      ...fullCol,
+      rows: [
+        {
+          ...fullCol.rows[0]!,
+          workingValues: {
+            ...fullCol.rows[0]!.workingValues,
+            enExpression: 'Mutated After Digest',
+          },
+        },
+        ...fullCol.rows.slice(1),
+      ],
+    };
+    const tamperedInnerPayload = {
+      formatVersion: STAGING_EXPORT_FORMAT_VERSION,
+      schemaVersion: STAGING_SCHEMA_VERSION,
+      exportedAtIso: NOW,
+      collections: [tamperedInnerCol],
+    };
+    const tamperedInnerEnvelope = JSON.stringify({
+      ...tamperedInnerPayload,
+      digest: await digest(tamperedInnerPayload),
+    });
+    const tamperedInnerRes = await parseAndValidateStagingRecoveryBundle(tamperedInnerEnvelope);
+    expect(tamperedInnerRes.ok).toBe(false);
+    if (!tamperedInnerRes.ok) expect(tamperedInnerRes.errorMessage).toMatch(/contentDigest/i);
+
+    // 8. InMemoryStagingCollectionsStore.readAll() purges records with tampered contentDigest
+    const memStore = new InMemoryStagingCollectionsStore();
+    await memStore.setPersistenceMode({ mode: 'saved-local-collections', nowIso: NOW });
+    memStore.injectCorruptedCollectionForTest(tamperedInnerCol.collectionId, tamperedInnerCol);
+    const purgedRead = await memStore.readAll();
+    expect(purgedRead.ok).toBe(true);
+    if (purgedRead.ok) {
+      expect(purgedRead.data.discardedCorruptedCount).toBe(1);
+      expect(purgedRead.data.collections).toHaveLength(0);
+    }
+  });
+
+  it('G04-F04: detects stale decisions across working edit, collectionGeneration change, target revision/deletion, and produces invariant per-row target digests', async () => {
+    const snapshot = buildScientificCasesBaselineSnapshot({ libraryRevision: 12 });
+    const baseCol = await createEmptyStagingCollection({
+      name: 'Freshness Col',
+      collectionId: 'col-f04-1',
+      nowIso: NOW,
+    });
+    const staged = await stageBoundedGeneralSyntheticDelimitedInput(G04_SCIENTIFIC_CASES_CSV_TEXT, {
+      delimiter: ',',
+      sourceName: 'g04-scientific-reconciliation-cases.csv',
+      allowGeneralSyntheticQualification: true,
+    });
+    const mapping = inferDefaultCollectionColumnMapping(staged.stage.headers);
+    const mapped = await mapDelimitedStageToCollectionRows({
+      collectionId: baseCol.collectionId,
+      rawStage: staged.stage,
+      mapping,
+      intakeMode: staged.mode,
+      sourceId: 'src-f04',
+      nowIso: NOW,
+    });
+    let col = await appendMappedSourceToCollection({
+      collection: baseCol,
+      sourceReceipt: mapped.sourceReceipt,
+      incomingRows: mapped.rows,
+      nowIso: NOW,
+    });
+
+    const rowB = col.rows.find((r) => r.groupKey === 'G04-C')!;
+    const rowC = col.rows.find((r) => r.groupKey === 'G04-D')!;
+    const rowBDigestBefore = await computeStagedRowWorkingDigest(rowB);
+
+    col = await updateStagedRowReconciliationDecision({
+      collection: col,
+      rowIds: [rowB.rowId],
+      decision: {
+        kind: 'prepare-complementary-fields',
+        selectedTargetConceptId: 'c-gcf',
+        selectedComplementaryFields: ['abbreviation', 'definition'],
+        decisionNote: 'Match Case C',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: rowBDigestBefore,
+        decidedAgainstSourceId: rowB.sourceId,
+        decidedAgainstMappingDigest: col.sources[0]!.mappingDigest,
+        decidedAgainstCollectionGeneration: col.collectionGeneration,
+        decidedAgainstTargetConceptId: 'c-gcf',
+        decidedAgainstTargetRevision: 1,
+      },
+      nowIso: NOW,
+    });
+
+    const initialReport = reconcileStagingCollection({ collection: col, snapshot });
+    expect(initialReport.rowsById[rowB.rowId]!.isDecisionStale).toBe(false);
+
+    // Per-row identity.contentDigest for rowB MUST be independent of unrelated rowC edits
+    const targetBBefore = projectStagedRowToSharedReviewTarget({
+      collection: col,
+      row: col.rows.find((r) => r.rowId === rowB.rowId)!,
+      reconciliation: initialReport.rowsById[rowB.rowId]!,
+      snapshot,
+    });
+    const colEditedOtherRow = await updateStagedRowWorkingValues({
+      collection: col,
+      rowId: rowC.rowId,
+      workingValuesPatch: { definition: 'Unrelated sibling row edit' },
+      nowIso: NOW,
+    });
+    const editedOtherReport = reconcileStagingCollection({ collection: colEditedOtherRow, snapshot });
+    const targetBAfterUnrelated = projectStagedRowToSharedReviewTarget({
+      collection: colEditedOtherRow,
+      row: colEditedOtherRow.rows.find((r) => r.rowId === rowB.rowId)!,
+      reconciliation: editedOtherReport.rowsById[rowB.rowId]!,
+      snapshot,
+    });
+    expect(targetBAfterUnrelated.identity.contentDigest).toBe(targetBBefore.identity.contentDigest);
+    expect(editedOtherReport.rowsById[rowB.rowId]!.isDecisionStale).toBe(false);
+
+    // Editing rowB's own working values MUST mark rowB's decision stale even if snapshot revision didn't change
+    const colEditedRowB = await updateStagedRowWorkingValues({
+      collection: col,
+      rowId: rowB.rowId,
+      workingValuesPatch: { trExpression: 'Changed Working Value' },
+      nowIso: NOW,
+    });
+    const reportAfterRowEdit = reconcileStagingCollection({ collection: colEditedRowB, snapshot });
+    expect(reportAfterRowEdit.rowsById[rowB.rowId]!.isDecisionStale).toBe(true);
+    expect(reportAfterRowEdit.rowsById[rowB.rowId]!.staleDecisionReason).toMatch(/working values/i);
+
+    // Changing collectionGeneration marks decision stale
+    const colDiffGen: StagingCollectionRecord = {
+      ...col,
+      collectionGeneration: 'gen-regenerated',
+    };
+    const reportDiffGen = reconcileStagingCollection({ collection: colDiffGen, snapshot });
+    expect(reportDiffGen.rowsById[rowB.rowId]!.isDecisionStale).toBe(true);
+    expect(reportDiffGen.rowsById[rowB.rowId]!.staleDecisionReason).toMatch(/generation/i);
+
+    // Target concept archival/revision bump marks decision stale even at same libraryRevision if concept changed
+    const archivedTargetSnapshot: LibrarySnapshot = {
+      ...snapshot,
+      concepts: snapshot.concepts.map((c) =>
+        c.id === 'c-gcf' ? { ...c, revision: 2, lifecycleStatus: 'archived' as const } : c,
+      ),
+    };
+    const reportArchivedTarget = reconcileStagingCollection({
+      collection: col,
+      snapshot: archivedTargetSnapshot,
+    });
+    expect(reportArchivedTarget.rowsById[rowB.rowId]!.isDecisionStale).toBe(true);
+    expect(reportArchivedTarget.rowsById[rowB.rowId]!.staleDecisionReason).toMatch(/archived/i);
+
+    const revBumpedTargetSnapshot: LibrarySnapshot = {
+      ...snapshot,
+      concepts: snapshot.concepts.map((c) => (c.id === 'c-gcf' ? { ...c, revision: 2 } : c)),
+    };
+    const reportRevBumped = reconcileStagingCollection({
+      collection: col,
+      snapshot: revBumpedTargetSnapshot,
+    });
+    expect(reportRevBumped.rowsById[rowB.rowId]!.isDecisionStale).toBe(true);
+    expect(reportRevBumped.rowsById[rowB.rowId]!.staleDecisionReason).toMatch(/changed from rev 1 to rev 2/i);
   });
 });
