@@ -413,17 +413,18 @@ describe('R1 (H03): DiscoverAiPlanExecutionController concurrency, cancellation,
     expect(partialOutcome.status).toBe('partial');
     expect(partialOutcome.summary.runningGroups).toBe(0);
     expect(partialOutcome.summary.reviewedGroups).toBe(plan.packets[0]!.groupCount);
-    expect(partialOutcome.summary.failedGroups).toBe(plan.packets[1]!.groupCount);
+    expect(partialOutcome.summary.unknownGroups).toBe(plan.packets[1]!.groupCount);
     expect(
       partialOutcome.summary.reviewedGroups +
         partialOutcome.summary.failedGroups +
+        partialOutcome.summary.unknownGroups +
         partialOutcome.summary.pendingGroups +
         partialOutcome.summary.runningGroups +
         partialOutcome.summary.cancelledGroups +
         partialOutcome.summary.excludedOrOmittedGroups,
     ).toBe(433);
 
-    // 2. Retry failed only -> does NOT retransmit completed packet 0, cancels mid-flight on packet 1 via AbortSignal
+    // 2. Retry unknown with explicit consent -> does NOT retransmit completed packet 0, cancels mid-flight on packet 1 via AbortSignal
     let resolveDeferred!: (res: Response) => void;
     let observedAbort = false;
     const retryCalls: number[] = [];
@@ -444,10 +445,11 @@ describe('R1 (H03): DiscoverAiPlanExecutionController concurrency, cancellation,
     const retryPromise = controller.execute({
       plan: partialOutcome.ledger.plan,
       initialLedger: partialOutcome.ledger,
-      mode: 'retry-failed',
+      mode: 'retry-unknown-consented',
       endpoint: '/api/ai-review/gemini',
       getLiveIdentity: () => liveIdentity,
       userConsented: true,
+      explicitUnknownRetryConsented: true,
       fetchImpl: fetchDeferred,
       onLedgerUpdate: () => {},
     });

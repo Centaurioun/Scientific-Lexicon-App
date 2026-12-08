@@ -52,6 +52,13 @@ import {
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
+import { useOptionalReviewInbox } from '@/features/review-inbox/ReviewInboxProvider';
+import {
+  reconcileSharedReviewBatchAgainstSnapshot,
+  type SharedReviewBatchGroup,
+} from '@/application/shared-terminology-review';
+import type { SavedLexiconSelectionMode } from '@/application/saved-lexicon-review';
+import { SavedLexiconAiReviewPanel } from './SavedLexiconAiReviewPanel';
 
 type LanguageFilter = LibraryLanguageFilter;
 
@@ -75,10 +82,27 @@ export function LibraryWorkspace() {
   const [editorMode, setEditorMode] = useState<EditorMode>({ kind: 'idle' });
   const [editorKey, setEditorKey] = useState(0);
 
+  // G02: Cross-page multi-select and Saved Lexicon AI Review state
+  const [selectedConceptIds, setSelectedConceptIds] = useState<Set<string>>(() => new Set());
+  const [currentPageConceptIds, setCurrentPageConceptIds] = useState<readonly string[]>([]);
+  const [aiReviewInitialMode, setAiReviewInitialMode] = useState<
+    SavedLexiconSelectionMode | undefined
+  >(undefined);
+  const [pendingCanonicalQueue, setPendingCanonicalQueue] = useState<
+    readonly SharedReviewBatchGroup[]
+  >([]);
+  const pendingCanonicalQueueRef = useRef<readonly SharedReviewBatchGroup[]>(pendingCanonicalQueue);
+  pendingCanonicalQueueRef.current = pendingCanonicalQueue;
+  const [activeCanonicalGroup, setActiveCanonicalGroup] =
+    useState<SharedReviewBatchGroup | null>(null);
+  const activeCanonicalGroupRef = useRef<SharedReviewBatchGroup | null>(activeCanonicalGroup);
+  activeCanonicalGroupRef.current = activeCanonicalGroup;
+
   const [pendingProposal, setPendingProposal] = useState<ProposedChange | null>(null);
   const [applying, setApplying] = useState(false);
 
   const globalSearch = useOptionalGlobalSearch();
+  const reviewInbox = useOptionalReviewInbox();
   const editorModeRef = useRef<EditorMode>(editorMode);
   editorModeRef.current = editorMode;
 
@@ -111,7 +135,7 @@ export function LibraryWorkspace() {
 
   pendingProposalRef.current = pendingProposal;
 
-  const loadSnapshot = useCallback(async () => {
+  const loadSnapshot = useCallback(async (): Promise<LibrarySnapshot | null> => {
     const loadSeq = ++snapshotLoadSeqRef.current;
     if (mountedRef.current) {
       setLoading(true);
@@ -127,18 +151,35 @@ export function LibraryWorkspace() {
           currentSeq: snapshotLoadSeqRef.current,
         })
       ) {
-        return;
+        return null;
       }
       snapshotRef.current = loaded;
       setSnapshot(loaded);
+      const activeIds = new Set(loaded.concepts.map((c) => c.id));
+      setSelectedConceptIds((prev) => {
+        if (prev.size === 0) return prev;
+        let changed = false;
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (activeIds.has(id)) {
+            next.add(id);
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
       const openPending = pendingProposalRef.current;
       if (openPending && openPending.payload.baseLibraryRevision !== loaded.libraryRevision) {
         proposalSeqRef.current += 1;
         setPendingProposal(null);
+        setActiveCanonicalGroup(null);
+        setPendingCanonicalQueue([]);
         setActionError(
           `STALE: Library moved to revision ${loaded.libraryRevision}; open change proposal targeting revision ${openPending.payload.baseLibraryRevision} was invalidated.`,
         );
       }
+      return loaded;
     } catch (error) {
       if (
         !shouldApplyLibrarySnapshot({
@@ -147,7 +188,7 @@ export function LibraryWorkspace() {
           currentSeq: snapshotLoadSeqRef.current,
         })
       ) {
-        return;
+        return null;
       }
       const message =
         error instanceof Error
@@ -156,6 +197,7 @@ export function LibraryWorkspace() {
       setStorageError(message);
       snapshotRef.current = null;
       setSnapshot(null);
+      return null;
     } finally {
       if (
         shouldApplyLibrarySnapshot({
@@ -284,6 +326,51 @@ export function LibraryWorkspace() {
       role: roleFilter,
     });
   }, [snapshot, searchQuery, lookupMode, languageFilter, roleFilter]);
+
+  const filteredConceptIds = useMemo(
+    () => new Set(filteredExpressions.map((e) => e.conceptId)),
+    [filteredExpressions],
+  );
+
+  const inboxPendingCount = useMemo(
+    () =>
+      reviewInbox?.evaluations.filter(
+        (ev) =>
+          ev.humanTargetStatus !== 'committed' && ev.humanTargetStatus !== 'applied',
+      ).length ?? 0,
+    [reviewInbox?.evaluations],
+  );
+
+  const handleToggleConceptSelection = useCallback((conceptId: string) => {
+    setSelectedConceptIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(conceptId)) {
+        next.delete(conceptId);
+      } else {
+        next.add(conceptId);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleSelectConceptIds = useCallback((ids: readonly string[]) => {
+    setSelectedConceptIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleClearConceptSelection = useCallback(() => {
+    setSelectedConceptIds(new Set());
+  }, []);
+
+  const handleOpenAiReview = useCallback((mode?: SavedLexiconSelectionMode) => {
+    setAiReviewInitialMode(mode);
+    setViewMode('ai-review');
+  }, []);
 
   const duplicateProjection = useMemo(() => {
     if (!snapshot) return null;
@@ -481,6 +568,19 @@ export function LibraryWorkspace() {
     setPendingProposal(proposal);
   };
 
+  const handleProposeCanonicalBatches = async (
+    batchGroups: readonly SharedReviewBatchGroup[],
+  ) => {
+    if (!snapshot || batchGroups.length === 0 || mutationGuardRef.current.isApplying()) return;
+    const first = batchGroups[0]!;
+    const rest = batchGroups.slice(1);
+    setActiveCanonicalGroup(first);
+    activeCanonicalGroupRef.current = first;
+    setPendingCanonicalQueue(rest);
+    pendingCanonicalQueueRef.current = rest;
+    await handlePropose(first.batchPayload);
+  };
+
   const handleAssertExpression = async (expression: Expression) => {
     if (!snapshot || mutationGuardRef.current.isApplying()) return;
     setActionError(null);
@@ -517,6 +617,8 @@ export function LibraryWorkspace() {
   const handleApproveAndSave = async () => {
     const proposalToCommit = pendingProposal;
     if (!proposalToCommit || !mutationGuardRef.current.tryAcquireApply()) return;
+    const committedGroup = activeCanonicalGroupRef.current;
+    const remainingQueue = pendingCanonicalQueueRef.current;
     selfApplyingRevisionRef.current = true;
     proposalSeqRef.current += 1;
     setApplying(true);
@@ -532,15 +634,67 @@ export function LibraryWorkspace() {
       if (result.status === 'applied' || result.status === 'replay') {
         setPendingProposal(null);
         setEditorMode({ kind: 'idle' });
-        await loadSnapshot();
+        const freshSnapshot = await loadSnapshot();
         if (!mountedRef.current) return;
-        setStatusNotice(
-          result.status === 'applied'
-            ? `Saved approved change locally (library revision ${result.revision}).`
-            : `Change batch already recorded at revision ${result.revision} (idempotent replay).`,
-        );
+
+        if (committedGroup && reviewInbox) {
+          await reviewInbox.recordCanonicalCommitReceipt({
+            sourceKind: 'saved-lexicon',
+            targetIds: committedGroup.targetIds,
+            batchId: proposalToCommit.payload.batchId,
+            committedRevision: result.revision,
+            libraryGeneration: result.generation,
+          });
+        }
+
+        if (remainingQueue.length > 0 && freshSnapshot) {
+          const nextGroup = remainingQueue[0]!;
+          const rest = remainingQueue.slice(1);
+          const reconciled = reconcileSharedReviewBatchAgainstSnapshot(
+            nextGroup.batchPayload,
+            freshSnapshot,
+          );
+          if (reconciled.ok) {
+            const updatedNextGroup: SharedReviewBatchGroup = {
+              ...nextGroup,
+              batchPayload: reconciled.payload,
+            };
+            setActiveCanonicalGroup(updatedNextGroup);
+            activeCanonicalGroupRef.current = updatedNextGroup;
+            setPendingCanonicalQueue(rest);
+            pendingCanonicalQueueRef.current = rest;
+            const nextProposal = await proposeChange(freshSnapshot, reconciled.payload);
+            if (!mountedRef.current) return;
+            setPendingProposal(nextProposal);
+            setStatusNotice(
+              `Saved batch locally (library revision ${result.revision}). Next sequential batch (${rest.length + 1} remaining) is ready for approval.`,
+            );
+          } else {
+            setActiveCanonicalGroup(null);
+            activeCanonicalGroupRef.current = null;
+            setPendingCanonicalQueue([]);
+            pendingCanonicalQueueRef.current = [];
+            setActionError(
+              `Batch saved at revision ${result.revision}, but next queued batch could not be reconciled safely: ${reconciled.reason}`,
+            );
+          }
+        } else {
+          setActiveCanonicalGroup(null);
+          activeCanonicalGroupRef.current = null;
+          setPendingCanonicalQueue([]);
+          pendingCanonicalQueueRef.current = [];
+          setStatusNotice(
+            result.status === 'applied'
+              ? `Saved approved change locally (library revision ${result.revision}).`
+              : `Change batch already recorded at revision ${result.revision} (idempotent replay).`,
+          );
+        }
       } else {
         setPendingProposal(null);
+        setActiveCanonicalGroup(null);
+        activeCanonicalGroupRef.current = null;
+        setPendingCanonicalQueue([]);
+        pendingCanonicalQueueRef.current = [];
         if (result.status === 'conflict') {
           await loadSnapshot();
           if (!mountedRef.current) return;
@@ -550,6 +704,10 @@ export function LibraryWorkspace() {
     } catch (error) {
       if (!mountedRef.current) return;
       setPendingProposal(null);
+      setActiveCanonicalGroup(null);
+      activeCanonicalGroupRef.current = null;
+      setPendingCanonicalQueue([]);
+      pendingCanonicalQueueRef.current = [];
       setActionError(
         error instanceof Error ? error.message : 'Unexpected error while saving approved change.',
       );
@@ -584,6 +742,24 @@ export function LibraryWorkspace() {
               disabled={loading}
             >
               {t('lexicon.b03.refreshSavedTerminology')}
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'ai-review' ? 'btn btn-primary' : 'btn'}
+              data-testid="lexicon-open-ai-review-btn"
+              disabled={storageUnavailable || applying}
+              onClick={() =>
+                handleOpenAiReview(
+                  selectedConceptIds.size > 0
+                    ? 'selected-ids'
+                    : filteredConceptIds.size > 0
+                      ? 'current-filter'
+                      : 'explicit-all',
+                )
+              }
+            >
+              {locale === 'tr' ? 'AI ile İncele' : 'Review with AI'}
+              {selectedConceptIds.size > 0 ? ` (${selectedConceptIds.size})` : ''}
             </button>
             <button
               type="button"
@@ -650,9 +826,19 @@ export function LibraryWorkspace() {
                 storageUnavailable={storageUnavailable}
                 duplicateClusterCount={duplicateProjection?.clusters.length ?? 0}
                 relationCount={snapshot?.relations.length ?? 0}
+                inboxPendingCount={inboxPendingCount}
               />
         </section>
-        <div className="lexicon-split-grid">
+        <div
+          className="lexicon-split-grid"
+          style={
+            viewMode === 'ai-review' &&
+            !selectedConceptDetails &&
+            editorMode.kind === 'idle'
+              ? { gridTemplateColumns: 'minmax(0, 1fr)' }
+              : undefined
+          }
+        >
           <div className="stack-md">
             <section className="panel" aria-label={t('lexicon.records')}>
 
@@ -666,6 +852,21 @@ export function LibraryWorkspace() {
                   <h3>{t('lexicon.b03.libraryInaccessible')}</h3>
                   <p>{t('lexicon.b03.localIndexeddbCouldNotBeOpened')}</p>
                 </div>
+              ) : viewMode === 'ai-review' ? (
+                <SavedLexiconAiReviewPanel
+                  snapshot={snapshot}
+                  focusedConceptId={selectedConceptId}
+                  selectedConceptIds={selectedConceptIds}
+                  currentPageConceptIds={currentPageConceptIds}
+                  filteredConceptIds={filteredConceptIds}
+                  initialSelectionMode={aiReviewInitialMode}
+                  disabled={storageUnavailable || applying}
+                  onInspectConcept={(conceptId) => {
+                    setSelectedConceptId(conceptId);
+                    setFocusedExpressionId(null);
+                  }}
+                  onProposeCanonicalBatches={handleProposeCanonicalBatches}
+                />
               ) : viewMode === 'duplicates' ? (
                 <DuplicateReviewPanel
                   snapshot={snapshot}
@@ -769,6 +970,12 @@ export function LibraryWorkspace() {
                   {viewMode === 'concepts' && !detailedCards ? (
                     <ConceptRegister key={JSON.stringify([searchQuery, lookupMode, languageFilter, roleFilter])}
                       snapshot={snapshot} matchedExpressions={filteredExpressions} selectedConceptId={selectedConceptId}
+                      selectedConceptIds={selectedConceptIds}
+                      onToggleConceptSelection={handleToggleConceptSelection}
+                      onSelectConceptIds={handleSelectConceptIds}
+                      onClearConceptSelection={handleClearConceptSelection}
+                      onOpenAiReview={handleOpenAiReview}
+                      onVisiblePageConceptIdsChange={setCurrentPageConceptIds}
                       onSelectConcept={(conceptId) => {
                         setSelectedConceptId(conceptId);
                         setFocusedExpressionId(null);
@@ -776,7 +983,7 @@ export function LibraryWorkspace() {
                   ) : null}
 
 
-                  {(viewMode !== 'concepts' || detailedCards) && <ExpressionList
+                  {(viewMode === 'expressions' || (viewMode === 'concepts' && detailedCards)) && <ExpressionList
                     viewMode={viewMode}
                     snapshot={snapshot}
                     filteredExpressions={filteredExpressions}
@@ -851,7 +1058,12 @@ export function LibraryWorkspace() {
             )}
           </div>
 
-          <div className="stack-md lexicon-inspector-column" data-editor-open={editorMode.kind !== 'idle'}>
+          {!(
+            viewMode === 'ai-review' &&
+            !selectedConceptDetails &&
+            editorMode.kind === 'idle'
+          ) && (
+            <div className="stack-md lexicon-inspector-column" data-editor-open={editorMode.kind !== 'idle'}>
           {snapshot && (editorMode.kind !== 'idle' || !selectedConceptDetails) ? (
             <ConceptEditor
               key={`${editorMode.kind}-${editorKey}`}
@@ -945,6 +1157,7 @@ export function LibraryWorkspace() {
           );
         })()}
           </div>
+          )}
         </div>
       </main>
 
@@ -952,7 +1165,13 @@ export function LibraryWorkspace() {
         proposal={pendingProposal}
         busy={applying}
         onApprove={() => void handleApproveAndSave()}
-        onCancel={() => setPendingProposal(null)}
+        onCancel={() => {
+          setPendingProposal(null);
+          setActiveCanonicalGroup(null);
+          activeCanonicalGroupRef.current = null;
+          setPendingCanonicalQueue([]);
+          pendingCanonicalQueueRef.current = [];
+        }}
       />
     </>
   );

@@ -90,7 +90,8 @@ import {
 } from '@/domain/phrasebank';
 import { CandidateTable } from './CandidateTable';
 import { DiscoverDocumentSetup, DiscoverSessionStrip, DiscoverRunMetrics, DiscoverSelectionBar } from './DiscoverWorkspacePanels';
-import { AiReviewPanel } from './AiReviewPanel';
+import { AiReviewPanel, type CanonicalCommitReceiptNotification } from './AiReviewPanel';
+import { reconcileSharedReviewBatchAgainstSnapshot } from '@/application/shared-terminology-review';
 import { DiscoverInspector } from './DiscoverInspector';
 import {
   clearSessionDictionaryPack,
@@ -259,6 +260,23 @@ export function ExtractionWorkspace() {
 
   const [pendingEntry, setPendingEntry] = useState<PendingProposalEntry | null>(null);
   const [applying, setApplying] = useState(false);
+
+  // G01-F04: Multi-batch canonical payload sequence & post-commit target receipt notifications
+  const [pendingCanonicalPayloadQueue, setPendingCanonicalPayloadQueue] = useState<{
+    readonly activeBatchTargetIds: readonly string[];
+    readonly remainingBatches: readonly {
+      readonly payload: ChangePayload;
+      readonly targetIds: readonly string[];
+    }[];
+    readonly totalBatches: number;
+    readonly committedBatches: number;
+  } | null>(null);
+  const pendingCanonicalPayloadQueueRef = useRef(pendingCanonicalPayloadQueue);
+  pendingCanonicalPayloadQueueRef.current = pendingCanonicalPayloadQueue;
+  const [lastCommittedCanonicalReceipt, setLastCommittedCanonicalReceipt] =
+    useState<CanonicalCommitReceiptNotification | null>(null);
+  const [lastCancelledCanonicalSeq, setLastCancelledCanonicalSeq] = useState<number>(0);
+  const canonicalReceiptSeqRef = useRef<number>(0);
 
   const nlpRef = useRef<BrowserLocalNlpEngine | null>(null);
   const matcherRef = useRef<RevisionCachedRegisteredMatcher | null>(null);
@@ -1850,6 +1868,51 @@ export function ExtractionWorkspace() {
             }
           }
 
+          // G01-F04: Emit truthful post-commit canonical receipt and advance multi-batch canonical payload queue
+          const activeCanonicalQueue = pendingCanonicalPayloadQueueRef.current;
+          if (activeCanonicalQueue) {
+            if (activeCanonicalQueue.activeBatchTargetIds.length > 0) {
+              setLastCommittedCanonicalReceipt({
+                seq: ++canonicalReceiptSeqRef.current,
+                targetIds: activeCanonicalQueue.activeBatchTargetIds,
+                committedRevision: latestSnapshot.libraryRevision,
+              });
+            }
+            if (activeCanonicalQueue.remainingBatches.length > 0) {
+              const nextItem = activeCanonicalQueue.remainingBatches[0]!;
+              const restItems = activeCanonicalQueue.remainingBatches.slice(1);
+              if (
+                nextItem.payload.libraryGeneration !== latestSnapshot.libraryGeneration
+              ) {
+                setPendingCanonicalPayloadQueue(null);
+                setAnalysisError(
+                  'Library generation changed between canonical batches; remaining uncommitted batches stopped.',
+                );
+              } else {
+                const reconciled = reconcileSharedReviewBatchAgainstSnapshot(
+                  nextItem.payload,
+                  latestSnapshot,
+                );
+                if (!reconciled.ok) {
+                  setPendingCanonicalPayloadQueue(null);
+                  setLastCancelledCanonicalSeq((s) => s + 1);
+                  setAnalysisError(reconciled.reason);
+                } else {
+                  setPendingCanonicalPayloadQueue({
+                    activeBatchTargetIds: nextItem.targetIds,
+                    remainingBatches: restItems,
+                    totalBatches: activeCanonicalQueue.totalBatches,
+                    committedBatches: activeCanonicalQueue.committedBatches + 1,
+                  });
+                  await openProposal(reconciled.payload, null);
+                  return;
+                }
+              }
+            } else {
+              setPendingCanonicalPayloadQueue(null);
+            }
+          }
+
           // PR04 / OP03 / R4: Advance multi-batch sequence safely against latestSnapshot
           const step = advanceBulkApprovalSequenceAfterCommit({
             state: bulkSequence,
@@ -1863,6 +1926,7 @@ export function ExtractionWorkspace() {
           }
         } catch {
           // If post-commit working-view matching exceeds bounds, fail closed by leaving run at old revision
+          setPendingCanonicalPayloadQueue(null);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({
               state: prev,
@@ -1874,6 +1938,8 @@ export function ExtractionWorkspace() {
       setStatusNotice: (msg) => setStatusNotice(msg),
       setAnalysisError: (msg) => {
         if (msg) {
+          setPendingCanonicalPayloadQueue(null);
+          setLastCancelledCanonicalSeq((s) => s + 1);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({
               state: prev,
@@ -2286,8 +2352,39 @@ export function ExtractionWorkspace() {
                       if (summaryNotice) {
                         setStatusNotice(summaryNotice);
                       }
+                      setPendingCanonicalPayloadQueue({
+                        activeBatchTargetIds: [],
+                        remainingBatches: [],
+                        totalBatches: 1,
+                        committedBatches: 0,
+                      });
                       await openProposal(payload, null);
                     }}
+                    onProposeCanonicalBatches={async (
+                      batches,
+                      targetIdsByBatch,
+                      summaryNotice,
+                    ) => {
+                      if (batches.length === 0) return;
+                      if (summaryNotice) {
+                        setStatusNotice(summaryNotice);
+                      }
+                      const firstPayload = batches[0]!;
+                      const firstTargetIds = targetIdsByBatch[0] ?? [];
+                      const remaining = batches.slice(1).map((payload, idx) => ({
+                        payload,
+                        targetIds: targetIdsByBatch[idx + 1] ?? [],
+                      }));
+                      setPendingCanonicalPayloadQueue({
+                        activeBatchTargetIds: firstTargetIds,
+                        remainingBatches: remaining,
+                        totalBatches: batches.length,
+                        committedBatches: 0,
+                      });
+                      await openProposal(firstPayload, null);
+                    }}
+                    lastCommittedCanonicalReceipt={lastCommittedCanonicalReceipt}
+                    lastCancelledCanonicalSeq={lastCancelledCanonicalSeq}
                     onRejectTargetGroups={(targetGroupKeys) => {
                       const keySet = new Set(targetGroupKeys);
                       const matchedGroups = allRunReviewGroups.filter((g) => keySet.has(g.key));
@@ -2505,19 +2602,28 @@ export function ExtractionWorkspace() {
         busy={applying}
         partialCoverageWarning={partialCoverageApprovalWarning}
         batchProgress={
-          totalBulkBatchesPlanned > 1
+          pendingCanonicalPayloadQueue && pendingCanonicalPayloadQueue.totalBatches > 1
             ? ({
-                currentBatch: committedBulkBatchesCount + 1,
-                totalBatches: totalBulkBatchesPlanned,
-                committedBatches: committedBulkBatchesCount,
-                remainingBatches: queuedBatchDrafts.length,
+                currentBatch: pendingCanonicalPayloadQueue.committedBatches + 1,
+                totalBatches: pendingCanonicalPayloadQueue.totalBatches,
+                committedBatches: pendingCanonicalPayloadQueue.committedBatches,
+                remainingBatches: pendingCanonicalPayloadQueue.remainingBatches.length,
               } satisfies BatchApprovalProgressSummary)
-            : null
+            : totalBulkBatchesPlanned > 1
+              ? ({
+                  currentBatch: committedBulkBatchesCount + 1,
+                  totalBatches: totalBulkBatchesPlanned,
+                  committedBatches: committedBulkBatchesCount,
+                  remainingBatches: queuedBatchDrafts.length,
+                } satisfies BatchApprovalProgressSummary)
+              : null
         }
         onApprove={() => void handleApproveAndSave()}
         onCancel={() => {
           proposalSeqRef.current += 1;
           setPendingEntry(null);
+          setPendingCanonicalPayloadQueue(null);
+          setLastCancelledCanonicalSeq((s) => s + 1);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({
               state: prev,

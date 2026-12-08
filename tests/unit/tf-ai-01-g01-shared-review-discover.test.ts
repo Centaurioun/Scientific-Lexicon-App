@@ -12,13 +12,25 @@ import {
 import type { ReviewGroup } from '@/application/review-groups';
 import {
   applyBulkFieldDecisionsByKind,
+  areFieldProposalsDecisionCompatible,
   buildSharedReviewEvaluationsFromDiscoverReview,
+  computeTargetCoverageSignature,
   detectPromptInjectionAttempt,
+  markEvaluationsApplicationStatus,
   planSharedReviewCanonicalApplication,
+  reconcileSharedReviewBatchAgainstSnapshot,
+  reconcileSharedReviewEvaluationsWithPrevious,
   setFieldProposalDecision,
   setSuitabilityDecision,
+  SharedReviewAsyncEvaluationGuard,
   verifyProtectedScientificNotation,
 } from '@/application/shared-terminology-review';
+import {
+  digest,
+  evaluateChangeOnSnapshot,
+  type Approval,
+  type ChangePayload,
+} from '@/domain/changes';
 import {
   DISCOVER_AI_REVIEW_SCHEMA_VERSION,
   MAX_DISCOVER_AI_REVIEW_PACKET_BYTES,
@@ -33,9 +45,20 @@ import {
 import {
   createInitialAiReviewLedger,
   DiscoverAiPlanExecutionController,
+  reduceAiReviewLedger,
   summarizeAiReviewLedger,
   type AiReviewLiveIdentity,
 } from '@/features/extraction/ai-review-controller';
+
+async function makeTestApproval(payload: ChangePayload): Promise<Approval> {
+  return {
+    batchId: payload.batchId,
+    libraryGeneration: payload.libraryGeneration,
+    digest: await digest(payload),
+    actor: 'local-user',
+    approvedAt: '2026-12-08T00:00:00.000Z',
+  };
+}
 
 function makeEmptySnapshot(
   libraryGeneration = 'gen-g01',
@@ -662,8 +685,8 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
     expect(appPlan.previewRows.length).toBe(3);
     expect(appPlan.previewRows.map((r) => r.fieldKind)).toEqual([
       'en-expression',
-      'tr-expression',
       'subject-field',
+      'tr-expression',
     ]);
 
     expect(appPlan.changeBatches.length).toBe(1);
@@ -693,5 +716,677 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
       bulkUpdated[0]!.fieldProposals.find((p) => p.fieldKind === 'tr-expression')
         ?.humanDecision,
     ).toBe('accept');
+
+    // G01-F04: Verify the planned canonical payload actually passes evaluateChangeOnSnapshot
+    const batch0 = appPlan.changeBatches[0]!;
+    const evalRes = evaluateChangeOnSnapshot(
+      populatedSnapshot,
+      batch0,
+      await makeTestApproval(batch0),
+    );
+    expect(evalRes.kind).toBe('apply');
+    if (evalRes.kind === 'apply') {
+      expect(evalRes.nextSnapshot.concepts.length).toBe(2);
+      const createdConcept = evalRes.nextSnapshot.concepts.find(
+        (c) => c.id !== existingConceptId,
+      )!;
+      expect(createdConcept.subjectFields).toEqual(['Periodontology']);
+      expect(createdConcept.definitions).toEqual([]);
+      const createdExprs = evalRes.nextSnapshot.expressions.filter(
+        (e) => e.conceptId === createdConcept.id,
+      );
+      expect(createdExprs.map((e) => e.text).sort()).toEqual([
+        'dişeti biyobelirteci 2',
+        'gingival biomarker 2',
+      ]);
+    }
+  });
+
+  it('G01-F01: never falls back to sourceRecommendation.targetConceptId when concept-link is rejected/unaccepted, and never implicitly creates a concept when only metadata fields are accepted', async () => {
+    const baseSnap = makeEmptySnapshot('gen-g01', 1);
+    const now = '2026-12-08T00:00:00.000Z';
+    const existingConceptId = 'concept-existing-1';
+
+    const populatedSnapshot: LibrarySnapshot = {
+      ...baseSnap,
+      concepts: [
+        {
+          ...createConceptRecord({ id: existingConceptId, createdAt: now, updatedAt: now }),
+          subjectFields: ['Periodontology'],
+        },
+      ],
+      expressions: [
+        createExpressionRecord({
+          id: 'expr-existing-1',
+          conceptId: existingConceptId,
+          text: 'gingival biomarker 1',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ],
+    };
+
+    const { run, groups } = makeSyntheticGroups(2);
+    const plan = await buildDiscoverAiReviewPacketPlan({
+      run,
+      groups,
+      qualityByGroupKey: new Map(),
+      snapshot: populatedSnapshot,
+      providerId: 'chatgpt-siwc',
+      reviewObjective: 'comprehensive',
+    });
+    const packet = plan.packets[0]!.packet;
+    const responsePayload: DiscoverAiReviewResponseV1 = {
+      schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+      packetDigest: packet.packetDigest,
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-5',
+      generatedAtIso: now,
+      groupRecommendations: [
+        {
+          groupKey: 'grp-1',
+          recommendedAction: 'approve-link-existing',
+          targetConceptId: existingConceptId,
+          suggestedSurface: 'gingival biomarker 1',
+          suggestedEnExpression: 'gingival biomarker 1',
+          suggestedTrExpression: 'dişeti biyobelirteci 1',
+          suggestedSubjectField: 'Periodontology',
+          rationale: 'Link to existing concept.',
+        },
+        {
+          groupKey: 'grp-2',
+          recommendedAction: 'approve-create-concept',
+          suggestedSurface: 'gingival biomarker 2',
+          suggestedEnExpression: 'gingival biomarker 2',
+          suggestedSubjectField: 'Periodontology',
+          suggestedDefinition: 'Second biomarker.',
+          rationale: 'New concept proposal.',
+        },
+      ],
+      missingTerms: [],
+      relationProposals: [],
+    };
+
+    const grounded = validateAndGroundDiscoverAiReviewResponse({
+      rawJsonText: JSON.stringify(responsePayload),
+      expectedPacket: packet,
+      run,
+      groups,
+      snapshot: populatedSnapshot,
+    });
+    expect(grounded.ok).toBe(true);
+    if (!grounded.ok) return;
+
+    const evaluations = await buildSharedReviewEvaluationsFromDiscoverReview({
+      groundedGroups: grounded.evaluated.groundedGroups,
+      packetGroupsByKey: new Map(),
+      run,
+      snapshot: populatedSnapshot,
+      objective: 'comprehensive',
+      deepReview: true,
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-5',
+    });
+
+    // Case A: Reject concept-link on Target 1 while accepting TR expression -> must NOT link to existingConceptId!
+    // Because no expression was accepted to create a concept or link, OR because concept-link was rejected while TR expression was accepted,
+    // wait: if TR expression is accepted and concept-link is rejected, Target 1 has no linked concept and creates a NEW concept with TR expression (NOT linking to existingConceptId!).
+    // Even better: if only subject-field is accepted on Target 1 while concept-link is rejected, it must NOT link to existingConceptId AND must NOT implicitly create a concept with unapproved primary expression!
+    let t1RejectedLinkOnlyMetadata = evaluations[0]!;
+    const t1LinkProp = t1RejectedLinkOnlyMetadata.fieldProposals.find(
+      (p) => p.fieldKind === 'concept-link',
+    )!;
+    const t1SubjProp = t1RejectedLinkOnlyMetadata.fieldProposals.find(
+      (p) => p.fieldKind === 'subject-field',
+    )!;
+    t1RejectedLinkOnlyMetadata = setFieldProposalDecision(
+      t1RejectedLinkOnlyMetadata,
+      t1LinkProp.proposalId,
+      'reject',
+    );
+    t1RejectedLinkOnlyMetadata = setFieldProposalDecision(
+      t1RejectedLinkOnlyMetadata,
+      t1SubjProp.proposalId,
+      'accept',
+    );
+
+    const planRejectedLink = planSharedReviewCanonicalApplication({
+      evaluations: [t1RejectedLinkOnlyMetadata],
+      run,
+      snapshot: populatedSnapshot,
+    });
+    expect(planRejectedLink.previewRows.length).toBe(0);
+    expect(planRejectedLink.drafts.length).toBe(0);
+    expect(planRejectedLink.changeBatches.length).toBe(0);
+
+    // Case B: If concept-link is rejected and TR expression is accepted on Target 1, it creates a new concept for the accepted TR expression rather than linking to the rejected targetConceptId!
+    let t1RejectedLinkWithTr = evaluations[0]!;
+    const t1TrProp = t1RejectedLinkWithTr.fieldProposals.find(
+      (p) => p.fieldKind === 'tr-expression',
+    )!;
+    t1RejectedLinkWithTr = setFieldProposalDecision(
+      t1RejectedLinkWithTr,
+      t1LinkProp.proposalId,
+      'reject',
+    );
+    t1RejectedLinkWithTr = setFieldProposalDecision(
+      t1RejectedLinkWithTr,
+      t1TrProp.proposalId,
+      'accept',
+    );
+    const planRejectedLinkWithTr = planSharedReviewCanonicalApplication({
+      evaluations: [t1RejectedLinkWithTr],
+      run,
+      snapshot: populatedSnapshot,
+    });
+    expect(planRejectedLinkWithTr.changeBatches.length).toBe(1);
+    const trOp = planRejectedLinkWithTr.changeBatches[0]!.ops[0]!;
+    expect(trOp.kind).toBe('createConcept');
+    if (trOp.kind === 'createConcept') {
+      expect(trOp.concept.id).not.toBe(existingConceptId);
+      expect(trOp.firstExpression.text).toBe('dişeti biyobelirteci 1');
+    }
+
+    // Case C: On Target 2 (unlinked), accepting ONLY subject-field and definition while rejecting en-expression must NOT implicitly create a concept or add an unapproved primary expression
+    let t2MetadataOnly = evaluations[1]!;
+    for (const prop of t2MetadataOnly.fieldProposals) {
+      if (prop.fieldKind === 'subject-field' || prop.fieldKind === 'definition') {
+        t2MetadataOnly = setFieldProposalDecision(t2MetadataOnly, prop.proposalId, 'accept');
+      } else {
+        t2MetadataOnly = setFieldProposalDecision(t2MetadataOnly, prop.proposalId, 'reject');
+      }
+    }
+    const planMetadataOnly = planSharedReviewCanonicalApplication({
+      evaluations: [t2MetadataOnly],
+      run,
+      snapshot: populatedSnapshot,
+    });
+    expect(planMetadataOnly.previewRows.length).toBe(0);
+    expect(planMetadataOnly.drafts.length).toBe(0);
+    expect(planMetadataOnly.changeBatches.length).toBe(0);
+  });
+
+  it('G01-F02: classifies in-flight cancellation and post-dispatch network interruptions/timeouts as unknown (never ordinarily retryable without explicit renewed consent)', async () => {
+    const { run, groups, snapshot } = makeSyntheticGroups(40);
+    const plan = await buildDiscoverAiReviewPacketPlan({
+      run,
+      groups,
+      qualityByGroupKey: new Map(),
+      snapshot,
+      providerId: 'chatgpt-siwc',
+      connectionMode: 'chatgpt-plan',
+      modelId: 'gpt-5',
+    });
+    expect(plan.packets.length).toBe(2);
+
+    // 1. Cancelling while Packet 0 is 'running' and Packet 1 is 'pending' marks Packet 0 'unknown' and Packet 1 'cancelled'
+    let ledger = createInitialAiReviewLedger(plan);
+    ledger = reduceAiReviewLedger(ledger, { type: 'MARK_RUNNING', packetIndex: 0 });
+    ledger = reduceAiReviewLedger(ledger, {
+      type: 'CANCEL_ALL_PENDING_AND_RUNNING',
+      errorMessage: 'Cancelled by user while in flight.',
+    });
+    expect(ledger.plan.packets[0]?.status).toBe('unknown');
+    expect(ledger.plan.packets[1]?.status).toBe('cancelled');
+
+    const controller = new DiscoverAiPlanExecutionController();
+    const liveIdentity: AiReviewLiveIdentity = {
+      run,
+      groups,
+      snapshot,
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-5',
+      refinementInstruction: '',
+      reviewObjective: 'fill-missing',
+      deepReview: false,
+      scopeKey: 'acc-1:1',
+      sessionEpoch: 1,
+    };
+
+    // 2. Ordinary 'start-or-resume', 'continue-remaining', and 'retry-failed' must NOT retransmit the in-flight cancelled ('unknown') Packet 0
+    const indicesSent: number[] = [];
+    const trackingFetch = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        packet?: { packetDigest?: string };
+      };
+      const idx = plan.packets.findIndex(
+        (p) => p.packet.packetDigest === body.packet?.packetDigest,
+      );
+      indicesSent.push(idx);
+      const pkt = plan.packets[idx]!.packet;
+      const resp: DiscoverAiReviewResponseV1 = {
+        schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+        packetDigest: pkt.packetDigest,
+        providerId: 'chatgpt-siwc',
+        modelId: 'gpt-5',
+        generatedAtIso: '2026-12-08T00:00:00.000Z',
+        groupRecommendations: pkt.candidateGroups.map((cg) => ({
+          groupKey: cg.groupKey,
+          recommendedAction: 'approve-create-concept',
+          suggestedSurface: cg.displaySurface,
+          suggestedRole: 'preferred',
+          rationale: 'Valid term.',
+        })),
+        missingTerms: [],
+        relationProposals: [],
+      };
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          configured: true,
+          providerId: 'chatgpt-siwc',
+          modelId: 'gpt-5',
+          rawResponseJson: JSON.stringify(resp),
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    });
+
+    await controller.execute({
+      plan,
+      initialLedger: ledger,
+      mode: 'retry-failed',
+      endpoint: '/api/ai-review/chatgpt',
+      getLiveIdentity: () => liveIdentity,
+      expectedScopeKey: 'acc-1:1',
+      expectedSessionEpoch: 1,
+      userConsented: true,
+      fetchImpl: trackingFetch as unknown as typeof fetch,
+      onLedgerUpdate: (next) => {
+        ledger = next;
+      },
+    });
+    expect(indicesSent).toEqual([]);
+
+    // 'continue-remaining' only runs Packet 1 ('cancelled'), skipping Packet 0 ('unknown')
+    await controller.execute({
+      plan,
+      initialLedger: ledger,
+      mode: 'continue-remaining',
+      endpoint: '/api/ai-review/chatgpt',
+      getLiveIdentity: () => liveIdentity,
+      expectedScopeKey: 'acc-1:1',
+      expectedSessionEpoch: 1,
+      userConsented: true,
+      fetchImpl: trackingFetch as unknown as typeof fetch,
+      onLedgerUpdate: (next) => {
+        ledger = next;
+      },
+    });
+    expect(indicesSent).toEqual([1]);
+    expect(ledger.plan.packets[0]?.status).toBe('unknown');
+    expect(ledger.plan.packets[1]?.status).toBe('completed');
+
+    // Only 'retry-unknown-consented' with explicitUnknownRetryConsented: true retries Packet 0
+    await controller.execute({
+      plan,
+      initialLedger: ledger,
+      mode: 'retry-unknown-consented',
+      endpoint: '/api/ai-review/chatgpt',
+      getLiveIdentity: () => liveIdentity,
+      expectedScopeKey: 'acc-1:1',
+      expectedSessionEpoch: 1,
+      userConsented: true,
+      explicitUnknownRetryConsented: true,
+      fetchImpl: trackingFetch as unknown as typeof fetch,
+      onLedgerUpdate: (next) => {
+        ledger = next;
+      },
+    });
+    expect(indicesSent).toEqual([1, 0]);
+    expect(ledger.plan.packets[0]?.status).toBe('completed');
+  });
+
+  it('G01-F03: guards async evaluation against stale completion, refuses to restore decisions when proposed values change, and refuses to mark omitted fields as covered', async () => {
+    const guard = new SharedReviewAsyncEvaluationGuard();
+    const token1 = guard.begin();
+    const token2 = guard.begin();
+    expect(guard.isCurrent(token1)).toBe(false);
+    expect(guard.isCurrent(token2)).toBe(true);
+    guard.invalidate();
+    expect(guard.isCurrent(token2)).toBe(false);
+
+    const { run, groups, snapshot } = makeSyntheticGroups(1);
+    const plan = await buildDiscoverAiReviewPacketPlan({
+      run,
+      groups,
+      qualityByGroupKey: new Map(),
+      snapshot,
+      providerId: 'chatgpt-siwc',
+      reviewObjective: 'comprehensive',
+    });
+    const packet = plan.packets[0]!.packet;
+
+    // First response has explicit fieldProposals for EN and TR, but OMITS abbreviation, subject-field, definition
+    const partialFieldResponse: DiscoverAiReviewResponseV1 = {
+      schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+      packetDigest: packet.packetDigest,
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-5',
+      generatedAtIso: '2026-12-08T00:00:00.000Z',
+      groupRecommendations: [
+        {
+          groupKey: 'grp-1',
+          recommendedAction: 'approve-create-concept',
+          rationale: 'Partial field response.',
+          fieldProposals: [
+            {
+              fieldKind: 'en-expression',
+              proposedValue: 'gingival biomarker 1',
+              rationale: 'EN term.',
+            },
+            {
+              fieldKind: 'tr-expression',
+              proposedValue: 'dişeti biyobelirteci 1 (v1)',
+              rationale: 'TR term v1.',
+            },
+          ],
+        },
+      ],
+      missingTerms: [],
+      relationProposals: [],
+    };
+
+    const grounded1 = validateAndGroundDiscoverAiReviewResponse({
+      rawJsonText: JSON.stringify(partialFieldResponse),
+      expectedPacket: packet,
+      run,
+      groups,
+      snapshot,
+    });
+    expect(grounded1.ok).toBe(true);
+    if (!grounded1.ok) return;
+
+    const evals1 = await buildSharedReviewEvaluationsFromDiscoverReview({
+      groundedGroups: grounded1.evaluated.groundedGroups,
+      packetGroupsByKey: new Map(),
+      run,
+      snapshot,
+      objective: 'comprehensive',
+      deepReview: true,
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-5',
+    });
+
+    let ev1 = evals1[0]!;
+    // Because abbreviation, subject-field, definition were omitted from explicit fieldProposals, they are marked 'unreviewed' / coveredByReview: false
+    expect(ev1.isFullyFieldCovered).toBe(false);
+    expect(ev1.coveredFields).toEqual(['en-expression', 'tr-expression']);
+    expect(ev1.uncoveredFields).toContain('abbreviation');
+    expect(ev1.uncoveredFields).toContain('subject-field');
+    expect(ev1.uncoveredFields).toContain('definition');
+    expect(computeTargetCoverageSignature(ev1)).toBeNull();
+
+    // User accepts both EN and TR (v1)
+    for (const p of ev1.fieldProposals) {
+      if (p.fieldKind === 'en-expression' || p.fieldKind === 'tr-expression') {
+        ev1 = setFieldProposalDecision(ev1, p.proposalId, 'accept');
+      }
+    }
+
+    // Second evaluation arrives with the SAME EN proposal but a DIFFERENT TR proposedValue ('dişeti biyobelirteci 1 (v2)')
+    const updatedFieldResponse: DiscoverAiReviewResponseV1 = {
+      ...partialFieldResponse,
+      groupRecommendations: [
+        {
+          groupKey: 'grp-1',
+          recommendedAction: 'approve-create-concept',
+          rationale: 'Updated field response.',
+          fieldProposals: [
+            {
+              fieldKind: 'en-expression',
+              proposedValue: 'gingival biomarker 1',
+              rationale: 'EN term.',
+            },
+            {
+              fieldKind: 'tr-expression',
+              proposedValue: 'dişeti biyobelirteci 1 (v2)',
+              rationale: 'TR term v2 changed.',
+            },
+          ],
+        },
+      ],
+    };
+    const grounded2 = validateAndGroundDiscoverAiReviewResponse({
+      rawJsonText: JSON.stringify(updatedFieldResponse),
+      expectedPacket: packet,
+      run,
+      groups,
+      snapshot,
+    });
+    expect(grounded2.ok).toBe(true);
+    if (!grounded2.ok) return;
+
+    const evals2 = await buildSharedReviewEvaluationsFromDiscoverReview({
+      groundedGroups: grounded2.evaluated.groundedGroups,
+      packetGroupsByKey: new Map(),
+      run,
+      snapshot,
+      objective: 'comprehensive',
+      deepReview: true,
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-5',
+    });
+
+    const reconciled = reconcileSharedReviewEvaluationsWithPrevious([ev1], evals2);
+    const recEv = reconciled[0]!;
+    // EN proposal value is unchanged -> humanDecision 'accept' is preserved
+    expect(
+      recEv.fieldProposals.find((p) => p.fieldKind === 'en-expression')?.humanDecision,
+    ).toBe('accept');
+    // TR proposal value changed from v1 to v2 -> humanDecision MUST reset to 'pending'!
+    expect(
+      recEv.fieldProposals.find((p) => p.fieldKind === 'tr-expression')?.humanDecision,
+    ).toBe('pending');
+    expect(
+      areFieldProposalsDecisionCompatible(
+        ev1.fieldProposals.find((p) => p.fieldKind === 'tr-expression')!,
+        evals2[0]!.fieldProposals.find((p) => p.fieldKind === 'tr-expression')!,
+        ev1,
+        evals2[0]!,
+      ),
+    ).toBe(false);
+  });
+
+  it('G01-F04: sequences expectedConceptRevision after createConcept, coalesces metadata updates to the same concept without losing unselected values, and distinguishes staged vs pending-commit vs committed', async () => {
+    const baseSnap = makeEmptySnapshot('gen-g01', 1);
+    const now = '2026-12-08T00:00:00.000Z';
+    const existingConceptId = 'concept-existing-coalesce';
+
+    // Existing concept already has subjectFields: ['Periodontology'] and definitions: [{ language: en, text: 'Existing definition.' }]
+    const populatedSnapshot: LibrarySnapshot = {
+      ...baseSnap,
+      concepts: [
+        {
+          ...createConceptRecord({ id: existingConceptId, createdAt: now, updatedAt: now }),
+          subjectFields: ['Periodontology'],
+          definitions: [
+            {
+              id: 'def-existing-1',
+              language: { kind: 'language', tag: 'en' },
+              text: 'Existing definition.',
+              evidenceIds: [],
+            },
+          ],
+        },
+      ],
+      expressions: [
+        createExpressionRecord({
+          id: 'expr-existing-1',
+          conceptId: existingConceptId,
+          text: 'gingival biomarker 1',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: now,
+          updatedAt: now,
+        }),
+      ],
+    };
+
+    const { run, groups } = makeSyntheticGroups(2);
+    const plan = await buildDiscoverAiReviewPacketPlan({
+      run,
+      groups,
+      qualityByGroupKey: new Map(),
+      snapshot: populatedSnapshot,
+      providerId: 'chatgpt-siwc',
+      reviewObjective: 'comprehensive',
+    });
+    const packet = plan.packets[0]!.packet;
+
+    // Both Target 1 and Target 2 link to existingConceptId and propose additional metadata + expressions
+    const responsePayload: DiscoverAiReviewResponseV1 = {
+      schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+      packetDigest: packet.packetDigest,
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-5',
+      generatedAtIso: now,
+      groupRecommendations: [
+        {
+          groupKey: 'grp-1',
+          recommendedAction: 'approve-link-existing',
+          targetConceptId: existingConceptId,
+          suggestedSurface: 'gingival biomarker 1',
+          suggestedTrExpression: 'dişeti biyobelirteci 1',
+          suggestedSubjectField: 'Oral Immunology',
+          rationale: 'First linked update.',
+        },
+        {
+          groupKey: 'grp-2',
+          recommendedAction: 'approve-link-existing',
+          targetConceptId: existingConceptId,
+          suggestedSurface: 'gingival biomarker 2',
+          suggestedAbbreviation: 'GB-1',
+          suggestedDefinition: 'Complementary clinical definition.',
+          rationale: 'Second linked update to same concept.',
+        },
+      ],
+      missingTerms: [],
+      relationProposals: [],
+    };
+
+    const grounded = validateAndGroundDiscoverAiReviewResponse({
+      rawJsonText: JSON.stringify(responsePayload),
+      expectedPacket: packet,
+      run,
+      groups,
+      snapshot: populatedSnapshot,
+    });
+    expect(grounded.ok).toBe(true);
+    if (!grounded.ok) return;
+
+    let evaluations = await buildSharedReviewEvaluationsFromDiscoverReview({
+      groundedGroups: grounded.evaluated.groundedGroups,
+      packetGroupsByKey: new Map(),
+      run,
+      snapshot: populatedSnapshot,
+      objective: 'comprehensive',
+      deepReview: true,
+      providerId: 'chatgpt-siwc',
+      modelId: 'gpt-5',
+    });
+
+    // Accept concept-link, tr-expression, subject-field on Target 1; accept concept-link, abbreviation, definition on Target 2
+    evaluations = evaluations.map((ev, idx) => {
+      let next = ev;
+      for (const p of next.fieldProposals) {
+        if (
+          p.fieldKind === 'concept-link' ||
+          (idx === 0 && (p.fieldKind === 'tr-expression' || p.fieldKind === 'subject-field')) ||
+          (idx === 1 && (p.fieldKind === 'abbreviation' || p.fieldKind === 'definition'))
+        ) {
+          next = setFieldProposalDecision(next, p.proposalId, 'accept');
+        }
+      }
+      return next;
+    });
+
+    const appPlan = planSharedReviewCanonicalApplication({
+      evaluations,
+      run,
+      snapshot: populatedSnapshot,
+    });
+    expect(appPlan.changeBatches.length).toBe(1);
+    const batch = appPlan.changeBatches[0]!;
+    // All metadata updates to existingConceptId within the batch are coalesced into ONE updateConceptMetadata op,
+    // and revisions are sequenced so evaluateChangeOnSnapshot succeeds!
+    const metadataOps = batch.ops.filter((op) => op.kind === 'updateConceptMetadata');
+    expect(metadataOps.length).toBe(1);
+
+    const evalRes = evaluateChangeOnSnapshot(
+      populatedSnapshot,
+      batch,
+      await makeTestApproval(batch),
+    );
+    expect(evalRes.kind).toBe('apply');
+    if (evalRes.kind === 'apply') {
+      const updatedConcept = evalRes.nextSnapshot.concepts.find(
+        (c) => c.id === existingConceptId,
+      )!;
+      // Both original and newly accepted subjectFields and definitions are preserved!
+      expect(updatedConcept.subjectFields).toEqual([
+        'Periodontology',
+        'Oral Immunology',
+      ]);
+      expect(updatedConcept.definitions.map((d) => d.text)).toEqual([
+        'Existing definition.',
+        'Complementary clinical definition.',
+      ]);
+      const conceptExprs = evalRes.nextSnapshot.expressions.filter(
+        (e) => e.conceptId === existingConceptId,
+      );
+      expect(conceptExprs.map((e) => e.text)).toContain('dişeti biyobelirteci 1');
+      expect(conceptExprs.map((e) => e.text)).toContain('GB-1');
+    }
+
+    // Verify staged vs approved-pending-commit vs committed application status transitions
+    const stagedEvals = markEvaluationsApplicationStatus({
+      evaluations,
+      targetIds: new Set(['grp-1']),
+      status: 'staged',
+    });
+    expect(stagedEvals[0]?.canonicalApplicationStatus).toBe('staged');
+    expect(stagedEvals[0]?.humanTargetStatus).toBe('staged');
+    expect(stagedEvals[1]?.canonicalApplicationStatus).toBe('not-applied');
+
+    const pendingCommitEvals = markEvaluationsApplicationStatus({
+      evaluations: stagedEvals,
+      targetIds: new Set(['grp-1', 'grp-2']),
+      status: 'approved-pending-commit',
+    });
+    expect(pendingCommitEvals[0]?.canonicalApplicationStatus).toBe(
+      'approved-pending-commit',
+    );
+    expect(pendingCommitEvals[0]?.humanTargetStatus).toBe('approved-pending-commit');
+
+    const committedEvals = markEvaluationsApplicationStatus({
+      evaluations: pendingCommitEvals,
+      targetIds: new Set(['grp-1', 'grp-2']),
+      status: 'committed',
+      appliedLibraryRevision: 2,
+    });
+    expect(committedEvals[0]?.canonicalApplicationStatus).toBe('committed');
+    expect(committedEvals[0]?.humanTargetStatus).toBe('committed');
+    expect(committedEvals[0]?.appliedLibraryRevision).toBe(2);
+
+    // Verify reconcileSharedReviewBatchAgainstSnapshot updates baseLibraryRevision against a newer snapshot
+    if (evalRes.kind === 'apply') {
+      const secondBatch = {
+        ...batch,
+        baseLibraryRevision: populatedSnapshot.libraryRevision,
+      };
+      const reconciledBatch = reconcileSharedReviewBatchAgainstSnapshot(
+        secondBatch,
+        evalRes.nextSnapshot,
+      );
+      expect(reconciledBatch.ok).toBe(true);
+      if (reconciledBatch.ok) {
+        expect(reconciledBatch.payload.baseLibraryRevision).toBe(
+          evalRes.nextSnapshot.libraryRevision,
+        );
+      }
+    }
   });
 });

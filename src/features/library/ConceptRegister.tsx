@@ -36,13 +36,30 @@ export function projectConceptRegister(snapshot: LibrarySnapshot, matchedExpress
   });
 }
 
-export function ConceptRegister({ snapshot, matchedExpressions, selectedConceptId, onSelectConcept }: {
+export function ConceptRegister({
+  snapshot,
+  matchedExpressions,
+  selectedConceptId,
+  onSelectConcept,
+  selectedConceptIds,
+  onToggleConceptSelection,
+  onSelectConceptIds,
+  onClearConceptSelection,
+  onOpenAiReview,
+  onVisiblePageConceptIdsChange,
+}: {
   snapshot: LibrarySnapshot;
   matchedExpressions: readonly Expression[];
   selectedConceptId: string | null;
   onSelectConcept: (id: string) => void;
+  selectedConceptIds?: ReadonlySet<string>;
+  onToggleConceptSelection?: (id: string) => void;
+  onSelectConceptIds?: (ids: readonly string[]) => void;
+  onClearConceptSelection?: () => void;
+  onOpenAiReview?: (mode: 'selected-ids' | 'current-page' | 'current-filter') => void;
+  onVisiblePageConceptIdsChange?: (ids: readonly string[]) => void;
 }) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   const rows = useMemo(() => projectConceptRegister(snapshot, matchedExpressions), [snapshot, matchedExpressions]);
   const [page, setPage] = useState(0);
   useEffect(() => {
@@ -52,17 +69,143 @@ export function ConceptRegister({ snapshot, matchedExpressions, selectedConceptI
   }, [rows, selectedConceptId]);
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(page, pageCount - 1);
-  const visible = rows.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
+  const visible = useMemo(
+    () => rows.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE),
+    [rows, safePage],
+  );
+  const visibleIdsKey = useMemo(
+    () => visible.map((r) => r.concept.id).join('|'),
+    [visible],
+  );
+  useEffect(() => {
+    if (!onVisiblePageConceptIdsChange) return;
+    onVisiblePageConceptIdsChange(visible.map((r) => r.concept.id));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleIdsKey]);
+
+  const multiSelectEnabled = Boolean(onToggleConceptSelection && selectedConceptIds);
+  const selectedCount = selectedConceptIds?.size ?? 0;
+  const allVisibleSelected =
+    multiSelectEnabled &&
+    visible.length > 0 &&
+    visible.every((r) => selectedConceptIds!.has(r.concept.id));
+
   if (!rows.length) return <div className="empty-state"><h3>{t('lexicon.b03.noMatchingExpressions')}</h3><p>{t('lexicon.b03.adjustTheDirectLookupModeOr')}</p></div>;
   return (
     <div className="stack-sm" data-testid="lexicon-concept-register">
+      {multiSelectEnabled && (
+        <div
+          className="row-inline"
+          data-testid="lexicon-selection-bar"
+          style={{
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.45rem',
+            padding: '0.45rem 0.65rem',
+            border: '1px solid var(--d-border)',
+            borderRadius: '4px',
+            backgroundColor: selectedCount > 0 ? '#eff6ff' : 'var(--d-surface-subtle, #f8fafc)',
+          }}
+        >
+          <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
+            <span className="small" data-testid="lexicon-selected-count">
+              <strong>{selectedCount}</strong>{' '}
+              {locale === 'tr'
+                ? `kavram seçili (sayfalar arası korunur · toplam ${rows.length} filtrelenen)`
+                : `concept(s) selected (stable across pages · ${rows.length} in current filter)`}
+            </span>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="lexicon-select-page-btn"
+              onClick={() => onSelectConceptIds?.(visible.map((r) => r.concept.id))}
+            >
+              {locale === 'tr' ? `Bu sayfayı seç (${visible.length})` : `Select page (${visible.length})`}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="lexicon-select-filter-btn"
+              onClick={() => onSelectConceptIds?.(rows.map((r) => r.concept.id))}
+            >
+              {locale === 'tr' ? `Filtrelenen tümünü seç (${rows.length})` : `Select all filtered (${rows.length})`}
+            </button>
+            {selectedCount > 0 && (
+              <button
+                type="button"
+                className="btn btn-sm btn-subtle"
+                data-testid="lexicon-clear-selection-btn"
+                onClick={() => onClearConceptSelection?.()}
+              >
+                {locale === 'tr' ? 'Seçimi temizle' : 'Clear selection'}
+              </button>
+            )}
+          </div>
+          {onOpenAiReview && (
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              data-testid="lexicon-review-selected-ai-btn"
+              onClick={() =>
+                onOpenAiReview(selectedCount > 0 ? 'selected-ids' : 'current-filter')
+              }
+            >
+              {selectedCount > 0
+                ? locale === 'tr'
+                  ? `Seçili ${selectedCount} terimi AI ile İncele`
+                  : `Review ${selectedCount} Selected with AI`
+                : locale === 'tr'
+                  ? 'AI ile İncele'
+                  : 'Review with AI'}
+            </button>
+          )}
+        </div>
+      )}
       <div className="table-wrap lexicon-register-wrap">
         <table className="data-table lexicon-register">
           <caption className="sr-only">{t('lexicon.b03.conceptsWithMatchingExpressionsUnderThe')}</caption>
-          <thead><tr><th scope="col">{t('lexicon.b03.scientificTerm')}</th><th scope="col">{t('discover.b03.language')}</th><th scope="col">{t('lexicon.b03.role')}</th><th scope="col">{t('lexicon.b03.reviewStatus')}</th></tr></thead>
+          <thead>
+            <tr>
+              {multiSelectEnabled && (
+                <th scope="col" style={{ width: '2.2rem' }}>
+                  <input
+                    type="checkbox"
+                    aria-label={locale === 'tr' ? 'Sayfadaki tüm kavramları seç' : 'Select all concepts on this page'}
+                    checked={allVisibleSelected}
+                    onChange={() => {
+                      if (allVisibleSelected) {
+                        for (const r of visible) {
+                          if (selectedConceptIds!.has(r.concept.id)) {
+                            onToggleConceptSelection!(r.concept.id);
+                          }
+                        }
+                      } else {
+                        onSelectConceptIds?.(visible.map((r) => r.concept.id));
+                      }
+                    }}
+                  />
+                </th>
+              )}
+              <th scope="col">{t('lexicon.b03.scientificTerm')}</th>
+              <th scope="col">{t('discover.b03.language')}</th>
+              <th scope="col">{t('lexicon.b03.role')}</th>
+              <th scope="col">{t('lexicon.b03.reviewStatus')}</th>
+            </tr>
+          </thead>
           <tbody>
             {visible.map(row => (
               <tr key={row.concept.id} data-testid="lexicon-concept-row" data-selected={selectedConceptId === row.concept.id}>
+                {multiSelectEnabled && (
+                  <td>
+                    <input
+                      type="checkbox"
+                      data-testid={`lexicon-concept-checkbox-${row.concept.id}`}
+                      aria-label={`${locale === 'tr' ? 'Seç' : 'Select'} ${row.representative.text}`}
+                      checked={selectedConceptIds!.has(row.concept.id)}
+                      onChange={() => onToggleConceptSelection!(row.concept.id)}
+                    />
+                  </td>
+                )}
                 <td>
                   <button type="button" className="lexicon-register-select" aria-pressed={selectedConceptId === row.concept.id}
                     onClick={() => onSelectConcept(row.concept.id)}>{row.representative.text}</button>

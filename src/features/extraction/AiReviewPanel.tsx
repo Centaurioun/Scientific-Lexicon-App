@@ -33,9 +33,13 @@ import {
   applyBulkFieldDecisionsByKind,
   buildSharedReviewEvaluationsFromDiscoverReview,
   computeDiscoverGroupSignature,
+  computeTargetCoverageSignature,
+  markEvaluationsApplicationStatus,
   planSharedReviewCanonicalApplication,
+  reconcileSharedReviewEvaluationsWithPrevious,
   setFieldProposalDecision,
   setSuitabilityDecision,
+  SharedReviewAsyncEvaluationGuard,
 } from '@/application/shared-terminology-review';
 import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
@@ -73,6 +77,7 @@ import type {
 import { formatOptionalScopeKey } from '@/application/semantic-similarity';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
+import { useOptionalReviewInbox } from '@/features/review-inbox/ReviewInboxProvider';
 
 import {
   inferDiscoverExpressionLanguage,
@@ -81,6 +86,12 @@ import {
 
 const MAX_EXPLICIT_AI_SEMANTIC_QUERIES = 16 as const;
 const CURRENT_PAGE_DEFAULT_GROUP_COUNT = 20 as const;
+
+export interface CanonicalCommitReceiptNotification {
+  readonly seq: number;
+  readonly targetIds: readonly string[];
+  readonly committedRevision: number;
+}
 
 export interface AiReviewPanelProps {
   run: ExtractionRun;
@@ -111,6 +122,13 @@ export interface AiReviewPanelProps {
     payload: ChangePayload,
     summaryNotice?: string | null,
   ) => Promise<void>;
+  onProposeCanonicalBatches?: (
+    batches: readonly ChangePayload[],
+    targetIdsByBatch: readonly (readonly string[])[],
+    summaryNotice?: string | null,
+  ) => Promise<void>;
+  lastCommittedCanonicalReceipt?: CanonicalCommitReceiptNotification | null;
+  lastCancelledCanonicalSeq?: number;
   onRejectTargetGroups?: (groupKeys: readonly string[]) => void;
   onRouteToPhrasebank: (
     surfaces: Array<{ surface: string; rationale: string }>,
@@ -157,6 +175,9 @@ export function AiReviewPanel({
   onSelectGroupAndOccurrence,
   onStageOrProposeDrafts,
   onProposeCanonicalPayload,
+  onProposeCanonicalBatches,
+  lastCommittedCanonicalReceipt,
+  lastCancelledCanonicalSeq,
   onRejectTargetGroups,
   onRouteToPhrasebank,
   onProposedRelationsChange,
@@ -246,6 +267,18 @@ export function AiReviewPanel({
       setSelectedProvider('gemini');
     }
   }, [geminiAuthorizedOnServer, isRunningProvider, reviewOriginMode, selectedProvider]);
+
+  const reviewInbox = useOptionalReviewInbox();
+  const replaceInboxSourceEvaluations = reviewInbox?.replaceSourceEvaluations;
+
+  // G02: Publish Discover evaluations to the shared RAM-only Review Inbox so Discover and Saved Lexicon appear together
+  useEffect(() => {
+    if (!replaceInboxSourceEvaluations) return;
+    replaceInboxSourceEvaluations({
+      sourceKind: 'discover-run',
+      evaluations: sharedEvaluations,
+    });
+  }, [replaceInboxSourceEvaluations, sharedEvaluations]);
 
   // Reset session coverage when run changes
   useEffect(() => {
@@ -538,16 +571,52 @@ export function AiReviewPanel({
     ],
   );
 
-  // Sync SharedReviewTargetEvaluation list whenever evaluatedReview updates, preserving existing human decisions
+  const evalGuardRef = useRef<SharedReviewAsyncEvaluationGuard | null>(null);
+  if (!evalGuardRef.current) {
+    evalGuardRef.current = new SharedReviewAsyncEvaluationGuard();
+  }
+
+  const authoritativeEvaluationContextKey = useMemo(() => {
+    const mode = selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode : '';
+    const billingIdentity =
+      mode === 'chatgpt-plan'
+        ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+        : mode;
+    return `${run.id}:${run.text.length}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sourceLanguage}:${researchField ?? ''}:${selectedProvider}:${billingIdentity}:${effectiveModelId}:${reviewObjective}:${deepReview}:${refinementInstruction}:${effectiveMaxGroupsPerPacket}:${sessionEpoch}`;
+  }, [
+    run.id,
+    run.text.length,
+    snapshot.libraryGeneration,
+    snapshot.libraryRevision,
+    sourceLanguage,
+    researchField,
+    selectedProvider,
+    chatgptConnectionMode,
+    localChatgptAccountRef,
+    localChatgptCredentialEpoch,
+    effectiveModelId,
+    reviewObjective,
+    deepReview,
+    refinementInstruction,
+    effectiveMaxGroupsPerPacket,
+    sessionEpoch,
+  ]);
+
+  // G01-F03: Sync SharedReviewTargetEvaluation list whenever evaluatedReview updates,
+  // guarding async evaluation construction against stale completion and restoring decisions
+  // ONLY when proposal identity and relevant values remain compatible.
   const syncSharedEvaluations = useCallback(
     (
       nextEvaluated: EvaluatedDiscoverAiReview | null,
       originProviderId: DiscoverAiProviderId,
     ) => {
+      const guard = evalGuardRef.current!;
       if (!nextEvaluated) {
+        guard.invalidate();
         setSharedEvaluations([]);
         return;
       }
+      const seq = guard.begin();
       const packetGroupsByKey = new Map(
         nextEvaluated.packet.candidateGroups.map((cg) => [
           cg.groupKey,
@@ -570,51 +639,33 @@ export function AiReviewPanel({
         providerId: originProviderId,
         modelId: effectiveModelId,
       }).then((built) => {
-        setSharedEvaluations((prev) => {
-          if (prev.length === 0) return built;
-          const prevByTargetId = new Map(prev.map((e) => [e.identity.targetId, e]));
-          return built.map((item) => {
-            const existing = prevByTargetId.get(item.identity.targetId);
-            if (
-              !existing ||
-              existing.identity.contentDigest !== item.identity.contentDigest
-            ) {
-              return item;
-            }
-            const existingPropByField = new Map(
-              existing.fieldProposals.map((p) => [p.fieldKind, p]),
-            );
-            const mergedProposals = item.fieldProposals.map((prop) => {
-              const oldProp = existingPropByField.get(prop.fieldKind);
-              if (!oldProp || oldProp.humanDecision === 'pending') return prop;
-              return {
-                ...prop,
-                humanDecision: oldProp.humanDecision,
-                editedValue: oldProp.editedValue,
-              };
-            });
-            return {
-              ...item,
-              suitability:
-                existing.suitability.humanDecision !== 'pending'
-                  ? {
-                      ...item.suitability,
-                      humanDecision: existing.suitability.humanDecision,
-                    }
-                  : item.suitability,
-              fieldProposals: mergedProposals,
-            };
-          });
-        });
-      });
-
-      // Record covered group signatures for this objective in session memory
-      setCoveredTargetSignatures((prev) => {
-        const next = new Set(prev);
-        for (const g of nextEvaluated.groundedGroups) {
-          next.add(`${computeDiscoverGroupSignature(g.group)}::${reviewObjective}`);
+        if (!guard.isCurrent(seq)) {
+          return;
         }
-        return next;
+        setSharedEvaluations((prev) =>
+          reconcileSharedReviewEvaluationsWithPrevious(prev, built, {
+            preserveUnmentionedFreshTargets: true,
+            currentLibraryGeneration: snapshot.libraryGeneration,
+            currentLibraryRevision: snapshot.libraryRevision,
+            currentObjective: reviewObjective,
+          }),
+        );
+        // G01-F03: Record covered group signatures ONLY for targets whose requested fields were fully covered
+        const groupsByKey = new Map(
+          nextEvaluated.groundedGroups.map((g) => [g.group.key, g.group]),
+        );
+        setCoveredTargetSignatures((prev) => {
+          const next = new Set(prev);
+          for (const ev of built) {
+            if (computeTargetCoverageSignature(ev) !== null) {
+              const grp = groupsByKey.get(ev.identity.targetId);
+              if (grp) {
+                next.add(`${computeDiscoverGroupSignature(grp)}::${ev.objective}`);
+              }
+            }
+          }
+          return next;
+        });
       });
     },
     [
@@ -627,9 +678,12 @@ export function AiReviewPanel({
     ],
   );
 
-  // Authoritative plan inputs reset any evaluated review and selection
+  // G01-F03: Authoritative context inputs invalidate results, consent, and in-flight evaluations
   useEffect(() => {
     let cancelled = false;
+    evalGuardRef.current?.invalidate();
+    setConsentedPlanDigest(null);
+    setUnknownRetryConsented(false);
     void refreshPacketPlan().then((plan) => {
       if (cancelled || !plan) return;
       setEvaluatedReview(null);
@@ -643,24 +697,66 @@ export function AiReviewPanel({
       cancelled = true;
       controllerRef.current?.invalidateAndAbort();
     };
-    // Intentionally exclude coveredTargetSignatures (via eligibleGroupsKey when excludeAlreadyCovered is toggled) from wiping evaluated results immediately after completion
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    run.id,
-    run.text,
-    scopeMode,
-    maxSelectedCount,
-    reviewObjective,
-    deepReview,
-    effectiveMaxGroupsPerPacket,
-    snapshot.libraryGeneration,
-    snapshot.libraryRevision,
-    sourceLanguage,
-    researchField,
-    selectedProvider,
-    effectiveModelId,
-    refinementInstruction,
-  ]);
+  }, [authoritativeEvaluationContextKey]);
+
+  // G01-F03: Selection / queue scope changes refresh the upcoming packet plan and invalidate consent
+  // while preserving valid completed results from the same authoritative context.
+  useEffect(() => {
+    setConsentedPlanDigest(null);
+    setUnknownRetryConsented(false);
+    void refreshPacketPlan();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeMode, maxSelectedCount, eligibleGroupsKey]);
+
+  // G01-F04: Apply post-commit canonical receipt notifications only after actual commit succeeds
+  const handledCommitSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (
+      !lastCommittedCanonicalReceipt ||
+      lastCommittedCanonicalReceipt.seq <= handledCommitSeqRef.current
+    ) {
+      return;
+    }
+    handledCommitSeqRef.current = lastCommittedCanonicalReceipt.seq;
+    setSharedEvaluations((prev) =>
+      markEvaluationsApplicationStatus({
+        evaluations: prev,
+        targetIds: new Set(lastCommittedCanonicalReceipt.targetIds),
+        status: 'committed',
+        appliedLibraryRevision: lastCommittedCanonicalReceipt.committedRevision,
+      }),
+    );
+    setAppliedTargetGroupKeys((prev) => {
+      const next = new Set(prev);
+      for (const id of lastCommittedCanonicalReceipt.targetIds) {
+        next.add(id);
+      }
+      return next;
+    });
+  }, [lastCommittedCanonicalReceipt]);
+
+  const handledCancelSeqRef = useRef<number>(0);
+  useEffect(() => {
+    if (
+      !lastCancelledCanonicalSeq ||
+      lastCancelledCanonicalSeq <= handledCancelSeqRef.current
+    ) {
+      return;
+    }
+    handledCancelSeqRef.current = lastCancelledCanonicalSeq;
+    setSharedEvaluations((prev) =>
+      prev.map((ev) =>
+        ev.canonicalApplicationStatus === 'approved-pending-commit'
+          ? {
+              ...ev,
+              canonicalApplicationStatus: 'not-applied',
+              humanTargetStatus: 'decided',
+            }
+          : ev,
+      ),
+    );
+  }, [lastCancelledCanonicalSeq]);
 
   const handlePrepareLocalSemanticContext = async () => {
     if (
@@ -1592,22 +1688,11 @@ export function AiReviewPanel({
       return;
     }
 
-    // Track applied target keys in session
-    setAppliedTargetGroupKeys((prev) => {
-      const next = new Set(prev);
-      for (const ev of sharedEvaluations) {
-        if (
-          ev.fieldProposals.some(
-            (p) => p.humanDecision === 'accept' || p.humanDecision === 'edit',
-          )
-        ) {
-          next.add(ev.identity.targetId);
-        }
-      }
-      return next;
-    });
+    const activeTargetIds = Array.from(
+      new Set(sharedApplicationPlan.previewRows.map((r) => r.targetId)),
+    );
 
-    if (commitMode === 'stage-cart' || !onProposeCanonicalPayload) {
+    if (commitMode === 'stage-cart') {
       await onStageOrProposeDrafts(
         [...sharedApplicationPlan.drafts],
         commitMode,
@@ -1615,13 +1700,50 @@ export function AiReviewPanel({
           ? `Partial review coverage: ${coverageSummary.reviewedCount} of ${coverageSummary.totalEligibleGroups} candidate groups reviewed.`
           : null,
       );
+      // G01-F04: Mark targets as 'staged' (never 'committed') after cart staging
+      setSharedEvaluations((prev) =>
+        markEvaluationsApplicationStatus({
+          evaluations: prev,
+          targetIds: new Set(activeTargetIds),
+          status: 'staged',
+        }),
+      );
       return;
     }
 
-    const firstPayload = sharedApplicationPlan.changeBatches[0]!;
-    await onProposeCanonicalPayload(
-      firstPayload,
-      `Prepared ${sharedApplicationPlan.previewRows.length} accepted field decision(s) across ${sharedApplicationPlan.changeBatches.length} reviewed canonical batch(es).`,
+    // G01-F04: Mark targets as 'approved-pending-commit' while proposal approval dialog is open.
+    // Targets transition to 'committed' ONLY after actual canonical commit succeeds!
+    setSharedEvaluations((prev) =>
+      markEvaluationsApplicationStatus({
+        evaluations: prev,
+        targetIds: new Set(activeTargetIds),
+        status: 'approved-pending-commit',
+      }),
+    );
+
+    const summaryNotice = `Prepared ${sharedApplicationPlan.previewRows.length} accepted field decision(s) across ${sharedApplicationPlan.changeBatches.length} reviewed canonical batch(es).`;
+
+    if (onProposeCanonicalBatches) {
+      await onProposeCanonicalBatches(
+        sharedApplicationPlan.changeBatches,
+        sharedApplicationPlan.batchGroups.map((r) => r.targetIds),
+        summaryNotice,
+      );
+      return;
+    }
+
+    if (onProposeCanonicalPayload) {
+      const firstPayload = sharedApplicationPlan.changeBatches[0]!;
+      await onProposeCanonicalPayload(firstPayload, summaryNotice);
+      return;
+    }
+
+    await onStageOrProposeDrafts(
+      [...sharedApplicationPlan.drafts],
+      commitMode,
+      coverageSummary.isPartial
+        ? `Partial review coverage: ${coverageSummary.reviewedCount} of ${coverageSummary.totalEligibleGroups} candidate groups reviewed.`
+        : null,
     );
   };
 
@@ -1629,7 +1751,17 @@ export function AiReviewPanel({
   const humanDecisionCounts = useMemo(() => {
     let awaitingHumanReview = 0;
     let decidedTargets = 0;
+    let stagedTargets = 0;
+    let pendingCommitTargets = 0;
+    let committedTargets = 0;
     for (const ev of sharedEvaluations) {
+      if (ev.canonicalApplicationStatus === 'committed') {
+        committedTargets += 1;
+      } else if (ev.canonicalApplicationStatus === 'approved-pending-commit') {
+        pendingCommitTargets += 1;
+      } else if (ev.canonicalApplicationStatus === 'staged') {
+        stagedTargets += 1;
+      }
       const hasDecidedField = ev.fieldProposals.some(
         (p) =>
           p.humanDecision === 'accept' ||
@@ -1644,8 +1776,14 @@ export function AiReviewPanel({
         awaitingHumanReview += 1;
       }
     }
-    return { awaitingHumanReview, decidedTargets };
-  }, [sharedEvaluations]);
+    return {
+      awaitingHumanReview,
+      decidedTargets,
+      stagedTargets,
+      pendingCommitTargets,
+      committedTargets: Math.max(committedTargets, appliedTargetGroupKeys.size),
+    };
+  }, [sharedEvaluations, appliedTargetGroupKeys]);
 
   const planIsStale = useMemo(() => {
     if (!packetPlan) return false;
@@ -2001,9 +2139,21 @@ export function AiReviewPanel({
             {locale === 'tr' ? 'Karar Verilen:' : 'Decided:'}{' '}
             <strong>{humanDecisionCounts.decidedTargets}</strong>
           </span>
-          <span className="tag">
-            {locale === 'tr' ? 'Uygulanan:' : 'Applied:'}{' '}
-            <strong>{appliedTargetGroupKeys.size}</strong>
+          {humanDecisionCounts.stagedTargets > 0 && (
+            <span className="tag">
+              {locale === 'tr' ? 'Sepette (Staged):' : 'Staged:'}{' '}
+              <strong>{humanDecisionCounts.stagedTargets}</strong>
+            </span>
+          )}
+          {humanDecisionCounts.pendingCommitTargets > 0 && (
+            <span className="tag tag-amber">
+              {locale === 'tr' ? 'Onay Bekleyen (Pending Commit):' : 'Pending Commit:'}{' '}
+              <strong>{humanDecisionCounts.pendingCommitTargets}</strong>
+            </span>
+          )}
+          <span className={humanDecisionCounts.committedTargets > 0 ? 'tag tag-green' : 'tag'}>
+            {locale === 'tr' ? 'Kanonik Kaydedilen (Committed):' : 'Committed:'}{' '}
+            <strong>{humanDecisionCounts.committedTargets}</strong>
           </span>
         </div>
       </div>
@@ -3104,6 +3254,41 @@ export function AiReviewPanel({
                                 </span>
                               </div>
                             )}
+                            <div
+                              className="row-inline"
+                              style={{ flexWrap: 'wrap', gap: '0.25rem', marginTop: '0.25rem' }}
+                            >
+                              <span
+                                className={
+                                  ev.isFullyFieldCovered ? 'tag tag-green' : 'tag tag-amber'
+                                }
+                              >
+                                {ev.isFullyFieldCovered
+                                  ? locale === 'tr'
+                                    ? `Kapsam: ${ev.coveredFields?.length ?? 0}/${ev.requestedFields?.length ?? 0} alan`
+                                    : `Covered: ${ev.coveredFields?.length ?? 0}/${ev.requestedFields?.length ?? 0} fields`
+                                  : locale === 'tr'
+                                    ? `Eksik Kapsam: ${ev.coveredFields?.length ?? 0}/${ev.requestedFields?.length ?? 0} alan`
+                                    : `Partial coverage: ${ev.coveredFields?.length ?? 0}/${ev.requestedFields?.length ?? 0} fields`}
+                              </span>
+                              {ev.canonicalApplicationStatus === 'staged' && (
+                                <span className="tag">
+                                  {locale === 'tr' ? 'Sepette (Staged)' : 'Staged in Cart'}
+                                </span>
+                              )}
+                              {ev.canonicalApplicationStatus === 'approved-pending-commit' && (
+                                <span className="tag tag-amber">
+                                  {locale === 'tr' ? 'Onay Bekliyor' : 'Pending Commit'}
+                                </span>
+                              )}
+                              {ev.canonicalApplicationStatus === 'committed' && (
+                                <span className="tag tag-green">
+                                  {locale === 'tr'
+                                    ? `Kaydedildi${ev.appliedLibraryRevision !== undefined ? ` (Rev ${ev.appliedLibraryRevision})` : ''}`
+                                    : `Committed${ev.appliedLibraryRevision !== undefined ? ` (Rev ${ev.appliedLibraryRevision})` : ''}`}
+                                </span>
+                              )}
+                            </div>
                             {ev.contextSnippet && (
                               <div
                                 className="small muted"
@@ -3221,6 +3406,12 @@ export function AiReviewPanel({
                                               ? 'Dolu Alan Korundu (yalnızca eksik alanlar)'
                                               : 'Protected (kept existing)'}
                                           </span>
+                                        ) : prop.status === 'unreviewed' ? (
+                                          <span className="tag tag-amber">
+                                            {locale === 'tr'
+                                              ? 'İncelenmedi (Sağlayıcı yanıtında eksik)'
+                                              : 'Unreviewed (omitted by provider)'}
+                                          </span>
                                         ) : (
                                           <span className="tag">
                                             {locale === 'tr' ? 'Çekimser:' : 'Abstained:'}{' '}
@@ -3232,9 +3423,13 @@ export function AiReviewPanel({
                                                 ? locale === 'tr'
                                                   ? 'uygulanamaz'
                                                   : 'not applicable'
-                                                : locale === 'tr'
-                                                  ? 'bilinmiyor'
-                                                  : 'unknown'}
+                                                : prop.abstentionReason === 'omitted-by-provider'
+                                                  ? locale === 'tr'
+                                                    ? 'sağlayıcı atladı'
+                                                    : 'omitted by provider'
+                                                  : locale === 'tr'
+                                                    ? 'bilinmiyor'
+                                                    : 'unknown'}
                                           </span>
                                         )}
                                         {prop.hasConflict && (

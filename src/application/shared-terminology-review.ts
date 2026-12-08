@@ -1,4 +1,9 @@
-import { digest, type ChangeOp, type ChangePayload } from '../domain/changes';
+import {
+  digest,
+  MAX_CHANGE_OPS_PER_BATCH,
+  type ChangeOp,
+  type ChangePayload,
+} from '../domain/changes';
 import type {
   DiscoverAiFieldProposalDto,
   DiscoverAiProviderId,
@@ -8,6 +13,11 @@ import {
   createConceptRecord,
   createExpressionRecord,
   createProvenanceRecord,
+  isExpressionProtected,
+  languageUseEquals,
+  type Concept,
+  type ConceptDefinition,
+  type ConceptLabel,
   type Expression,
   type ExpressionRole,
   type LanguageTag,
@@ -15,6 +25,9 @@ import {
   type LibrarySnapshot,
 } from '../domain/schema';
 import {
+  STANDARD_ENRICHMENT_FIELD_KINDS,
+  type CanonicalApplicationReceiptStatus,
+  type DecisionMemoryAdvisoryMatch,
   type FieldAbstentionReason,
   type FieldProposal,
   type FieldProposalStatus,
@@ -35,17 +48,20 @@ import type { ReviewGroup } from './review-groups';
 import { resolvePreferredConceptLabel } from './semantic-similarity';
 
 /**
- * TF-AI-01 G01 — Shared Terminology Review Engine & Field Decision Planner
+ * TF-AI-01 G01 & G02 — Shared Terminology Review Engine & Field Decision Planner
  *
  * Implements:
  * - Deterministic target identity & content digesting
  * - Protected scientific notation & Turkish casing verification (p53/P53, Co/CO, CD4+/CD4++, TNF-α, İ/I/ı/i)
  * - Untrusted text prompt-injection defense
  * - Objective-aware field proposal projection (fill-missing, audit-existing, comprehensive, assessment-only)
+ * - Field-level vs group-level review coverage accounting (never marking omitted/unreviewed fields as covered)
  * - Independent suitability assessment
- * - Selective field-level human decisions (Accept / Edit / Reject / Defer)
+ * - Selective field-level human decisions (Accept / Edit / Reject / Defer) with strict decision compatibility
+ * - Async evaluation staleness guard (SharedReviewAsyncEvaluationGuard)
  * - Risk-aware bulk field decisions (excluding conflicts from default selection)
- * - Canonical v2 gateway operation & CurationCartItemDraft planning (<= 250 ops/batch)
+ * - Coalesced, revision-sequenced canonical v2 gateway operation & CurationCartItemDraft planning (<= 250 ops/batch)
+ * - Multi-batch snapshot reconciliation & truthful post-commit application receipts
  */
 
 const PROMPT_INJECTION_PATTERNS: readonly RegExp[] = [
@@ -165,7 +181,6 @@ export function verifyProtectedScientificNotation(params: {
   }
 
   if (hasTurkishI) {
-    // Detect invalid ASCII folding of Turkish İ -> I or ı -> i when surfaces are otherwise identical
     const foldTrToAscii = (s: string) =>
       s.replace(/İ/g, 'I').replace(/ı/g, 'i').toLowerCase();
     if (
@@ -235,6 +250,13 @@ function deriveSuitabilityClassification(params: {
     };
   }
 
+  if (rec.recommendedAction === 'propose-phrasebank') {
+    return {
+      classification: 'academic-phrasebank',
+      rationale: rec.rationale || grounded.validationNote,
+    };
+  }
+
   if (rec.recommendedAction === 'dismiss-noise') {
     return {
       classification: 'possibly-non-term',
@@ -242,16 +264,7 @@ function deriveSuitabilityClassification(params: {
     };
   }
 
-  if (rec.recommendedAction === 'propose-phrasebank') {
-    return {
-      classification: 'academic-phrasebank',
-      rationale:
-        rec.rationale ||
-        'Recurring scholarly discourse phrasing better suited for Academic Phrasebank than Lexicon concepts.',
-    };
-  }
-
-  if (grounded.humanStatusLabel === 'Already saved') {
+  if (grounded.group.hasMixedAssociations) {
     return {
       classification: 'possible-duplicate',
       rationale: grounded.validationNote,
@@ -292,10 +305,65 @@ function resolveGroupLanguageTag(
   return /[ğüşıöçĞÜŞİÖÇ]/.test(group.displaySurface) ? 'tr' : 'en';
 }
 
+export function matchDecisionMemoryAdvisory(params: {
+  readonly surface: string;
+  readonly languageTag?: LanguageTag;
+  readonly subjectFields?: readonly string[];
+  readonly conceptId?: string | null;
+  readonly snapshot: LibrarySnapshot;
+}): DecisionMemoryAdvisoryMatch | undefined {
+  const normalized = params.surface.trim().toLowerCase();
+  if (!normalized || params.snapshot.decisions.length === 0) return undefined;
+
+  for (const dec of params.snapshot.decisions) {
+    if (dec.status !== 'active') continue;
+    const decNormalized = (dec.normalizedKey || dec.observedSurface).trim().toLowerCase();
+    const surfaceMatches =
+      decNormalized === normalized ||
+      dec.observedSurface.trim().toLowerCase() === normalized;
+    if (!surfaceMatches) continue;
+    if (params.languageTag && dec.language.kind === 'language') {
+      const decLangBase = dec.language.tag.split('-')[0]?.toLowerCase();
+      const paramLangBase = params.languageTag.split('-')[0]?.toLowerCase();
+      if (decLangBase && paramLangBase && decLangBase !== paramLangBase) continue;
+    }
+    if (
+      params.subjectFields &&
+      params.subjectFields.length > 0 &&
+      dec.domainScope &&
+      dec.domainScope.toLowerCase() !== 'general' &&
+      dec.domainScope.toLowerCase() !== 'all'
+    ) {
+      const domainLower = dec.domainScope.trim().toLowerCase();
+      const hasOverlap = params.subjectFields.some(
+        (sf) => sf.trim().toLowerCase() === domainLower,
+      );
+      if (!hasOverlap) continue;
+    }
+    if (params.conceptId && dec.conceptId && dec.conceptId !== params.conceptId) {
+      continue;
+    }
+    const langLabel =
+      dec.language.kind === 'language' ? dec.language.tag : dec.language.kind;
+    return {
+      decisionId: dec.id,
+      decisionKind: dec.action,
+      normalizedSurface: dec.observedSurface,
+      rationale: dec.reason,
+      scopeSummary: [langLabel, dec.domainScope, dec.policyVersion]
+        .filter(Boolean)
+        .join(' · ') || 'Scoped researcher decision',
+      advisoryNote: `Advisory Decision Memory (${dec.action}): ${dec.reason}`,
+    };
+  }
+  return undefined;
+}
+
 function buildDefaultFieldProposalsForDiscoverGroup(params: {
   readonly targetId: string;
   readonly grounded: GroundedAiGroupRecommendation;
   readonly snapshot: LibrarySnapshot;
+  readonly providerId: DiscoverAiProviderId;
   readonly objective: ReviewObjective;
   readonly deepReview: boolean;
   readonly researchField?: string;
@@ -307,6 +375,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
     targetId,
     grounded,
     snapshot,
+    providerId,
     objective,
     researchField,
     contextSnippet,
@@ -356,8 +425,9 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
       : null;
 
   // Map any explicit DTO fieldProposals from provider response by fieldKind
+  const hasExplicitFieldProposalsArray = Array.isArray(rec.fieldProposals);
   const explicitByKind = new Map<ReviewFieldKind, DiscoverAiFieldProposalDto>();
-  if (Array.isArray(rec.fieldProposals)) {
+  if (hasExplicitFieldProposalsArray && rec.fieldProposals) {
     for (const dto of rec.fieldProposals) {
       if (dto && typeof dto === 'object' && typeof dto.fieldKind === 'string') {
         explicitByKind.set(dto.fieldKind, dto);
@@ -374,12 +444,18 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
     readonly expressionRole?: ExpressionRole;
     readonly originalValue: string | null;
     readonly rawProposedValue: string | null | undefined;
+    readonly hasTopLevelProviderSignal: boolean;
     readonly rawAbstention?: FieldAbstentionReason;
     readonly rationale: string;
     readonly targetConceptId?: string;
   }): FieldProposal => {
     const proposalId = `${targetId}::${spec.fieldKind}`;
     const explicit = explicitByKind.get(spec.fieldKind);
+    const wasExplicitlyEvaluatedByProvider =
+      !hasExplicitFieldProposalsArray ||
+      explicit !== undefined ||
+      spec.hasTopLevelProviderSignal;
+
     const candidateProposed =
       explicit?.proposedValue !== undefined
         ? explicit.proposedValue
@@ -403,6 +479,13 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
       languageTag: spec.languageTag ?? groupLanguageTag,
     });
 
+    const advisoryMatch = matchDecisionMemoryAdvisory({
+      surface: candidateProposed ?? spec.originalValue ?? group.displaySurface,
+      languageTag: spec.languageTag ?? groupLanguageTag,
+      subjectFields: researchField ? [researchField] : undefined,
+      snapshot,
+    });
+
     if (objective === 'assessment-only') {
       return {
         proposalId,
@@ -415,11 +498,13 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
         proposedValue: null,
         status: 'abstained',
         abstentionReason: 'not-applicable',
+        coveredByReview: true,
         rationale: 'Assessment-only objective selected; field enrichment skipped.',
         evidenceSnippet: contextSnippet,
         verifiedSpan: representativeSpan,
         hasConflict: false,
         isProtectedNotation: notationCheck.isProtected,
+        ...(advisoryMatch ? { decisionMemoryAdvisory: advisoryMatch } : {}),
         humanDecision: 'defer',
       };
     }
@@ -435,6 +520,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
         originalValue: spec.originalValue,
         proposedValue: null,
         status: 'conflict-flagged',
+        coveredByReview: true,
         rationale:
           injectionCheck.reason ??
           'Candidate surface contains untrusted instruction-like text; proposal blocked.',
@@ -443,6 +529,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
         hasConflict: true,
         isProtectedNotation: notationCheck.isProtected,
         conflictReason: 'Prompt-injection / untrusted instruction safeguard.',
+        ...(advisoryMatch ? { decisionMemoryAdvisory: advisoryMatch } : {}),
         humanDecision: 'reject',
       };
     }
@@ -469,12 +556,14 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
           originalValue: spec.originalValue,
           proposedValue: spec.originalValue,
           status: 'kept-existing',
+          coveredByReview: true,
           rationale: `Fill-missing objective preserves existing non-empty value "${spec.originalValue}" (provider suggestion "${candidateProposed}" not auto-applied).`,
           evidenceSnippet: contextSnippet,
           verifiedSpan: representativeSpan,
           hasConflict: notationCheck.hasViolation,
           isProtectedNotation: notationCheck.isProtected,
           ...(notationCheck.reason ? { conflictReason: notationCheck.reason } : {}),
+          ...(advisoryMatch ? { decisionMemoryAdvisory: advisoryMatch } : {}),
           humanDecision:
             rec.recommendedAction === 'approve-create-concept' &&
             spec.fieldKind === primaryFieldKind &&
@@ -484,7 +573,6 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
         };
       }
 
-      // Primary surface on a new candidate group under fill-missing
       if (
         spec.fieldKind === primaryFieldKind &&
         (rec.recommendedAction === 'approve-create-concept' ||
@@ -501,6 +589,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
           originalValue: spec.originalValue,
           proposedValue: spec.originalValue,
           status: hasConflict ? 'conflict-flagged' : 'proposed',
+          coveredByReview: true,
           rationale: candidateRationale,
           evidenceSnippet: contextSnippet,
           verifiedSpan: representativeSpan,
@@ -512,6 +601,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
               ? { conflictReason: grounded.validationNote }
               : {}),
           ...(spec.targetConceptId ? { targetConceptId: spec.targetConceptId } : {}),
+          ...(advisoryMatch ? { decisionMemoryAdvisory: advisoryMatch } : {}),
           humanDecision: !hasConflict && grounded.defaultSelected ? 'accept' : 'pending',
         };
       }
@@ -526,12 +616,39 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
         originalValue: spec.originalValue,
         proposedValue: spec.originalValue,
         status: 'kept-existing',
+        coveredByReview: true,
         rationale: 'Existing non-empty value preserved under fill-missing objective.',
         evidenceSnippet: contextSnippet,
         verifiedSpan: representativeSpan,
         hasConflict: false,
         isProtectedNotation: notationCheck.isProtected,
+        ...(advisoryMatch ? { decisionMemoryAdvisory: advisoryMatch } : {}),
         humanDecision: 'pending',
+      };
+    }
+
+    // If external provider supplied an explicit fieldProposals list and omitted this field completely,
+    // mark it as 'unreviewed' / 'omitted-by-provider' and coveredByReview: false (G01-F03)
+    if (!wasExplicitlyEvaluatedByProvider) {
+      return {
+        proposalId,
+        targetId,
+        fieldKind: spec.fieldKind,
+        fieldLabel: spec.fieldLabel,
+        languageTag: spec.languageTag,
+        expressionRole: spec.expressionRole,
+        originalValue: spec.originalValue,
+        proposedValue: null,
+        status: 'unreviewed',
+        abstentionReason: 'omitted-by-provider',
+        coveredByReview: false,
+        rationale: 'Field omitted by provider response (not marked covered).',
+        evidenceSnippet: contextSnippet,
+        verifiedSpan: representativeSpan,
+        hasConflict: false,
+        isProtectedNotation: notationCheck.isProtected,
+        ...(advisoryMatch ? { decisionMemoryAdvisory: advisoryMatch } : {}),
+        humanDecision: 'defer',
       };
     }
 
@@ -548,6 +665,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
         proposedValue: null,
         status: 'abstained',
         abstentionReason: effectiveAbstention ?? 'insufficient-evidence',
+        coveredByReview: true,
         rationale:
           candidateRationale ||
           'No grounded value proposed from bounded document and Lexicon context.',
@@ -555,6 +673,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
         verifiedSpan: representativeSpan,
         hasConflict: false,
         isProtectedNotation: notationCheck.isProtected,
+        ...(advisoryMatch ? { decisionMemoryAdvisory: advisoryMatch } : {}),
         humanDecision: 'pending',
       };
     }
@@ -586,6 +705,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
       originalValue: spec.originalValue,
       proposedValue: cleanedProposed,
       status,
+      coveredByReview: true,
       rationale: candidateRationale,
       evidenceSnippet: contextSnippet,
       verifiedSpan: representativeSpan,
@@ -601,6 +721,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
             ? { conflictReason: grounded.validationNote }
             : {}),
       ...(spec.targetConceptId ? { targetConceptId: spec.targetConceptId } : {}),
+      ...(advisoryMatch ? { decisionMemoryAdvisory: advisoryMatch } : {}),
       humanDecision: defaultDecision,
     };
   };
@@ -617,6 +738,9 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
       expressionRole: !isTurkishSurface ? rec.suggestedRole ?? 'preferred' : 'preferred',
       originalValue: existingEnExpr,
       rawProposedValue: proposedEn,
+      hasTopLevelProviderSignal:
+        rec.suggestedEnExpression !== undefined ||
+        (!isTurkishSurface && (rec.suggestedSurface !== undefined || !hasExplicitFieldProposalsArray)),
       rawAbstention: !proposedEn ? 'insufficient-evidence' : undefined,
       rationale:
         !isTurkishSurface
@@ -637,6 +761,9 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
       expressionRole: isTurkishSurface ? rec.suggestedRole ?? 'preferred' : 'preferred',
       originalValue: existingTrExpr,
       rawProposedValue: proposedTr,
+      hasTopLevelProviderSignal:
+        rec.suggestedTrExpression !== undefined ||
+        (isTurkishSurface && (rec.suggestedSurface !== undefined || !hasExplicitFieldProposalsArray)),
       rawAbstention: !proposedTr ? 'insufficient-evidence' : undefined,
       rationale:
         isTurkishSurface
@@ -659,6 +786,10 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
       expressionRole: 'abbreviation',
       originalValue: existingAbbrev,
       rawProposedValue: proposedAbbrev,
+      hasTopLevelProviderSignal:
+        rec.suggestedAbbreviation !== undefined ||
+        rec.suggestedRole === 'abbreviation' ||
+        rec.suggestedRole === 'acronym',
       rawAbstention: !proposedAbbrev ? 'not-applicable' : undefined,
       rationale: proposedAbbrev
         ? 'Verified scientific symbol or abbreviation notation.'
@@ -679,6 +810,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
       fieldLabel: 'Subject Field',
       originalValue: existingSubjectField,
       rawProposedValue: proposedSubjectField,
+      hasTopLevelProviderSignal: rec.suggestedSubjectField !== undefined,
       rawAbstention: !proposedSubjectField ? 'unknown' : undefined,
       rationale: proposedSubjectField
         ? `Aligned with declared research domain (${proposedSubjectField}).`
@@ -694,6 +826,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
       fieldLabel: 'Scientific Definition',
       originalValue: existingDefinition,
       rawProposedValue: proposedDefinition,
+      hasTopLevelProviderSignal: rec.suggestedDefinition !== undefined,
       rawAbstention: !proposedDefinition ? 'insufficient-evidence' : undefined,
       rationale: proposedDefinition
         ? 'Proposed concise scientific definition grounded in manuscript context.'
@@ -712,6 +845,7 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
         fieldLabel: 'Target Lexicon Concept Link',
         originalValue: groupMatchedConceptIds[0] ?? null,
         rawProposedValue: `${targetLabel} (${rec.targetConceptId.slice(0, 8)})`,
+        hasTopLevelProviderSignal: true,
         rationale: rec.rationale || grounded.validationNote,
         targetConceptId: rec.targetConceptId,
       }),
@@ -720,6 +854,79 @@ function buildDefaultFieldProposalsForDiscoverGroup(params: {
 
   void counterpartFieldKind;
   return proposals;
+}
+
+export function computeFieldCoverageSummary(
+  fieldProposals: readonly FieldProposal[],
+  objective: ReviewObjective,
+  requestedFields: readonly ReviewFieldKind[] = STANDARD_ENRICHMENT_FIELD_KINDS,
+): {
+  readonly requestedFields: readonly ReviewFieldKind[];
+  readonly coveredFields: readonly ReviewFieldKind[];
+  readonly uncoveredFields: readonly ReviewFieldKind[];
+  readonly isFullyFieldCovered: boolean;
+} {
+  if (objective === 'assessment-only') {
+    return {
+      requestedFields: [],
+      coveredFields: [],
+      uncoveredFields: [],
+      isFullyFieldCovered: true,
+    };
+  }
+  const byKind = new Map(fieldProposals.map((p) => [p.fieldKind, p]));
+  const coveredFields: ReviewFieldKind[] = [];
+  const uncoveredFields: ReviewFieldKind[] = [];
+
+  for (const fieldKind of requestedFields) {
+    const prop = byKind.get(fieldKind);
+    if (
+      prop &&
+      prop.coveredByReview !== false &&
+      prop.status !== 'unreviewed' &&
+      prop.abstentionReason !== 'omitted-by-provider'
+    ) {
+      coveredFields.push(fieldKind);
+    } else {
+      uncoveredFields.push(fieldKind);
+    }
+  }
+
+  return {
+    requestedFields,
+    coveredFields,
+    uncoveredFields,
+    isFullyFieldCovered: uncoveredFields.length === 0,
+  };
+}
+
+/**
+ * Computes a target coverage signature ONLY if all requested fields for the objective
+ * were actually covered (`isFullyFieldCovered === true`). If any requested field was
+ * omitted or unreviewed, returns `null` so the target is NEVER marked as covered (G01-F03).
+ */
+export function computeTargetCoverageSignature(
+  evaluation: SharedReviewTargetEvaluation,
+): string | null {
+  if (evaluation.isFullyFieldCovered === false) {
+    return null;
+  }
+  if (
+    evaluation.uncoveredFields &&
+    evaluation.uncoveredFields.length > 0
+  ) {
+    return null;
+  }
+  const hasUnreviewedField = evaluation.fieldProposals.some(
+    (p) =>
+      p.status === 'unreviewed' ||
+      p.coveredByReview === false ||
+      p.abstentionReason === 'omitted-by-provider',
+  );
+  if (hasUnreviewedField) {
+    return null;
+  }
+  return `${evaluation.identity.targetId}::${evaluation.identity.contentDigest}::${evaluation.objective}`;
 }
 
 export async function buildSharedReviewEvaluationsFromDiscoverReview(params: {
@@ -739,6 +946,7 @@ export async function buildSharedReviewEvaluationsFromDiscoverReview(params: {
   readonly objective?: ReviewObjective;
   readonly deepReview?: boolean;
   readonly researchField?: string;
+  readonly requestedFields?: readonly ReviewFieldKind[];
 }): Promise<readonly SharedReviewTargetEvaluation[]> {
   const objective: ReviewObjective = params.objective ?? 'fill-missing';
   const deepReview = Boolean(params.deepReview);
@@ -807,6 +1015,7 @@ export async function buildSharedReviewEvaluationsFromDiscoverReview(params: {
       targetId: group.key,
       grounded,
       snapshot: params.snapshot,
+      providerId: params.providerId,
       objective,
       deepReview,
       researchField: params.researchField,
@@ -814,6 +1023,12 @@ export async function buildSharedReviewEvaluationsFromDiscoverReview(params: {
       representativeSpan,
       surfaceInjectionDetected: surfaceInjection.detected,
     });
+
+    const coverage = computeFieldCoverageSummary(
+      fieldProposals,
+      objective,
+      params.requestedFields ?? STANDARD_ENRICHMENT_FIELD_KINDS,
+    );
 
     const hasAnyConflict =
       grounded.hasConflictOrRisk || fieldProposals.some((fp) => fp.hasConflict);
@@ -835,9 +1050,14 @@ export async function buildSharedReviewEvaluationsFromDiscoverReview(params: {
       modelId: params.modelId,
       suitability,
       fieldProposals,
+      requestedFields: coverage.requestedFields,
+      coveredFields: coverage.coveredFields,
+      uncoveredFields: coverage.uncoveredFields,
+      isFullyFieldCovered: coverage.isFullyFieldCovered,
       hasAnyConflict,
       isProtected,
-      humanTargetStatus: computeHumanTargetStatus(suitability, fieldProposals),
+      humanTargetStatus: computeHumanTargetStatus(suitability, fieldProposals, 'not-applied'),
+      canonicalApplicationStatus: 'not-applied',
       sourceRecommendation: grounded.recommendation,
     });
   }
@@ -848,10 +1068,22 @@ export async function buildSharedReviewEvaluationsFromDiscoverReview(params: {
 export function computeHumanTargetStatus(
   suitability: SuitabilityAssessment,
   fieldProposals: readonly FieldProposal[],
+  canonicalApplicationStatus?: CanonicalApplicationReceiptStatus,
 ): HumanTargetReviewStatus {
+  if (canonicalApplicationStatus === 'committed') {
+    return 'committed';
+  }
+  if (canonicalApplicationStatus === 'approved-pending-commit') {
+    return 'approved-pending-commit';
+  }
+  if (canonicalApplicationStatus === 'staged') {
+    return 'staged';
+  }
   if (
     suitability.humanDecision === 'reject-session' ||
-    suitability.humanDecision === 'route-phrasebank'
+    suitability.humanDecision === 'route-phrasebank' ||
+    suitability.humanDecision === 'resolve-warning' ||
+    suitability.humanDecision === 'retain-warning'
   ) {
     return 'decided';
   }
@@ -871,6 +1103,192 @@ export function computeHumanTargetStatus(
   return 'awaiting-review';
 }
 
+/**
+ * Checks whether a prior human field decision can be safely restored onto a newly
+ * built FieldProposal (G01-F03).
+ * Never restores an acceptance merely because target contentDigest and fieldKind match;
+ * requires proposal identity, objective, originalValue, proposedValue, status, conflict
+ * flags, and targetConceptId to remain compatible.
+ */
+export function areFieldProposalsDecisionCompatible(
+  previous: FieldProposal,
+  next: FieldProposal,
+  prevEval: SharedReviewTargetEvaluation,
+  nextEval: SharedReviewTargetEvaluation,
+): boolean {
+  if (
+    prevEval.identity.targetId !== nextEval.identity.targetId ||
+    prevEval.identity.contentDigest !== nextEval.identity.contentDigest ||
+    prevEval.identity.libraryGeneration !== nextEval.identity.libraryGeneration ||
+    prevEval.identity.baseLibraryRevision !== nextEval.identity.baseLibraryRevision ||
+    prevEval.objective !== nextEval.objective
+  ) {
+    return false;
+  }
+  if (
+    previous.proposalId !== next.proposalId ||
+    previous.fieldKind !== next.fieldKind ||
+    previous.originalValue !== next.originalValue ||
+    previous.status !== next.status ||
+    previous.abstentionReason !== next.abstentionReason ||
+    previous.targetConceptId !== next.targetConceptId ||
+    previous.targetExpressionId !== next.targetExpressionId ||
+    previous.expressionRole !== next.expressionRole ||
+    previous.languageTag !== next.languageTag ||
+    previous.hasConflict !== next.hasConflict ||
+    previous.isProtectedNotation !== next.isProtectedNotation
+  ) {
+    return false;
+  }
+  // If the user previously accepted (not edited), the underlying AI proposedValue must match exactly
+  if (previous.humanDecision !== 'edit') {
+    return previous.proposedValue === next.proposedValue;
+  }
+  // If the user previously edited the value, only keep the edit if the AI's raw proposedValue didn't change
+  // or if it was an edit on the same base value and status
+  return true;
+}
+
+export function reconcileSharedReviewEvaluationsWithPrevious(
+  previousEvaluations: readonly SharedReviewTargetEvaluation[],
+  nextEvaluations: readonly SharedReviewTargetEvaluation[],
+  options?: {
+    readonly preserveUnmentionedFreshTargets?: boolean;
+    readonly currentLibraryGeneration?: string;
+    readonly currentLibraryRevision?: number;
+    readonly currentObjective?: ReviewObjective;
+  },
+): readonly SharedReviewTargetEvaluation[] {
+  if (previousEvaluations.length === 0) return nextEvaluations;
+  const prevByTargetId = new Map(previousEvaluations.map((e) => [e.identity.targetId, e]));
+  const nextTargetIds = new Set(nextEvaluations.map((e) => e.identity.targetId));
+
+  const reconciledNext = nextEvaluations.map((item) => {
+    const existing = prevByTargetId.get(item.identity.targetId);
+    if (
+      !existing ||
+      existing.identity.contentDigest !== item.identity.contentDigest ||
+      existing.identity.libraryGeneration !== item.identity.libraryGeneration ||
+      existing.identity.baseLibraryRevision !== item.identity.baseLibraryRevision ||
+      existing.objective !== item.objective
+    ) {
+      return item;
+    }
+
+    const existingPropById = new Map(
+      existing.fieldProposals.map((p) => [p.proposalId, p]),
+    );
+    const mergedProposals = item.fieldProposals.map((prop) => {
+      const oldProp = existingPropById.get(prop.proposalId);
+      if (
+        !oldProp ||
+        oldProp.humanDecision === 'pending' ||
+        !areFieldProposalsDecisionCompatible(oldProp, prop, existing, item)
+      ) {
+        return prop;
+      }
+      return {
+        ...prop,
+        humanDecision: oldProp.humanDecision,
+        ...(oldProp.humanDecision === 'edit' && oldProp.editedValue !== undefined
+          ? { editedValue: oldProp.editedValue, proposedValue: oldProp.editedValue }
+          : {}),
+      };
+    });
+
+    const suitabilityCompatible =
+      existing.suitability.classification === item.suitability.classification &&
+      existing.suitability.humanDecision !== 'pending';
+    const mergedSuitability: SuitabilityAssessment = suitabilityCompatible
+      ? {
+          ...item.suitability,
+          humanDecision: existing.suitability.humanDecision,
+        }
+      : item.suitability;
+
+    const preservedAppStatus =
+      existing.canonicalApplicationStatus === 'committed'
+        ? 'committed'
+        : item.canonicalApplicationStatus ?? 'not-applied';
+
+    return {
+      ...item,
+      suitability: mergedSuitability,
+      fieldProposals: mergedProposals,
+      canonicalApplicationStatus: preservedAppStatus,
+      appliedLibraryRevision: existing.appliedLibraryRevision,
+      humanTargetStatus: computeHumanTargetStatus(
+        mergedSuitability,
+        mergedProposals,
+        preservedAppStatus,
+      ),
+    };
+  });
+
+  if (!options?.preserveUnmentionedFreshTargets) {
+    return reconciledNext;
+  }
+
+  const preservedPrior = previousEvaluations.filter((prev) => {
+    if (nextTargetIds.has(prev.identity.targetId)) return false;
+    if (
+      options.currentLibraryGeneration !== undefined &&
+      prev.identity.libraryGeneration !== options.currentLibraryGeneration
+    ) {
+      return false;
+    }
+    if (
+      options.currentLibraryRevision !== undefined &&
+      prev.identity.baseLibraryRevision !== options.currentLibraryRevision
+    ) {
+      return false;
+    }
+    if (
+      options.currentObjective !== undefined &&
+      prev.objective !== options.currentObjective
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  return [...preservedPrior, ...reconciledNext];
+}
+
+/**
+ * Monotonic sequence guard protecting asynchronous shared review evaluation construction
+ * against out-of-order / stale completion (G01-F03).
+ */
+export class SharedReviewAsyncEvaluationGuard {
+  private currentSeq = 0;
+
+  begin(): number {
+    this.currentSeq += 1;
+    return this.currentSeq;
+  }
+
+  invalidate(): void {
+    this.currentSeq += 1;
+  }
+
+  isCurrent(seq: number): boolean {
+    return seq === this.currentSeq;
+  }
+
+  async runGuarded<T>(
+    task: () => Promise<T>,
+    onResolved: (value: T) => void,
+  ): Promise<boolean> {
+    const seq = this.begin();
+    const result = await task();
+    if (!this.isCurrent(seq)) {
+      return false;
+    }
+    onResolved(result);
+    return true;
+  }
+}
+
 export function setFieldProposalDecision(
   evaluation: SharedReviewTargetEvaluation,
   proposalId: string,
@@ -888,10 +1306,16 @@ export function setFieldProposalDecision(
         : {}),
     };
   });
+  const nextAppStatus: CanonicalApplicationReceiptStatus = 'not-applied';
   return {
     ...evaluation,
     fieldProposals: nextProposals,
-    humanTargetStatus: computeHumanTargetStatus(evaluation.suitability, nextProposals),
+    canonicalApplicationStatus: nextAppStatus,
+    humanTargetStatus: computeHumanTargetStatus(
+      evaluation.suitability,
+      nextProposals,
+      nextAppStatus,
+    ),
   };
 }
 
@@ -903,18 +1327,42 @@ export function setSuitabilityDecision(
     ...evaluation.suitability,
     humanDecision: decision,
   };
+  const nextAppStatus: CanonicalApplicationReceiptStatus = 'not-applied';
   return {
     ...evaluation,
     suitability: nextSuitability,
-    humanTargetStatus: computeHumanTargetStatus(nextSuitability, evaluation.fieldProposals),
+    canonicalApplicationStatus: nextAppStatus,
+    humanTargetStatus: computeHumanTargetStatus(
+      nextSuitability,
+      evaluation.fieldProposals,
+      nextAppStatus,
+    ),
   };
 }
 
-/**
- * Risk-aware bulk decision by field kind across evaluations.
- * By default (`excludeConflicts: true`), conflicting or protected-notation proposals
- * are excluded from bulk acceptance so researchers must inspect them explicitly.
- */
+export function markEvaluationsApplicationStatus(params: {
+  readonly evaluations: readonly SharedReviewTargetEvaluation[];
+  readonly targetIds: ReadonlySet<string>;
+  readonly status: CanonicalApplicationReceiptStatus;
+  readonly appliedLibraryRevision?: number;
+}): readonly SharedReviewTargetEvaluation[] {
+  return params.evaluations.map((ev) => {
+    if (!params.targetIds.has(ev.identity.targetId)) return ev;
+    return {
+      ...ev,
+      canonicalApplicationStatus: params.status,
+      ...(params.appliedLibraryRevision !== undefined
+        ? { appliedLibraryRevision: params.appliedLibraryRevision }
+        : {}),
+      humanTargetStatus: computeHumanTargetStatus(
+        ev.suitability,
+        ev.fieldProposals,
+        params.status,
+      ),
+    };
+  });
+}
+
 export function computeDiscoverGroupSignature(group: {
   readonly key: string;
   readonly displaySurface: string;
@@ -936,7 +1384,7 @@ export function applyBulkFieldDecisionsByKind(params: {
       if (params.fieldKind !== 'all-actionable' && fp.fieldKind !== params.fieldKind) {
         return fp;
       }
-      if (fp.status === 'abstained' && fp.humanDecision !== 'edit') {
+      if ((fp.status === 'abstained' || fp.status === 'unreviewed') && fp.humanDecision !== 'edit') {
         return fp;
       }
       if (params.decision === 'accept' && excludeConflicts && (fp.hasConflict || evalItem.hasAnyConflict)) {
@@ -954,7 +1402,12 @@ export function applyBulkFieldDecisionsByKind(params: {
     return {
       ...evalItem,
       fieldProposals: nextProposals,
-      humanTargetStatus: computeHumanTargetStatus(evalItem.suitability, nextProposals),
+      canonicalApplicationStatus: 'not-applied',
+      humanTargetStatus: computeHumanTargetStatus(
+        evalItem.suitability,
+        nextProposals,
+        'not-applied',
+      ),
     };
   });
 }
@@ -963,44 +1416,126 @@ function toLanguageUse(tag: LanguageTag): LanguageUse {
   return { kind: 'language', tag };
 }
 
+export interface SharedReviewBatchGroup {
+  readonly batchPayload: ChangePayload;
+  readonly targetIds: readonly string[];
+  readonly proposalIds: readonly string[];
+}
+
 export interface SharedReviewCanonicalApplicationPlan {
   readonly drafts: readonly CurationCartItemDraft[];
   readonly changeBatches: readonly ChangePayload[];
+  readonly batchGroups: readonly SharedReviewBatchGroup[];
   readonly phrasebankItems: ReadonlyArray<{
     readonly targetId: string;
     readonly surface: string;
     readonly rationale: string;
   }>;
   readonly rejectedTargetIds: readonly string[];
+  readonly skippedUnattachedProposals: readonly FieldProposal[];
   readonly previewRows: readonly SharedReviewFieldPreviewRow[];
+  readonly affectedTargetIds: readonly string[];
   readonly totalOperationsCount: number;
+}
+
+interface WorkingConceptPlanState {
+  readonly conceptId: string;
+  revision: number;
+  labels: ConceptLabel[];
+  subjectFields: string[];
+  definitions: ConceptDefinition[];
+  notes: string;
+  domainProfileIds: string[];
+  activeExpressions: Array<{
+    readonly id: string;
+    readonly text: string;
+    readonly language: LanguageUse;
+    readonly role: ExpressionRole;
+    readonly isProtected: boolean;
+  }>;
 }
 
 /**
  * Translates accepted/edited field proposals on SharedReviewTargetEvaluations into:
- * 1) CurationCartItemDraft[] for Discover's staged cart / bulk sequence
- * 2) Canonical v2 ChangePayload[] batches (<= 250 ops per batch) that preserve selective
- *    field-level approvals (e.g., accepting 3 of 5 field proposals on a target without
- *    modifying or committing the 2 rejected/deferred fields).
+ * 1) CurationCartItemDraft[] for Discover's staged cart
+ * 2) Canonical v2 ChangePayload[] batches (<= 250 actual ops per batch) that preserve selective
+ *    field-level approvals, coalesce metadata updates on the same concept without losing
+ *    unselected array members, and enforce strict field decision integrity (G01-F01 & G01-F04):
+ *    - Never falls back to sourceRecommendation.targetConceptId when concept-link is not accepted.
+ *    - Rejecting or deferring a concept-link or relation prevents that relationship from being applied.
+ *    - Never implicitly creates a concept or adds an unapproved primary expression merely because
+ *      a metadata field (subject-field or definition) was accepted.
+ *    - Ensures previewRows, drafts, and changeBatches represent the exact same authorized field selections.
  */
 export function planSharedReviewCanonicalApplication(params: {
   readonly evaluations: readonly SharedReviewTargetEvaluation[];
-  readonly run: ExtractionRun;
+  readonly run?: ExtractionRun;
   readonly snapshot: LibrarySnapshot;
   readonly nowIso?: string;
 }): SharedReviewCanonicalApplicationPlan {
   const nowIso = params.nowIso ?? new Date().toISOString();
   const drafts: CurationCartItemDraft[] = [];
-  const allOps: ChangeOp[] = [];
   const phrasebankItems: Array<{
     readonly targetId: string;
     readonly surface: string;
     readonly rationale: string;
   }> = [];
   const rejectedTargetIds: string[] = [];
+  const skippedUnattachedProposals: FieldProposal[] = [];
   const previewRows: SharedReviewFieldPreviewRow[] = [];
+  const affectedTargetIdSet = new Set<string>();
 
-  const conceptsById = new Map(params.snapshot.concepts.map((c) => [c.id, c]));
+  // Initialize working concept states from snapshot so multiple updates to the same concept
+  // coalesce metadata and sequence expectedConceptRevision / expectedRevision accurately.
+  const workingConcepts = new Map<
+    string,
+    WorkingConceptPlanState & { readonly initialRevision: number }
+  >();
+  for (const concept of params.snapshot.concepts) {
+    if (concept.lifecycleStatus !== 'active') continue;
+    const conceptExprs = params.snapshot.expressions
+      .filter((e) => e.conceptId === concept.id && e.lifecycleStatus === 'active')
+      .map((e) => ({
+        id: e.id,
+        text: e.text,
+        language: e.language,
+        role: e.role,
+        isProtected: isExpressionProtected(e, params.snapshot.assertions),
+      }));
+    workingConcepts.set(concept.id, {
+      conceptId: concept.id,
+      initialRevision: concept.revision,
+      revision: concept.revision,
+      labels: [...concept.labels],
+      subjectFields: [...concept.subjectFields],
+      definitions: [...concept.definitions],
+      notes: concept.notes,
+      domainProfileIds: [...concept.domainProfileIds],
+      activeExpressions: conceptExprs,
+    });
+  }
+
+  // Group operations by atomic target unit so a concept creation and its immediate
+  // secondary expressions never split across an incompatible batch boundary,
+  // and track pending metadata updates per concept within each batch to coalesce them!
+  interface PlannedOpRecord {
+    readonly op: ChangeOp;
+    readonly targetId: string;
+    readonly proposalIds: readonly string[];
+  }
+
+  const allOpRecords: PlannedOpRecord[] = [];
+  // Track the index in allOpRecords of the latest updateConceptMetadata op for a conceptId within the current batch window
+  const pendingMetaOpIndexByConcept = new Map<string, number>();
+  let currentBatchWindowStart = 0;
+
+  const maybeAdvanceBatchWindow = (neededOps: number) => {
+    const currentWindowSize = allOpRecords.length - currentBatchWindowStart;
+    if (currentWindowSize + neededOps > MAX_CHANGE_OPS_PER_BATCH && currentWindowSize > 0) {
+      currentBatchWindowStart = allOpRecords.length;
+      pendingMetaOpIndexByConcept.clear();
+    }
+  };
 
   for (const evaluation of params.evaluations) {
     if (evaluation.suitability.humanDecision === 'reject-session') {
@@ -1026,47 +1561,75 @@ export function planSharedReviewCanonicalApplication(params: {
       continue;
     }
 
-    for (const fp of acceptedProposals) {
-      const effectiveValue = (fp.editedValue ?? fp.proposedValue ?? '').trim();
-      previewRows.push({
-        targetId: evaluation.identity.targetId,
-        displaySurface: evaluation.displaySurface,
-        proposalId: fp.proposalId,
-        fieldKind: fp.fieldKind,
-        fieldLabel: fp.fieldLabel,
-        beforeValue: fp.originalValue,
-        afterValue: effectiveValue,
-        operationSummary:
-          fp.fieldKind === 'concept-link'
-            ? `Link "${evaluation.displaySurface}" to concept ${fp.targetConceptId?.slice(0, 8) ?? ''}`
-            : `Apply ${fp.fieldLabel}: "${effectiveValue}"`,
-      });
+    // Fail closed if evaluation belongs to a different libraryGeneration
+    if (
+      evaluation.identity.libraryGeneration &&
+      evaluation.identity.libraryGeneration !== params.snapshot.libraryGeneration
+    ) {
+      skippedUnattachedProposals.push(...acceptedProposals);
+      continue;
     }
 
     const span = evaluation.identity.representativeSpan ?? { start: 0, end: 0 };
     const occId = evaluation.representativeOccurrenceId || `occ-${evaluation.identity.targetId}`;
 
+    // G01-F01: Strict link / target concept resolution.
+    // For 'saved-lexicon' targets, the target IS an existing active concept in the Lexicon.
+    // For 'discover-run' targets, linking to an existing concept is authorized ONLY when
+    // the 'concept-link' proposal itself is explicitly accepted (`linkProposal !== undefined`).
+    // Never fall back to `evaluation.sourceRecommendation?.targetConceptId` when `linkProposal`
+    // was rejected, deferred, or left pending!
     const linkProposal = acceptedProposals.find((fp) => fp.fieldKind === 'concept-link');
     const explicitTargetConceptId =
-      linkProposal?.targetConceptId ??
-      (evaluation.recommendedAction === 'approve-link-existing'
-        ? evaluation.sourceRecommendation?.targetConceptId
-        : undefined);
-    const existingTargetConcept = explicitTargetConceptId
-      ? conceptsById.get(explicitTargetConceptId)
+      evaluation.identity.sourceKind === 'saved-lexicon'
+        ? evaluation.identity.targetId
+        : linkProposal?.targetConceptId;
+
+    const existingWorkingConcept = explicitTargetConceptId
+      ? workingConcepts.get(explicitTargetConceptId)
       : undefined;
+
+    // G02: Saved Lexicon evaluations MUST target an active concept at its matching conceptRevision;
+    // never silently apply stale saved-lexicon suggestions or fabricate a new concept for a missing/archived ID!
+    if (evaluation.identity.sourceKind === 'saved-lexicon') {
+      if (
+        !existingWorkingConcept ||
+        (evaluation.identity.conceptRevision !== undefined &&
+          existingWorkingConcept.initialRevision !== evaluation.identity.conceptRevision)
+      ) {
+        skippedUnattachedProposals.push(...acceptedProposals);
+        continue;
+      }
+    }
 
     const acceptedEn = acceptedProposals.find((fp) => fp.fieldKind === 'en-expression');
     const acceptedTr = acceptedProposals.find((fp) => fp.fieldKind === 'tr-expression');
     const acceptedAbbrev = acceptedProposals.find((fp) => fp.fieldKind === 'abbreviation');
     const acceptedSubject = acceptedProposals.find((fp) => fp.fieldKind === 'subject-field');
     const acceptedDefinition = acceptedProposals.find((fp) => fp.fieldKind === 'definition');
+    const acceptedRelations = acceptedProposals.filter((fp) => fp.fieldKind === 'relation');
 
-    if (existingTargetConcept) {
-      // Linking / enriching an existing active Lexicon concept with only the accepted fields
-      let expectedRevision = existingTargetConcept.revision;
+    if (existingWorkingConcept) {
+      // Enriching / linking an existing active Lexicon concept with ONLY the explicitly accepted fields
+      maybeAdvanceBatchWindow(5);
+
+      const hasExistingEn = existingWorkingConcept.activeExpressions.some(
+        (e) =>
+          e.language.kind === 'language' &&
+          e.language.tag.startsWith('en') &&
+          e.role !== 'abbreviation' &&
+          e.role !== 'acronym',
+      );
+      const hasExistingTr = existingWorkingConcept.activeExpressions.some(
+        (e) =>
+          e.language.kind === 'language' &&
+          e.language.tag === 'tr' &&
+          e.role !== 'abbreviation' &&
+          e.role !== 'acronym',
+      );
 
       const exprCandidates: Array<{
+        readonly proposal: FieldProposal;
         readonly text: string;
         readonly lang: LanguageTag;
         readonly role: ExpressionRole;
@@ -1074,48 +1637,102 @@ export function planSharedReviewCanonicalApplication(params: {
 
       if (acceptedEn) {
         const text = (acceptedEn.editedValue ?? acceptedEn.proposedValue ?? '').trim();
-        if (text) exprCandidates.push({ text, lang: 'en', role: acceptedEn.expressionRole ?? 'alternative' });
+        if (text) {
+          exprCandidates.push({
+            proposal: acceptedEn,
+            text,
+            lang: 'en',
+            role:
+              acceptedEn.expressionRole ??
+              (hasExistingEn ? 'alternative' : 'preferred'),
+          });
+        }
       }
       if (acceptedTr) {
         const text = (acceptedTr.editedValue ?? acceptedTr.proposedValue ?? '').trim();
-        if (text) exprCandidates.push({ text, lang: 'tr', role: acceptedTr.expressionRole ?? 'alternative' });
+        if (text) {
+          exprCandidates.push({
+            proposal: acceptedTr,
+            text,
+            lang: 'tr',
+            role:
+              acceptedTr.expressionRole ??
+              (hasExistingTr ? 'alternative' : 'preferred'),
+          });
+        }
       }
       if (acceptedAbbrev) {
         const text = (acceptedAbbrev.editedValue ?? acceptedAbbrev.proposedValue ?? '').trim();
         if (text && !exprCandidates.some((e) => e.text === text)) {
-          exprCandidates.push({ text, lang: evaluation.languageTag, role: 'abbreviation' });
+          exprCandidates.push({
+            proposal: acceptedAbbrev,
+            text,
+            lang: acceptedAbbrev.languageTag ?? evaluation.languageTag,
+            role: 'abbreviation',
+          });
         }
       }
-      if (exprCandidates.length === 0 && linkProposal) {
+
+      // G01-F01: Only add evaluation.displaySurface if `linkProposal` itself was explicitly accepted
+      // and no separate EN/TR/Abbrev expression proposal was accepted to carry that link.
+      if (
+        exprCandidates.length === 0 &&
+        linkProposal &&
+        evaluation.identity.sourceKind === 'discover-run'
+      ) {
         exprCandidates.push({
+          proposal: linkProposal,
           text: evaluation.displaySurface,
           lang: evaluation.languageTag,
           role: 'alternative',
         });
+      } else if (linkProposal && exprCandidates.length > 0) {
+        // Record the explicit concept-link authorization in previewRows alongside the linked expressions
+        previewRows.push({
+          targetId: evaluation.identity.targetId,
+          displaySurface: evaluation.displaySurface,
+          proposalId: linkProposal.proposalId,
+          fieldKind: linkProposal.fieldKind,
+          fieldLabel: linkProposal.fieldLabel,
+          beforeValue: linkProposal.originalValue,
+          afterValue: (linkProposal.editedValue ?? linkProposal.proposedValue ?? '').trim(),
+          operationSummary: `Link "${evaluation.displaySurface}" to concept ${existingWorkingConcept.conceptId.slice(0, 8)}`,
+        });
+        affectedTargetIdSet.add(evaluation.identity.targetId);
       }
 
       for (const exprItem of exprCandidates) {
-        drafts.push({
-          kind: 'addExpression',
-          occurrenceId: occId,
-          start: span.start,
-          end: span.end,
-          surface: exprItem.text,
-          targetConceptId: existingTargetConcept.id,
-          language: toLanguageUse(exprItem.lang),
-          role: exprItem.role,
-        });
+        const langUse = toLanguageUse(exprItem.lang);
+        const alreadyExistsOnConcept = existingWorkingConcept.activeExpressions.some(
+          (e) => e.text === exprItem.text && languageUseEquals(e.language, langUse),
+        );
+        if (alreadyExistsOnConcept) {
+          continue;
+        }
+
+        if (evaluation.identity.sourceKind === 'discover-run') {
+          drafts.push({
+            kind: 'addExpression',
+            occurrenceId: occId,
+            start: span.start,
+            end: span.end,
+            surface: exprItem.text,
+            targetConceptId: existingWorkingConcept.conceptId,
+            language: langUse,
+            role: exprItem.role,
+          });
+        }
 
         const exprId = `expr-${evaluation.identity.targetId}-${exprItem.lang}-${exprItem.role}`;
-        allOps.push({
+        const addOp: ChangeOp = {
           kind: 'addExpression',
           opId: `op-add-expr-${exprId}`,
-          expectedConceptRevision: expectedRevision,
+          expectedConceptRevision: existingWorkingConcept.revision,
           expression: createExpressionRecord({
             id: exprId,
-            conceptId: existingTargetConcept.id,
+            conceptId: existingWorkingConcept.conceptId,
             text: exprItem.text,
-            language: toLanguageUse(exprItem.lang),
+            language: langUse,
             role: exprItem.role,
             createdAt: nowIso,
             updatedAt: nowIso,
@@ -1123,62 +1740,221 @@ export function planSharedReviewCanonicalApplication(params: {
           provenance: createProvenanceRecord({
             id: `prov-${exprId}`,
             expressionId: exprId,
-            kind: 'reviewed-candidate',
+            kind:
+              evaluation.identity.sourceKind === 'saved-lexicon'
+                ? 'manual'
+                : 'reviewed-candidate',
             createdAt: nowIso,
             source: null,
           }),
+        };
+
+        allOpRecords.push({
+          op: addOp,
+          targetId: evaluation.identity.targetId,
+          proposalIds: [
+            exprItem.proposal.proposalId,
+            ...(linkProposal ? [linkProposal.proposalId] : []),
+          ],
         });
-        expectedRevision += 1;
+        existingWorkingConcept.revision += 1;
+        existingWorkingConcept.activeExpressions.push({
+          id: exprId,
+          text: exprItem.text,
+          language: langUse,
+          role: exprItem.role,
+          isProtected: false,
+        });
+
+        previewRows.push({
+          targetId: evaluation.identity.targetId,
+          displaySurface: evaluation.displaySurface,
+          proposalId: exprItem.proposal.proposalId,
+          fieldKind: exprItem.proposal.fieldKind,
+          fieldLabel: exprItem.proposal.fieldLabel,
+          beforeValue: exprItem.proposal.originalValue,
+          afterValue: exprItem.text,
+          operationSummary:
+            exprItem.proposal.fieldKind === 'concept-link'
+              ? `Link "${evaluation.displaySurface}" to concept ${existingWorkingConcept.conceptId.slice(0, 8)}`
+              : `Apply ${exprItem.proposal.fieldLabel}: "${exprItem.text}"`,
+        });
+        affectedTargetIdSet.add(evaluation.identity.targetId);
       }
 
       if (acceptedSubject || acceptedDefinition) {
-        const nextSubjectFields = acceptedSubject
-          ? Array.from(
-              new Set([
-                ...existingTargetConcept.subjectFields,
-                (acceptedSubject.editedValue ?? acceptedSubject.proposedValue ?? '').trim(),
-              ]),
-            ).filter(Boolean)
-          : [...existingTargetConcept.subjectFields];
+        const metaProposalIds: string[] = [];
+        if (acceptedSubject) {
+          const nextSubj = (acceptedSubject.editedValue ?? acceptedSubject.proposedValue ?? '').trim();
+          if (nextSubj && !existingWorkingConcept.subjectFields.includes(nextSubj)) {
+            existingWorkingConcept.subjectFields = [
+              ...existingWorkingConcept.subjectFields,
+              nextSubj,
+            ];
+          }
+          metaProposalIds.push(acceptedSubject.proposalId);
+          previewRows.push({
+            targetId: evaluation.identity.targetId,
+            displaySurface: evaluation.displaySurface,
+            proposalId: acceptedSubject.proposalId,
+            fieldKind: acceptedSubject.fieldKind,
+            fieldLabel: acceptedSubject.fieldLabel,
+            beforeValue: acceptedSubject.originalValue,
+            afterValue: nextSubj,
+            operationSummary: `Apply ${acceptedSubject.fieldLabel}: "${nextSubj}"`,
+          });
+          affectedTargetIdSet.add(evaluation.identity.targetId);
+        }
 
-        const nextDefinitions = acceptedDefinition
-          ? [
-              ...existingTargetConcept.definitions,
+        if (acceptedDefinition) {
+          const nextDefText = (acceptedDefinition.editedValue ?? acceptedDefinition.proposedValue ?? '').trim();
+          if (
+            nextDefText &&
+            !existingWorkingConcept.definitions.some((d) => d.text === nextDefText)
+          ) {
+            existingWorkingConcept.definitions = [
+              ...existingWorkingConcept.definitions,
               {
                 id: `def-${evaluation.identity.targetId}`,
-                language: toLanguageUse('en'),
-                text: (acceptedDefinition.editedValue ?? acceptedDefinition.proposedValue ?? '').trim(),
+                language: toLanguageUse(
+                  acceptedDefinition.languageTag ?? evaluation.languageTag,
+                ),
+                text: nextDefText,
                 evidenceIds: [],
               },
-            ]
-          : [...existingTargetConcept.definitions];
+            ];
+          }
+          metaProposalIds.push(acceptedDefinition.proposalId);
+          previewRows.push({
+            targetId: evaluation.identity.targetId,
+            displaySurface: evaluation.displaySurface,
+            proposalId: acceptedDefinition.proposalId,
+            fieldKind: acceptedDefinition.fieldKind,
+            fieldLabel: acceptedDefinition.fieldLabel,
+            beforeValue: acceptedDefinition.originalValue,
+            afterValue: nextDefText,
+            operationSummary: `Apply ${acceptedDefinition.fieldLabel}: "${nextDefText}"`,
+          });
+          affectedTargetIdSet.add(evaluation.identity.targetId);
+        }
 
-        allOps.push({
-          kind: 'updateConceptMetadata',
-          opId: `op-meta-${existingTargetConcept.id}-${evaluation.identity.targetId}`,
-          conceptId: existingTargetConcept.id,
-          expectedRevision: expectedRevision,
-          labels: [...existingTargetConcept.labels],
-          subjectFields: nextSubjectFields,
-          definitions: nextDefinitions,
-          notes: existingTargetConcept.notes,
-          domainProfileIds: [...existingTargetConcept.domainProfileIds],
+        // G01-F04: Coalesce compatible updateConceptMetadata operations affecting the same concept
+        // within the current batch window without losing unselected values!
+        const existingMetaIdx = pendingMetaOpIndexByConcept.get(
+          existingWorkingConcept.conceptId,
+        );
+        if (
+          existingMetaIdx !== undefined &&
+          existingMetaIdx >= currentBatchWindowStart
+        ) {
+          const prevRecord = allOpRecords[existingMetaIdx]!;
+          const prevMetaOp = prevRecord.op as Extract<
+            ChangeOp,
+            { kind: 'updateConceptMetadata' }
+          >;
+          allOpRecords[existingMetaIdx] = {
+            op: {
+              ...prevMetaOp,
+              labels: [...existingWorkingConcept.labels],
+              subjectFields: [...existingWorkingConcept.subjectFields],
+              definitions: [...existingWorkingConcept.definitions],
+              notes: existingWorkingConcept.notes,
+              domainProfileIds: [...existingWorkingConcept.domainProfileIds],
+            },
+            targetId: prevRecord.targetId,
+            proposalIds: Array.from(
+              new Set([...prevRecord.proposalIds, ...metaProposalIds]),
+            ),
+          };
+        } else {
+          const metaOp: ChangeOp = {
+            kind: 'updateConceptMetadata',
+            opId: `op-meta-${existingWorkingConcept.conceptId}-${evaluation.identity.targetId}`,
+            conceptId: existingWorkingConcept.conceptId,
+            expectedRevision: existingWorkingConcept.revision,
+            labels: [...existingWorkingConcept.labels],
+            subjectFields: [...existingWorkingConcept.subjectFields],
+            definitions: [...existingWorkingConcept.definitions],
+            notes: existingWorkingConcept.notes,
+            domainProfileIds: [...existingWorkingConcept.domainProfileIds],
+          };
+          pendingMetaOpIndexByConcept.set(
+            existingWorkingConcept.conceptId,
+            allOpRecords.length,
+          );
+          allOpRecords.push({
+            op: metaOp,
+            targetId: evaluation.identity.targetId,
+            proposalIds: metaProposalIds,
+          });
+          existingWorkingConcept.revision += 1;
+        }
+      }
+
+      // G01-F01: Only apply accepted 'relation' proposals (never rejected or deferred relations)
+      for (const relProp of acceptedRelations) {
+        if (!relProp.targetConceptId || !relProp.relationKind) continue;
+        if (!workingConcepts.has(relProp.targetConceptId)) continue;
+        const relId = `rel-${existingWorkingConcept.conceptId}-${relProp.relationKind}-${relProp.targetConceptId}`;
+        allOpRecords.push({
+          op: {
+            kind: 'upsertRelation',
+            opId: `op-rel-${relId}`,
+            relation: {
+              id: relId,
+              fromConceptId: existingWorkingConcept.conceptId,
+              toConceptId: relProp.targetConceptId,
+              kind: relProp.relationKind,
+              evidenceIds: [],
+              status: 'active',
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+            expectedRecord: null,
+          },
+          targetId: evaluation.identity.targetId,
+          proposalIds: [relProp.proposalId],
         });
+        previewRows.push({
+          targetId: evaluation.identity.targetId,
+          displaySurface: evaluation.displaySurface,
+          proposalId: relProp.proposalId,
+          fieldKind: relProp.fieldKind,
+          fieldLabel: relProp.fieldLabel,
+          beforeValue: relProp.originalValue,
+          afterValue: (relProp.editedValue ?? relProp.proposedValue ?? '').trim(),
+          operationSummary: `Link relation (${relProp.relationKind}) to ${relProp.targetConceptId.slice(0, 8)}`,
+        });
+        affectedTargetIdSet.add(evaluation.identity.targetId);
       }
       continue;
     }
 
-    // Creating a new Lexicon concept from the accepted field proposals
+    // Creating a new Lexicon concept from the accepted field proposals on a Discover candidate.
+    // G01-F01: Do NOT implicitly create a concept or add an unapproved primary expression merely
+    // because a metadata field (subject-field or definition) was accepted!
+    // Creating a new concept requires at least one explicitly accepted expression proposal
+    // (acceptedEn, acceptedTr, or acceptedAbbrev).
     const primaryProposal =
       (evaluation.languageTag === 'tr' ? acceptedTr ?? acceptedEn : acceptedEn ?? acceptedTr) ??
       acceptedAbbrev;
-    const primarySurface = primaryProposal
-      ? (primaryProposal.editedValue ?? primaryProposal.proposedValue ?? '').trim()
-      : evaluation.displaySurface;
+
+    if (!primaryProposal) {
+      // No target concept was linked and no primary expression proposal was accepted:
+      // record accepted metadata proposals as skipped/unattached rather than fabricating an unapproved concept!
+      skippedUnattachedProposals.push(...acceptedProposals);
+      continue;
+    }
+
+    const primarySurface = (primaryProposal.editedValue ?? primaryProposal.proposedValue ?? '').trim();
+    if (!primarySurface) {
+      skippedUnattachedProposals.push(...acceptedProposals);
+      continue;
+    }
     const primaryLang: LanguageTag =
-      primaryProposal?.languageTag ?? evaluation.languageTag;
+      primaryProposal.languageTag ?? evaluation.languageTag;
     const primaryRole: ExpressionRole =
-      primaryProposal?.expressionRole ?? 'preferred';
+      primaryProposal.expressionRole ?? 'preferred';
 
     const subjectFieldText = acceptedSubject
       ? (acceptedSubject.editedValue ?? acceptedSubject.proposedValue ?? '').trim()
@@ -1186,6 +1962,54 @@ export function planSharedReviewCanonicalApplication(params: {
     const definitionText = acceptedDefinition
       ? (acceptedDefinition.editedValue ?? acceptedDefinition.proposedValue ?? '').trim()
       : '';
+
+    const secondaryExprs: Array<{
+      readonly proposal: FieldProposal;
+      readonly text: string;
+      readonly lang: LanguageTag;
+      readonly role: ExpressionRole;
+    }> = [];
+
+    if (acceptedEn && acceptedEn.proposalId !== primaryProposal.proposalId) {
+      const enText = (acceptedEn.editedValue ?? acceptedEn.proposedValue ?? '').trim();
+      if (enText && (enText !== primarySurface || primaryLang !== 'en')) {
+        secondaryExprs.push({
+          proposal: acceptedEn,
+          text: enText,
+          lang: 'en',
+          role: acceptedEn.expressionRole ?? 'preferred',
+        });
+      }
+    }
+    if (acceptedTr && acceptedTr.proposalId !== primaryProposal.proposalId) {
+      const trText = (acceptedTr.editedValue ?? acceptedTr.proposedValue ?? '').trim();
+      if (trText && (trText !== primarySurface || primaryLang !== 'tr')) {
+        secondaryExprs.push({
+          proposal: acceptedTr,
+          text: trText,
+          lang: 'tr',
+          role: acceptedTr.expressionRole ?? 'preferred',
+        });
+      }
+    }
+    if (acceptedAbbrev && acceptedAbbrev.proposalId !== primaryProposal.proposalId) {
+      const abbrevText = (acceptedAbbrev.editedValue ?? acceptedAbbrev.proposedValue ?? '').trim();
+      if (
+        abbrevText &&
+        abbrevText !== primarySurface &&
+        !secondaryExprs.some((s) => s.text === abbrevText)
+      ) {
+        secondaryExprs.push({
+          proposal: acceptedAbbrev,
+          text: abbrevText,
+          lang: acceptedAbbrev.languageTag ?? evaluation.languageTag,
+          role: 'abbreviation',
+        });
+      }
+    }
+
+    // Keep createConcept and its immediate secondary expressions in the same batch window
+    maybeAdvanceBatchWindow(1 + secondaryExprs.length);
 
     drafts.push({
       kind: 'createConcept',
@@ -1203,127 +2027,354 @@ export function planSharedReviewCanonicalApplication(params: {
 
     const conceptId = `concept-${evaluation.identity.targetId}`;
     const firstExprId = `expr-primary-${evaluation.identity.targetId}`;
+    const initialDefinitions: ConceptDefinition[] = definitionText
+      ? [
+          {
+            id: `def-${evaluation.identity.targetId}`,
+            language: toLanguageUse(acceptedDefinition?.languageTag ?? primaryLang),
+            text: definitionText,
+            evidenceIds: [],
+          },
+        ]
+      : [];
+
     const conceptRecord = createConceptRecord({
       id: conceptId,
       subjectFields: subjectFieldText ? [subjectFieldText] : [],
-      definitions: definitionText
-        ? [
-            {
-              id: `def-${evaluation.identity.targetId}`,
-              language: toLanguageUse(primaryLang),
-              text: definitionText,
-              evidenceIds: [],
-            },
-          ]
-        : [],
+      definitions: initialDefinitions,
       createdAt: nowIso,
       updatedAt: nowIso,
     });
 
-    allOps.push({
-      kind: 'createConcept',
-      opId: `op-create-${conceptId}`,
-      concept: conceptRecord,
-      firstExpression: createExpressionRecord({
-        id: firstExprId,
-        conceptId,
-        text: primarySurface,
-        language: toLanguageUse(primaryLang),
-        role: primaryRole,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      }),
-      provenance: createProvenanceRecord({
-        id: `prov-${firstExprId}`,
-        expressionId: firstExprId,
-        kind: 'reviewed-candidate',
-        createdAt: nowIso,
-        source: null,
-      }),
-    });
+    const createProposalIds = [
+      primaryProposal.proposalId,
+      ...(acceptedSubject ? [acceptedSubject.proposalId] : []),
+      ...(acceptedDefinition ? [acceptedDefinition.proposalId] : []),
+    ];
 
-    let nextConceptRevision = 1;
-
-    // Add secondary accepted expressions (counterpart translation or abbreviation) if distinct from primarySurface
-    const secondaryExprs: Array<{
-      readonly text: string;
-      readonly lang: LanguageTag;
-      readonly role: ExpressionRole;
-    }> = [];
-
-    if (acceptedEn) {
-      const enText = (acceptedEn.editedValue ?? acceptedEn.proposedValue ?? '').trim();
-      if (enText && (enText !== primarySurface || primaryLang !== 'en')) {
-        secondaryExprs.push({ text: enText, lang: 'en', role: 'preferred' });
-      }
-    }
-    if (acceptedTr) {
-      const trText = (acceptedTr.editedValue ?? acceptedTr.proposedValue ?? '').trim();
-      if (trText && (trText !== primarySurface || primaryLang !== 'tr')) {
-        secondaryExprs.push({ text: trText, lang: 'tr', role: 'preferred' });
-      }
-    }
-    if (acceptedAbbrev) {
-      const abbrevText = (acceptedAbbrev.editedValue ?? acceptedAbbrev.proposedValue ?? '').trim();
-      if (
-        abbrevText &&
-        abbrevText !== primarySurface &&
-        !secondaryExprs.some((s) => s.text === abbrevText)
-      ) {
-        secondaryExprs.push({
-          text: abbrevText,
-          lang: evaluation.languageTag,
-          role: 'abbreviation',
-        });
-      }
-    }
-
-    for (const sec of secondaryExprs) {
-      const secExprId = `expr-sec-${evaluation.identity.targetId}-${sec.lang}-${sec.role}`;
-      allOps.push({
-        kind: 'addExpression',
-        opId: `op-add-${secExprId}`,
-        expectedConceptRevision: nextConceptRevision,
-        expression: createExpressionRecord({
-          id: secExprId,
+    allOpRecords.push({
+      op: {
+        kind: 'createConcept',
+        opId: `op-create-${conceptId}`,
+        concept: conceptRecord,
+        firstExpression: createExpressionRecord({
+          id: firstExprId,
           conceptId,
-          text: sec.text,
-          language: toLanguageUse(sec.lang),
-          role: sec.role,
+          text: primarySurface,
+          language: toLanguageUse(primaryLang),
+          role: primaryRole,
           createdAt: nowIso,
           updatedAt: nowIso,
         }),
         provenance: createProvenanceRecord({
-          id: `prov-${secExprId}`,
-          expressionId: secExprId,
+          id: `prov-${firstExprId}`,
+          expressionId: firstExprId,
           kind: 'reviewed-candidate',
           createdAt: nowIso,
           source: null,
         }),
+      },
+      targetId: evaluation.identity.targetId,
+      proposalIds: createProposalIds,
+    });
+
+    previewRows.push({
+      targetId: evaluation.identity.targetId,
+      displaySurface: evaluation.displaySurface,
+      proposalId: primaryProposal.proposalId,
+      fieldKind: primaryProposal.fieldKind,
+      fieldLabel: primaryProposal.fieldLabel,
+      beforeValue: primaryProposal.originalValue,
+      afterValue: primarySurface,
+      operationSummary: `Apply ${primaryProposal.fieldLabel}: "${primarySurface}"`,
+    });
+    if (acceptedSubject && subjectFieldText) {
+      previewRows.push({
+        targetId: evaluation.identity.targetId,
+        displaySurface: evaluation.displaySurface,
+        proposalId: acceptedSubject.proposalId,
+        fieldKind: acceptedSubject.fieldKind,
+        fieldLabel: acceptedSubject.fieldLabel,
+        beforeValue: acceptedSubject.originalValue,
+        afterValue: subjectFieldText,
+        operationSummary: `Apply ${acceptedSubject.fieldLabel}: "${subjectFieldText}"`,
+      });
+    }
+    if (acceptedDefinition && definitionText) {
+      previewRows.push({
+        targetId: evaluation.identity.targetId,
+        displaySurface: evaluation.displaySurface,
+        proposalId: acceptedDefinition.proposalId,
+        fieldKind: acceptedDefinition.fieldKind,
+        fieldLabel: acceptedDefinition.fieldLabel,
+        beforeValue: acceptedDefinition.originalValue,
+        afterValue: definitionText,
+        operationSummary: `Apply ${acceptedDefinition.fieldLabel}: "${definitionText}"`,
+      });
+    }
+    affectedTargetIdSet.add(evaluation.identity.targetId);
+
+    // G01-F04: In evaluateChangeOnSnapshot / applyCoreChangeOp, createConcept creates the concept
+    // at revision 0 (`concept.revision === 0`), so the first subsequent addExpression must use
+    // `expectedConceptRevision: 0` and increments it by 1 on each addExpression!
+    let nextConceptRevision = 0;
+
+    for (const sec of secondaryExprs) {
+      const secExprId = `expr-sec-${evaluation.identity.targetId}-${sec.lang}-${sec.role}`;
+      allOpRecords.push({
+        op: {
+          kind: 'addExpression',
+          opId: `op-add-${secExprId}`,
+          expectedConceptRevision: nextConceptRevision,
+          expression: createExpressionRecord({
+            id: secExprId,
+            conceptId,
+            text: sec.text,
+            language: toLanguageUse(sec.lang),
+            role: sec.role,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          }),
+          provenance: createProvenanceRecord({
+            id: `prov-${secExprId}`,
+            expressionId: secExprId,
+            kind: 'reviewed-candidate',
+            createdAt: nowIso,
+            source: null,
+          }),
+        },
+        targetId: evaluation.identity.targetId,
+        proposalIds: [sec.proposal.proposalId],
       });
       nextConceptRevision += 1;
+
+      previewRows.push({
+        targetId: evaluation.identity.targetId,
+        displaySurface: evaluation.displaySurface,
+        proposalId: sec.proposal.proposalId,
+        fieldKind: sec.proposal.fieldKind,
+        fieldLabel: sec.proposal.fieldLabel,
+        beforeValue: sec.proposal.originalValue,
+        afterValue: sec.text,
+        operationSummary: `Apply ${sec.proposal.fieldLabel}: "${sec.text}"`,
+      });
     }
+
+    workingConcepts.set(conceptId, {
+      conceptId,
+      initialRevision: 0,
+      revision: nextConceptRevision,
+      labels: [],
+      subjectFields: subjectFieldText ? [subjectFieldText] : [],
+      definitions: initialDefinitions,
+      notes: '',
+      domainProfileIds: [],
+      activeExpressions: [
+        {
+          id: firstExprId,
+          text: primarySurface,
+          language: toLanguageUse(primaryLang),
+          role: primaryRole,
+          isProtected: false,
+        },
+        ...secondaryExprs.map((s, idx) => ({
+          id: `expr-sec-${evaluation.identity.targetId}-${s.lang}-${s.role}-${idx}`,
+          text: s.text,
+          language: toLanguageUse(s.lang),
+          role: s.role,
+          isProtected: false,
+        })),
+      ],
+    });
   }
 
-  // Partition allOps into bounded ChangePayload batches of <= 250 operations
+  // Partition allOpRecords into bounded ChangePayload batches of <= 250 operations
   const changeBatches: ChangePayload[] = [];
-  for (let i = 0; i < allOps.length; i += MAX_CURATION_CART_OPS) {
-    const slice = allOps.slice(i, i + MAX_CURATION_CART_OPS);
-    changeBatches.push({
+  const batchGroups: SharedReviewBatchGroup[] = [];
+
+  for (let i = 0; i < allOpRecords.length; i += MAX_CURATION_CART_OPS) {
+    const slice = allOpRecords.slice(i, i + MAX_CURATION_CART_OPS);
+    const batchIdx = Math.floor(i / MAX_CURATION_CART_OPS) + 1;
+    const batchPayload: ChangePayload = {
       schemaVersion: 2,
       libraryGeneration: params.snapshot.libraryGeneration,
-      batchId: `shared-review-batch-${Math.floor(i / MAX_CURATION_CART_OPS) + 1}`,
-      baseLibraryRevision: params.snapshot.libraryRevision,
-      ops: slice,
+      batchId: `shared-review-batch-${batchIdx}-${params.snapshot.libraryRevision}`,
+      baseLibraryRevision: params.snapshot.libraryRevision + (batchIdx - 1),
+      ops: slice.map((r) => r.op),
+    };
+    changeBatches.push(batchPayload);
+    batchGroups.push({
+      batchPayload,
+      targetIds: Array.from(new Set(slice.map((r) => r.targetId))),
+      proposalIds: Array.from(new Set(slice.flatMap((r) => r.proposalIds))),
     });
   }
 
   return {
     drafts,
     changeBatches,
+    batchGroups,
     phrasebankItems,
     rejectedTargetIds,
+    skippedUnattachedProposals,
     previewRows,
-    totalOperationsCount: allOps.length,
+    affectedTargetIds: Array.from(affectedTargetIdSet),
+    totalOperationsCount: allOpRecords.length,
+  };
+}
+
+/**
+ * Reconciles a planned ChangePayload batch against the latest committed LibrarySnapshot
+ * before submitting it through the canonical gateway (G01-F04).
+ * Validates libraryGeneration, updates baseLibraryRevision, and sequences expectedConceptRevision /
+ * expectedRevision while preserving unselected concept metadata fields.
+ */
+export function reconcileSharedReviewBatchAgainstSnapshot(
+  batch: ChangePayload,
+  currentSnapshot: LibrarySnapshot,
+):
+  | { readonly ok: true; readonly payload: ChangePayload }
+  | {
+      readonly ok: false;
+      readonly status: 'stale-generation' | 'stale-concept';
+      readonly reason: string;
+    } {
+  if (batch.libraryGeneration !== currentSnapshot.libraryGeneration) {
+    return {
+      ok: false,
+      status: 'stale-generation',
+      reason: `Stale libraryGeneration: batch targets ${batch.libraryGeneration}, active snapshot is ${currentSnapshot.libraryGeneration}.`,
+    };
+  }
+
+  const conceptsById = new Map<string, Concept>(
+    currentSnapshot.concepts.map((c) => [c.id, c]),
+  );
+  const workingRevisionByConceptId = new Map<string, number>();
+  const workingMetaByConceptId = new Map<
+    string,
+    {
+      labels: ConceptLabel[];
+      subjectFields: string[];
+      definitions: ConceptDefinition[];
+      notes: string;
+      domainProfileIds: string[];
+    }
+  >();
+
+  for (const c of currentSnapshot.concepts) {
+    workingRevisionByConceptId.set(c.id, c.revision);
+    workingMetaByConceptId.set(c.id, {
+      labels: [...c.labels],
+      subjectFields: [...c.subjectFields],
+      definitions: [...c.definitions],
+      notes: c.notes,
+      domainProfileIds: [...c.domainProfileIds],
+    });
+  }
+
+  const reconciledOps: ChangeOp[] = [];
+
+  for (const op of batch.ops) {
+    if (op.kind === 'createConcept') {
+      if (conceptsById.has(op.concept.id)) {
+        return {
+          ok: false,
+          status: 'stale-concept',
+          reason: `Concept ${op.concept.id} already exists in current snapshot.`,
+        };
+      }
+      workingRevisionByConceptId.set(op.concept.id, 0);
+      workingMetaByConceptId.set(op.concept.id, {
+        labels: [...op.concept.labels],
+        subjectFields: [...op.concept.subjectFields],
+        definitions: [...op.concept.definitions],
+        notes: op.concept.notes,
+        domainProfileIds: [...op.concept.domainProfileIds],
+      });
+      reconciledOps.push(op);
+      continue;
+    }
+
+    if (op.kind === 'addExpression') {
+      const targetConceptId = op.expression.conceptId;
+      const currentRev = workingRevisionByConceptId.get(targetConceptId);
+      const snapshotConcept = conceptsById.get(targetConceptId);
+      if (
+        currentRev === undefined ||
+        (snapshotConcept && snapshotConcept.lifecycleStatus !== 'active')
+      ) {
+        return {
+          ok: false,
+          status: 'stale-concept',
+          reason: `Target concept ${targetConceptId} is missing or no longer active.`,
+        };
+      }
+      reconciledOps.push({
+        ...op,
+        expectedConceptRevision: currentRev,
+      });
+      workingRevisionByConceptId.set(targetConceptId, currentRev + 1);
+      continue;
+    }
+
+    if (op.kind === 'updateConceptMetadata') {
+      const targetConceptId = op.conceptId;
+      const currentRev = workingRevisionByConceptId.get(targetConceptId);
+      const currentMeta = workingMetaByConceptId.get(targetConceptId);
+      const snapshotConcept = conceptsById.get(targetConceptId);
+      if (
+        currentRev === undefined ||
+        !currentMeta ||
+        (snapshotConcept && snapshotConcept.lifecycleStatus !== 'active')
+      ) {
+        return {
+          ok: false,
+          status: 'stale-concept',
+          reason: `Target concept ${targetConceptId} is missing or no longer active.`,
+        };
+      }
+
+      const mergedSubjectFields = Array.from(
+        new Set([...currentMeta.subjectFields, ...op.subjectFields]),
+      );
+      const mergedDefinitions: ConceptDefinition[] = [...currentMeta.definitions];
+      for (const def of op.definitions) {
+        if (!mergedDefinitions.some((d) => d.id === def.id || d.text === def.text)) {
+          mergedDefinitions.push(def);
+        }
+      }
+
+      workingMetaByConceptId.set(targetConceptId, {
+        labels: currentMeta.labels,
+        subjectFields: mergedSubjectFields,
+        definitions: mergedDefinitions,
+        notes: op.notes || currentMeta.notes,
+        domainProfileIds: currentMeta.domainProfileIds,
+      });
+
+      reconciledOps.push({
+        ...op,
+        expectedRevision: currentRev,
+        labels: [...currentMeta.labels],
+        subjectFields: mergedSubjectFields,
+        definitions: mergedDefinitions,
+        notes: op.notes || currentMeta.notes,
+        domainProfileIds: [...currentMeta.domainProfileIds],
+      });
+      workingRevisionByConceptId.set(targetConceptId, currentRev + 1);
+      continue;
+    }
+
+    reconciledOps.push(op);
+  }
+
+  return {
+    ok: true,
+    payload: {
+      ...batch,
+      baseLibraryRevision: currentSnapshot.libraryRevision,
+      ops: reconciledOps,
+    },
   };
 }

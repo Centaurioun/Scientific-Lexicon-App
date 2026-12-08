@@ -10,11 +10,13 @@ import type {
 } from './schema';
 
 /**
- * TF-AI-01 G01 — Shared Provider-Neutral Terminology Review Contract
+ * TF-AI-01 G01 & G02 — Shared Provider-Neutral Terminology Review Contract
  *
  * Defines the unified target identity, review objectives, independent suitability
- * assessment, per-field proposals, abstention statuses, and human field-level
- * decision model shared across Discover, Saved Lexicon (G02), and Staging Collections (G04/G05).
+ * assessment, per-field proposals, field-level coverage tracking, abstention statuses,
+ * advisory Decision Memory matching, human field-level decision model, and canonical
+ * application receipts shared across Discover (G01), Saved Lexicon (G02), and
+ * Staging Collections (G04/G05).
  */
 
 export const SHARED_TERMINOLOGY_REVIEW_SCHEMA_VERSION =
@@ -30,6 +32,7 @@ export interface ReviewTargetIdentity {
   readonly targetId: string;
   readonly libraryGeneration: string;
   readonly baseLibraryRevision: number;
+  readonly conceptRevision?: number;
   readonly sourceRunId?: string;
   readonly sourceTextDigest?: string;
   readonly contentDigest: string;
@@ -60,6 +63,8 @@ export type HumanSuitabilityDecision =
   | 'keep-for-lexicon'
   | 'route-phrasebank'
   | 'reject-session'
+  | 'resolve-warning'
+  | 'retain-warning'
   | 'defer';
 
 export interface SuitabilityAssessment {
@@ -68,6 +73,7 @@ export interface SuitabilityAssessment {
   readonly rationale: string;
   readonly independentOfEnrichment: true;
   readonly humanDecision: HumanSuitabilityDecision;
+  readonly duplicateTargetConceptId?: string;
 }
 
 export type ReviewFieldKind =
@@ -79,16 +85,26 @@ export type ReviewFieldKind =
   | 'relation'
   | 'concept-link';
 
+export const STANDARD_ENRICHMENT_FIELD_KINDS: readonly ReviewFieldKind[] = [
+  'en-expression',
+  'tr-expression',
+  'abbreviation',
+  'subject-field',
+  'definition',
+] as const;
+
 export type FieldAbstentionReason =
   | 'unknown'
   | 'not-applicable'
-  | 'insufficient-evidence';
+  | 'insufficient-evidence'
+  | 'omitted-by-provider';
 
 export type FieldProposalStatus =
   | 'proposed'
   | 'abstained'
   | 'kept-existing'
-  | 'conflict-flagged';
+  | 'conflict-flagged'
+  | 'unreviewed';
 
 export type HumanFieldDecisionKind =
   | 'pending'
@@ -96,6 +112,15 @@ export type HumanFieldDecisionKind =
   | 'edit'
   | 'reject'
   | 'defer';
+
+export interface DecisionMemoryAdvisoryMatch {
+  readonly decisionId: string;
+  readonly decisionKind: string;
+  readonly normalizedSurface: string;
+  readonly rationale: string;
+  readonly scopeSummary: string;
+  readonly advisoryNote: string;
+}
 
 export interface FieldProposal {
   readonly proposalId: string;
@@ -108,6 +133,7 @@ export interface FieldProposal {
   readonly proposedValue: string | null;
   readonly status: FieldProposalStatus;
   readonly abstentionReason?: FieldAbstentionReason;
+  readonly coveredByReview?: boolean;
   readonly rationale: string;
   readonly evidenceSnippet?: string;
   readonly verifiedSpan?: { readonly start: number; readonly end: number };
@@ -115,7 +141,9 @@ export interface FieldProposal {
   readonly isProtectedNotation: boolean;
   readonly conflictReason?: string;
   readonly targetConceptId?: string;
+  readonly targetExpressionId?: string;
   readonly relationKind?: ConceptRelationKind;
+  readonly decisionMemoryAdvisory?: DecisionMemoryAdvisoryMatch;
   readonly humanDecision: HumanFieldDecisionKind;
   readonly editedValue?: string;
 }
@@ -123,8 +151,29 @@ export interface FieldProposal {
 export type HumanTargetReviewStatus =
   | 'awaiting-review'
   | 'decided'
-  | 'applied'
-  | 'deferred';
+  | 'deferred'
+  | 'staged'
+  | 'approved-pending-commit'
+  | 'committed'
+  | 'applied';
+
+export type CanonicalApplicationReceiptStatus =
+  | 'not-applied'
+  | 'staged'
+  | 'approved-pending-commit'
+  | 'committed'
+  | 'partial-commit'
+  | 'failed-or-cancelled'
+  | 'stale-revision';
+
+export interface CanonicalTargetApplicationReceipt {
+  readonly targetId: string;
+  readonly status: CanonicalApplicationReceiptStatus;
+  readonly batchId?: string;
+  readonly appliedLibraryRevision?: number;
+  readonly appliedProposalIds: readonly string[];
+  readonly reason?: string;
+}
 
 export interface SharedReviewTargetEvaluation {
   readonly identity: ReviewTargetIdentity;
@@ -141,9 +190,15 @@ export interface SharedReviewTargetEvaluation {
   readonly modelId: string;
   readonly suitability: SuitabilityAssessment;
   readonly fieldProposals: readonly FieldProposal[];
+  readonly requestedFields?: readonly ReviewFieldKind[];
+  readonly coveredFields?: readonly ReviewFieldKind[];
+  readonly uncoveredFields?: readonly ReviewFieldKind[];
+  readonly isFullyFieldCovered?: boolean;
   readonly hasAnyConflict: boolean;
   readonly isProtected: boolean;
   readonly humanTargetStatus: HumanTargetReviewStatus;
+  readonly canonicalApplicationStatus?: CanonicalApplicationReceiptStatus;
+  readonly appliedLibraryRevision?: number;
   readonly sourceRecommendation?: DiscoverAiGroupRecommendation;
 }
 

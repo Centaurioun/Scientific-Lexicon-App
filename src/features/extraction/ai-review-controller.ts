@@ -187,11 +187,21 @@ export function reduceAiReviewLedger(
     case 'CANCEL_ALL_PENDING_AND_RUNNING': {
       for (let i = 0; i < nextPackets.length; i += 1) {
         const item = nextPackets[i]!;
-        if (item.status === 'pending' || item.status === 'running') {
+        if (item.status === 'running') {
+          // An in-flight packet was already dispatched; cancelling it leaves provider execution uncertain ('unknown')
+          nextPackets[i] = {
+            ...item,
+            status: 'unknown',
+            errorMessage:
+              action.errorMessage ??
+              'Cancelled while in-flight after dispatch (uncertain provider completion).',
+          };
+        } else if (item.status === 'pending') {
+          // Unstarted packets were never dispatched and may be safely resumed later
           nextPackets[i] = {
             ...item,
             status: 'cancelled',
-            errorMessage: action.errorMessage ?? 'Cancelled by user.',
+            errorMessage: action.errorMessage ?? 'Cancelled by user before dispatch.',
           };
         }
       }
@@ -569,15 +579,24 @@ export class DiscoverAiPlanExecutionController {
           };
         }
 
-        const discardRunningPacket = (message: string): AiReviewLedgerState => {
-          if (ledger.plan.packets[packetIdx]?.status !== 'running') {
-            return ledger;
+        const discardRunningPacket = (
+          message: string,
+          cancelRemainingPending = false,
+        ): AiReviewLedgerState => {
+          let cleaned = ledger;
+          if (cleaned.plan.packets[packetIdx]?.status === 'running') {
+            cleaned = reduceAiReviewLedger(cleaned, {
+              type: 'MARK_UNKNOWN',
+              packetIndex: packetIdx,
+              errorMessage: message,
+            });
           }
-          const cleaned = reduceAiReviewLedger(ledger, {
-            type: 'MARK_CANCELLED',
-            packetIndex: packetIdx,
-            errorMessage: message,
-          });
+          if (cancelRemainingPending) {
+            cleaned = reduceAiReviewLedger(cleaned, {
+              type: 'CANCEL_ALL_PENDING_AND_RUNNING',
+              errorMessage: message,
+            });
+          }
           if (!this.disposed && myToken === this.executionToken) {
             ledger = cleaned;
             options.onLedgerUpdate(ledger, summarizeAiReviewLedger(ledger));
@@ -619,11 +638,13 @@ export class DiscoverAiPlanExecutionController {
             }),
           });
         } catch (err) {
-          // If cancelled or superseded, never leave packet in 'running' state
+          // If cancelled while in-flight after dispatch, mark the in-flight packet 'unknown'
+          // and any unstarted pending packets 'cancelled' so the in-flight packet is NOT ordinarily retryable.
           if (runAbortController.signal.aborted) {
             const cancelled = reduceAiReviewLedger(ledger, {
               type: 'CANCEL_ALL_PENDING_AND_RUNNING',
-              errorMessage: 'Cancelled by user.',
+              errorMessage:
+                'Cancelled while in-flight after dispatch (uncertain provider completion).',
             });
             if (!this.disposed && myToken === this.executionToken) {
               ledger = cancelled;
@@ -645,7 +666,7 @@ export class DiscoverAiPlanExecutionController {
           );
           if (!postErrCheck.valid) {
             const cleaned = discardRunningPacket(
-              'Discarded in-flight request after live context changed.',
+              'Discarded in-flight request after live context changed (uncertain provider completion).',
             );
             return {
               status: 'stale-discarded',
@@ -654,26 +675,25 @@ export class DiscoverAiPlanExecutionController {
             };
           }
 
-          // Timeout after request dispatch has uncertain provider outcome -> 'unknown';
-          // client-side pre-response fetch exception -> 'failed'
+          // Any timeout or network exception after fetchFn dispatch has an uncertain provider outcome -> 'unknown'
           const isTimeout =
             (err instanceof Error &&
               (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
             packetTimeout.aborted;
           const errMsg = isTimeout
             ? `Packet ${packetIdx + 1} timed out after dispatch (uncertain provider completion).`
-            : err instanceof Error
-              ? err.message
-              : 'Network connection error.';
+            : `Packet ${packetIdx + 1} interrupted after dispatch (${
+                err instanceof Error ? err.message : 'Network connection error'
+              }; uncertain provider completion).`;
           publish(
             reduceAiReviewLedger(ledger, {
-              type: isTimeout ? 'MARK_UNKNOWN' : 'MARK_FAILED',
+              type: 'MARK_UNKNOWN',
               packetIndex: packetIdx,
               errorMessage: errMsg,
             }),
           );
           options.onErrorMessage?.(
-            `Packet ${packetIdx + 1} of ${ledger.plan.packets.length} failed: ${errMsg}`,
+            `Packet ${packetIdx + 1} of ${ledger.plan.packets.length} outcome uncertain: ${errMsg}`,
           );
           break;
         }
@@ -689,8 +709,9 @@ export class DiscoverAiPlanExecutionController {
         if (!postFetchCheck.valid || runAbortController.signal.aborted) {
           const cleaned = discardRunningPacket(
             runAbortController.signal.aborted
-              ? 'Cancelled by user.'
-              : 'Discarded stale response after live context changed.',
+              ? 'Cancelled while in-flight after dispatch (uncertain provider completion).'
+              : 'Discarded stale response after live context changed (uncertain provider completion).',
+            runAbortController.signal.aborted,
           );
           return {
             status: runAbortController.signal.aborted ? 'cancelled' : 'stale-discarded',

@@ -9,7 +9,7 @@ import type { LibraryLanguageFilter, LookupMode } from '@/application/library';
 import type { TerminologyRetrievalReport } from '@/application/semantic-similarity';
 import { EXPRESSION_ROLES, type ExpressionRole, type LibrarySnapshot } from '@/domain/schema';
 
-export type LexiconPrimaryView = 'concepts' | 'expressions' | 'duplicates' | 'graph';
+export type LexiconPrimaryView = 'concepts' | 'expressions' | 'duplicates' | 'graph' | 'ai-review';
 
 /** Display-only snapshot summary; never reads or mutates persistence. */
 export function LibraryMetrics({ snapshot, duplicateClusterCount }: {
@@ -57,7 +57,7 @@ export function LibraryMetrics({ snapshot, duplicateClusterCount }: {
 export function LibrarySearchToolbar({
   lookupMode, setLookupMode, searchQuery, setSearchQuery,
   languageFilter, setLanguageFilter, roleFilter, setRoleFilter,
-  viewMode, setViewMode, storageUnavailable, duplicateClusterCount, relationCount,
+  viewMode, setViewMode, storageUnavailable, duplicateClusterCount, relationCount, inboxPendingCount = 0,
 }: {
   lookupMode: LookupMode;
   setLookupMode: Dispatch<SetStateAction<LookupMode>>;
@@ -72,8 +72,9 @@ export function LibrarySearchToolbar({
   storageUnavailable: boolean;
   duplicateClusterCount: number;
   relationCount: number;
+  inboxPendingCount?: number;
 }) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <div className="toolbar" style={{ alignItems: 'flex-end' }}>
       <div className="field field-grow">
@@ -204,6 +205,17 @@ export function LibrarySearchToolbar({
           onClick={() => setViewMode('graph')}
         >
           {t('lexicon.b03.relations')} ({relationCount})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          data-testid="lexicon-tab-ai-review"
+          aria-selected={viewMode === 'ai-review'}
+          className="tab-btn"
+          onClick={() => setViewMode('ai-review')}
+        >
+          {locale === 'tr' ? 'AI İnceleme & Gelen Kutusu' : 'Review with AI & Inbox'}
+          {inboxPendingCount > 0 ? ` (${inboxPendingCount})` : ''}
         </button>
       </div>
     </div>

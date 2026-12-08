@@ -5,6 +5,7 @@ import { AiSessionProvider } from '@/features/ai-session/AiSessionProvider';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import { GlobalSearchProvider } from '@/features/global-search/GlobalSearchProvider';
 import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
+import { ReviewInboxProvider } from '@/features/review-inbox/ReviewInboxProvider';
 import { SemanticIndexProvider } from '@/features/semantic-index/SemanticIndexProvider';
 import { isTrustedLoopbackHostEnabled } from '@/server/local-model/loopback-guard';
 
@@ -23,7 +24,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
             <LocalModelProvider loopbackHostEnabled={loopbackHostEnabled}>
               <DocumentContextProvider>
                 <SemanticIndexProvider>
-                  <GlobalSearchProvider>{children}</GlobalSearchProvider>
+                  <ReviewInboxProvider>
+                    <GlobalSearchProvider>{children}</GlobalSearchProvider>
+                  </ReviewInboxProvider>
                 </SemanticIndexProvider>
               </DocumentContextProvider>
             </LocalModelProvider>
