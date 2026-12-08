@@ -2,6 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  computeAiReviewConsentKey,
+  extractOrderedTargetIdsFromPlan,
+  extractPacketContentDigestsFromPlan,
+  validateAiReviewConsentForDispatch,
+  type AiReviewConsentContext,
+} from '@/application/ai-review-consent';
+import {
+  isDiscoverAiPacketPlanFresh,
+  type DiscoverAiMultiPacketPlan,
+} from '@/application/discover-ai-review';
+import type { ReviewGroup } from '@/application/review-groups';
+import {
   buildCoverageIndexFromInbox,
   filterSharedReviewInboxItems,
   projectSharedReviewInbox,
@@ -20,12 +32,14 @@ import {
 import {
   applyBulkFieldDecisionsByKind,
   planSharedReviewCanonicalApplication,
+  reconcileSharedReviewEvaluationsWithPrevious,
   setFieldProposalDecision,
   setSuitabilityDecision,
+  SharedReviewAsyncEvaluationGuard,
   type SharedReviewBatchGroup,
 } from '@/application/shared-terminology-review';
-import type { DiscoverAiMultiPacketPlan } from '@/application/discover-ai-review';
 import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
+import type { ExtractionRun } from '@/domain/extraction';
 import type {
   ReviewInboxPersistenceMode,
   ReviewInboxQueueStatus,
@@ -61,6 +75,7 @@ export interface SavedLexiconAiReviewPanelProps {
   readonly initialSelectionMode?: SavedLexiconSelectionMode;
   readonly disabled: boolean;
   readonly onInspectConcept: (conceptId: string) => void;
+  readonly onReturnToRegister?: () => void;
   readonly onProposeCanonicalBatches: (
     batchGroups: readonly SharedReviewBatchGroup[],
   ) => Promise<void>;
@@ -76,6 +91,35 @@ const FIELD_LABELS: Record<ReviewFieldKind, { en: string; tr: string }> = {
   definition: { en: 'Definition', tr: 'Tanım' },
   relation: { en: 'Relation', tr: 'İlişki' },
   'concept-link': { en: 'Concept Link', tr: 'Kavram Bağlantısı' },
+};
+
+const QUEUE_STATUS_LABELS: Record<string, { en: string; tr: string }> = {
+  ready: { en: 'Ready', tr: 'Hazır' },
+  queued: { en: 'Queued', tr: 'Sırada' },
+  running: { en: 'Running', tr: 'Çalışıyor' },
+  completed: { en: 'Completed', tr: 'Tamamlandı' },
+  failed: { en: 'Failed', tr: 'Başarısız' },
+  'partial-coverage': { en: 'Partial', tr: 'Kısmi' },
+  'unknown-outcome': { en: 'Unknown', tr: 'Belirsiz' },
+  cancelled: { en: 'Cancelled', tr: 'İptal' },
+  outdated: { en: 'Outdated', tr: 'Güncel Değil' },
+  committed: { en: 'Committed', tr: 'Kaydedildi' },
+};
+
+const HUMAN_DECISION_LABELS: Record<HumanFieldDecisionKind, { en: string; tr: string }> = {
+  pending: { en: 'Pending', tr: 'Bekliyor' },
+  accept: { en: 'Accepted', tr: 'Kabul' },
+  edit: { en: 'Edited', tr: 'Düzenlendi' },
+  reject: { en: 'Rejected', tr: 'Reddedildi' },
+  defer: { en: 'Deferred', tr: 'Ertelendi' },
+};
+
+const ABSTENTION_REASON_LABELS: Record<string, { en: string; tr: string }> = {
+  unknown: { en: 'unknown', tr: 'bilinmiyor' },
+  'insufficient-evidence': { en: 'insufficient evidence', tr: 'yetersiz kanıt' },
+  'not-applicable': { en: 'not applicable', tr: 'uygulanamaz' },
+  ambiguous: { en: 'ambiguous', tr: 'belirsiz' },
+  'omitted-by-provider': { en: 'omitted by provider', tr: 'sağlayıcı atladı' },
 };
 
 function downloadJsonFile(filename: string, payload: unknown): void {
@@ -101,6 +145,7 @@ export function SavedLexiconAiReviewPanel({
   initialSelectionMode,
   disabled,
   onInspectConcept,
+  onReturnToRegister,
   onProposeCanonicalBatches,
 }: SavedLexiconAiReviewPanelProps) {
   const { locale } = useUiLocale();
@@ -131,14 +176,17 @@ export function SavedLexiconAiReviewPanel({
   const [deepReview, setDeepReview] = useState<boolean>(false);
   const [refinementInstruction, setRefinementInstruction] = useState<string>('');
 
-  // Provider selection & explicit consent
+  // Provider selection & exact pre-consent bounded packet plan
   const [providerId, setProviderId] = useState<DiscoverAiProviderId>('chatgpt-siwc');
   const [chatgptMode, setChatgptMode] = useState<'chatgpt-plan' | 'api-key'>(
     'chatgpt-plan',
   );
-  const [userConsented, setUserConsented] = useState<boolean>(false);
+  const [consentedKey, setConsentedKey] = useState<string | null>(null);
   const [unknownRetryConsented, setUnknownRetryConsented] = useState<boolean>(false);
   const [activePlan, setActivePlan] = useState<DiscoverAiMultiPacketPlan | null>(null);
+  const [planPreparing, setPlanPreparing] = useState<boolean>(false);
+  const [showPacketInspector, setShowPacketInspector] = useState<boolean>(false);
+  const [inspectedPacketIdx, setInspectedPacketIdx] = useState<number>(0);
   const [ledger, setLedger] = useState<AiReviewLedgerState | null>(null);
   const [isExecuting, setIsExecuting] = useState<boolean>(false);
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -169,7 +217,27 @@ export function SavedLexiconAiReviewPanel({
   if (!controllerRef.current) {
     controllerRef.current = new DiscoverAiPlanExecutionController();
   }
+  const evalGuardRef = useRef<SharedReviewAsyncEvaluationGuard | null>(null);
+  if (!evalGuardRef.current) {
+    evalGuardRef.current = new SharedReviewAsyncEvaluationGuard();
+  }
   const projectionSeqRef = useRef(0);
+  const planRefreshSeqRef = useRef(0);
+  const activeTargetsByConceptIdRef = useRef<
+    ReadonlyMap<string, SavedLexiconReviewTarget>
+  >(new Map());
+  const activeReviewGroupsRef = useRef<readonly ReviewGroup[]>([]);
+
+  useEffect(() => {
+    const controller = controllerRef.current;
+    controller?.activate();
+    return () => {
+      controller?.dispose();
+      evalGuardRef.current?.invalidate();
+      planRefreshSeqRef.current += 1;
+      projectionSeqRef.current += 1;
+    };
+  }, []);
 
   // Sync selectionMode when user clicks "Review Selected with AI" from ConceptRegister
   useEffect(() => {
@@ -194,28 +262,6 @@ export function SavedLexiconAiReviewPanel({
       }
     });
   }, [snapshot, inbox]);
-
-  // Invalidate outbound consent whenever scope, objective, fields, provider, model, or snapshot changes
-  useEffect(() => {
-    setUserConsented(false);
-    setUnknownRetryConsented(false);
-  }, [
-    snapshot.libraryGeneration,
-    snapshot.libraryRevision,
-    selectionMode,
-    countLimit,
-    useAllCount,
-    excludeAlreadyCovered,
-    objective,
-    requestedFields,
-    deepReview,
-    refinementInstruction,
-    providerId,
-    chatgptMode,
-    aiSession.localChatgptAccountRef,
-    aiSession.localChatgptCredentialEpoch,
-    aiSession.localChatgptSelectedModelId,
-  ]);
 
   const evaluations = useMemo(
     () => inbox?.evaluations ?? [],
@@ -416,6 +462,267 @@ export function SavedLexiconAiReviewPanel({
     locale,
   ]);
 
+  const effectiveConnectionMode: 'chatgpt-plan' | 'api-key' | 'local-only' =
+    providerId === 'chatgpt-siwc'
+      ? chatgptMode
+      : providerId === 'manual-packet'
+        ? 'local-only'
+        : 'api-key';
+
+  const orderedSelectedTargetIds = useMemo(
+    () => scopeSnapshot.selectedTargets.map((t) => t.conceptId),
+    [scopeSnapshot.selectedTargets],
+  );
+
+  const selectedTargetsFingerprint = useMemo(
+    () =>
+      scopeSnapshot.selectedTargets
+        .map((t) => `${t.conceptId}@${t.conceptRevision}:${t.relevantContentDigest}`)
+        .join('|'),
+    [scopeSnapshot.selectedTargets],
+  );
+
+  const requestedFieldsKey = useMemo(
+    () => [...requestedFields].sort().join(','),
+    [requestedFields],
+  );
+
+  const liveScopeKey = useMemo(() => {
+    if (providerId === 'chatgpt-siwc' && chatgptMode === 'chatgpt-plan') {
+      return `chatgpt-plan:${aiSession.localChatgptAccountRef ?? 'no-account'}:${aiSession.localChatgptCredentialEpoch ?? 0}`;
+    }
+    return `${providerId}:${effectiveConnectionMode}:${aiSession.sessionEpoch}`;
+  }, [
+    providerId,
+    chatgptMode,
+    effectiveConnectionMode,
+    aiSession.localChatgptAccountRef,
+    aiSession.localChatgptCredentialEpoch,
+    aiSession.sessionEpoch,
+  ]);
+
+  // G02-F02: Continuously current live execution identity ref (never a frozen closure!)
+  const liveRunId = `saved-lexicon:${snapshot.libraryGeneration}:rev-${snapshot.libraryRevision}`;
+  const liveSyntheticRun: ExtractionRun = useMemo(
+    () => ({
+      id: liveRunId,
+      text: '',
+      algorithmVersion: 'saved-lexicon-review-v1',
+      libraryGeneration: snapshot.libraryGeneration,
+      libraryRevision: snapshot.libraryRevision,
+      occurrences: [],
+    }),
+    [liveRunId, snapshot.libraryGeneration, snapshot.libraryRevision],
+  );
+
+  const liveIdentityRef = useRef<AiReviewLiveIdentity>({
+    run: liveSyntheticRun,
+    groups: activeReviewGroupsRef.current,
+    snapshot,
+    providerId,
+    connectionMode:
+      effectiveConnectionMode === 'local-only' ? undefined : effectiveConnectionMode,
+    modelId: providerCapability.modelId || 'default',
+    refinementInstruction,
+    reviewObjective: objective,
+    deepReview,
+    scopeKey: liveScopeKey,
+    sessionEpoch: aiSession.sessionEpoch,
+    orderedTargetIds: orderedSelectedTargetIds,
+    providerReady: providerCapability.ready,
+  });
+
+  liveIdentityRef.current = {
+    run: liveSyntheticRun,
+    groups: activeReviewGroupsRef.current,
+    snapshot,
+    providerId,
+    connectionMode:
+      effectiveConnectionMode === 'local-only' ? undefined : effectiveConnectionMode,
+    modelId: providerCapability.modelId || 'default',
+    refinementInstruction,
+    reviewObjective: objective,
+    deepReview,
+    scopeKey: liveScopeKey,
+    sessionEpoch: aiSession.sessionEpoch,
+    orderedTargetIds: orderedSelectedTargetIds,
+    providerReady: providerCapability.ready,
+  };
+
+  // G02-F01: Prepare the exact bounded packet plan BEFORE requesting consent,
+  // and abort any in-flight execution when relevant inputs change.
+  const refreshPreparedPacketPlan = useCallback(async () => {
+    const seq = ++planRefreshSeqRef.current;
+    controllerRef.current?.invalidateAndAbort();
+    evalGuardRef.current?.invalidate();
+    setIsExecuting(false);
+    setConsentedKey(null);
+    setUnknownRetryConsented(false);
+
+    if (scopeSnapshot.selectedTargets.length === 0) {
+      activeTargetsByConceptIdRef.current = new Map();
+      activeReviewGroupsRef.current = [];
+      setActivePlan(null);
+      setLedger(null);
+      setInspectedPacketIdx(0);
+      setPlanPreparing(false);
+      return null;
+    }
+
+    setPlanPreparing(true);
+    try {
+      const built = await buildSavedLexiconAiReviewPacketPlan({
+        targets: scopeSnapshot.selectedTargets,
+        snapshot,
+        providerId,
+        connectionMode: effectiveConnectionMode,
+        modelId: providerCapability.modelId || undefined,
+        reviewObjective: objective,
+        requestedFields,
+        deepReview,
+        refinementInstruction,
+      });
+      if (seq !== planRefreshSeqRef.current) {
+        return null;
+      }
+      activeTargetsByConceptIdRef.current = built.targetsByConceptId;
+      activeReviewGroupsRef.current = built.reviewGroups;
+      liveIdentityRef.current = {
+        ...liveIdentityRef.current,
+        groups: built.reviewGroups,
+        modelId: built.plan.modelId,
+      };
+      setActivePlan(built.plan);
+      setLedger(createInitialAiReviewLedger(built.plan));
+      setInspectedPacketIdx(0);
+      return built;
+    } catch (err) {
+      if (seq !== planRefreshSeqRef.current) return null;
+      setActivePlan(null);
+      setLedger(null);
+      setReviewError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to prepare bounded Saved Lexicon outbound packet plan.',
+      );
+      return null;
+    } finally {
+      if (seq === planRefreshSeqRef.current) {
+        setPlanPreparing(false);
+      }
+    }
+  }, [
+    scopeSnapshot.selectedTargets,
+    snapshot,
+    providerId,
+    effectiveConnectionMode,
+    providerCapability.modelId,
+    objective,
+    requestedFields,
+    deepReview,
+    refinementInstruction,
+  ]);
+
+  useEffect(() => {
+    void refreshPreparedPacketPlan();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    snapshot.libraryGeneration,
+    snapshot.libraryRevision,
+    selectedTargetsFingerprint,
+    objective,
+    requestedFieldsKey,
+    deepReview,
+    refinementInstruction,
+    providerId,
+    effectiveConnectionMode,
+    providerCapability.modelId,
+  ]);
+
+  // Abort in-flight execution & invalidate consent on session/account/disconnect changes
+  useEffect(() => {
+    controllerRef.current?.invalidateAndAbort();
+    evalGuardRef.current?.invalidate();
+    setIsExecuting(false);
+    setConsentedKey(null);
+    setUnknownRetryConsented(false);
+  }, [
+    aiSession.sessionEpoch,
+    aiSession.localChatgptAccountRef,
+    aiSession.localChatgptCredentialEpoch,
+    providerCapability.ready,
+  ]);
+
+  // G02-F01: Shared exact outbound consent binding matching Discover's consent architecture
+  const activeConsentContext = useMemo<AiReviewConsentContext | null>(() => {
+    if (!activePlan) return null;
+    const accountId =
+      providerId === 'chatgpt-siwc' && chatgptMode === 'chatgpt-plan'
+        ? (aiSession.localChatgptAccountRef ?? 'no-account')
+        : '';
+    const credEpoch =
+      providerId === 'chatgpt-siwc' && chatgptMode === 'chatgpt-plan'
+        ? (aiSession.localChatgptCredentialEpoch ?? 0)
+        : 0;
+    return {
+      sourceKind: 'saved-lexicon',
+      planDigest: activePlan.planDigest,
+      packetContentDigests: extractPacketContentDigestsFromPlan(activePlan),
+      orderedTargetIds: extractOrderedTargetIdsFromPlan(activePlan),
+      requestedFields: objective === 'assessment-only' ? [] : requestedFields,
+      objective,
+      deepReview,
+      customInstruction: refinementInstruction,
+      provider: providerId,
+      model: activePlan.modelId,
+      connectionMode: effectiveConnectionMode,
+      accountIdentifier: accountId,
+      credentialEpoch: credEpoch,
+      sessionEpoch: aiSession.sessionEpoch,
+      sourceFingerprint: `${activePlan.runId}:${activePlan.sourceTextDigest}`,
+      libraryGeneration: snapshot.libraryGeneration,
+      libraryRevision: snapshot.libraryRevision,
+    };
+  }, [
+    activePlan,
+    providerId,
+    chatgptMode,
+    effectiveConnectionMode,
+    aiSession.localChatgptAccountRef,
+    aiSession.localChatgptCredentialEpoch,
+    aiSession.sessionEpoch,
+    objective,
+    requestedFields,
+    deepReview,
+    refinementInstruction,
+    snapshot.libraryGeneration,
+    snapshot.libraryRevision,
+  ]);
+
+  const activeConsentKey = useMemo(() => {
+    if (!activeConsentContext) return null;
+    return computeAiReviewConsentKey(activeConsentContext);
+  }, [activeConsentContext]);
+
+  const userConsented =
+    activeConsentKey !== null && consentedKey === activeConsentKey;
+
+  const setUserConsented = (checked: boolean) => {
+    if (checked && activeConsentKey) {
+      setConsentedKey(activeConsentKey);
+    } else {
+      setConsentedKey(null);
+      setUnknownRetryConsented(false);
+    }
+  };
+
+  const safeInspectedPacketIdx =
+    activePlan && activePlan.packets.length > 0
+      ? Math.min(inspectedPacketIdx, activePlan.packets.length - 1)
+      : 0;
+  const inspectedPacketItem =
+    activePlan?.packets[safeInspectedPacketIdx] ?? null;
+
   const handleRunLocalDeterministicCheck = useCallback(async () => {
     if (scopeSnapshot.selectedTargets.length === 0) {
       setReviewError(
@@ -427,60 +734,51 @@ export function SavedLexiconAiReviewPanel({
     }
     setReviewError(null);
     setReviewNotice(null);
+    const evalToken = evalGuardRef.current!.begin();
+    const capturedGen = snapshot.libraryGeneration;
+    const capturedRev = snapshot.libraryRevision;
+    const capturedObjective = objective;
     const built = await runLocalSavedLexiconReview({
       targets: scopeSnapshot.selectedTargets,
       snapshot,
       objective,
       requestedFields,
     });
+    if (
+      !evalGuardRef.current?.isCurrent(evalToken) ||
+      liveIdentityRef.current.snapshot.libraryGeneration !== capturedGen ||
+      liveIdentityRef.current.snapshot.libraryRevision !== capturedRev ||
+      liveIdentityRef.current.reviewObjective !== capturedObjective
+    ) {
+      return;
+    }
+    const reconciled = reconcileSharedReviewEvaluationsWithPrevious(
+      evaluations,
+      built,
+      {
+        currentLibraryGeneration: capturedGen,
+        currentLibraryRevision: capturedRev,
+        currentObjective: objective,
+      },
+    );
     if (inbox) {
       await inbox.upsertEvaluations({
-        evaluations: built,
+        evaluations: reconciled,
         queueStatus: 'completed',
       });
     }
     setReviewNotice(
       locale === 'tr'
-        ? `${built.length} kayıtlı kavram için yerel deterministik eksik alan analizi tamamlandı (0 ağ isteği).`
-        : `Completed local deterministic missing-field check for ${built.length} saved concept(s) (0 network requests).`,
+        ? `${reconciled.length} kayıtlı kavram için yerel deterministik eksik alan analizi tamamlandı (0 ağ isteği).`
+        : `Completed local deterministic missing-field check for ${reconciled.length} saved concept(s) (0 network requests).`,
     );
-  }, [scopeSnapshot.selectedTargets, snapshot, objective, requestedFields, inbox, locale]);
-
-  const handlePreparePlan = useCallback(async () => {
-    if (scopeSnapshot.selectedTargets.length === 0) {
-      setReviewError(
-        locale === 'tr'
-          ? 'Paket oluşturmak için en az bir uygun kavram seçin.'
-          : 'Select at least one eligible concept to prepare review packets.',
-      );
-      return null;
-    }
-    setReviewError(null);
-    const built = await buildSavedLexiconAiReviewPacketPlan({
-      targets: scopeSnapshot.selectedTargets,
-      snapshot,
-      providerId,
-      connectionMode:
-        providerId === 'chatgpt-siwc' ? chatgptMode : providerId === 'manual-packet' ? 'local-only' : 'api-key',
-      modelId: providerCapability.modelId || undefined,
-      reviewObjective: objective,
-      requestedFields,
-      deepReview,
-      refinementInstruction,
-    });
-    setActivePlan(built.plan);
-    setLedger(createInitialAiReviewLedger(built.plan));
-    return built;
   }, [
     scopeSnapshot.selectedTargets,
     snapshot,
-    providerId,
-    chatgptMode,
-    providerCapability.modelId,
     objective,
     requestedFields,
-    deepReview,
-    refinementInstruction,
+    evaluations,
+    inbox,
     locale,
   ]);
 
@@ -496,14 +794,24 @@ export function SavedLexiconAiReviewPanel({
         setReviewError(providerCapability.reason || 'Selected provider is not ready.');
         return;
       }
-      if (!userConsented) {
+
+      // G02-F01: Validate exact pre-consent binding to the ALREADY prepared packet plan.
+      // NEVER silently rebuild or replace an authorized payload immediately before dispatch.
+      const consentCheck = validateAiReviewConsentForDispatch({
+        consentedKey,
+        activePlan,
+        context: activeConsentContext,
+      });
+      if (!consentCheck.valid || !activePlan) {
         setReviewError(
-          locale === 'tr'
-            ? 'Dış AI sağlayıcısına göndermeden önce açık onayı işaretleyin.'
-            : 'Check the explicit outbound consent box before sending saved Lexicon packets.',
+          consentCheck.reason ??
+            (locale === 'tr'
+              ? 'Göndermeden önce hazırlanan tam paket planını inceleyip açık onayı işaretleyin.'
+              : 'Inspect the prepared exact packet plan and check explicit outbound consent before sending.'),
         );
         return;
       }
+
       if (mode === 'retry-unknown-consented' && !unknownRetryConsented) {
         setReviewError(
           locale === 'tr'
@@ -513,71 +821,83 @@ export function SavedLexiconAiReviewPanel({
         return;
       }
 
+      const planToRun = activePlan;
+      const liveNow = liveIdentityRef.current;
+      if (
+        !isDiscoverAiPacketPlanFresh({
+          plan: planToRun,
+          run: liveNow.run,
+          snapshot: liveNow.snapshot,
+          providerId: liveNow.providerId,
+          connectionMode: liveNow.connectionMode,
+          modelId: liveNow.modelId,
+          refinementInstruction: liveNow.refinementInstruction,
+          reviewObjective: liveNow.reviewObjective,
+          deepReview: liveNow.deepReview,
+          totalEligibleGroups: liveNow.groups.length,
+          expectedOrderedTargetIds: liveNow.orderedTargetIds,
+        })
+      ) {
+        await refreshPreparedPacketPlan();
+        setReviewError(
+          locale === 'tr'
+            ? 'Sözlük, seçim, hedef veya sağlayıcı durumu değişti. Güncel paket planını yeniden inceleyip onaylayın.'
+            : 'Lexicon, selection, objective, or provider state changed since the plan was prepared. Re-inspect and re-authorize the updated packet plan.',
+        );
+        return;
+      }
+
       setReviewError(null);
       setReviewNotice(null);
 
-      let planToRun = activePlan;
-      let targetsByConceptId = new Map(
-        scopeSnapshot.selectedTargets.map((t) => [t.conceptId, t]),
-      );
-      let reviewGroups: readonly import('@/application/review-groups').ReviewGroup[] = [];
+      // Preserve existing completed packets on resume/retry for the same authorized planDigest
+      const initialLedger =
+        ledger && ledger.plan.planDigest === planToRun.planDigest
+          ? ledger
+          : createInitialAiReviewLedger(planToRun);
 
-      if (!planToRun || mode === 'start-or-resume') {
-        const prepared = await handlePreparePlan();
-        if (!prepared) return;
-        planToRun = prepared.plan;
-        targetsByConceptId = new Map(prepared.targetsByConceptId);
-        reviewGroups = prepared.reviewGroups;
-      } else {
-        reviewGroups = scopeSnapshot.selectedTargets.map((target) => ({
-          key: target.conceptId,
-          scopeId: planToRun!.runId,
-          familyKind: 'exact' as const,
-          normalizedSurface: target.displaySurface.toLowerCase(),
-          displaySurface: target.displaySurface,
-          occurrenceCount: 1,
-          firstStart: 0,
-          firstEnd: 0,
-          variants: [],
-          states: ['known-form'] as const,
-          countsByState: { 'known-form': 1 },
-          hasMixedState: false,
-          hasMixedAssociations: false,
-          subgroups: [],
-          occurrences: [],
-          primaryRankedCandidate: null,
-          primaryRankIndex: null,
-        }));
-      }
-
-      const initialLedger = ledger && ledger.plan.planDigest === planToRun.planDigest
-        ? ledger
-        : createInitialAiReviewLedger(planToRun);
-
-      const syntheticRun: import('@/domain/extraction').ExtractionRun = {
-        id: planToRun.runId,
-        text: '',
-        algorithmVersion: 'saved-lexicon-review-v1',
-        libraryGeneration: snapshot.libraryGeneration,
-        libraryRevision: snapshot.libraryRevision,
-        occurrences: [],
-      };
-
-      const scopeKey = `${aiSession.localChatgptAccountRef ?? 'api'}:${aiSession.localChatgptCredentialEpoch ?? aiSession.sessionEpoch}`;
-      const liveIdentity: AiReviewLiveIdentity = {
-        run: syntheticRun,
-        groups: reviewGroups,
-        snapshot,
-        providerId,
-        modelId: planToRun.modelId,
-        refinementInstruction,
-        reviewObjective: objective,
-        deepReview,
-        scopeKey,
-        sessionEpoch: aiSession.sessionEpoch,
-      };
+      const capturedScopeKey = liveNow.scopeKey;
+      const capturedSessionEpoch = liveNow.sessionEpoch;
+      const capturedPlanDigest = planToRun.planDigest;
+      const capturedGen = snapshot.libraryGeneration;
+      const capturedRev = snapshot.libraryRevision;
+      const capturedOrderedIds = [...orderedSelectedTargetIds];
+      const targetsByConceptId = activeTargetsByConceptIdRef.current;
+      const evalToken = evalGuardRef.current!.begin();
 
       const authHeaders = buildCallerAuthHeaders(aiSession.callerAccessToken);
+
+      const isStillLiveForPublication = (): boolean => {
+        if (!evalGuardRef.current?.isCurrent(evalToken)) return false;
+        const cur = liveIdentityRef.current;
+        if (cur.providerReady === false) return false;
+        if (cur.scopeKey !== capturedScopeKey) return false;
+        if (cur.sessionEpoch !== capturedSessionEpoch) return false;
+        if (cur.snapshot.libraryGeneration !== capturedGen) return false;
+        if (cur.snapshot.libraryRevision !== capturedRev) return false;
+        if (
+          !cur.orderedTargetIds ||
+          cur.orderedTargetIds.length !== capturedOrderedIds.length ||
+          cur.orderedTargetIds.some((id, idx) => id !== capturedOrderedIds[idx])
+        ) {
+          return false;
+        }
+        return isDiscoverAiPacketPlanFresh({
+          plan: planToRun,
+          run: cur.run,
+          snapshot: cur.snapshot,
+          providerId: cur.providerId,
+          connectionMode: cur.connectionMode,
+          modelId: cur.modelId,
+          refinementInstruction: cur.refinementInstruction,
+          reviewObjective: cur.reviewObjective,
+          deepReview: cur.deepReview,
+          totalEligibleGroups: cur.groups.length,
+          maxGroupsPerPacket:
+            cur.maxGroupsPerPacket ?? planToRun.effectiveMaxGroupsPerPacket,
+          expectedOrderedTargetIds: cur.orderedTargetIds,
+        });
+      };
 
       setIsExecuting(true);
       try {
@@ -591,22 +911,43 @@ export function SavedLexiconAiReviewPanel({
             providerId === 'chatgpt-siwc' ? chatgptMode : undefined,
           chatgptAccountRef: aiSession.localChatgptAccountRef,
           chatgptCredentialEpoch: aiSession.localChatgptCredentialEpoch,
-          getLiveIdentity: () => liveIdentity,
-          expectedScopeKey: scopeKey,
-          expectedSessionEpoch: aiSession.sessionEpoch,
+          getLiveIdentity: () => liveIdentityRef.current,
+          expectedScopeKey: capturedScopeKey,
+          expectedSessionEpoch: capturedSessionEpoch,
           userConsented: true,
           explicitUnknownRetryConsented:
             mode === 'retry-unknown-consented' && unknownRetryConsented,
           onLedgerUpdate: (next) => {
-            setLedger(next);
+            if (isStillLiveForPublication()) {
+              setLedger(next);
+            }
           },
           onErrorMessage: (msg) => {
-            setReviewError(msg);
+            if (isStillLiveForPublication()) {
+              setReviewError(msg);
+            }
           },
         });
+
+        if (mode === 'retry-unknown-consented') {
+          setUnknownRetryConsented(false);
+        }
+
+        if (
+          outcome.status === 'stale-discarded' ||
+          !isStillLiveForPublication()
+        ) {
+          setReviewError(
+            locale === 'tr'
+              ? 'İstek sürerken sözlük, seçim, hesap veya sağlayıcı durumu değişti. Eski yanıt güvenli biçimde yoksayıldı.'
+              : 'Lexicon, selection, account, or provider state changed while the request was in flight. Stale output was safely discarded.',
+          );
+          return;
+        }
+
         setLedger(outcome.ledger);
 
-        // Ground completed packets into SharedReviewTargetEvaluations
+        // Ground completed packets into SharedReviewTargetEvaluations, checking freshness after each async step
         const allEvaluations: SharedReviewTargetEvaluation[] = [];
         for (const pkt of outcome.ledger.plan.packets) {
           if (pkt.status !== 'completed' || !pkt.evaluated) continue;
@@ -624,12 +965,37 @@ export function SavedLexiconAiReviewPanel({
             providerId,
             modelId: planToRun.modelId,
           });
+          if (!isStillLiveForPublication()) {
+            setReviewError(
+              locale === 'tr'
+                ? 'Yanıt değerlendirilirken bağlam değişti; eski sonuç Gelen Kutusuna yayınlanmadı.'
+                : 'Context changed while grounding responses; obsolete results were discarded before Inbox publication.',
+            );
+            return;
+          }
           allEvaluations.push(...built);
         }
 
+        // Final freshness check immediately before Inbox publication & persistence
+        if (
+          !isStillLiveForPublication() ||
+          planToRun.planDigest !== capturedPlanDigest
+        ) {
+          return;
+        }
+
         if (allEvaluations.length > 0 && inbox) {
+          const reconciled = reconcileSharedReviewEvaluationsWithPrevious(
+            evaluations,
+            allEvaluations,
+            {
+              currentLibraryGeneration: capturedGen,
+              currentLibraryRevision: capturedRev,
+              currentObjective: objective,
+            },
+          );
           await inbox.upsertEvaluations({
-            evaluations: allEvaluations,
+            evaluations: reconciled,
             queueStatus: 'completed',
           });
           aiSession.markProviderSuccess(providerId);
@@ -651,29 +1017,34 @@ export function SavedLexiconAiReviewPanel({
             : `Queue finished: ${completedCount}/${totalCount} packet(s) completed, ${failedCount} failed, ${unknownCount} unknown.`,
         );
       } catch (err) {
-        setReviewError(
-          err instanceof Error ? err.message : 'Unexpected review queue error.',
-        );
+        if (isStillLiveForPublication()) {
+          setReviewError(
+            err instanceof Error ? err.message : 'Unexpected review queue error.',
+          );
+        }
       } finally {
-        setIsExecuting(false);
+        if (evalGuardRef.current?.isCurrent(evalToken)) {
+          setIsExecuting(false);
+        }
       }
     },
     [
       providerCapability,
-      userConsented,
-      unknownRetryConsented,
+      consentedKey,
       activePlan,
-      scopeSnapshot.selectedTargets,
+      activeConsentContext,
+      unknownRetryConsented,
       ledger,
       snapshot,
+      orderedSelectedTargetIds,
       aiSession,
       providerId,
       chatgptMode,
-      refinementInstruction,
       objective,
       deepReview,
       requestedFields,
-      handlePreparePlan,
+      evaluations,
+      refreshPreparedPacketPlan,
       inbox,
       locale,
     ],
@@ -830,7 +1201,19 @@ export function SavedLexiconAiReviewPanel({
               : 'Review saved Lexicon concepts field-by-field without requiring an original Discover document. Existing values and protected assertions stay intact; all canonical commits require explicit approval.'}
           </p>
         </div>
-        <div className="row-inline" style={{ gap: '0.4rem' }}>
+        <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
+          {onReturnToRegister && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="saved-review-return-register-btn"
+              onClick={onReturnToRegister}
+            >
+              {locale === 'tr'
+                ? '← Kavram Kayıt Defterine Dön'
+                : '← Return to Concept Register'}
+            </button>
+          )}
           <span className="tag" data-testid="saved-review-eligible-badge">
             {targetsLoading
               ? locale === 'tr'
@@ -1158,109 +1541,197 @@ export function SavedLexiconAiReviewPanel({
         )}
 
         {providerId !== 'manual-packet' && (
-          <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <label className="row-inline small" style={{ gap: '0.35rem' }}>
-              <input
-                type="checkbox"
-                data-testid="saved-review-consent-checkbox"
-                checked={userConsented}
-                onChange={(e) => setUserConsented(e.target.checked)}
-              />
-              {locale === 'tr'
-                ? `Açık Onay: ${scopeSnapshot.selectedTargets.length} kayıtlı kavram özetini (${objective}) seçili sağlayıcıya göndermeyi onaylıyorum (ham belge gönderilmez).`
-                : `Explicit Consent: I authorize sending ${scopeSnapshot.selectedTargets.length} minimized saved concept summary(ies) (${objective}) to ${providerCapability.label} (no raw manuscripts sent).`}
-            </label>
-
-            <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                data-testid="saved-review-run-ai-btn"
-                disabled={
-                  disabled ||
-                  isExecuting ||
-                  !userConsented ||
-                  !providerCapability.ready ||
-                  scopeSnapshot.selectedTargets.length === 0
-                }
-                onClick={() => void executeProviderQueue('start-or-resume')}
-              >
-                {isExecuting
+          <div className="stack-xs">
+            <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <label className="row-inline small" style={{ gap: '0.35rem' }}>
+                <input
+                  type="checkbox"
+                  data-testid="saved-review-consent-checkbox"
+                  disabled={planPreparing || !activePlan || activePlan.packets.length === 0}
+                  checked={userConsented}
+                  onChange={(e) => setUserConsented(e.target.checked)}
+                />
+                {planPreparing
                   ? locale === 'tr'
-                    ? 'İnceleniyor...'
-                    : 'Running Queue...'
-                  : locale === 'tr'
-                    ? `AI ile İncele (${scopeSnapshot.selectedTargets.length})`
-                    : `Review with AI (${scopeSnapshot.selectedTargets.length})`}
-              </button>
+                    ? 'Gönderim paketi planı hazırlanıyor...'
+                    : 'Preparing exact outbound packet plan...'
+                  : activePlan
+                    ? locale === 'tr'
+                      ? `Açık Onay: ${activePlan.totalEligibleGroups} kayıtlı kavram özetini (${activePlan.packets.length} paket · ${(activePlan.totalByteLength / 1024).toFixed(1)} KiB · Plan ${activePlan.planDigest.slice(0, 10)}…) ${providerCapability.label} sağlayıcısına göndermeyi onaylıyorum (ham belge gönderilmez).`
+                      : `Explicit Consent: I authorize sending ${activePlan.totalEligibleGroups} minimized saved concept summary(ies) (${activePlan.packets.length} packet(s) · ${(activePlan.totalByteLength / 1024).toFixed(1)} KiB · Plan ${activePlan.planDigest.slice(0, 10)}…) to ${providerCapability.label} (no raw manuscripts sent).`
+                    : locale === 'tr'
+                      ? 'Önce en az bir uygun kavram seçin.'
+                      : 'Select at least one eligible concept to prepare an outbound packet plan.'}
+              </label>
 
-              {isExecuting && (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => controllerRef.current?.pauseAfterCurrentPacket()}
-                  >
-                    {locale === 'tr' ? 'Mevcut Paketten Sonra Duraklat' : 'Pause After Packet'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      controllerRef.current?.invalidateAndAbort();
-                      setLedger((prev: AiReviewLedgerState | null) =>
-                        prev
-                          ? reduceAiReviewLedger(prev, {
-                              type: 'CANCEL_ALL_PENDING_AND_RUNNING',
-                              errorMessage: 'Cancelled by user.',
-                            })
-                          : prev,
-                      );
-                    }}
-                  >
-                    {locale === 'tr' ? 'İptal Et' : 'Cancel'}
-                  </button>
-                </>
-              )}
-
-              {!isExecuting && ledgerSummary && ledgerSummary.failedGroups > 0 && (
+              <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="btn btn-sm"
-                  disabled={!userConsented}
-                  onClick={() => void executeProviderQueue('retry-failed')}
+                  data-testid="saved-review-toggle-packet-inspector-btn"
+                  disabled={!activePlan || activePlan.packets.length === 0}
+                  onClick={() => setShowPacketInspector((v) => !v)}
                 >
-                  {locale === 'tr'
-                    ? `Başarısızları Yinele (${ledgerSummary.failedGroups})`
-                    : `Retry Failed (${ledgerSummary.failedGroups})`}
+                  {showPacketInspector && activePlan && activePlan.packets.length > 0
+                    ? locale === 'tr'
+                      ? 'Gönderim Paketini Gizle'
+                      : 'Hide Outbound Payload'
+                    : locale === 'tr'
+                      ? 'Tam Gönderim Paketini İncele'
+                      : 'Inspect Exact Outbound Payload'}
                 </button>
-              )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  data-testid="saved-review-run-ai-btn"
+                  disabled={
+                    disabled ||
+                    isExecuting ||
+                    planPreparing ||
+                    !activePlan ||
+                    !userConsented ||
+                    !providerCapability.ready ||
+                    scopeSnapshot.selectedTargets.length === 0
+                  }
+                  onClick={() => void executeProviderQueue('start-or-resume')}
+                >
+                  {isExecuting
+                    ? locale === 'tr'
+                      ? 'İnceleniyor...'
+                      : 'Running Queue...'
+                    : locale === 'tr'
+                      ? `AI ile İncele (${scopeSnapshot.selectedTargets.length})`
+                      : `Review with AI (${scopeSnapshot.selectedTargets.length})`}
+                </button>
 
-              {!isExecuting && ledgerSummary && ledgerSummary.unknownGroups > 0 && (
-                <div className="row-inline" style={{ gap: '0.35rem' }}>
-                  <label className="row-inline small" style={{ gap: '0.25rem' }}>
-                    <input
-                      type="checkbox"
-                      checked={unknownRetryConsented}
-                      onChange={(e) => setUnknownRetryConsented(e.target.checked)}
-                    />
-                    {locale === 'tr'
-                      ? 'Tekrar kota tüketimini onaylıyorum'
-                      : 'Acknowledge possible repeated usage'}
-                  </label>
+                {isExecuting && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => controllerRef.current?.pauseAfterCurrentPacket()}
+                    >
+                      {locale === 'tr' ? 'Mevcut Paketten Sonra Duraklat' : 'Pause After Packet'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        controllerRef.current?.invalidateAndAbort();
+                        setLedger((prev: AiReviewLedgerState | null) =>
+                          prev
+                            ? reduceAiReviewLedger(prev, {
+                                type: 'CANCEL_ALL_PENDING_AND_RUNNING',
+                                errorMessage: 'Cancelled by user.',
+                              })
+                            : prev,
+                        );
+                      }}
+                    >
+                      {locale === 'tr' ? 'İptal Et' : 'Cancel'}
+                    </button>
+                  </>
+                )}
+
+                {!isExecuting && ledgerSummary && ledgerSummary.pendingGroups > 0 && ledgerSummary.reviewedGroups > 0 && (
                   <button
                     type="button"
                     className="btn btn-sm"
-                    disabled={!userConsented || !unknownRetryConsented}
-                    onClick={() => void executeProviderQueue('retry-unknown-consented')}
+                    data-testid="saved-review-continue-remaining-btn"
+                    disabled={!userConsented || !providerCapability.ready}
+                    onClick={() => void executeProviderQueue('continue-remaining')}
                   >
                     {locale === 'tr'
-                      ? `Belirsizleri Yeniden Dene (${ledgerSummary.unknownGroups})`
-                      : `Retry Unknown (${ledgerSummary.unknownGroups})`}
+                      ? `Kalanlara Devam Et (${ledgerSummary.pendingGroups})`
+                      : `Continue Remaining (${ledgerSummary.pendingGroups})`}
                   </button>
-                </div>
-              )}
+                )}
+
+                {!isExecuting && ledgerSummary && ledgerSummary.failedGroups > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="saved-review-retry-failed-btn"
+                    disabled={!userConsented || !providerCapability.ready}
+                    onClick={() => void executeProviderQueue('retry-failed')}
+                  >
+                    {locale === 'tr'
+                      ? `Başarısızları Yinele (${ledgerSummary.failedGroups})`
+                      : `Retry Failed (${ledgerSummary.failedGroups})`}
+                  </button>
+                )}
+
+                {!isExecuting && ledgerSummary && ledgerSummary.unknownGroups > 0 && (
+                  <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
+                    <label className="row-inline small" style={{ gap: '0.25rem' }}>
+                      <input
+                        type="checkbox"
+                        data-testid="saved-review-unknown-retry-consent"
+                        checked={unknownRetryConsented}
+                        onChange={(e) => setUnknownRetryConsented(e.target.checked)}
+                      />
+                      {locale === 'tr'
+                        ? 'Tekrar kota tüketimini onaylıyorum'
+                        : 'Acknowledge possible repeated usage'}
+                    </label>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      data-testid="saved-review-retry-unknown-btn"
+                      disabled={!userConsented || !unknownRetryConsented || !providerCapability.ready}
+                      onClick={() => void executeProviderQueue('retry-unknown-consented')}
+                    >
+                      {locale === 'tr'
+                        ? `Belirsizleri Yeniden Dene (${ledgerSummary.unknownGroups})`
+                        : `Retry Unknown (${ledgerSummary.unknownGroups})`}
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
+
+            {showPacketInspector && activePlan && inspectedPacketItem && (
+              <div
+                className="collapsible-drawer stack-xs"
+                data-testid="saved-review-packet-inspector"
+              >
+                <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
+                  <span className="small">
+                    <strong>
+                      {locale === 'tr'
+                        ? 'Gönderilecek Tam Seri Hale Getirilmiş Paket'
+                        : 'Exact Serialized Outbound Packet'}
+                    </strong>{' '}
+                    &middot; Plan <code className="mono">{activePlan.planDigest.slice(0, 12)}…</code> &middot;{' '}
+                    Digest <code className="mono">{(inspectedPacketItem.serializedContentDigest ?? inspectedPacketItem.packet.packetDigest).slice(0, 12)}…</code> &middot;{' '}
+                    {(inspectedPacketItem.byteLength / 1024).toFixed(1)} KiB
+                  </span>
+                  {activePlan.packets.length > 1 && (
+                    <select
+                      className="select"
+                      data-testid="saved-review-packet-inspector-select"
+                      value={safeInspectedPacketIdx}
+                      onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
+                    >
+                      {activePlan.packets.map((pkt, idx) => (
+                        <option key={pkt.packet.packetDigest} value={idx}>
+                          {locale === 'tr'
+                            ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} kavram)`
+                            : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} concepts)`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+                <textarea
+                  readOnly
+                  className="textarea mono"
+                  data-testid="saved-review-packet-inspector-json"
+                  rows={6}
+                  value={JSON.stringify(inspectedPacketItem.packet, null, 2)}
+                />
+              </div>
+            )}
           </div>
         )}
 
@@ -1271,16 +1742,18 @@ export function SavedLexiconAiReviewPanel({
                 type="button"
                 className="btn btn-sm"
                 data-testid="saved-review-export-packet-btn"
-                disabled={scopeSnapshot.selectedTargets.length === 0}
-                onClick={async () => {
-                  const built = await handlePreparePlan();
-                  if (built && built.plan.packets.length > 0) {
+                disabled={scopeSnapshot.selectedTargets.length === 0 || !activePlan || activePlan.packets.length === 0}
+                onClick={() => {
+                  if (activePlan && activePlan.packets.length > 0) {
+                    const pkt = activePlan.packets[safeInspectedPacketIdx] ?? activePlan.packets[0]!;
                     downloadJsonFile(
                       `termforge-saved-lexicon-packet-rev${snapshot.libraryRevision}.json`,
-                      built.plan.packets[0]!.packet,
+                      pkt.packet,
                     );
                     setReviewNotice(
-                      `Exported bounded Saved Lexicon packet (${built.plan.packets[0]!.groupCount} concepts, ${built.plan.packets[0]!.byteLength} bytes).`,
+                      locale === 'tr'
+                        ? `Sınırlı Kayıtlı Sözlük paketi dışa aktarıldı (${pkt.groupCount} kavram, ${pkt.byteLength} bayt).`
+                        : `Exported bounded Saved Lexicon packet (${pkt.groupCount} concepts, ${pkt.byteLength} bytes).`,
                     );
                   }
                 }}
@@ -1289,7 +1762,7 @@ export function SavedLexiconAiReviewPanel({
               </button>
               {activePlan && (
                 <span className="small muted">
-                  Packet Digest: <code className="mono">{activePlan.packets[0]?.packet.packetDigest.slice(0, 12)}…</code>
+                  Packet Digest: <code className="mono">{activePlan.packets[safeInspectedPacketIdx]?.packet.packetDigest.slice(0, 12)}…</code>
                 </span>
               )}
             </div>
@@ -1623,7 +2096,9 @@ export function SavedLexiconAiReviewPanel({
                             : 'Saved Lexicon'
                           : 'Discover'}
                       </span>
-                      <span className="tag">{item.queueStatus}</span>
+                      <span className="tag">
+                        {QUEUE_STATUS_LABELS[item.queueStatus]?.[locale] ?? item.queueStatus}
+                      </span>
                       {item.resultNotRetainedOnReload && (
                         <span className="tag tag-amber" data-testid={`inbox-not-retained-${item.targetId}`}>
                           {locale === 'tr'
@@ -1634,6 +2109,18 @@ export function SavedLexiconAiReviewPanel({
                       {item.isOutdated && (
                         <span className="tag tag-amber" data-testid={`inbox-outdated-${item.targetId}`}>
                           {locale === 'tr' ? 'Güncel Değil' : 'Outdated'}
+                        </span>
+                      )}
+                      {item.canonicalApplicationStatus === 'partial-commit' && (
+                        <span className="tag tag-amber" data-testid={`inbox-partial-commit-${item.targetId}`}>
+                          {locale === 'tr'
+                            ? 'Kısmi Kayıt (kalan partiler bekleniyor)'
+                            : 'Partial Commit (remaining batches pending)'}
+                        </span>
+                      )}
+                      {item.canonicalApplicationStatus === 'approved-pending-commit' && (
+                        <span className="tag" data-testid={`inbox-pending-commit-${item.targetId}`}>
+                          {locale === 'tr' ? 'Kayıt Bekliyor' : 'Pending Commit'}
                         </span>
                       )}
                       {item.canonicalApplicationStatus === 'committed' && (
@@ -1722,6 +2209,7 @@ export function SavedLexiconAiReviewPanel({
                               <th>{locale === 'tr' ? 'Alan' : 'Field'}</th>
                               <th>{locale === 'tr' ? 'Mevcut' : 'Current'}</th>
                               <th>{locale === 'tr' ? 'Öneri / Durum' : 'Proposal / Status'}</th>
+                              <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
                               <th>{locale === 'tr' ? 'Karar' : 'Decision'}</th>
                             </tr>
                           </thead>
@@ -1732,9 +2220,15 @@ export function SavedLexiconAiReviewPanel({
                               return (
                                 <tr key={fp.proposalId} data-testid={`field-proposal-row-${fp.proposalId}`}>
                                   <td>
-                                    <strong>{fp.fieldLabel}</strong>
+                                    <strong>
+                                      {FIELD_LABELS[fp.fieldKind]?.[locale] ?? fp.fieldLabel}
+                                    </strong>
                                     {fp.isProtectedNotation && (
-                                      <div><span className="tag">Protected</span></div>
+                                      <div>
+                                        <span className="tag">
+                                          {locale === 'tr' ? 'Korunan' : 'Protected'}
+                                        </span>
+                                      </div>
                                     )}
                                   </td>
                                   <td className="muted">{fp.originalValue ?? '—'}</td>
@@ -1788,8 +2282,8 @@ export function SavedLexiconAiReviewPanel({
                                                   ? 'İncelenmedi (sağlayıcı atladı)'
                                                   : 'Unreviewed (omitted by provider)'
                                                 : locale === 'tr'
-                                                  ? `Öneri yok (${fp.abstentionReason ?? 'bilinmiyor'})`
-                                                  : `Abstained (${fp.abstentionReason ?? 'unknown'})`}
+                                                  ? `Öneri yok (${ABSTENTION_REASON_LABELS[fp.abstentionReason ?? 'unknown']?.tr ?? fp.abstentionReason ?? 'bilinmiyor'})`
+                                                  : `Abstained (${ABSTENTION_REASON_LABELS[fp.abstentionReason ?? 'unknown']?.en ?? fp.abstentionReason ?? 'unknown'})`}
                                           </span>
                                         )}
                                         {fp.hasConflict && fp.conflictReason && (
@@ -1807,6 +2301,9 @@ export function SavedLexiconAiReviewPanel({
                                         )}
                                       </div>
                                     )}
+                                  </td>
+                                  <td className="small muted">
+                                    {fp.rationale || '—'}
                                   </td>
                                   <td>
                                     <div className="row-inline" style={{ gap: '0.25rem', flexWrap: 'wrap' }}>
@@ -1867,7 +2364,10 @@ export function SavedLexiconAiReviewPanel({
                                           </button>
                                         </>
                                       )}
-                                      <span className="tag">{fp.humanDecision}</span>
+                                      <span className="tag">
+                                        {HUMAN_DECISION_LABELS[fp.humanDecision]?.[locale] ??
+                                          fp.humanDecision}
+                                      </span>
                                     </div>
                                   </td>
                                 </tr>

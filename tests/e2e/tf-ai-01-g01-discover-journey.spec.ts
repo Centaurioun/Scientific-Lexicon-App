@@ -41,15 +41,33 @@ test('G01 Discover vertical journey: scope/count controls, objective & packet ca
   const diffPreview = page.getByTestId('shared-review-diff-preview');
   await expect(diffPreview).toBeVisible();
 
-  // Reject a field proposal on the first target and verify diff preview updates
   const initialPreviewRows = await diffPreview.locator('tbody tr').count();
-  expect(initialPreviewRows).toBeGreaterThan(0);
+  expect(initialPreviewRows).toBeGreaterThanOrEqual(4);
 
-  const firstRejectBtn = workbench.locator('[data-testid^="shared-review-field-reject-"]').first();
-  await firstRejectBtn.click();
+  // G02-F05 / G01-F01 Case A: Reject an independent dependent field (subject-field) on the first target.
+  // Its primary expression remains accepted, so diff preview drops by exactly 1 row.
+  const firstRow = workbench.locator('[data-testid^="shared-review-target-row-"]').first();
+  const firstSubjectRejectBtn = firstRow
+    .locator('[data-testid^="shared-review-field-reject-"][data-testid$="::subject-field"]')
+    .first();
+  await expect(firstSubjectRejectBtn).toBeVisible();
+  await firstSubjectRejectBtn.click();
 
-  const afterRejectRows = await diffPreview.locator('tbody tr').count();
-  expect(afterRejectRows).toBe(initialPreviewRows - 1);
+  await expect(diffPreview.locator('tbody tr')).toHaveCount(initialPreviewRows - 1);
+
+  // G02-F05 / G01-F01 Case B: Reject the primary expression on the second new candidate target.
+  // Because no concept-link was accepted for that target, rejecting its primary expression must
+  // also suppress its dependent subject-field (dropping 2 rows, never creating an unapproved concept)
+  // and surface the explicit skipped-unattached notice in Diff Preview.
+  const secondRow = workbench.locator('[data-testid^="shared-review-target-row-"]').nth(1);
+  const secondPrimaryRejectBtn = secondRow
+    .locator('[data-testid^="shared-review-field-reject-"]')
+    .first();
+  await expect(secondPrimaryRejectBtn).toBeVisible();
+  await secondPrimaryRejectBtn.click();
+
+  await expect(diffPreview.locator('tbody tr')).toHaveCount(initialPreviewRows - 3);
+  await expect(page.getByTestId('shared-review-skipped-unattached-notice')).toBeVisible();
 
   // Stage accepted field decisions into the Curation Cart
   await page.getByTestId('shared-review-stage-decisions-btn').click();
@@ -60,3 +78,4 @@ test('G01 Discover vertical journey: scope/count controls, objective & packet ca
 
   expect(consoleErrors).toEqual([]);
 });
+

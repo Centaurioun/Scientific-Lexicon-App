@@ -30,6 +30,13 @@ import {
   type GroundedAiRelationProposal,
 } from '@/application/discover-ai-review';
 import {
+  computeAiReviewConsentKey,
+  extractOrderedTargetIdsFromPlan,
+  extractPacketContentDigestsFromPlan,
+  validateAiReviewConsentForDispatch,
+  type AiReviewConsentContext,
+} from '@/application/ai-review-consent';
+import {
   applyBulkFieldDecisionsByKind,
   buildSharedReviewEvaluationsFromDiscoverReview,
   computeDiscoverGroupSignature,
@@ -411,16 +418,44 @@ export function AiReviewPanel({
     return activeProviderMeta?.defaultModelId ?? 'gemini-2.5-flash';
   }, [selectedProvider, activeProviderMeta, chatgptConnectionMode, localChatgptPlanReady, localChatgptSelectedModelId]);
 
+  const orderedEligibleTargetIds = useMemo(
+    () => eligibleGroups.map((g) => g.key),
+    [eligibleGroups],
+  );
+
+  const isSelectedProviderReady = useMemo(() => {
+    if (selectedProvider === 'manual-packet') return true;
+    if (selectedProvider === 'chatgpt-siwc') {
+      if (chatgptConnectionMode === 'chatgpt-plan') return localChatgptPlanReady;
+      if (chatgptConnectionMode === 'api-key') {
+        return Boolean(activeProviderMeta?.hasServerCredential);
+      }
+      return false;
+    }
+    return Boolean(activeProviderMeta?.hasServerCredential);
+  }, [
+    selectedProvider,
+    chatgptConnectionMode,
+    localChatgptPlanReady,
+    activeProviderMeta,
+  ]);
+
   const liveIdentityRef = useRef<AiReviewLiveIdentity>({
     run,
     groups: eligibleGroups,
     snapshot,
     providerId: selectedProvider,
+    connectionMode:
+      selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode
+        ? chatgptConnectionMode
+        : undefined,
     modelId: effectiveModelId,
     refinementInstruction,
     reviewObjective,
     deepReview,
     sessionEpoch,
+    orderedTargetIds: orderedEligibleTargetIds,
+    providerReady: isSelectedProviderReady,
     scopeKey:
       selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
         ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
@@ -432,11 +467,18 @@ export function AiReviewPanel({
     groups: eligibleGroups,
     snapshot,
     providerId: selectedProvider,
+    connectionMode:
+      selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode
+        ? chatgptConnectionMode
+        : undefined,
     modelId: effectiveModelId,
     refinementInstruction,
     reviewObjective,
     deepReview,
     sessionEpoch,
+    orderedTargetIds: orderedEligibleTargetIds,
+    providerReady: isSelectedProviderReady,
+    maxGroupsPerPacket: effectiveMaxGroupsPerPacket,
     scopeKey:
       selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
         ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
@@ -853,18 +895,45 @@ export function AiReviewPanel({
     }
   };
 
-  // Consent is strictly bound to the current plan digest + provider + mode + accountRef + credentialEpoch + model + objective + deepReview + snapshot + sessionEpoch
-  const activeConsentKey = useMemo(() => {
+  // G02-F01: Shared exact outbound consent binding to packet plan digest, serialized packet digests,
+  // ordered targets, objective, deepReview, instructions, provider, model, mode, account, credentialEpoch,
+  // sessionEpoch, and source/library freshness.
+  const activeConsentContext = useMemo<AiReviewConsentContext | null>(() => {
     if (!packetPlan) return null;
-    const serializedDigestsJoined = packetPlan.packets
-      .map((p) => p.serializedContentDigest ?? p.packet.packetDigest)
-      .join('|');
     const mode = selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode : '';
-    const billingIdentity =
-      mode === 'chatgpt-plan'
-        ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
-        : mode;
-    return `${selectedProvider}:${mode}:${billingIdentity}:${effectiveModelId}:${reviewObjective}:${deepReview}:${packetPlan.planDigest}:${serializedDigestsJoined}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sessionEpoch}`;
+    const accountId =
+      mode === 'chatgpt-plan' ? (localChatgptAccountRef ?? 'no-account') : '';
+    const credEpoch = mode === 'chatgpt-plan' ? localChatgptCredentialEpoch : 0;
+    return {
+      sourceKind: 'discover-run',
+      planDigest: packetPlan.planDigest,
+      packetContentDigests: extractPacketContentDigestsFromPlan(packetPlan),
+      orderedTargetIds: extractOrderedTargetIdsFromPlan(packetPlan),
+      requestedFields:
+        reviewObjective === 'assessment-only'
+          ? []
+          : [
+              'en-expression',
+              'tr-expression',
+              'abbreviation',
+              'subject-field',
+              'definition',
+              'concept-link',
+            ],
+      objective: reviewObjective,
+      deepReview,
+      customInstruction: refinementInstruction,
+      provider: selectedProvider,
+      model: effectiveModelId,
+      connectionMode: mode,
+      accountIdentifier: accountId,
+      credentialEpoch: credEpoch,
+      sessionEpoch,
+      sourceFingerprint: `${run.id}:${packetPlan.sourceTextDigest}`,
+      libraryGeneration: snapshot.libraryGeneration,
+      libraryRevision: snapshot.libraryRevision,
+      researchField,
+    };
   }, [
     packetPlan,
     selectedProvider,
@@ -874,10 +943,18 @@ export function AiReviewPanel({
     localChatgptCredentialEpoch,
     reviewObjective,
     deepReview,
+    refinementInstruction,
+    researchField,
+    run.id,
     snapshot.libraryGeneration,
     snapshot.libraryRevision,
     sessionEpoch,
   ]);
+
+  const activeConsentKey = useMemo(() => {
+    if (!activeConsentContext) return null;
+    return computeAiReviewConsentKey(activeConsentContext);
+  }, [activeConsentContext]);
 
   const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
 
@@ -1088,9 +1165,16 @@ export function AiReviewPanel({
     setErrorMessage(null);
     setStatusMessage(null);
 
-    if (!userConsented) {
+    const currentPlan = packetPlan;
+    const consentCheck = validateAiReviewConsentForDispatch({
+      consentedKey: consentedPlanDigest,
+      activePlan: currentPlan,
+      context: activeConsentContext,
+    });
+    if (!consentCheck.valid) {
       setErrorMessage(
-        'Please check the per-run consent box acknowledging the exact candidate groups and context snippets that will be sent to the selected provider.',
+        consentCheck.reason ??
+          'Please check the per-run consent box acknowledging the exact candidate groups and context snippets that will be sent to the selected provider.',
       );
       return;
     }
@@ -1102,7 +1186,6 @@ export function AiReviewPanel({
       return;
     }
 
-    const currentPlan = packetPlan;
     if (
       !currentPlan ||
       !isDiscoverAiPacketPlanFresh({
@@ -1110,11 +1193,16 @@ export function AiReviewPanel({
         run,
         snapshot,
         providerId: selectedProvider,
+        connectionMode:
+          selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode
+            ? chatgptConnectionMode
+            : undefined,
         modelId: effectiveModelId,
         refinementInstruction,
         reviewObjective,
         deepReview,
         totalEligibleGroups: eligibleGroups.length,
+        expectedOrderedTargetIds: orderedEligibleTargetIds,
       })
     ) {
       await refreshPacketPlan();
@@ -3660,6 +3748,17 @@ export function AiReviewPanel({
                         fontSize: '0.76rem',
                       }}
                     >
+                      {sharedApplicationPlan.skippedUnattachedProposals.length > 0 && (
+                        <div
+                          className="banner banner-info"
+                          data-testid="shared-review-skipped-unattached-notice"
+                          style={{ marginBottom: '0.45rem', fontSize: '0.75rem' }}
+                        >
+                          {locale === 'tr'
+                            ? `${sharedApplicationPlan.skippedUnattachedProposals.length} ikincil alan önerisi, karşılık gelen birincil ifade veya kavram bağlantısı kabul edilmediği için atlandı (onaysız kavram oluşturulmaz).`
+                            : `${sharedApplicationPlan.skippedUnattachedProposals.length} secondary field proposal(s) skipped because no primary expression or concept link was accepted for their target (no unapproved concept created).`}
+                        </div>
+                      )}
                       {sharedPreviewRows.length === 0 ? (
                         <span className="muted">
                           {locale === 'tr'

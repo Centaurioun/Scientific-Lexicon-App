@@ -7,7 +7,7 @@ import type {
 } from './shared-terminology-review';
 
 /**
- * TF-AI-01 G02 — Opt-In Minimal Local Review Store Contract
+ * TF-AI-01 G02 & G03 — Opt-In Minimal Local Review Store Contract
  *
  * Separate from canonical `termforge-library-v1` storage.
  * Default mode is strictly `'ram-only'` (zero durable bytes written).
@@ -17,13 +17,27 @@ import type {
  * - full AI prompts or raw provider responses
  * - API keys, OAuth tokens, or session credentials
  * - embedding vectors
+ *
+ * Never silently truncates scientific values (`originalValue`, `proposedValue`, `editedValue`):
+ * values exceeding strict retention bounds are rejected truthfully with `OVERSIZED_VALUE`.
  */
 
 export const REVIEW_INBOX_DB_NAME = 'termforge-review-inbox-v1' as const;
+export const REVIEW_INBOX_SYNC_CHANNEL = 'termforge-review-inbox-sync-v1' as const;
 export const REVIEW_INBOX_SCHEMA_VERSION = 1 as const;
 export const REVIEW_INBOX_MAX_RECEIPT_ROWS = 5_000 as const;
 export const REVIEW_INBOX_MAX_PENDING_EVALUATIONS = 2_000 as const;
 export const REVIEW_INBOX_DEFAULT_TTL_DAYS = 30 as const;
+
+// Explicit bounded schema limits (enforced without silent scientific truncation)
+export const REVIEW_INBOX_MAX_EXPRESSION_LENGTH = 512 as const;
+export const REVIEW_INBOX_MAX_DEFINITION_LENGTH = 2_048 as const;
+export const REVIEW_INBOX_MAX_CONTEXT_LENGTH = 560 as const;
+export const REVIEW_INBOX_MAX_RATIONALE_LENGTH = 512 as const;
+export const REVIEW_INBOX_MAX_CONFLICT_REASON_LENGTH = 256 as const;
+export const REVIEW_INBOX_MAX_PROPOSALS_PER_EVALUATION = 24 as const;
+export const REVIEW_INBOX_MAX_BATCH_RECEIPTS_PER_TARGET = 100 as const;
+export const REVIEW_INBOX_MAX_OP_IDS_PER_RECEIPT = 500 as const;
 
 export type ReviewInboxPersistenceMode =
   | 'ram-only'
@@ -51,6 +65,19 @@ export interface ReviewInboxStoreMeta {
 }
 
 /**
+ * Per-batch canonical receipt linked to exact operation and proposal IDs for a target.
+ * Allows truthful distinction between staged, approved-pending-commit, partial-commit,
+ * and fully committed targets across multi-batch canonical writes.
+ */
+export interface PersistedTargetBatchReceipt {
+  readonly batchId: string;
+  readonly status: 'pending' | 'committed' | 'failed-or-cancelled' | 'stale-revision';
+  readonly opIds: readonly string[];
+  readonly proposalIds: readonly string[];
+  readonly appliedLibraryRevision?: number;
+}
+
+/**
  * Minimal per-target coverage & canonical commit receipt.
  * Contains NO raw manuscript text, NO prompt text, NO raw provider payload,
  * and NO pending proposal values.
@@ -73,6 +100,12 @@ export interface PersistedReviewCoverageReceipt {
   readonly queueStatus: ReviewInboxQueueStatus;
   readonly canonicalApplicationStatus: CanonicalApplicationReceiptStatus;
   readonly committedBatchIds: readonly string[];
+  readonly pendingBatchIds?: readonly string[];
+  readonly expectedOpIds?: readonly string[];
+  readonly appliedOpIds?: readonly string[];
+  readonly approvedProposalIds?: readonly string[];
+  readonly appliedProposalIds?: readonly string[];
+  readonly batchReceipts?: readonly PersistedTargetBatchReceipt[];
   readonly appliedLibraryRevision?: number;
   readonly hasRetainedPendingProposals: boolean;
   readonly updatedAtIso: string;
@@ -110,7 +143,22 @@ export type ReviewInboxStoreErrorCode =
   | 'QUOTA_EXCEEDED'
   | 'EPOCH_CONFLICT'
   | 'MODE_DISALLOWED'
+  | 'OVERSIZED_VALUE'
+  | 'VALIDATION_ERROR'
   | 'STORAGE_ERROR';
+
+export interface ReviewInboxStoreSyncEvent {
+  readonly kind:
+    | 'mode-changed'
+    | 'cleared-pending'
+    | 'cleared-receipts'
+    | 'cleared-all'
+    | 'written';
+  readonly storeEpoch: number;
+  readonly persistenceMode: ReviewInboxPersistenceMode;
+  readonly senderId: string;
+  readonly occurredAtIso: string;
+}
 
 export interface ReviewInboxReadSnapshot {
   readonly meta: ReviewInboxStoreMeta;

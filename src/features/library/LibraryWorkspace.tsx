@@ -53,6 +53,7 @@ import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import { useOptionalReviewInbox } from '@/features/review-inbox/ReviewInboxProvider';
+import { filterUncommittedSharedReviewBatches } from '@/application/review-inbox';
 import {
   reconcileSharedReviewBatchAgainstSnapshot,
   type SharedReviewBatchGroup,
@@ -572,8 +573,29 @@ export function LibraryWorkspace() {
     batchGroups: readonly SharedReviewBatchGroup[],
   ) => {
     if (!snapshot || batchGroups.length === 0 || mutationGuardRef.current.isApplying()) return;
-    const first = batchGroups[0]!;
-    const rest = batchGroups.slice(1);
+    const { uncommittedBatches, alreadyCommittedBatches } =
+      filterUncommittedSharedReviewBatches({
+        batchGroups,
+        snapshot,
+      });
+
+    if (uncommittedBatches.length === 0) {
+      setStatusNotice(
+        `All ${alreadyCommittedBatches.length} planned batch(es) are already recorded in canonical library revision ${snapshot.libraryRevision}. No duplicate changes were queued.`,
+      );
+      return;
+    }
+
+    if (reviewInbox) {
+      await reviewInbox.registerApprovedCanonicalPlan({
+        sourceKind: 'saved-lexicon',
+        batchGroups: uncommittedBatches,
+        libraryGeneration: snapshot.libraryGeneration,
+      });
+    }
+
+    const first = uncommittedBatches[0]!;
+    const rest = uncommittedBatches.slice(1);
     setActiveCanonicalGroup(first);
     activeCanonicalGroupRef.current = first;
     setPendingCanonicalQueue(rest);
@@ -638,45 +660,80 @@ export function LibraryWorkspace() {
         if (!mountedRef.current) return;
 
         if (committedGroup && reviewInbox) {
+          const committedOpIdsByTarget: Record<string, readonly string[]> = {};
+          const committedProposalIdsByTarget: Record<string, readonly string[]> = {};
+          if (committedGroup.targetOpSpecs) {
+            for (const [tid, spec] of Object.entries(committedGroup.targetOpSpecs)) {
+              committedOpIdsByTarget[tid] = spec.opIds;
+              committedProposalIdsByTarget[tid] = spec.proposalIds;
+            }
+          }
           await reviewInbox.recordCanonicalCommitReceipt({
             sourceKind: 'saved-lexicon',
             targetIds: committedGroup.targetIds,
             batchId: proposalToCommit.payload.batchId,
             committedRevision: result.revision,
             libraryGeneration: result.generation,
+            committedOpIdsByTarget,
+            committedProposalIdsByTarget,
           });
         }
 
         if (remainingQueue.length > 0 && freshSnapshot) {
-          const nextGroup = remainingQueue[0]!;
-          const rest = remainingQueue.slice(1);
-          const reconciled = reconcileSharedReviewBatchAgainstSnapshot(
-            nextGroup.batchPayload,
-            freshSnapshot,
-          );
-          if (reconciled.ok) {
-            const updatedNextGroup: SharedReviewBatchGroup = {
-              ...nextGroup,
-              batchPayload: reconciled.payload,
-            };
-            setActiveCanonicalGroup(updatedNextGroup);
-            activeCanonicalGroupRef.current = updatedNextGroup;
-            setPendingCanonicalQueue(rest);
-            pendingCanonicalQueueRef.current = rest;
-            const nextProposal = await proposeChange(freshSnapshot, reconciled.payload);
-            if (!mountedRef.current) return;
-            setPendingProposal(nextProposal);
-            setStatusNotice(
-              `Saved batch locally (library revision ${result.revision}). Next sequential batch (${rest.length + 1} remaining) is ready for approval.`,
-            );
-          } else {
+          const { uncommittedBatches } = filterUncommittedSharedReviewBatches({
+            batchGroups: remainingQueue,
+            snapshot: freshSnapshot,
+          });
+          if (uncommittedBatches.length === 0) {
             setActiveCanonicalGroup(null);
             activeCanonicalGroupRef.current = null;
             setPendingCanonicalQueue([]);
             pendingCanonicalQueueRef.current = [];
-            setActionError(
-              `Batch saved at revision ${result.revision}, but next queued batch could not be reconciled safely: ${reconciled.reason}`,
+            setStatusNotice(
+              `Saved approved changes locally (library revision ${result.revision}).`,
             );
+          } else {
+            const nextGroup = uncommittedBatches[0]!;
+            const rest = uncommittedBatches.slice(1);
+            const reconciled = reconcileSharedReviewBatchAgainstSnapshot(
+              nextGroup.batchPayload,
+              freshSnapshot,
+            );
+            if (reconciled.ok) {
+              const updatedNextGroup: SharedReviewBatchGroup = {
+                ...nextGroup,
+                batchPayload: reconciled.payload,
+              };
+              setActiveCanonicalGroup(updatedNextGroup);
+              activeCanonicalGroupRef.current = updatedNextGroup;
+              setPendingCanonicalQueue(rest);
+              pendingCanonicalQueueRef.current = rest;
+              const nextProposal = await proposeChange(freshSnapshot, reconciled.payload);
+              if (!mountedRef.current) return;
+              setPendingProposal(nextProposal);
+              setStatusNotice(
+                `Saved batch locally (library revision ${result.revision}). Next sequential batch (${rest.length + 1} remaining) is ready for approval.`,
+              );
+            } else {
+              const remainingTargetIds = Array.from(
+                new Set(uncommittedBatches.flatMap((g) => g.targetIds)),
+              );
+              if (reviewInbox && remainingTargetIds.length > 0) {
+                await reviewInbox.markCanonicalPlanStopped({
+                  sourceKind: 'saved-lexicon',
+                  targetIds: remainingTargetIds,
+                  reasonKind: 'stale-revision',
+                  libraryGeneration: freshSnapshot.libraryGeneration,
+                });
+              }
+              setActiveCanonicalGroup(null);
+              activeCanonicalGroupRef.current = null;
+              setPendingCanonicalQueue([]);
+              pendingCanonicalQueueRef.current = [];
+              setActionError(
+                `Batch saved at revision ${result.revision}, but next queued batch could not be reconciled safely: ${reconciled.reason}`,
+              );
+            }
           }
         } else {
           setActiveCanonicalGroup(null);
@@ -690,6 +747,20 @@ export function LibraryWorkspace() {
           );
         }
       } else {
+        const stoppedTargetIds = Array.from(
+          new Set([
+            ...(committedGroup?.targetIds ?? []),
+            ...remainingQueue.flatMap((g) => g.targetIds),
+          ]),
+        );
+        if (reviewInbox && stoppedTargetIds.length > 0 && snapshotRef.current) {
+          await reviewInbox.markCanonicalPlanStopped({
+            sourceKind: 'saved-lexicon',
+            targetIds: stoppedTargetIds,
+            reasonKind: result.status === 'conflict' ? 'stale-revision' : 'failed-or-cancelled',
+            libraryGeneration: snapshotRef.current.libraryGeneration,
+          });
+        }
         setPendingProposal(null);
         setActiveCanonicalGroup(null);
         activeCanonicalGroupRef.current = null;
@@ -703,6 +774,20 @@ export function LibraryWorkspace() {
       }
     } catch (error) {
       if (!mountedRef.current) return;
+      const stoppedTargetIds = Array.from(
+        new Set([
+          ...(committedGroup?.targetIds ?? []),
+          ...remainingQueue.flatMap((g) => g.targetIds),
+        ]),
+      );
+      if (reviewInbox && stoppedTargetIds.length > 0 && snapshotRef.current) {
+        await reviewInbox.markCanonicalPlanStopped({
+          sourceKind: 'saved-lexicon',
+          targetIds: stoppedTargetIds,
+          reasonKind: 'failed-or-cancelled',
+          libraryGeneration: snapshotRef.current.libraryGeneration,
+        });
+      }
       setPendingProposal(null);
       setActiveCanonicalGroup(null);
       activeCanonicalGroupRef.current = null;
@@ -865,6 +950,7 @@ export function LibraryWorkspace() {
                     setSelectedConceptId(conceptId);
                     setFocusedExpressionId(null);
                   }}
+                  onReturnToRegister={() => setViewMode('concepts')}
                   onProposeCanonicalBatches={handleProposeCanonicalBatches}
                 />
               ) : viewMode === 'duplicates' ? (
@@ -1166,6 +1252,20 @@ export function LibraryWorkspace() {
         busy={applying}
         onApprove={() => void handleApproveAndSave()}
         onCancel={() => {
+          const cancelledTargetIds = Array.from(
+            new Set([
+              ...(activeCanonicalGroupRef.current?.targetIds ?? []),
+              ...pendingCanonicalQueueRef.current.flatMap((g) => g.targetIds),
+            ]),
+          );
+          if (reviewInbox && cancelledTargetIds.length > 0 && snapshotRef.current) {
+            void reviewInbox.markCanonicalPlanStopped({
+              sourceKind: 'saved-lexicon',
+              targetIds: cancelledTargetIds,
+              reasonKind: 'failed-or-cancelled',
+              libraryGeneration: snapshotRef.current.libraryGeneration,
+            });
+          }
           setPendingProposal(null);
           setActiveCanonicalGroup(null);
           activeCanonicalGroupRef.current = null;

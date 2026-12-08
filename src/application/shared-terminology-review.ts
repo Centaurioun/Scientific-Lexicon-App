@@ -1420,6 +1420,15 @@ export interface SharedReviewBatchGroup {
   readonly batchPayload: ChangePayload;
   readonly targetIds: readonly string[];
   readonly proposalIds: readonly string[];
+  readonly targetOpSpecs?: Readonly<
+    Record<
+      string,
+      {
+        readonly opIds: readonly string[];
+        readonly proposalIds: readonly string[];
+      }
+    >
+  >;
 }
 
 export interface SharedReviewCanonicalApplicationPlan {
@@ -2203,10 +2212,28 @@ export function planSharedReviewCanonicalApplication(params: {
       ops: slice.map((r) => r.op),
     };
     changeBatches.push(batchPayload);
+    const targetOpSpecs: Record<
+      string,
+      { opIds: string[]; proposalIds: string[] }
+    > = {};
+    for (const rec of slice) {
+      const entry =
+        targetOpSpecs[rec.targetId] ??
+        (targetOpSpecs[rec.targetId] = { opIds: [], proposalIds: [] });
+      if (!entry.opIds.includes(rec.op.opId)) {
+        entry.opIds.push(rec.op.opId);
+      }
+      for (const pid of rec.proposalIds) {
+        if (!entry.proposalIds.includes(pid)) {
+          entry.proposalIds.push(pid);
+        }
+      }
+    }
     batchGroups.push({
       batchPayload,
       targetIds: Array.from(new Set(slice.map((r) => r.targetId))),
       proposalIds: Array.from(new Set(slice.flatMap((r) => r.proposalIds))),
+      targetOpSpecs,
     });
   }
 

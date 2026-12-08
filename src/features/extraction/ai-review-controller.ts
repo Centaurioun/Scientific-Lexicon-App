@@ -34,12 +34,16 @@ export interface AiReviewLiveIdentity {
   readonly groups: readonly ReviewGroup[];
   readonly snapshot: LibrarySnapshot;
   readonly providerId: DiscoverAiProviderId;
+  readonly connectionMode?: 'chatgpt-plan' | 'api-key';
   readonly modelId: string;
   readonly refinementInstruction: string;
   readonly reviewObjective?: import('@/domain/shared-terminology-review').ReviewObjective;
   readonly deepReview?: boolean;
   readonly scopeKey?: string;
   readonly sessionEpoch?: number;
+  readonly orderedTargetIds?: readonly string[];
+  readonly providerReady?: boolean;
+  readonly maxGroupsPerPacket?: number;
 }
 
 export type AiReviewLedgerAction =
@@ -432,6 +436,9 @@ export class DiscoverAiPlanExecutionController {
     }
     const live = getLiveIdentity();
     if (!live) return { valid: false };
+    if (live.providerReady === false) {
+      return { valid: false };
+    }
     if (expectedScopeKey !== undefined && live.scopeKey !== expectedScopeKey) {
       return { valid: false };
     }
@@ -443,11 +450,15 @@ export class DiscoverAiPlanExecutionController {
       run: live.run,
       snapshot: live.snapshot,
       providerId: live.providerId,
+      connectionMode: live.connectionMode,
       modelId: live.modelId,
       refinementInstruction: live.refinementInstruction,
       reviewObjective: live.reviewObjective,
       deepReview: live.deepReview,
       totalEligibleGroups: live.groups.length,
+      maxGroupsPerPacket:
+        live.maxGroupsPerPacket ?? plan.effectiveMaxGroupsPerPacket,
+      expectedOrderedTargetIds: live.orderedTargetIds,
     });
     if (!fresh) return { valid: false };
     return { valid: true, identity: live };

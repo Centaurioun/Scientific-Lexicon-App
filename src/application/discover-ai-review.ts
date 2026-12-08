@@ -1125,6 +1125,7 @@ export function isDiscoverAiPacketPlanFresh(params: {
   readonly maxGroupsPerPacket?: number;
   readonly reviewObjective?: ReviewObjective;
   readonly deepReview?: boolean;
+  readonly expectedOrderedTargetIds?: readonly string[];
 }): boolean {
   const { plan } = params;
   if (!plan) return false;
@@ -1136,18 +1137,37 @@ export function isDiscoverAiPacketPlanFresh(params: {
   const expectedObjective: ReviewObjective = params.reviewObjective ?? 'fill-missing';
   const expectedDeepReview = Boolean(params.deepReview);
 
-  return (
-    plan.runId === params.run.id &&
-    plan.libraryGeneration === params.snapshot.libraryGeneration &&
-    plan.baseLibraryRevision === params.snapshot.libraryRevision &&
-    plan.providerId === params.providerId &&
-    plan.modelId === params.modelId.trim() &&
-    plan.refinementInstruction === params.refinementInstruction.trim() &&
-    plan.totalEligibleGroups === params.totalEligibleGroups &&
-    (plan.effectiveMaxGroupsPerPacket ?? expectedCap) === expectedCap &&
-    (plan.reviewObjective ?? 'fill-missing') === expectedObjective &&
-    Boolean(plan.deepReview) === expectedDeepReview
-  );
+  if (
+    plan.runId !== params.run.id ||
+    plan.libraryGeneration !== params.snapshot.libraryGeneration ||
+    plan.baseLibraryRevision !== params.snapshot.libraryRevision ||
+    plan.providerId !== params.providerId ||
+    plan.modelId !== params.modelId.trim() ||
+    plan.refinementInstruction !== params.refinementInstruction.trim() ||
+    plan.totalEligibleGroups !== params.totalEligibleGroups ||
+    (plan.effectiveMaxGroupsPerPacket ?? expectedCap) !== expectedCap ||
+    (plan.reviewObjective ?? 'fill-missing') !== expectedObjective ||
+    Boolean(plan.deepReview) !== expectedDeepReview
+  ) {
+    return false;
+  }
+
+  if (params.expectedOrderedTargetIds !== undefined) {
+    const planOrderedIds: string[] = [];
+    for (const pkt of plan.packets) {
+      for (const cg of pkt.packet.candidateGroups) {
+        planOrderedIds.push(cg.groupKey);
+      }
+    }
+    if (
+      planOrderedIds.length !== params.expectedOrderedTargetIds.length ||
+      planOrderedIds.some((id, idx) => id !== params.expectedOrderedTargetIds![idx])
+    ) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 /**

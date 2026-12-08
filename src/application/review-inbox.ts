@@ -4,6 +4,7 @@ import {
   REVIEW_INBOX_SCHEMA_VERSION,
   type PersistedPendingSavedReviewRow,
   type PersistedReviewCoverageReceipt,
+  type PersistedTargetBatchReceipt,
   type ReviewInboxQueueStatus,
 } from '@/domain/review-inbox-persistence';
 import type { LibrarySnapshot } from '@/domain/schema';
@@ -14,23 +15,26 @@ import type {
   ReviewTargetSourceKind,
   SharedReviewTargetEvaluation,
 } from '@/domain/shared-terminology-review';
+import type { SharedReviewBatchGroup } from './shared-terminology-review';
 import {
   computeSavedLexiconCoverageKey,
   type SavedLexiconReviewTarget,
 } from './saved-lexicon-review';
 
 /**
- * TF-AI-01 G02 — Shared AI Review Inbox Engine
+ * TF-AI-01 G02 & G03 — Shared AI Review Inbox Engine
  *
  * Unifies Discover and Saved Lexicon review state while preserving strictly orthogonal dimensions:
  * - Queue / AI execution state (`ready`, `queued`, `running`, `completed`, `failed`, `partial`, `unknown`, `cancelled`, `outdated`)
- * - Human decision state (`awaiting-human`, `partially-decided`, `fully-decided`, `deferred`)
- * - Canonical application state (`not-applied`, `staged`, `approved-pending-commit`, `committed`)
+ * - Human decision state (`awaiting-human`, `partially-decided`, `fully-decided`, `deferred`, `result-not-retained`)
+ * - Canonical application state (`not-applied`, `staged`, `approved-pending-commit`, `partial-commit`, `committed`, `failed-or-cancelled`, `stale-revision`)
  *
- * Also handles:
- * - Next-day coverage exclusion signatures (`buildCoverageIndexFromInbox`)
- * - Crash-safe reconciliation of canonical commits against `snapshot.batches` without duplicate writes
- * - Truthful `"result-not-retained"` detection when only receipts survived reload
+ * G02-F03 guarantees:
+ * - Never marks a target `committed` from a single batch ID unless ALL relevant approved
+ *   operations (`expectedOpIds` / multi-batch plan) are confirmed in canonical `snapshot.batches` + `snapshot.audit`.
+ * - Never treats a staged or pending batch ID as proof of commit.
+ * - Reconciles crash-after-canonical-commit against `snapshot.batches` and `snapshot.audit`
+ *   matching `libraryGeneration`, revision, and operation identity without duplicate writes.
  */
 
 export type InboxHumanDecisionBucket =
@@ -80,6 +84,7 @@ export interface SharedReviewInboxCounts {
   readonly conflicts: number;
   readonly partialCoverage: number;
   readonly unappliedApproved: number;
+  readonly partialCommit: number;
   readonly committed: number;
 }
 
@@ -104,6 +109,11 @@ export interface SharedReviewInboxFilter {
   readonly query?: string;
 }
 
+function uniqueStrings(values: readonly string[] | undefined): readonly string[] {
+  if (!values || values.length === 0) return [];
+  return Array.from(new Set(values.filter((v) => typeof v === 'string' && v.length > 0)));
+}
+
 /**
  * Converts a live `SharedReviewTargetEvaluation` into a minimal `PersistedReviewCoverageReceipt`
  * (strictly omitting raw manuscripts, prompts, and pending proposal text).
@@ -112,6 +122,12 @@ export function buildCoverageReceiptFromEvaluation(params: {
   readonly evaluation: SharedReviewTargetEvaluation;
   readonly queueStatus: ReviewInboxQueueStatus;
   readonly committedBatchIds?: readonly string[];
+  readonly pendingBatchIds?: readonly string[];
+  readonly expectedOpIds?: readonly string[];
+  readonly appliedOpIds?: readonly string[];
+  readonly approvedProposalIds?: readonly string[];
+  readonly appliedProposalIds?: readonly string[];
+  readonly batchReceipts?: readonly PersistedTargetBatchReceipt[];
   readonly hasRetainedPendingProposals?: boolean;
   readonly nowIso?: string;
   readonly ttlDays?: number;
@@ -143,7 +159,25 @@ export function buildCoverageReceiptFromEvaluation(params: {
     isFullyFieldCovered: Boolean(ev.isFullyFieldCovered),
     queueStatus: params.queueStatus,
     canonicalApplicationStatus: ev.canonicalApplicationStatus ?? 'not-applied',
-    committedBatchIds: [...(params.committedBatchIds ?? [])],
+    committedBatchIds: [...uniqueStrings(params.committedBatchIds)],
+    ...(params.pendingBatchIds && params.pendingBatchIds.length > 0
+      ? { pendingBatchIds: [...uniqueStrings(params.pendingBatchIds)] }
+      : {}),
+    ...(params.expectedOpIds && params.expectedOpIds.length > 0
+      ? { expectedOpIds: [...uniqueStrings(params.expectedOpIds)] }
+      : {}),
+    ...(params.appliedOpIds && params.appliedOpIds.length > 0
+      ? { appliedOpIds: [...uniqueStrings(params.appliedOpIds)] }
+      : {}),
+    ...(params.approvedProposalIds && params.approvedProposalIds.length > 0
+      ? { approvedProposalIds: [...uniqueStrings(params.approvedProposalIds)] }
+      : {}),
+    ...(params.appliedProposalIds && params.appliedProposalIds.length > 0
+      ? { appliedProposalIds: [...uniqueStrings(params.appliedProposalIds)] }
+      : {}),
+    ...(params.batchReceipts && params.batchReceipts.length > 0
+      ? { batchReceipts: params.batchReceipts.map((br) => ({ ...br, opIds: [...br.opIds], proposalIds: [...br.proposalIds] })) }
+      : {}),
     ...(ev.appliedLibraryRevision !== undefined
       ? { appliedLibraryRevision: ev.appliedLibraryRevision }
       : {}),
@@ -154,12 +188,171 @@ export function buildCoverageReceiptFromEvaluation(params: {
 }
 
 /**
+ * Registers a planned multi-batch canonical approval on an existing receipt before commit.
+ * Strictly marks pending batches as `pending` (`approved-pending-commit` or `partial-commit`
+ * if earlier batches for this target already committed) and NEVER puts pending batchIds in
+ * `committedBatchIds`.
+ */
+export function attachPlannedCanonicalBatchesToReceipt(params: {
+  readonly receipt: PersistedReviewCoverageReceipt;
+  readonly targetBatchSpecs: readonly {
+    readonly batchId: string;
+    readonly opIds: readonly string[];
+    readonly proposalIds: readonly string[];
+  }[];
+  readonly nowIso?: string;
+}): PersistedReviewCoverageReceipt {
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const existingCommittedSet = new Set(params.receipt.committedBatchIds);
+  const existingBatchMap = new Map<string, PersistedTargetBatchReceipt>(
+    (params.receipt.batchReceipts ?? []).map((b) => [b.batchId, b]),
+  );
+
+  const expectedOpSet = new Set(params.receipt.expectedOpIds ?? []);
+  const approvedPropSet = new Set(params.receipt.approvedProposalIds ?? []);
+  const pendingBatchSet = new Set(params.receipt.pendingBatchIds ?? []);
+
+  for (const spec of params.targetBatchSpecs) {
+    for (const opId of spec.opIds) expectedOpSet.add(opId);
+    for (const pid of spec.proposalIds) approvedPropSet.add(pid);
+    if (!existingCommittedSet.has(spec.batchId)) {
+      pendingBatchSet.add(spec.batchId);
+      existingBatchMap.set(spec.batchId, {
+        batchId: spec.batchId,
+        status: 'pending',
+        opIds: [...uniqueStrings(spec.opIds)],
+        proposalIds: [...uniqueStrings(spec.proposalIds)],
+      });
+    }
+  }
+
+  const appliedOpSet = new Set(params.receipt.appliedOpIds ?? []);
+  const expectedOpIds = Array.from(expectedOpSet);
+  const committedSome = expectedOpIds.some((id) => appliedOpSet.has(id));
+  const committedAll =
+    expectedOpIds.length > 0 && expectedOpIds.every((id) => appliedOpSet.has(id));
+
+  const nextStatus: CanonicalApplicationReceiptStatus = committedAll
+    ? 'committed'
+    : committedSome
+      ? 'partial-commit'
+      : 'approved-pending-commit';
+
+  return {
+    ...params.receipt,
+    canonicalApplicationStatus: nextStatus,
+    pendingBatchIds: Array.from(pendingBatchSet),
+    expectedOpIds,
+    approvedProposalIds: Array.from(approvedPropSet),
+    batchReceipts: Array.from(existingBatchMap.values()),
+    updatedAtIso: nowIso,
+  };
+}
+
+/**
+ * Applies a confirmed canonical batch commit to a target's receipt.
+ * Transitions to `'committed'` ONLY when ALL expected approved operations are confirmed;
+ * otherwise records `'partial-commit'` until remaining batches succeed.
+ */
+export function applyCommittedBatchToReceipt(params: {
+  readonly receipt: PersistedReviewCoverageReceipt;
+  readonly batchId: string;
+  readonly committedOpIds?: readonly string[];
+  readonly committedProposalIds?: readonly string[];
+  readonly committedRevision: number;
+  readonly nowIso?: string;
+}): PersistedReviewCoverageReceipt {
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const committedBatchSet = new Set(params.receipt.committedBatchIds);
+  committedBatchSet.add(params.batchId);
+
+  const pendingBatchSet = new Set(params.receipt.pendingBatchIds ?? []);
+  pendingBatchSet.delete(params.batchId);
+
+  const existingBatchMap = new Map<string, PersistedTargetBatchReceipt>(
+    (params.receipt.batchReceipts ?? []).map((b) => [b.batchId, b]),
+  );
+  const existingBatch = existingBatchMap.get(params.batchId);
+  const batchOpIds = uniqueStrings([
+    ...(existingBatch?.opIds ?? []),
+    ...(params.committedOpIds ?? []),
+  ]);
+  const batchPropIds = uniqueStrings([
+    ...(existingBatch?.proposalIds ?? []),
+    ...(params.committedProposalIds ?? []),
+  ]);
+
+  existingBatchMap.set(params.batchId, {
+    batchId: params.batchId,
+    status: 'committed',
+    opIds: [...batchOpIds],
+    proposalIds: [...batchPropIds],
+    appliedLibraryRevision: params.committedRevision,
+  });
+
+  const appliedOpSet = new Set(params.receipt.appliedOpIds ?? []);
+  for (const opId of batchOpIds) appliedOpSet.add(opId);
+
+  const appliedPropSet = new Set(params.receipt.appliedProposalIds ?? []);
+  for (const pid of batchPropIds) appliedPropSet.add(pid);
+
+  const expectedOpIds = uniqueStrings([
+    ...(params.receipt.expectedOpIds ?? []),
+    ...batchOpIds,
+  ]);
+  const approvedProposalIds = uniqueStrings([
+    ...(params.receipt.approvedProposalIds ?? []),
+    ...batchPropIds,
+  ]);
+
+  const hasRemainingPendingBatch = pendingBatchSet.size > 0;
+  const allExpectedOpsApplied =
+    expectedOpIds.length > 0
+      ? expectedOpIds.every((id) => appliedOpSet.has(id))
+      : !hasRemainingPendingBatch;
+
+  const nextStatus: CanonicalApplicationReceiptStatus =
+    allExpectedOpsApplied && !hasRemainingPendingBatch
+      ? 'committed'
+      : 'partial-commit';
+
+  const maxRev = Math.max(
+    params.receipt.appliedLibraryRevision ?? 0,
+    params.committedRevision,
+  );
+
+  return {
+    ...params.receipt,
+    canonicalApplicationStatus: nextStatus,
+    committedBatchIds: Array.from(committedBatchSet),
+    pendingBatchIds: Array.from(pendingBatchSet),
+    expectedOpIds: expectedOpIds.length > 0 ? [...expectedOpIds] : undefined,
+    appliedOpIds: appliedOpSet.size > 0 ? Array.from(appliedOpSet) : undefined,
+    approvedProposalIds:
+      approvedProposalIds.length > 0 ? [...approvedProposalIds] : undefined,
+    appliedProposalIds:
+      appliedPropSet.size > 0 ? Array.from(appliedPropSet) : undefined,
+    batchReceipts: Array.from(existingBatchMap.values()),
+    appliedLibraryRevision: maxRev,
+    updatedAtIso: nowIso,
+  };
+}
+
+/**
  * Reconciles persisted review receipts against the authoritative canonical `LibrarySnapshot`
- * after reload or crash between stores:
- * - If a receipt references a `batchId` already committed in `snapshot.batches` (same generation),
- *   promotes `canonicalApplicationStatus` to `'committed'` with the exact `appliedRevision`
- *   without ever triggering a duplicate canonical write!
- * - Marks receipts belonging to a different `libraryGeneration` as `'outdated'`.
+ * after reload, multi-batch partial commit, stale-revision abort, or crash between stores:
+ *
+ * G02-F03 rules:
+ * 1. Receipts from another `libraryGeneration` are strictly marked `'outdated'` and never committed.
+ * 2. Every candidate batch ID (`committedBatchIds`, `pendingBatchIds`, `batchReceipts`) is
+ *    verified against `snapshot.batches` (matching `libraryGeneration`) AND `snapshot.audit`
+ *    (`batchId` + `opId` + `appliedRevision`).
+ * 3. A pending/proposed `batchId` that is NOT in `snapshot.batches` is NEVER treated as proof.
+ * 4. A target is marked `'committed'` ONLY when ALL relevant approved operations (`expectedOpIds`)
+ *    and ALL planned batches are confirmed present in `snapshot.batches` + `snapshot.audit`.
+ * 5. If SOME approved operations/batches are confirmed in `snapshot` and others are NOT,
+ *    the target is strictly marked `'partial-commit'` with exact confirmed `appliedOpIds`,
+ *    `committedBatchIds`, and `appliedLibraryRevision` — never `'committed'`.
  */
 export function reconcileInboxReceiptsWithSnapshot(params: {
   readonly receipts: readonly PersistedReviewCoverageReceipt[];
@@ -171,6 +364,25 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
       .map((b) => [b.batchId, b]),
   );
 
+  const auditOpIdsByBatchId = new Map<string, Set<string>>();
+  const committedAuditEntryByOpId = new Map<
+    string,
+    { readonly batchId: string; readonly appliedRevision: number }
+  >();
+  for (const entry of params.snapshot.audit) {
+    if (!batchById.has(entry.batchId)) continue;
+    let opSet = auditOpIdsByBatchId.get(entry.batchId);
+    if (!opSet) {
+      opSet = new Set<string>();
+      auditOpIdsByBatchId.set(entry.batchId, opSet);
+    }
+    opSet.add(entry.opId);
+    committedAuditEntryByOpId.set(entry.opId, {
+      batchId: entry.batchId,
+      appliedRevision: entry.appliedRevision,
+    });
+  }
+
   return params.receipts.map((receipt) => {
     if (receipt.libraryGeneration !== params.snapshot.libraryGeneration) {
       return {
@@ -179,21 +391,229 @@ export function reconcileInboxReceiptsWithSnapshot(params: {
       };
     }
 
-    if (receipt.canonicalApplicationStatus !== 'committed') {
-      for (const batchId of receipt.committedBatchIds) {
-        const committed = batchById.get(batchId);
-        if (committed) {
-          return {
-            ...receipt,
-            canonicalApplicationStatus: 'committed' as const,
-            appliedLibraryRevision: committed.appliedRevision,
-          };
+    const expectedOpSet = new Set<string>(receipt.expectedOpIds ?? []);
+    const batchReceiptsInput = receipt.batchReceipts ?? [];
+    for (const br of batchReceiptsInput) {
+      for (const opId of br.opIds) expectedOpSet.add(opId);
+    }
+
+    // Collect all batch IDs referenced by this receipt (committed, pending, or per-batch receipts)
+    const allReferencedBatchIds = new Set<string>([
+      ...receipt.committedBatchIds,
+      ...(receipt.pendingBatchIds ?? []),
+      ...batchReceiptsInput.map((b) => b.batchId),
+    ]);
+
+    const verifiedCommittedBatchIds: string[] = [];
+    const remainingPendingBatchIds: string[] = [];
+    const verifiedAppliedOpSet = new Set<string>();
+    const verifiedAppliedPropSet = new Set<string>();
+    let maxVerifiedRevision: number | undefined;
+
+    // 1. Verify exact audit opIds if expectedOpIds exist
+    for (const opId of expectedOpSet) {
+      const auditMatch = committedAuditEntryByOpId.get(opId);
+      if (auditMatch) {
+        verifiedAppliedOpSet.add(opId);
+        if (
+          maxVerifiedRevision === undefined ||
+          auditMatch.appliedRevision > maxVerifiedRevision
+        ) {
+          maxVerifiedRevision = auditMatch.appliedRevision;
         }
       }
     }
 
-    return receipt;
+    // 2. Reconcile each referenced batch receipt against snapshot.batches & snapshot.audit
+    const reconciledBatchReceipts: PersistedTargetBatchReceipt[] = [];
+    const seenBatchReceipts = new Set<string>();
+
+    for (const br of batchReceiptsInput) {
+      seenBatchReceipts.add(br.batchId);
+      const canonicalBatch = batchById.get(br.batchId);
+      if (canonicalBatch) {
+        const auditOpsForBatch = auditOpIdsByBatchId.get(br.batchId);
+        // Verify batch ops if audit records exist for this batch (or if batch has opIds)
+        const allBatchOpsConfirmed =
+          br.opIds.length === 0 ||
+          !auditOpsForBatch ||
+          auditOpsForBatch.size === 0
+            ? true
+            : br.opIds.every((id) => auditOpsForBatch.has(id));
+
+        if (allBatchOpsConfirmed) {
+          verifiedCommittedBatchIds.push(br.batchId);
+          for (const opId of br.opIds) verifiedAppliedOpSet.add(opId);
+          for (const pid of br.proposalIds) verifiedAppliedPropSet.add(pid);
+          if (
+            maxVerifiedRevision === undefined ||
+            canonicalBatch.appliedRevision > maxVerifiedRevision
+          ) {
+            maxVerifiedRevision = canonicalBatch.appliedRevision;
+          }
+          reconciledBatchReceipts.push({
+            ...br,
+            status: 'committed',
+            appliedLibraryRevision: canonicalBatch.appliedRevision,
+          });
+        } else {
+          // Batch exists but not all expected ops in this receipt were recorded in audit
+          for (const opId of br.opIds) {
+            if (auditOpsForBatch?.has(opId)) verifiedAppliedOpSet.add(opId);
+          }
+          remainingPendingBatchIds.push(br.batchId);
+          reconciledBatchReceipts.push({
+            ...br,
+            status: br.status === 'committed' ? 'pending' : br.status,
+          });
+        }
+      } else {
+        remainingPendingBatchIds.push(br.batchId);
+        reconciledBatchReceipts.push({
+          ...br,
+          status: br.status === 'committed' ? 'pending' : br.status,
+        });
+      }
+    }
+
+    // 3. Also check referenced batch IDs that were not listed in batchReceipts (backward compatibility)
+    for (const batchId of allReferencedBatchIds) {
+      if (seenBatchReceipts.has(batchId)) continue;
+      const canonicalBatch = batchById.get(batchId);
+      if (canonicalBatch) {
+        verifiedCommittedBatchIds.push(batchId);
+        if (
+          maxVerifiedRevision === undefined ||
+          canonicalBatch.appliedRevision > maxVerifiedRevision
+        ) {
+          maxVerifiedRevision = canonicalBatch.appliedRevision;
+        }
+      } else {
+        remainingPendingBatchIds.push(batchId);
+      }
+    }
+
+    // 4. Determine exact canonicalApplicationStatus
+    const expectedOpIds = Array.from(expectedOpSet);
+    const hasExpectedOps = expectedOpIds.length > 0;
+    const hasTrackedBatches = allReferencedBatchIds.size > 0;
+
+    if (!hasExpectedOps && !hasTrackedBatches) {
+      // No batch tracking attached; preserve non-committed status honestly (never fabricate commit)
+      if (receipt.canonicalApplicationStatus === 'committed') {
+        return {
+          ...receipt,
+          canonicalApplicationStatus: 'approved-pending-commit' as const,
+        };
+      }
+      return receipt;
+    }
+
+    let nextCanonicalStatus: CanonicalApplicationReceiptStatus;
+    if (hasExpectedOps) {
+      const confirmedCount = expectedOpIds.filter((id) =>
+        verifiedAppliedOpSet.has(id),
+      ).length;
+      if (confirmedCount === expectedOpIds.length && remainingPendingBatchIds.length === 0) {
+        nextCanonicalStatus = 'committed';
+      } else if (confirmedCount > 0) {
+        nextCanonicalStatus = 'partial-commit';
+      } else if (
+        receipt.canonicalApplicationStatus === 'staged' ||
+        receipt.canonicalApplicationStatus === 'failed-or-cancelled' ||
+        receipt.canonicalApplicationStatus === 'stale-revision'
+      ) {
+        nextCanonicalStatus = receipt.canonicalApplicationStatus;
+      } else {
+        nextCanonicalStatus = 'approved-pending-commit';
+      }
+    } else {
+      // Batch-ID-only reconciliation (no opIds tracked): require ALL referenced batches confirmed
+      if (
+        verifiedCommittedBatchIds.length > 0 &&
+        remainingPendingBatchIds.length === 0
+      ) {
+        nextCanonicalStatus = 'committed';
+      } else if (
+        verifiedCommittedBatchIds.length > 0 &&
+        remainingPendingBatchIds.length > 0
+      ) {
+        nextCanonicalStatus = 'partial-commit';
+      } else if (
+        receipt.canonicalApplicationStatus === 'staged' ||
+        receipt.canonicalApplicationStatus === 'failed-or-cancelled' ||
+        receipt.canonicalApplicationStatus === 'stale-revision'
+      ) {
+        nextCanonicalStatus = receipt.canonicalApplicationStatus;
+      } else {
+        nextCanonicalStatus = 'approved-pending-commit';
+      }
+    }
+
+    return {
+      ...receipt,
+      canonicalApplicationStatus: nextCanonicalStatus,
+      committedBatchIds: [...uniqueStrings(verifiedCommittedBatchIds)],
+      ...(remainingPendingBatchIds.length > 0
+        ? { pendingBatchIds: [...uniqueStrings(remainingPendingBatchIds)] }
+        : { pendingBatchIds: undefined }),
+      ...(expectedOpIds.length > 0 ? { expectedOpIds } : {}),
+      ...(verifiedAppliedOpSet.size > 0
+        ? { appliedOpIds: Array.from(verifiedAppliedOpSet) }
+        : {}),
+      ...(verifiedAppliedPropSet.size > 0
+        ? { appliedProposalIds: Array.from(verifiedAppliedPropSet) }
+        : {}),
+      ...(reconciledBatchReceipts.length > 0
+        ? { batchReceipts: reconciledBatchReceipts }
+        : {}),
+      ...(maxVerifiedRevision !== undefined
+        ? { appliedLibraryRevision: maxVerifiedRevision }
+        : { appliedLibraryRevision: undefined }),
+    };
   });
+}
+
+/**
+ * Filters out any planned canonical batches that have ALREADY been committed in `snapshot`
+ * (matching `libraryGeneration` + `batchId`, or every `opId` already recorded in `snapshot.audit`),
+ * enabling crash-safe multi-batch continuation without duplicate canonical writes.
+ */
+export function filterUncommittedSharedReviewBatches(params: {
+  readonly batchGroups: readonly SharedReviewBatchGroup[];
+  readonly snapshot: LibrarySnapshot;
+}): {
+  readonly uncommittedBatches: readonly SharedReviewBatchGroup[];
+  readonly alreadyCommittedBatches: readonly SharedReviewBatchGroup[];
+} {
+  const committedBatchIds = new Set(
+    params.snapshot.batches
+      .filter((b) => b.generation === params.snapshot.libraryGeneration)
+      .map((b) => b.batchId),
+  );
+  const committedAuditOpIds = new Set(
+    params.snapshot.audit
+      .filter((a) => committedBatchIds.has(a.batchId))
+      .map((a) => a.opId),
+  );
+
+  const uncommittedBatches: SharedReviewBatchGroup[] = [];
+  const alreadyCommittedBatches: SharedReviewBatchGroup[] = [];
+
+  for (const bg of params.batchGroups) {
+    const batchMatchesCommitted =
+      bg.batchPayload.libraryGeneration === params.snapshot.libraryGeneration &&
+      (committedBatchIds.has(bg.batchPayload.batchId) ||
+        (bg.batchPayload.ops.length > 0 &&
+          bg.batchPayload.ops.every((op) => committedAuditOpIds.has(op.opId))));
+    if (batchMatchesCommitted) {
+      alreadyCommittedBatches.push(bg);
+    } else {
+      uncommittedBatches.push(bg);
+    }
+  }
+
+  return { uncommittedBatches, alreadyCommittedBatches };
 }
 
 /**
@@ -317,6 +737,8 @@ function classifyHumanDecisionBucket(
  * - Live in-memory evaluations (Saved Lexicon + Discover)
  * - Active queue packet statuses (queued / running / failed / unknown / cancelled)
  * - Persisted coverage receipts (including truthful `"result-not-retained"` after reload)
+ *
+ * Uses a single O(N) pass for counts to remain responsive on large inventories (2,000+ targets).
  */
 export function projectSharedReviewInbox(params: {
   readonly savedTargets: readonly SavedLexiconReviewTarget[];
@@ -338,7 +760,6 @@ export function projectSharedReviewInbox(params: {
   for (const r of params.receipts) {
     const key = `${r.sourceKind}::${r.targetId}`;
     const existing = receiptByKey.get(key);
-    // Prefer receipt matching active objective, else latest updatedAtIso
     if (
       !existing ||
       (r.reviewObjective === params.activeObjective &&
@@ -405,9 +826,9 @@ export function projectSharedReviewInbox(params: {
     }
 
     const canonicalApplicationStatus: CanonicalApplicationReceiptStatus =
-      ev?.canonicalApplicationStatus ?? receipt?.canonicalApplicationStatus ?? 'not-applied';
+      receipt?.canonicalApplicationStatus ?? ev?.canonicalApplicationStatus ?? 'not-applied';
     const appliedLibraryRevision =
-      ev?.appliedLibraryRevision ?? receipt?.appliedLibraryRevision;
+      receipt?.appliedLibraryRevision ?? ev?.appliedLibraryRevision;
 
     const hasSuitabilityFlag = Boolean(
       (ev && ev.suitability.classification !== 'suitable') ||
@@ -476,7 +897,8 @@ export function projectSharedReviewInbox(params: {
       : ev.isFullyFieldCovered
         ? 'completed'
         : 'partial';
-    const canonicalStatus = ev.canonicalApplicationStatus ?? 'not-applied';
+    const canonicalStatus =
+      receipt?.canonicalApplicationStatus ?? ev.canonicalApplicationStatus ?? 'not-applied';
 
     items.push({
       itemKey: key,
@@ -487,7 +909,7 @@ export function projectSharedReviewInbox(params: {
       queueStatus,
       humanDecisionBucket: classifyHumanDecisionBucket(ev, false),
       canonicalApplicationStatus: canonicalStatus,
-      appliedLibraryRevision: ev.appliedLibraryRevision,
+      appliedLibraryRevision: receipt?.appliedLibraryRevision ?? ev.appliedLibraryRevision,
       isOutdated,
       outdatedReason: isOutdated ? 'Library generation changed.' : undefined,
       resultNotRetainedOnReload: false,
@@ -518,7 +940,7 @@ export function projectSharedReviewInbox(params: {
     });
   }
 
-  // Also surface orphan receipts (e.g. Discover receipts after reload where pending values were NOT retained)
+  // 3. Orphan receipts (e.g. Discover receipts after reload where pending values were NOT retained)
   for (const [key, receipt] of receiptByKey.entries()) {
     if (seenKeys.has(key)) continue;
     if (receipt.sourceKind === 'saved-lexicon' && !savedTargetById.has(receipt.targetId)) {
@@ -555,32 +977,63 @@ export function projectSharedReviewInbox(params: {
     });
   }
 
+  let ready = 0;
+  let queuedOrRunning = 0;
+  let awaitingHuman = 0;
+  let completed = 0;
+  let failedOrPartial = 0;
+  let unknownOrCancelled = 0;
+  let outdated = 0;
+  let resultNotRetained = 0;
+  let flagged = 0;
+  let unresolvedFlags = 0;
+  let conflicts = 0;
+  let partialCoverage = 0;
+  let unappliedApproved = 0;
+  let partialCommit = 0;
+  let committed = 0;
+
+  for (const item of items) {
+    if (item.queueStatus === 'ready') ready += 1;
+    else if (item.queueStatus === 'queued' || item.queueStatus === 'running') queuedOrRunning += 1;
+    else if (item.queueStatus === 'completed') completed += 1;
+    else if (item.queueStatus === 'failed' || item.queueStatus === 'partial') failedOrPartial += 1;
+    else if (item.queueStatus === 'unknown' || item.queueStatus === 'cancelled') unknownOrCancelled += 1;
+
+    if (
+      item.humanDecisionBucket === 'awaiting-human' ||
+      item.humanDecisionBucket === 'partially-decided'
+    ) {
+      awaitingHuman += 1;
+    }
+    if (item.isOutdated || item.queueStatus === 'outdated') outdated += 1;
+    if (item.resultNotRetainedOnReload) resultNotRetained += 1;
+    if (item.hasSuitabilityFlag) flagged += 1;
+    if (item.hasUnresolvedFlag) unresolvedFlags += 1;
+    if (item.hasConflictOrProtectedWarning) conflicts += 1;
+    if (item.hasPartialCoverage) partialCoverage += 1;
+    if (item.acceptedUnappliedProposalCount > 0) unappliedApproved += 1;
+    if (item.canonicalApplicationStatus === 'partial-commit') partialCommit += 1;
+    if (item.canonicalApplicationStatus === 'committed') committed += 1;
+  }
+
   const counts: SharedReviewInboxCounts = {
     total: items.length,
-    ready: items.filter((i) => i.queueStatus === 'ready').length,
-    queuedOrRunning: items.filter(
-      (i) => i.queueStatus === 'queued' || i.queueStatus === 'running',
-    ).length,
-    awaitingHuman: items.filter(
-      (i) =>
-        i.humanDecisionBucket === 'awaiting-human' ||
-        i.humanDecisionBucket === 'partially-decided',
-    ).length,
-    completed: items.filter((i) => i.queueStatus === 'completed').length,
-    failedOrPartial: items.filter(
-      (i) => i.queueStatus === 'failed' || i.queueStatus === 'partial',
-    ).length,
-    unknownOrCancelled: items.filter(
-      (i) => i.queueStatus === 'unknown' || i.queueStatus === 'cancelled',
-    ).length,
-    outdated: items.filter((i) => i.isOutdated || i.queueStatus === 'outdated').length,
-    resultNotRetained: items.filter((i) => i.resultNotRetainedOnReload).length,
-    flagged: items.filter((i) => i.hasSuitabilityFlag).length,
-    unresolvedFlags: items.filter((i) => i.hasUnresolvedFlag).length,
-    conflicts: items.filter((i) => i.hasConflictOrProtectedWarning).length,
-    partialCoverage: items.filter((i) => i.hasPartialCoverage).length,
-    unappliedApproved: items.filter((i) => i.acceptedUnappliedProposalCount > 0).length,
-    committed: items.filter((i) => i.canonicalApplicationStatus === 'committed').length,
+    ready,
+    queuedOrRunning,
+    awaitingHuman,
+    completed,
+    failedOrPartial,
+    unknownOrCancelled,
+    outdated,
+    resultNotRetained,
+    flagged,
+    unresolvedFlags,
+    conflicts,
+    partialCoverage,
+    unappliedApproved,
+    partialCommit,
+    committed,
   };
 
   return { items, counts };

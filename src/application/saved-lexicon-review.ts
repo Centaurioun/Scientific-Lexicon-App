@@ -1,4 +1,5 @@
 import {
+  computeDiscoverPacketSerializedContentDigest,
   DEFAULT_EXTERNAL_CHATGPT_MAX_GROUPS_PER_PACKET,
   DEFAULT_LOCAL_MAX_GROUPS_PER_PACKET,
   DIAGNOSTIC_SINGLE_GROUP_PACKET_CAP,
@@ -215,14 +216,29 @@ export async function projectSavedLexiconReviewTargets(
     }
   }
 
-  const results: SavedLexiconReviewTarget[] = [];
+  const eligiblePairs: Array<{
+    readonly concept: Concept;
+    readonly expressions: readonly SavedLexiconExpressionSummary[];
+  }> = [];
 
   for (const concept of activeConcepts) {
     const expressions = [...(activeExpressionsByConcept.get(concept.id) ?? [])].sort((a, b) =>
       compareCodeUnits(a.id, b.id),
     );
     if (expressions.length === 0) continue;
+    eligiblePairs.push({ concept, expressions });
+  }
 
+  const contentDigests = await Promise.all(
+    eligiblePairs.map(({ concept, expressions }) =>
+      computeSavedConceptContentDigest(concept, expressions),
+    ),
+  );
+
+  const results: SavedLexiconReviewTarget[] = [];
+
+  for (let i = 0; i < eligiblePairs.length; i += 1) {
+    const { concept, expressions } = eligiblePairs[i]!;
     const primary = resolvePrimaryDisplayExpression(expressions)!;
     const displaySurface = primary.text;
     const languageTag: LanguageTag =
@@ -269,7 +285,7 @@ export async function projectSavedLexiconReviewTargets(
       }
     }
 
-    const relevantContentDigest = await computeSavedConceptContentDigest(concept, expressions);
+    const relevantContentDigest = contentDigests[i]!;
     const advisoryDecisionMemory = matchDecisionMemoryAdvisory({
       surface: displaySurface,
       languageTag,
@@ -618,11 +634,12 @@ export async function buildSavedLexiconAiReviewPacketPlan(params: {
     readonly packet: DiscoverAiReviewPacketV1;
     readonly byteLength: number;
     readonly groupCount: number;
+    readonly serializedContentDigest: string;
   }> = [];
   const encoder = new TextEncoder();
 
   let cursor = 0;
-  let packetIndex = 0;
+  let packetIndex = 1;
   while (cursor < candidateGroupsAll.length) {
     const batchCandidates: DiscoverAiPacketCandidateGroup[] = [];
     const batchLexiconSummaries: DiscoverAiPacketLexiconConceptSummary[] = [];
@@ -685,12 +702,15 @@ export async function buildSavedLexiconAiReviewPacketPlan(params: {
       packetDigest,
     };
     const byteLength = encoder.encode(JSON.stringify(fullPacket)).byteLength;
+    const serializedContentDigest =
+      await computeDiscoverPacketSerializedContentDigest(fullPacket);
 
     rawPackets.push({
       packetIndex,
       packet: fullPacket,
       byteLength,
       groupCount: batchCandidates.length,
+      serializedContentDigest,
     });
     packetIndex += 1;
   }
@@ -703,21 +723,28 @@ export async function buildSavedLexiconAiReviewPacketPlan(params: {
     byteLength: rp.byteLength,
     groupCount: rp.groupCount,
     status: 'pending',
-    serializedContentDigest: rp.packet.packetDigest,
+    serializedContentDigest: rp.serializedContentDigest,
   }));
 
   const totalByteLength = packets.reduce((sum, p) => sum + p.byteLength, 0);
+  const orderedTargetIds = params.targets.map((t) => t.conceptId);
   const planDigest = await digest({
     runId,
     sourceTextDigest,
     libraryGeneration: params.snapshot.libraryGeneration,
     baseLibraryRevision: params.snapshot.libraryRevision,
     providerId: params.providerId,
-    modelId: params.modelId ?? 'default',
+    connectionMode: params.connectionMode ?? 'default',
+    modelId: (params.modelId ?? 'default').trim(),
     reviewObjective,
+    requestedFields: [...requestedFields].sort(),
+    orderedTargetIds,
     deepReview,
     refinementInstruction: refinementInstruction ?? '',
     packetDigests: packets.map((p) => p.packet.packetDigest),
+    packetSerializedContentDigests: packets.map(
+      (p) => p.serializedContentDigest ?? p.packet.packetDigest,
+    ),
   });
 
   const plan: DiscoverAiMultiPacketPlan = {
@@ -727,7 +754,7 @@ export async function buildSavedLexiconAiReviewPacketPlan(params: {
     libraryGeneration: params.snapshot.libraryGeneration,
     baseLibraryRevision: params.snapshot.libraryRevision,
     providerId: params.providerId,
-    modelId: params.modelId ?? 'default',
+    modelId: (params.modelId ?? 'default').trim(),
     refinementInstruction: refinementInstruction ?? '',
     effectiveMaxGroupsPerPacket: operatingCap,
     reviewObjective,
