@@ -2167,7 +2167,11 @@ export function ExtractionWorkspace() {
                 readingMode={primaryLayout === 'reading'}
               />
 
-              <section className="panel stack-md" aria-labelledby="candidate-review-heading">
+              <section
+                className="panel stack-md"
+                aria-labelledby="candidate-review-heading"
+                style={aiAssistanceOpen ? { gridColumn: '1 / -1', order: -1 } : undefined}
+              >
                 <div className="panel-header" style={{ marginBottom: 0 }}>
                   <div>
                     <p className="status-label">
@@ -2250,6 +2254,7 @@ export function ExtractionWorkspace() {
                   <AiReviewPanel
                     run={run}
                     groups={allRunReviewGroups}
+                    visibleGroups={visibleReviewGroups}
                     visibleGroupsCount={visibleReviewGroups.length}
                     explicitSelectedGroupKeys={selectedGroupKeys}
                     rejectedOccurrenceIds={rejectedIds}
@@ -2257,6 +2262,7 @@ export function ExtractionWorkspace() {
                     researchField={researchField}
                     snapshot={snapshot}
                     qualityByGroupKey={qualityByGroupKey}
+                    onReturnToCandidates={() => setCenterViewMode('candidates')}
                     onSelectGroupAndOccurrence={(groupKey, occurrenceId) => {
                       setSelectedGroupKey(groupKey);
                       setSelectedOccurrenceId(occurrenceId);
@@ -2275,6 +2281,26 @@ export function ExtractionWorkspace() {
                           partialCoverageNotice ?? null,
                         );
                       }
+                    }}
+                    onProposeCanonicalPayload={async (payload, summaryNotice) => {
+                      if (summaryNotice) {
+                        setStatusNotice(summaryNotice);
+                      }
+                      await openProposal(payload, null);
+                    }}
+                    onRejectTargetGroups={(targetGroupKeys) => {
+                      const keySet = new Set(targetGroupKeys);
+                      const matchedGroups = allRunReviewGroups.filter((g) => keySet.has(g.key));
+                      if (matchedGroups.length === 0) return;
+                      setRejectedIds((prev) => {
+                        const next = new Set(prev);
+                        for (const g of matchedGroups) {
+                          for (const occ of g.occurrences) {
+                            next.add(occ.id);
+                          }
+                        }
+                        return next;
+                      });
                     }}
                     onRouteToPhrasebank={handleRoutePhrasesToPhrasebank}
                   />

@@ -36,6 +36,8 @@ export interface AiReviewLiveIdentity {
   readonly providerId: DiscoverAiProviderId;
   readonly modelId: string;
   readonly refinementInstruction: string;
+  readonly reviewObjective?: import('@/domain/shared-terminology-review').ReviewObjective;
+  readonly deepReview?: boolean;
   readonly scopeKey?: string;
   readonly sessionEpoch?: number;
 }
@@ -50,6 +52,11 @@ export type AiReviewLedgerAction =
     }
   | {
       readonly type: 'MARK_FAILED';
+      readonly packetIndex: number;
+      readonly errorMessage: string;
+    }
+  | {
+      readonly type: 'MARK_UNKNOWN';
       readonly packetIndex: number;
       readonly errorMessage: string;
     }
@@ -76,6 +83,7 @@ export interface AiReviewLedgerSummary {
   readonly runningGroups: number;
   readonly reviewedGroups: number;
   readonly failedGroups: number;
+  readonly unknownGroups: number;
   readonly cancelledGroups: number;
   readonly excludedOrOmittedGroups: number;
   readonly isComplete: boolean;
@@ -156,6 +164,16 @@ export function reduceAiReviewLedger(
       };
       break;
     }
+    case 'MARK_UNKNOWN': {
+      const current = nextPackets[action.packetIndex];
+      if (!current || current.status === 'completed') return state;
+      nextPackets[action.packetIndex] = {
+        ...current,
+        status: 'unknown',
+        errorMessage: action.errorMessage,
+      };
+      break;
+    }
     case 'MARK_CANCELLED': {
       const current = nextPackets[action.packetIndex];
       if (!current || current.status === 'completed') return state;
@@ -194,7 +212,7 @@ export function reduceAiReviewLedger(
 
 /**
  * Computes strictly mutually exclusive group-level coverage totals:
- * pendingGroups + runningGroups + reviewedGroups + failedGroups + cancelledGroups + excludedOrOmittedGroups === totalEligibleGroups
+ * pendingGroups + runningGroups + reviewedGroups + failedGroups + unknownGroups + cancelledGroups + excludedOrOmittedGroups === totalEligibleGroups
  */
 export function summarizeAiReviewLedger(
   state: AiReviewLedgerState,
@@ -203,6 +221,7 @@ export function summarizeAiReviewLedger(
   let runningGroups = 0;
   let reviewedGroups = 0;
   let failedGroups = 0;
+  let unknownGroups = 0;
   let cancelledGroups = 0;
   let excludedOrOmittedGroups = 0;
   let accountedPacketGroups = 0;
@@ -221,6 +240,8 @@ export function summarizeAiReviewLedger(
       excludedOrOmittedGroups += boundedOmitted;
     } else if (item.status === 'failed') {
       failedGroups += item.groupCount;
+    } else if (item.status === 'unknown') {
+      unknownGroups += item.groupCount;
     } else if (item.status === 'cancelled') {
       cancelledGroups += item.groupCount;
     }
@@ -235,6 +256,7 @@ export function summarizeAiReviewLedger(
     pendingGroups === 0 &&
     runningGroups === 0 &&
     failedGroups === 0 &&
+    unknownGroups === 0 &&
     cancelledGroups === 0;
 
   const isPartial =
@@ -246,6 +268,7 @@ export function summarizeAiReviewLedger(
     runningGroups,
     reviewedGroups,
     failedGroups,
+    unknownGroups,
     cancelledGroups,
     excludedOrOmittedGroups,
     isComplete,
@@ -253,16 +276,24 @@ export function summarizeAiReviewLedger(
   };
 }
 
+export type AiReviewExecutionMode =
+  | 'start-or-resume'
+  | 'retry-failed'
+  | 'retry-unknown-consented'
+  | 'continue-remaining';
+
 export function selectTargetPacketIndexes(
   plan: DiscoverAiMultiPacketPlan,
-  mode: 'start-or-resume' | 'retry-failed' | 'continue-remaining',
+  mode: AiReviewExecutionMode,
 ): number[] {
   const allowed: ReadonlySet<DiscoverAiPacketExecutionStatus> =
     mode === 'retry-failed'
       ? new Set(['failed'])
-      : mode === 'continue-remaining'
-        ? new Set(['pending', 'cancelled'])
-        : new Set(['pending', 'failed', 'cancelled']); // never retransmits 'completed'
+      : mode === 'retry-unknown-consented'
+        ? new Set(['unknown'])
+        : mode === 'continue-remaining'
+          ? new Set(['pending', 'cancelled'])
+          : new Set(['pending', 'failed', 'cancelled']); // never retransmits 'completed' or 'unknown' without explicit 'retry-unknown-consented'
 
   const indexes: number[] = [];
   for (let i = 0; i < plan.packets.length; i += 1) {
@@ -273,16 +304,45 @@ export function selectTargetPacketIndexes(
   return indexes;
 }
 
+function classifyFailedOrUnknownResponse(params: {
+  readonly httpStatus: number;
+  readonly data: ProviderReviewInvokeResponse;
+}): 'failed' | 'unknown' {
+  if (params.data.outcomeClassification === 'uncertain-after-dispatch') {
+    return 'unknown';
+  }
+  if (
+    params.data.outcomeClassification === 'rejected-before-dispatch' ||
+    params.data.outcomeClassification === 'rejected-by-provider'
+  ) {
+    return 'failed';
+  }
+  if (params.httpStatus === 504) {
+    return 'unknown';
+  }
+  if (
+    params.data.errorCode === 'RESPONSE_INCOMPLETE' ||
+    params.data.errorCode === 'STREAM_NOT_COMPLETED' ||
+    params.data.errorCode === 'REQUEST_INTERRUPTED' ||
+    params.data.errorCode === 'UPSTREAM_TIMEOUT'
+  ) {
+    return 'unknown';
+  }
+  return 'failed';
+}
+
 export interface ExecuteExternalPlanOptions {
   readonly plan: DiscoverAiMultiPacketPlan;
   readonly initialLedger?: AiReviewLedgerState;
-  readonly mode: 'start-or-resume' | 'retry-failed' | 'continue-remaining';
+  readonly mode: AiReviewExecutionMode;
   readonly endpoint: string;
   readonly getLiveIdentity: () => AiReviewLiveIdentity | null;
   readonly expectedScopeKey?: string;
   readonly expectedSessionEpoch?: number;
   readonly requireCallerToken?: boolean;
   readonly userConsented: boolean;
+  /** Required when mode === 'retry-unknown-consented' to guarantee fresh explicit user acknowledgement of uncertain packets */
+  readonly explicitUnknownRetryConsented?: boolean;
   readonly authHeaders?: Record<string, string>;
   readonly chatgptConnectionMode?: 'chatgpt-plan' | 'api-key';
   readonly chatgptAccountRef?: string | null;
@@ -300,6 +360,7 @@ export interface ExecuteExternalPlanOptions {
 
 export interface ExecutionOutcome {
   readonly status: 'completed' | 'partial' | 'cancelled' | 'stale-discarded' | 'blocked';
+  readonly paused?: boolean;
   readonly ledger: AiReviewLedgerState;
   readonly summary: AiReviewLedgerSummary;
 }
@@ -308,6 +369,7 @@ export class DiscoverAiPlanExecutionController {
   private executionToken = 0;
   private activeAbortController: AbortController | null = null;
   private disposed = false;
+  private pauseRequested = false;
 
   getCurrentToken(): number {
     return this.executionToken;
@@ -317,12 +379,26 @@ export class DiscoverAiPlanExecutionController {
     return this.disposed;
   }
 
+  isPauseRequested(): boolean {
+    return this.pauseRequested;
+  }
+
   activate(): void {
     this.disposed = false;
   }
 
+  /**
+   * Requests a clean pause after the currently in-flight packet completes,
+   * leaving remaining unstarted packets in 'pending' status so they can be
+   * resumed via 'continue-remaining' without aborting the in-flight packet.
+   */
+  pauseAfterCurrentPacket(): void {
+    this.pauseRequested = true;
+  }
+
   invalidateAndAbort(): void {
     this.executionToken += 1;
+    this.pauseRequested = false;
     if (this.activeAbortController) {
       this.activeAbortController.abort();
       this.activeAbortController = null;
@@ -359,6 +435,8 @@ export class DiscoverAiPlanExecutionController {
       providerId: live.providerId,
       modelId: live.modelId,
       refinementInstruction: live.refinementInstruction,
+      reviewObjective: live.reviewObjective,
+      deepReview: live.deepReview,
       totalEligibleGroups: live.groups.length,
     });
     if (!fresh) return { valid: false };
@@ -371,6 +449,20 @@ export class DiscoverAiPlanExecutionController {
     if (!options.userConsented) {
       options.onErrorMessage?.(
         'Explicit per-run consent is required for this exact packet plan before transmission.',
+      );
+      return {
+        status: 'blocked',
+        ledger,
+        summary: summarizeAiReviewLedger(ledger),
+      };
+    }
+
+    if (
+      options.mode === 'retry-unknown-consented' &&
+      !options.explicitUnknownRetryConsented
+    ) {
+      options.onErrorMessage?.(
+        'Retrying uncertain (unknown) packets requires explicit re-consent acknowledging that an interrupted request may have already consumed provider quota.',
       );
       return {
         status: 'blocked',
@@ -395,6 +487,7 @@ export class DiscoverAiPlanExecutionController {
 
     // Abort any previous in-flight run and claim next monotonic token
     this.invalidateAndAbort();
+    this.pauseRequested = false;
     const myToken = this.executionToken;
     const runAbortController = new AbortController();
     this.activeAbortController = runAbortController;
@@ -425,8 +518,15 @@ export class DiscoverAiPlanExecutionController {
       return true;
     };
 
+    let pausedByUser = false;
+
     try {
       for (const packetIdx of targetIndexes) {
+        if (this.pauseRequested) {
+          pausedByUser = true;
+          break;
+        }
+
         if (runAbortController.signal.aborted) {
           const cancelled = reduceAiReviewLedger(ledger, {
             type: 'CANCEL_ALL_PENDING_AND_RUNNING',
@@ -554,15 +654,20 @@ export class DiscoverAiPlanExecutionController {
             };
           }
 
-          const isTimeout = err instanceof Error && err.name === 'TimeoutError';
+          // Timeout after request dispatch has uncertain provider outcome -> 'unknown';
+          // client-side pre-response fetch exception -> 'failed'
+          const isTimeout =
+            (err instanceof Error &&
+              (err.name === 'TimeoutError' || err.name === 'AbortError')) ||
+            packetTimeout.aborted;
           const errMsg = isTimeout
-            ? `Packet ${packetIdx + 1} timed out before receiving a response.`
+            ? `Packet ${packetIdx + 1} timed out after dispatch (uncertain provider completion).`
             : err instanceof Error
               ? err.message
-              : 'Network request failed.';
+              : 'Network connection error.';
           publish(
             reduceAiReviewLedger(ledger, {
-              type: 'MARK_FAILED',
+              type: isTimeout ? 'MARK_UNKNOWN' : 'MARK_FAILED',
               packetIndex: packetIdx,
               errorMessage: errMsg,
             }),
@@ -605,6 +710,9 @@ export class DiscoverAiPlanExecutionController {
             modelId: options.plan.modelId,
             errorCode: 'UPSTREAM_HTML_INTERCEPTED',
             errorMessage: 'Endpoint did not return a structured JSON response.',
+            outcomeClassification: res.status === 502 || res.status === 504
+              ? 'uncertain-after-dispatch'
+              : 'rejected-by-provider',
           };
         }
 
@@ -630,9 +738,13 @@ export class DiscoverAiPlanExecutionController {
           const errText = `${data.errorMessage || 'Provider request failed.'}${
             data.setupInstructions ? ` (${data.setupInstructions})` : ''
           }`;
+          const targetStatus = classifyFailedOrUnknownResponse({
+            httpStatus: res.status,
+            data,
+          });
           publish(
             reduceAiReviewLedger(ledger, {
-              type: 'MARK_FAILED',
+              type: targetStatus === 'unknown' ? 'MARK_UNKNOWN' : 'MARK_FAILED',
               packetIndex: packetIdx,
               errorMessage: errText,
             }),
@@ -694,6 +806,11 @@ export class DiscoverAiPlanExecutionController {
           };
         }
         options.onProviderSuccess?.(options.plan.providerId);
+
+        if (this.pauseRequested) {
+          pausedByUser = true;
+          break;
+        }
       }
 
       const finalSummary = summarizeAiReviewLedger(ledger);
@@ -706,10 +823,15 @@ export class DiscoverAiPlanExecutionController {
 
       if (finalSummary.reviewedGroups > 0) {
         options.onStatusMessage?.(
-          `Partial review: ${finalSummary.reviewedGroups} of ${finalSummary.totalEligibleGroups} candidate groups reviewed (${finalSummary.failedGroups} failed, ${finalSummary.pendingGroups} pending, ${finalSummary.cancelledGroups} cancelled, ${finalSummary.excludedOrOmittedGroups} omitted).`,
+          `Partial review: ${finalSummary.reviewedGroups} of ${finalSummary.totalEligibleGroups} candidate groups reviewed (${finalSummary.failedGroups + finalSummary.unknownGroups} failed, ${finalSummary.pendingGroups} pending, ${finalSummary.cancelledGroups} cancelled, ${finalSummary.excludedOrOmittedGroups} omitted).`,
         );
       }
-      return { status: 'partial', ledger, summary: finalSummary };
+      return {
+        status: 'partial',
+        ...(pausedByUser ? { paused: true } : {}),
+        ledger,
+        summary: finalSummary,
+      };
     } finally {
       if (this.activeAbortController === runAbortController) {
         this.activeAbortController = null;

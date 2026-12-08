@@ -238,6 +238,8 @@ export async function POST(req: NextRequest) {
           errorCode: invoked.errorCode,
           errorMessage: invoked.message,
           errorBoundary: 'upstream-provider',
+          outcomeClassification: invoked.diagnostic?.outcomeClassification ?? 'uncertain-after-dispatch',
+          ...(invoked.diagnostic ? { stageDiagnostic: invoked.diagnostic } : {}),
         } satisfies ProviderReviewInvokeResponse, { status: invoked.status });
       }
       if (!matchesConsentConnection(req, siwcSession!)) {
@@ -250,6 +252,7 @@ export async function POST(req: NextRequest) {
           errorCode: 'CONSENT_CONNECTION_STALE',
           errorMessage: 'The ChatGPT account connection changed during inference. The result was discarded; review the outbound request again.',
           errorBoundary: 'app-route',
+          outcomeClassification: 'uncertain-after-dispatch',
         } satisfies ProviderReviewInvokeResponse, { status: 409 });
       }
       const normalized = {
@@ -267,6 +270,7 @@ export async function POST(req: NextRequest) {
         providerId: 'chatgpt-siwc',
         modelId,
         rawResponseJson: JSON.stringify(normalized, null, 2),
+        outcomeClassification: 'completed',
       } satisfies ProviderReviewInvokeResponse);
     }
 

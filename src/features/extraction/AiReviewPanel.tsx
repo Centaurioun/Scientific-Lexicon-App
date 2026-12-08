@@ -11,19 +11,32 @@ import type { CurationCartItemDraft } from '@/application/curation-cart';
 import {
   buildDiscoverAiReviewPacketPlan,
   buildProviderReviewPrompt,
+  DEFAULT_EXTERNAL_CHATGPT_MAX_GROUPS_PER_PACKET,
+  DEFAULT_LOCAL_MAX_GROUPS_PER_PACKET,
+  DIAGNOSTIC_SINGLE_GROUP_PACKET_CAP,
   isDiscoverAiPacketPlanFresh,
   mergeEvaluatedDiscoverAiReviews,
+  resolveDiscoverAiPacketOperatingCap,
   resolveDiscoverAiReviewScope,
   runCompleteLocalRuleReview,
   validateAndGroundDiscoverAiReviewResponse,
   type DiscoverAiCoverageSummary,
   type DiscoverAiMultiPacketPlan,
   type DiscoverAiPacketExecutionStatus,
+  type DiscoverAiScopeMode,
   type EvaluatedDiscoverAiReview,
   type GroundedAiGroupRecommendation,
   type GroundedAiMissingTermProposal,
   type GroundedAiRelationProposal,
 } from '@/application/discover-ai-review';
+import {
+  applyBulkFieldDecisionsByKind,
+  buildSharedReviewEvaluationsFromDiscoverReview,
+  computeDiscoverGroupSignature,
+  planSharedReviewCanonicalApplication,
+  setFieldProposalDecision,
+  setSuitabilityDecision,
+} from '@/application/shared-terminology-review';
 import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
 import {
@@ -35,10 +48,12 @@ import {
   DiscoverAiPlanExecutionController,
   reduceAiReviewLedger,
   summarizeAiReviewLedger,
+  type AiReviewExecutionMode,
   type AiReviewLedgerState,
   type AiReviewLiveIdentity,
 } from '@/features/extraction/ai-review-controller';
 import type { ReviewGroup } from '@/application/review-groups';
+import type { ChangePayload } from '@/domain/changes';
 import type {
   DiscoverAiProviderId,
   DiscoverAiReviewPacketV1,
@@ -47,6 +62,14 @@ import type { ExtractionRun } from '@/domain/extraction';
 import type { ImradSection } from '@/domain/phrasebank';
 import type { LanguageUse, LibrarySnapshot } from '@/domain/schema';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
+import type {
+  HumanFieldDecisionKind,
+  HumanSuitabilityDecision,
+  ReviewFieldKind,
+  ReviewObjective,
+  SharedReviewTargetEvaluation,
+  SuitabilityClassification,
+} from '@/domain/shared-terminology-review';
 import { formatOptionalScopeKey } from '@/application/semantic-similarity';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
@@ -57,12 +80,15 @@ import {
 } from '@/features/extraction/bulk-approval-coordinator';
 
 const MAX_EXPLICIT_AI_SEMANTIC_QUERIES = 16 as const;
+const CURRENT_PAGE_DEFAULT_GROUP_COUNT = 20 as const;
 
 export interface AiReviewPanelProps {
   run: ExtractionRun;
   /** Full run review groups (or active scope groups) */
   groups: readonly ReviewGroup[];
-  /** Currently visible filtered groups in the Discover table (for UI informational note only) */
+  /** Currently visible filtered groups in the Discover table */
+  visibleGroups?: readonly ReviewGroup[];
+  /** Currently visible filtered groups count in the Discover table */
   visibleGroupsCount?: number;
   /** Explicitly selected subset of group keys in the Discover table */
   explicitSelectedGroupKeys?: ReadonlySet<string>;
@@ -74,12 +100,18 @@ export interface AiReviewPanelProps {
   researchField?: string;
   qualityByGroupKey: ReadonlyMap<string, ScientificCandidateAssessment>;
   snapshot: LibrarySnapshot;
+  onReturnToCandidates?: () => void;
   onSelectGroupAndOccurrence: (groupKey: string, occurrenceId: string) => void;
   onStageOrProposeDrafts: (
     drafts: CurationCartItemDraft[],
     mode: 'stage-cart' | 'propose-batches',
     partialCoverageNotice?: string | null,
   ) => Promise<void>;
+  onProposeCanonicalPayload?: (
+    payload: ChangePayload,
+    summaryNotice?: string | null,
+  ) => Promise<void>;
+  onRejectTargetGroups?: (groupKeys: readonly string[]) => void;
   onRouteToPhrasebank: (
     surfaces: Array<{ surface: string; rationale: string }>,
     section?: ImradSection,
@@ -91,9 +123,29 @@ function toLanguageUse(tag: 'en' | 'en-US' | 'en-GB' | 'tr'): LanguageUse {
   return { kind: 'language', tag };
 }
 
+const FIELD_KIND_LABELS: Record<ReviewFieldKind, { en: string; tr: string }> = {
+  'en-expression': { en: 'EN Expression', tr: 'İngilizce İfade' },
+  'tr-expression': { en: 'TR Expression', tr: 'Türkçe İfade' },
+  abbreviation: { en: 'Abbreviation', tr: 'Kısaltma' },
+  'subject-field': { en: 'Subject Field', tr: 'Alan / Disiplin' },
+  definition: { en: 'Definition', tr: 'Tanım' },
+  relation: { en: 'Relation', tr: 'İlişki' },
+  'concept-link': { en: 'Concept Link', tr: 'Kavram Bağlantısı' },
+};
+
+const SUITABILITY_LABELS: Record<SuitabilityClassification, { en: string; tr: string; tone: string }> = {
+  suitable: { en: 'Suitable Term', tr: 'Uygun Terim', tone: 'tag-green' },
+  'academic-phrasebank': { en: 'Phrasebank Candidate', tr: 'İfade Bankası Adayı', tone: 'tag-amber' },
+  'possibly-non-term': { en: 'Possibly Non-Term', tr: 'Terim Olmayabilir', tone: 'tag-amber' },
+  'context-dependent': { en: 'Context-Dependent', tr: 'Bağlama Bağlı', tone: 'tag' },
+  'possible-duplicate': { en: 'Possible Duplicate', tr: 'Olası Tekrar / Eşdeğer', tone: 'tag-amber' },
+  uncertain: { en: 'Uncertain Suitability', tr: 'Belirsiz Uygunluk', tone: 'tag' },
+};
+
 export function AiReviewPanel({
   run,
   groups,
+  visibleGroups,
   visibleGroupsCount,
   explicitSelectedGroupKeys,
   rejectedOccurrenceIds,
@@ -101,12 +153,15 @@ export function AiReviewPanel({
   researchField,
   qualityByGroupKey,
   snapshot,
+  onReturnToCandidates,
   onSelectGroupAndOccurrence,
   onStageOrProposeDrafts,
+  onProposeCanonicalPayload,
+  onRejectTargetGroups,
   onRouteToPhrasebank,
   onProposedRelationsChange,
 }: AiReviewPanelProps) {
-  const {t,locale}=useUiLocale();
+  const { t, locale } = useUiLocale();
   const {
     callerAccessToken,
     localChatgptPlanReady,
@@ -122,7 +177,7 @@ export function AiReviewPanel({
 
   const geminiAuthorizedOnServer = Boolean(
     callerAccessToken.trim() &&
-    providerStatus?.providers.gemini.configured &&
+      providerStatus?.providers.gemini.configured &&
       providerStatus?.providers.gemini.callerAuthOpen &&
       providerStatus?.providers.gemini.authorizedEndpointEnabled,
   );
@@ -132,14 +187,41 @@ export function AiReviewPanel({
   );
   const [chatgptConnectionMode, setChatgptConnectionMode] = useState<'' | 'chatgpt-plan' | 'api-key'>('');
   const hasUserSelectedProviderRef = useRef(false);
-  const [scopeMode, setScopeMode] = useState<'all-eligible' | 'selected-subset'>('all-eligible');
+
+  // G01 Task 3: Scope, Count, Objective & Packet Operating Cap state
+  const [scopeMode, setScopeMode] = useState<DiscoverAiScopeMode>('all-eligible');
+  const [excludeAlreadyCovered, setExcludeAlreadyCovered] = useState<boolean>(true);
+  const [maxSelectedCount, setMaxSelectedCount] = useState<number | 'all'>('all');
+  const [reviewObjective, setReviewObjective] = useState<ReviewObjective>('fill-missing');
+  const [deepReview, setDeepReview] = useState<boolean>(false);
+  const [requestedPacketCap, setRequestedPacketCap] = useState<number | 'auto'>('auto');
+
+  // Session coverage set: `${contentDigest}::${objective}`
+  const [coveredTargetSignatures, setCoveredTargetSignatures] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [appliedTargetGroupKeys, setAppliedTargetGroupKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+
   const [refinementInstruction, setRefinementInstruction] = useState('');
   const [consentedPlanDigest, setConsentedPlanDigest] = useState<string | null>(null);
+  const [unknownRetryConsented, setUnknownRetryConsented] = useState<boolean>(false);
   const [inspectedPacketIdx, setInspectedPacketIdx] = useState(0);
 
   const [ledger, setLedger] = useState<AiReviewLedgerState | null>(null);
   const [evaluatedReview, setEvaluatedReview] = useState<EvaluatedDiscoverAiReview | null>(null);
   const [reviewOriginMode, setReviewOriginMode] = useState<'none' | 'local' | 'external' | 'imported'>('none');
+
+  // Shared Terminology Review Workbench state
+  const [sharedEvaluations, setSharedEvaluations] = useState<readonly SharedReviewTargetEvaluation[]>([]);
+  const [editingProposalId, setEditingProposalId] = useState<string | null>(null);
+  const [editingProposalText, setEditingProposalText] = useState<string>('');
+  const [fieldKindFilter, setFieldKindFilter] = useState<'all' | ReviewFieldKind>('all');
+  const [missingOnlyFilter, setMissingOnlyFilter] = useState<boolean>(false);
+  const [conflictsOnlyFilter, setConflictsOnlyFilter] = useState<boolean>(false);
+  const [suitabilityFilter, setSuitabilityFilter] = useState<'all' | SuitabilityClassification>('all');
+  const [showDiffPreview, setShowDiffPreview] = useState<boolean>(false);
 
   const [selectedGroupKeys, setSelectedGroupKeys] = useState<Set<string>>(new Set());
   const [selectedMissingIds, setSelectedMissingIds] = useState<Set<string>>(new Set());
@@ -149,6 +231,7 @@ export function AiReviewPanel({
   const [showPacketInspector, setShowPacketInspector] = useState(false);
   const [showConnectionSettings, setShowConnectionSettings] = useState(false);
   const [isRunningProvider, setIsRunningProvider] = useState(false);
+  const [pausePending, setPausePending] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -164,25 +247,89 @@ export function AiReviewPanel({
     }
   }, [geminiAuthorizedOnServer, isRunningProvider, reviewOriginMode, selectedProvider]);
 
+  // Reset session coverage when run changes
+  useEffect(() => {
+    setCoveredTargetSignatures(new Set());
+    setAppliedTargetGroupKeys(new Set());
+  }, [run.id]);
+
+  const activeFilterGroupKeys = useMemo(() => {
+    const source = visibleGroups ?? groups;
+    return new Set(source.map((g) => g.key));
+  }, [visibleGroups, groups]);
+
+  const currentPageGroupKeys = useMemo(() => {
+    const source = visibleGroups ?? groups;
+    return new Set(source.slice(0, CURRENT_PAGE_DEFAULT_GROUP_COUNT).map((g) => g.key));
+  }, [visibleGroups, groups]);
+
+  const coveredGroupKeysForActiveObjective = useMemo(() => {
+    if (coveredTargetSignatures.size === 0) return new Set<string>();
+    const set = new Set<string>();
+    for (const group of groups) {
+      const sig = `${computeDiscoverGroupSignature(group)}::${reviewObjective}`;
+      if (coveredTargetSignatures.has(sig)) {
+        set.add(group.key);
+      }
+    }
+    return set;
+  }, [groups, coveredTargetSignatures, reviewObjective]);
+
   const resolvedScope = useMemo(() => {
     return resolveDiscoverAiReviewScope({
       allRunGroups: groups,
-      visibleFilteredGroupCount: visibleGroupsCount ?? groups.length,
+      visibleFilteredGroupCount: visibleGroupsCount ?? (visibleGroups?.length ?? groups.length),
       scopeMode,
       selectedGroupKeys: scopeMode === 'selected-subset' ? explicitSelectedGroupKeys : undefined,
+      currentPageGroupKeys: scopeMode === 'current-page' ? currentPageGroupKeys : undefined,
+      activeFilterGroupKeys: scopeMode === 'active-filter' ? activeFilterGroupKeys : undefined,
       rejectedOccurrenceIds,
+      coveredGroupKeys: coveredGroupKeysForActiveObjective,
+      excludeAlreadyCovered,
+      maxSelectedCount,
     });
-  }, [groups, visibleGroupsCount, scopeMode, explicitSelectedGroupKeys, rejectedOccurrenceIds]);
+  }, [
+    groups,
+    visibleGroups,
+    visibleGroupsCount,
+    scopeMode,
+    explicitSelectedGroupKeys,
+    currentPageGroupKeys,
+    activeFilterGroupKeys,
+    rejectedOccurrenceIds,
+    coveredGroupKeysForActiveObjective,
+    excludeAlreadyCovered,
+    maxSelectedCount,
+  ]);
 
   const eligibleGroups = resolvedScope.eligibleGroupsForReview;
+  const effectiveMaxGroupsPerPacket = useMemo(
+    () =>
+      resolveDiscoverAiPacketOperatingCap({
+        providerId: selectedProvider,
+        connectionMode:
+          selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode
+            ? chatgptConnectionMode
+            : undefined,
+        requestedMaxGroupsPerPacket:
+          requestedPacketCap === 'auto' ? undefined : requestedPacketCap,
+      }),
+    [selectedProvider, chatgptConnectionMode, requestedPacketCap],
+  );
+
   const eligibleGroupsKey = useMemo(
     () =>
-      `${run.id}:${scopeMode}:${eligibleGroups.length}:${resolvedScope.excludedBySessionRejectionCount}:${eligibleGroups
+      `${run.id}:${scopeMode}:${excludeAlreadyCovered}:${maxSelectedCount}:${reviewObjective}:${deepReview}:${effectiveMaxGroupsPerPacket}:${eligibleGroups.length}:${resolvedScope.excludedBySessionRejectionCount}:${eligibleGroups
         .map((g) => g.key)
         .join('\u0000')}`,
     [
       run.id,
       scopeMode,
+      excludeAlreadyCovered,
+      maxSelectedCount,
+      reviewObjective,
+      deepReview,
+      effectiveMaxGroupsPerPacket,
       eligibleGroups,
       resolvedScope.excludedBySessionRejectionCount,
     ],
@@ -199,7 +346,12 @@ export function AiReviewPanel({
   const activeProviderMeta = useMemo(() => {
     const meta = providerStatus?.providers[selectedProvider];
     if (!meta || selectedProvider !== 'chatgpt-siwc' || chatgptConnectionMode !== 'chatgpt-plan') return meta;
-    return { ...meta, configured: localChatgptPlanReady, reachabilityStatus: localChatgptLastSuccessAt ? 'reachable' as const : 'unverified' as const, lastSuccessfulRequestIso: localChatgptLastSuccessAt };
+    return {
+      ...meta,
+      configured: localChatgptPlanReady,
+      reachabilityStatus: localChatgptLastSuccessAt ? ('reachable' as const) : ('unverified' as const),
+      lastSuccessfulRequestIso: localChatgptLastSuccessAt,
+    };
   }, [providerStatus, selectedProvider, chatgptConnectionMode, localChatgptPlanReady, localChatgptLastSuccessAt]);
 
   const activeProviderBadge = useMemo(
@@ -215,7 +367,14 @@ export function AiReviewPanel({
 
   const effectiveModelId = useMemo(() => {
     if (selectedProvider === 'manual-packet') return 'local-rule-v1';
-    if (selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' && localChatgptPlanReady && localChatgptSelectedModelId) return localChatgptSelectedModelId;
+    if (
+      selectedProvider === 'chatgpt-siwc' &&
+      chatgptConnectionMode === 'chatgpt-plan' &&
+      localChatgptPlanReady &&
+      localChatgptSelectedModelId
+    ) {
+      return localChatgptSelectedModelId;
+    }
     return activeProviderMeta?.defaultModelId ?? 'gemini-2.5-flash';
   }, [selectedProvider, activeProviderMeta, chatgptConnectionMode, localChatgptPlanReady, localChatgptSelectedModelId]);
 
@@ -226,10 +385,13 @@ export function AiReviewPanel({
     providerId: selectedProvider,
     modelId: effectiveModelId,
     refinementInstruction,
+    reviewObjective,
+    deepReview,
     sessionEpoch,
-    scopeKey: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
-      ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
-      : `${selectedProvider}:${chatgptConnectionMode}`,
+    scopeKey:
+      selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+        ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+        : `${selectedProvider}:${chatgptConnectionMode}`,
   });
 
   liveIdentityRef.current = {
@@ -239,10 +401,13 @@ export function AiReviewPanel({
     providerId: selectedProvider,
     modelId: effectiveModelId,
     refinementInstruction,
+    reviewObjective,
+    deepReview,
     sessionEpoch,
-    scopeKey: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
-      ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
-      : `${selectedProvider}:${chatgptConnectionMode}`,
+    scopeKey:
+      selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+        ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+        : `${selectedProvider}:${chatgptConnectionMode}`,
   };
 
   const { runtimeState: localModelRuntimeState } = useLocalModel();
@@ -286,10 +451,11 @@ export function AiReviewPanel({
     semanticContextSeqRef.current += 1;
     setPreparingSemanticContext(false);
     setIsRunningProvider(false);
+    setPausePending(false);
     setConsentedPlanDigest(null);
+    setUnknownRetryConsented(false);
   }, [sessionEpoch]);
 
-  // Clear prepared query vectors when run, library generation/revision, index scope, or runtime readiness changes
   useEffect(() => {
     semanticContextAbortRef.current?.abort();
     semanticContextAbortRef.current = null;
@@ -314,6 +480,7 @@ export function AiReviewPanel({
       const seq = ++planRefreshSeqRef.current;
       controllerRef.current?.invalidateAndAbort();
       setIsRunningProvider(false);
+      setPausePending(false);
       try {
         const plan = await buildDiscoverAiReviewPacketPlan({
           run,
@@ -325,6 +492,13 @@ export function AiReviewPanel({
           providerId: selectedProvider,
           modelId: effectiveModelId,
           refinementInstruction,
+          maxGroupsPerPacket: effectiveMaxGroupsPerPacket,
+          connectionMode:
+            selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode
+              ? chatgptConnectionMode
+              : undefined,
+          reviewObjective,
+          deepReview,
           embeddingIndex: semanticIdx?.index ?? undefined,
           documentScope: activeDocumentScope,
           queryEmbeddingsBySurface:
@@ -336,13 +510,11 @@ export function AiReviewPanel({
         setLedger(createInitialAiReviewLedger(plan));
         setInspectedPacketIdx(0);
         return plan;
-      } catch (err) {
+      } catch {
         if (seq !== planRefreshSeqRef.current) {
           return null;
         }
-        setErrorMessage(
-          'Failed to build AI review packet plan.',
-        );
+        setErrorMessage('Failed to build AI review packet plan.');
         return null;
       }
     },
@@ -356,9 +528,102 @@ export function AiReviewPanel({
       selectedProvider,
       effectiveModelId,
       refinementInstruction,
+      effectiveMaxGroupsPerPacket,
+      chatgptConnectionMode,
+      reviewObjective,
+      deepReview,
       semanticIdx?.index,
       activeDocumentScope,
       preparedQueryEmbeddings,
+    ],
+  );
+
+  // Sync SharedReviewTargetEvaluation list whenever evaluatedReview updates, preserving existing human decisions
+  const syncSharedEvaluations = useCallback(
+    (
+      nextEvaluated: EvaluatedDiscoverAiReview | null,
+      originProviderId: DiscoverAiProviderId,
+    ) => {
+      if (!nextEvaluated) {
+        setSharedEvaluations([]);
+        return;
+      }
+      const packetGroupsByKey = new Map(
+        nextEvaluated.packet.candidateGroups.map((cg) => [
+          cg.groupKey,
+          {
+            contextSnippet: cg.contextSnippet,
+            representativeOccurrenceId: cg.representativeOccurrenceId,
+            representativeSpan: cg.representativeSpan,
+          },
+        ]),
+      );
+
+      void buildSharedReviewEvaluationsFromDiscoverReview({
+        groundedGroups: nextEvaluated.groundedGroups,
+        packetGroupsByKey,
+        run,
+        snapshot,
+        researchField,
+        objective: reviewObjective,
+        deepReview,
+        providerId: originProviderId,
+        modelId: effectiveModelId,
+      }).then((built) => {
+        setSharedEvaluations((prev) => {
+          if (prev.length === 0) return built;
+          const prevByTargetId = new Map(prev.map((e) => [e.identity.targetId, e]));
+          return built.map((item) => {
+            const existing = prevByTargetId.get(item.identity.targetId);
+            if (
+              !existing ||
+              existing.identity.contentDigest !== item.identity.contentDigest
+            ) {
+              return item;
+            }
+            const existingPropByField = new Map(
+              existing.fieldProposals.map((p) => [p.fieldKind, p]),
+            );
+            const mergedProposals = item.fieldProposals.map((prop) => {
+              const oldProp = existingPropByField.get(prop.fieldKind);
+              if (!oldProp || oldProp.humanDecision === 'pending') return prop;
+              return {
+                ...prop,
+                humanDecision: oldProp.humanDecision,
+                editedValue: oldProp.editedValue,
+              };
+            });
+            return {
+              ...item,
+              suitability:
+                existing.suitability.humanDecision !== 'pending'
+                  ? {
+                      ...item.suitability,
+                      humanDecision: existing.suitability.humanDecision,
+                    }
+                  : item.suitability,
+              fieldProposals: mergedProposals,
+            };
+          });
+        });
+      });
+
+      // Record covered group signatures for this objective in session memory
+      setCoveredTargetSignatures((prev) => {
+        const next = new Set(prev);
+        for (const g of nextEvaluated.groundedGroups) {
+          next.add(`${computeDiscoverGroupSignature(g.group)}::${reviewObjective}`);
+        }
+        return next;
+      });
+    },
+    [
+      run,
+      snapshot,
+      researchField,
+      reviewObjective,
+      deepReview,
+      effectiveModelId,
     ],
   );
 
@@ -368,6 +633,7 @@ export function AiReviewPanel({
     void refreshPacketPlan().then((plan) => {
       if (cancelled || !plan) return;
       setEvaluatedReview(null);
+      setSharedEvaluations([]);
       setReviewOriginMode('none');
       setSelectedGroupKeys(new Set());
       setSelectedMissingIds(new Set());
@@ -377,13 +643,16 @@ export function AiReviewPanel({
       cancelled = true;
       controllerRef.current?.invalidateAndAbort();
     };
-    // Intentionally exclude preparedQueryEmbeddings from clearing evaluatedReview when unchanged;
-    // explicit semantic context preparation refreshes the packet plan without silently mutating user-selected proposals.
+    // Intentionally exclude coveredTargetSignatures (via eligibleGroupsKey when excludeAlreadyCovered is toggled) from wiping evaluated results immediately after completion
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     run.id,
     run.text,
-    eligibleGroupsKey,
+    scopeMode,
+    maxSelectedCount,
+    reviewObjective,
+    deepReview,
+    effectiveMaxGroupsPerPacket,
     snapshot.libraryGeneration,
     snapshot.libraryRevision,
     sourceLanguage,
@@ -488,17 +757,18 @@ export function AiReviewPanel({
     }
   };
 
-  // Consent is strictly bound to the current plan digest (which binds all packetDigests and packetSerializedContentDigests) + provider + model + snapshot + sessionEpoch
+  // Consent is strictly bound to the current plan digest + provider + mode + accountRef + credentialEpoch + model + objective + deepReview + snapshot + sessionEpoch
   const activeConsentKey = useMemo(() => {
     if (!packetPlan) return null;
     const serializedDigestsJoined = packetPlan.packets
       .map((p) => p.serializedContentDigest ?? p.packet.packetDigest)
       .join('|');
     const mode = selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode : '';
-    const billingIdentity = mode === 'chatgpt-plan'
-      ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
-      : mode;
-    return `${selectedProvider}:${mode}:${billingIdentity}:${effectiveModelId}:${packetPlan.planDigest}:${serializedDigestsJoined}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sessionEpoch}`;
+    const billingIdentity =
+      mode === 'chatgpt-plan'
+        ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+        : mode;
+    return `${selectedProvider}:${mode}:${billingIdentity}:${effectiveModelId}:${reviewObjective}:${deepReview}:${packetPlan.planDigest}:${serializedDigestsJoined}:${snapshot.libraryGeneration}:${snapshot.libraryRevision}:${sessionEpoch}`;
   }, [
     packetPlan,
     selectedProvider,
@@ -506,6 +776,8 @@ export function AiReviewPanel({
     chatgptConnectionMode,
     localChatgptAccountRef,
     localChatgptCredentialEpoch,
+    reviewObjective,
+    deepReview,
     snapshot.libraryGeneration,
     snapshot.libraryRevision,
     sessionEpoch,
@@ -515,8 +787,12 @@ export function AiReviewPanel({
 
   const previousConsentKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (previousConsentKeyRef.current !== null && previousConsentKeyRef.current !== activeConsentKey) {
+    if (
+      previousConsentKeyRef.current !== null &&
+      previousConsentKeyRef.current !== activeConsentKey
+    ) {
       setConsentedPlanDigest(null);
+      setUnknownRetryConsented(false);
     }
     previousConsentKeyRef.current = activeConsentKey;
   }, [activeConsentKey]);
@@ -526,6 +802,7 @@ export function AiReviewPanel({
       setConsentedPlanDigest(activeConsentKey);
     } else {
       setConsentedPlanDigest(null);
+      setUnknownRetryConsented(false);
     }
   };
 
@@ -542,7 +819,17 @@ export function AiReviewPanel({
     return packetPlan?.totalByteLength ?? 0;
   }, [packetPlan]);
 
-  const scopePreview = presentAiScopePreview(locale, packetPlan, activePacket?.lexiconConcepts.length ?? null, activeProviderMeta?.displayName ?? selectedProvider);
+  const scopePreview = presentAiScopePreview(
+    locale,
+    packetPlan,
+    activePacket?.lexiconConcepts.length ?? null,
+    activeProviderMeta?.displayName ?? selectedProvider,
+  );
+
+  const ledgerSummary = useMemo(
+    () => (ledger ? summarizeAiReviewLedger(ledger) : null),
+    [ledger],
+  );
 
   const coverageSummary: DiscoverAiCoverageSummary = useMemo(() => {
     if (reviewOriginMode === 'local' && evaluatedReview) {
@@ -552,10 +839,12 @@ export function AiReviewPanel({
         scopeMode: resolvedScope.scopeMode,
         outsideSelectedSubsetCount: resolvedScope.outsideSelectedSubsetCount,
         excludedBySessionRejectionCount: resolvedScope.excludedBySessionRejectionCount,
+        alreadyCoveredExcludedCount: resolvedScope.alreadyCoveredExcludedCount,
         pendingCount: 0,
         runningCount: 0,
         reviewedCount: evaluatedReview.groundedGroups.length,
         failedCount: 0,
+        unknownCount: 0,
         excludedOrCancelledCount: Math.max(
           0,
           eligibleGroups.length - evaluatedReview.groundedGroups.length,
@@ -566,21 +855,23 @@ export function AiReviewPanel({
           evaluatedReview.groundedGroups.length < eligibleGroups.length,
       };
     }
-    if (ledger) {
-      const s = summarizeAiReviewLedger(ledger);
+    if (ledgerSummary) {
       return {
-        totalEligibleGroups: s.totalEligibleGroups,
+        totalEligibleGroups: ledgerSummary.totalEligibleGroups,
         fullRunGroupCount: resolvedScope.fullRunGroupCount,
         scopeMode: resolvedScope.scopeMode,
         outsideSelectedSubsetCount: resolvedScope.outsideSelectedSubsetCount,
         excludedBySessionRejectionCount: resolvedScope.excludedBySessionRejectionCount,
-        pendingCount: s.pendingGroups,
-        runningCount: s.runningGroups,
-        reviewedCount: s.reviewedGroups,
-        failedCount: s.failedGroups,
-        excludedOrCancelledCount: s.cancelledGroups + s.excludedOrOmittedGroups,
-        isComplete: s.isComplete,
-        isPartial: s.isPartial,
+        alreadyCoveredExcludedCount: resolvedScope.alreadyCoveredExcludedCount,
+        pendingCount: ledgerSummary.pendingGroups,
+        runningCount: ledgerSummary.runningGroups,
+        reviewedCount: ledgerSummary.reviewedGroups,
+        failedCount: ledgerSummary.failedGroups + ledgerSummary.unknownGroups,
+        unknownCount: ledgerSummary.unknownGroups,
+        excludedOrCancelledCount:
+          ledgerSummary.cancelledGroups + ledgerSummary.excludedOrOmittedGroups,
+        isComplete: ledgerSummary.isComplete,
+        isPartial: ledgerSummary.isPartial,
       };
     }
     return {
@@ -589,15 +880,23 @@ export function AiReviewPanel({
       scopeMode: resolvedScope.scopeMode,
       outsideSelectedSubsetCount: resolvedScope.outsideSelectedSubsetCount,
       excludedBySessionRejectionCount: resolvedScope.excludedBySessionRejectionCount,
+      alreadyCoveredExcludedCount: resolvedScope.alreadyCoveredExcludedCount,
       pendingCount: eligibleGroups.length,
       runningCount: 0,
       reviewedCount: 0,
       failedCount: 0,
+      unknownCount: 0,
       excludedOrCancelledCount: 0,
       isComplete: eligibleGroups.length === 0,
       isPartial: false,
     };
-  }, [reviewOriginMode, evaluatedReview, ledger, eligibleGroups.length, resolvedScope]);
+  }, [
+    reviewOriginMode,
+    evaluatedReview,
+    ledgerSummary,
+    eligibleGroups.length,
+    resolvedScope,
+  ]);
 
   const applyEvaluatedReview = useCallback(
     (
@@ -606,6 +905,10 @@ export function AiReviewPanel({
     ) => {
       setEvaluatedReview(evaluated);
       setReviewOriginMode(options.origin);
+      syncSharedEvaluations(
+        evaluated,
+        options.origin === 'local' ? 'manual-packet' : selectedProvider,
+      );
       if (options.autoSelectLowRisk) {
         setSelectedGroupKeys(
           new Set(
@@ -629,7 +932,6 @@ export function AiReviewPanel({
           ),
         );
       } else {
-        // Unified Design D F05: Do not pre-check recommendations by default after local review
         setSelectedGroupKeys(new Set());
         setSelectedMissingIds(new Set());
         setSelectedRelationIds(new Set());
@@ -638,7 +940,7 @@ export function AiReviewPanel({
         onProposedRelationsChange(evaluated.groundedRelations.filter((r) => r.isValid));
       }
     },
-    [onProposedRelationsChange],
+    [onProposedRelationsChange, selectedProvider, syncSharedEvaluations],
   );
 
   const handleRunLocalPrioritizer = async () => {
@@ -655,7 +957,6 @@ export function AiReviewPanel({
         researchField,
       });
 
-      // Also mark all packets in plan as completed locally for consistent UI state
       if (ledger) {
         setLedger({
           ...ledger,
@@ -670,7 +971,6 @@ export function AiReviewPanel({
         });
       }
 
-      // Do NOT pre-check items automatically; user uses "Select recommended" or manual checkboxes
       applyEvaluatedReview(evaluated, {
         autoSelectLowRisk: false,
         origin: 'local',
@@ -683,22 +983,25 @@ export function AiReviewPanel({
       setStatusMessage(
         `Local rule review complete across all ${evaluated.groundedGroups.length} eligible candidate groups (${recommendedCount} recommended low-risk items; ${resolvedScope.fullRunGroupCount} total in run). Use "Select recommended" or review individual items below.`,
       );
-    } catch (err) {
-      setErrorMessage(
-        'Local rule review could not complete.',
-      );
+    } catch {
+      setErrorMessage('Local rule review could not complete.');
     }
   };
 
-  const runControlledExternalPlan = async (
-    mode: 'start-or-resume' | 'retry-failed' | 'continue-remaining',
-  ) => {
+  const runControlledExternalPlan = async (mode: AiReviewExecutionMode) => {
     setErrorMessage(null);
     setStatusMessage(null);
 
     if (!userConsented) {
       setErrorMessage(
         'Please check the per-run consent box acknowledging the exact candidate groups and context snippets that will be sent to the selected provider.',
+      );
+      return;
+    }
+
+    if (mode === 'retry-unknown-consented' && !unknownRetryConsented) {
+      setErrorMessage(
+        'Retrying uncertain (unknown) packets requires checking the explicit re-consent box acknowledging that an interrupted request may have already consumed provider quota.',
       );
       return;
     }
@@ -713,6 +1016,8 @@ export function AiReviewPanel({
         providerId: selectedProvider,
         modelId: effectiveModelId,
         refinementInstruction,
+        reviewObjective,
+        deepReview,
         totalEligibleGroups: eligibleGroups.length,
       })
     ) {
@@ -744,11 +1049,19 @@ export function AiReviewPanel({
     }
 
     if (selectedProvider === 'chatgpt-siwc' && !chatgptConnectionMode) {
-      setErrorMessage('Choose ChatGPT plan usage or the separately billed OpenAI API key mode before sending a request.');
+      setErrorMessage(
+        'Choose ChatGPT plan usage or the separately billed OpenAI API key mode before sending a request.',
+      );
       return;
     }
-    if (selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' && !localChatgptPlanReady) {
-      setErrorMessage('ChatGPT plan mode is not connected in this local session. Connect and test the account in AI Control Center.');
+    if (
+      selectedProvider === 'chatgpt-siwc' &&
+      chatgptConnectionMode === 'chatgpt-plan' &&
+      !localChatgptPlanReady
+    ) {
+      setErrorMessage(
+        'ChatGPT plan mode is not connected in this local session. Connect and test the account in AI Control Center.',
+      );
       return;
     }
 
@@ -768,6 +1081,7 @@ export function AiReviewPanel({
     if (!controller) return;
 
     setIsRunningProvider(true);
+    setPausePending(false);
     setReviewOriginMode('external');
 
     try {
@@ -778,20 +1092,31 @@ export function AiReviewPanel({
         endpoint,
         getLiveIdentity: () => liveIdentityRef.current,
         expectedSessionEpoch: sessionEpoch,
-        expectedScopeKey: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
-          ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
-          : `${selectedProvider}:${chatgptConnectionMode}`,
+        expectedScopeKey:
+          selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+            ? `${localChatgptAccountRef ?? 'no-account'}:${localChatgptCredentialEpoch}`
+            : `${selectedProvider}:${chatgptConnectionMode}`,
         requireCallerToken: true,
         userConsented: true,
+        explicitUnknownRetryConsented:
+          mode === 'retry-unknown-consented' ? unknownRetryConsented : undefined,
         requestTimeoutMs: 190_000,
         authHeaders: buildCallerAuthHeaders(callerAccessToken),
-        chatgptConnectionMode: selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode || undefined : undefined,
-        chatgptAccountRef: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' ? localChatgptAccountRef : undefined,
-        chatgptCredentialEpoch: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' ? localChatgptCredentialEpoch : undefined,
+        chatgptConnectionMode:
+          selectedProvider === 'chatgpt-siwc' ? chatgptConnectionMode || undefined : undefined,
+        chatgptAccountRef:
+          selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+            ? localChatgptAccountRef
+            : undefined,
+        chatgptCredentialEpoch:
+          selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+            ? localChatgptCredentialEpoch
+            : undefined,
         onLedgerUpdate: (nextLedger) => {
           setLedger(nextLedger);
           if (nextLedger.mergedEvaluation) {
             setEvaluatedReview(nextLedger.mergedEvaluation);
+            syncSharedEvaluations(nextLedger.mergedEvaluation, selectedProvider);
             onProposedRelationsChange?.(
               nextLedger.mergedEvaluation.groundedRelations.filter((r) => r.isValid),
             );
@@ -799,10 +1124,22 @@ export function AiReviewPanel({
         },
         onStatusMessage: (msg) => setStatusMessage(msg),
         onErrorMessage: (msg) => setErrorMessage(msg),
-        onProviderSuccess: (pid) => { if (!(pid === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan')) markProviderSuccess(pid); },
+        onProviderSuccess: (pid) => {
+          if (!(pid === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan')) {
+            markProviderSuccess(pid);
+          }
+        },
       });
 
-      if (selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan' && ['completed', 'partial'].includes(outcome.status)) {
+      if (mode === 'retry-unknown-consented') {
+        setUnknownRetryConsented(false);
+      }
+
+      if (
+        selectedProvider === 'chatgpt-siwc' &&
+        chatgptConnectionMode === 'chatgpt-plan' &&
+        ['completed', 'partial'].includes(outcome.status)
+      ) {
         void refreshProviderStatus();
       }
 
@@ -813,6 +1150,7 @@ export function AiReviewPanel({
       }
     } finally {
       setIsRunningProvider(false);
+      setPausePending(false);
     }
   };
 
@@ -824,13 +1162,23 @@ export function AiReviewPanel({
     await runControlledExternalPlan('retry-failed');
   };
 
+  const handleRetryUnknownPacketsConsented = async () => {
+    await runControlledExternalPlan('retry-unknown-consented');
+  };
+
   const handleContinueRemainingPackets = async () => {
     await runControlledExternalPlan('continue-remaining');
+  };
+
+  const handlePauseAfterCurrentPacket = () => {
+    controllerRef.current?.pauseAfterCurrentPacket();
+    setPausePending(true);
   };
 
   const handleCancelRemainingPackets = () => {
     controllerRef.current?.invalidateAndAbort();
     setIsRunningProvider(false);
+    setPausePending(false);
     setLedger((prev) =>
       prev
         ? reduceAiReviewLedger(prev, {
@@ -839,7 +1187,9 @@ export function AiReviewPanel({
           })
         : prev,
     );
-    setStatusMessage('Cancelled remaining unreviewed packets. Completed packets remain available.');
+    setStatusMessage(
+      'Cancelled remaining unreviewed packets. Completed packets remain available.',
+    );
   };
 
   const handleDownloadPacketJson = async () => {
@@ -854,7 +1204,9 @@ export function AiReviewPanel({
     a.download = `termforge-ai-review-packet-${safeInspectedIdx + 1}-${packet.packetDigest.slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    setStatusMessage(`Exported DiscoverAiReviewPacketV1 JSON file (Packet ${safeInspectedIdx + 1}).`);
+    setStatusMessage(
+      `Exported DiscoverAiReviewPacketV1 JSON file (Packet ${safeInspectedIdx + 1}).`,
+    );
   };
 
   const handleCopyProviderPrompt = async () => {
@@ -880,7 +1232,6 @@ export function AiReviewPanel({
       return;
     }
 
-    // Match against whichever packet in the plan has matching packetDigest, or fallback to inspected packet
     let targetArrayIdx = safeInspectedIdx;
     try {
       const parsed = JSON.parse(importJsonText.trim()) as { packetDigest?: string };
@@ -910,7 +1261,9 @@ export function AiReviewPanel({
       return;
     }
 
-    const returnedKeys = new Set(grounded.evaluated.groundedGroups.map((g) => g.group.key));
+    const returnedKeys = new Set(
+      grounded.evaluated.groundedGroups.map((g) => g.group.key),
+    );
     const omittedGroupKeys = targetPacketItem.packet.candidateGroups
       .map((g) => g.groupKey)
       .filter((key) => !returnedKeys.has(key));
@@ -935,7 +1288,9 @@ export function AiReviewPanel({
 
     setStatusMessage(
       `Imported and grounded ${grounded.evaluated.groundedGroups.length} group recommendations for packet ${targetPacketItem.packetIndex} of ${plan.packets.length}${
-        omittedGroupKeys.length > 0 ? ` (${omittedGroupKeys.length} omitted group(s) not marked reviewed)` : ''
+        omittedGroupKeys.length > 0
+          ? ` (${omittedGroupKeys.length} omitted group(s) not marked reviewed)`
+          : ''
       }.`,
     );
   };
@@ -1099,6 +1454,224 @@ export function AiReviewPanel({
     await onStageOrProposeDrafts(drafts, commitMode, partialNotice);
   };
 
+  // G01 Shared Terminology Review Workbench handlers
+  const handleFieldDecision = (
+    targetId: string,
+    proposalId: string,
+    decision: HumanFieldDecisionKind,
+    editedValue?: string,
+  ) => {
+    setSharedEvaluations((prev) =>
+      prev.map((ev) =>
+        ev.identity.targetId === targetId
+          ? setFieldProposalDecision(ev, proposalId, decision, editedValue)
+          : ev,
+      ),
+    );
+    if (editingProposalId === proposalId) {
+      setEditingProposalId(null);
+      setEditingProposalText('');
+    }
+  };
+
+  const handleSuitabilityDecision = (
+    targetId: string,
+    decision: HumanSuitabilityDecision,
+  ) => {
+    setSharedEvaluations((prev) =>
+      prev.map((ev) =>
+        ev.identity.targetId === targetId
+          ? setSuitabilityDecision(ev, decision)
+          : ev,
+      ),
+    );
+  };
+
+  const handleBulkFieldAction = (
+    fieldKind: ReviewFieldKind | 'all-actionable',
+    decision: 'accept' | 'reject' | 'defer' | 'pending',
+  ) => {
+    setSharedEvaluations((prev) =>
+      applyBulkFieldDecisionsByKind({
+        evaluations: prev,
+        fieldKind,
+        decision,
+        excludeConflicts: true,
+      }),
+    );
+  };
+
+  const sharedApplicationPlan = useMemo(() => {
+    if (sharedEvaluations.length === 0) return null;
+    return planSharedReviewCanonicalApplication({
+      evaluations: sharedEvaluations,
+      run,
+      snapshot,
+    });
+  }, [sharedEvaluations, run, snapshot]);
+
+  const sharedPreviewRows = useMemo(
+    () => sharedApplicationPlan?.previewRows ?? [],
+    [sharedApplicationPlan],
+  );
+
+  const filteredSharedEvaluations = useMemo(() => {
+    return sharedEvaluations.filter((ev) => {
+      if (
+        suitabilityFilter !== 'all' &&
+        ev.suitability.classification !== suitabilityFilter
+      ) {
+        return false;
+      }
+      if (
+        fieldKindFilter !== 'all' &&
+        !ev.fieldProposals.some((p) => p.fieldKind === fieldKindFilter)
+      ) {
+        return false;
+      }
+      if (
+        missingOnlyFilter &&
+        !ev.fieldProposals.some((p) => !p.originalValue || p.originalValue.trim().length === 0)
+      ) {
+        return false;
+      }
+      if (
+        conflictsOnlyFilter &&
+        !ev.hasAnyConflict &&
+        !ev.fieldProposals.some((p) => p.hasConflict || p.isProtectedNotation)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    sharedEvaluations,
+    suitabilityFilter,
+    fieldKindFilter,
+    missingOnlyFilter,
+    conflictsOnlyFilter,
+  ]);
+
+  const handleApplySharedDecisions = async (
+    commitMode: 'stage-cart' | 'propose-batches',
+  ) => {
+    if (!sharedApplicationPlan) return;
+    setErrorMessage(null);
+    setStatusMessage(null);
+
+    if (sharedApplicationPlan.phrasebankItems.length > 0) {
+      await onRouteToPhrasebank(
+        sharedApplicationPlan.phrasebankItems.map((r) => ({
+          surface: r.surface,
+          rationale: r.rationale,
+        })),
+        'general',
+      );
+    }
+
+    if (sharedApplicationPlan.rejectedTargetIds.length > 0 && onRejectTargetGroups) {
+      onRejectTargetGroups(sharedApplicationPlan.rejectedTargetIds);
+    }
+
+    if (
+      sharedApplicationPlan.previewRows.length === 0 ||
+      sharedApplicationPlan.changeBatches.length === 0
+    ) {
+      if (
+        sharedApplicationPlan.phrasebankItems.length > 0 ||
+        sharedApplicationPlan.rejectedTargetIds.length > 0
+      ) {
+        setStatusMessage(
+          `Applied suitability decisions (${sharedApplicationPlan.phrasebankItems.length} Phrasebank route(s), ${sharedApplicationPlan.rejectedTargetIds.length} session rejection(s)).`,
+        );
+      } else {
+        setErrorMessage(
+          'Accept or edit at least one field proposal (or choose a Phrasebank/Reject suitability decision) before applying.',
+        );
+      }
+      return;
+    }
+
+    // Track applied target keys in session
+    setAppliedTargetGroupKeys((prev) => {
+      const next = new Set(prev);
+      for (const ev of sharedEvaluations) {
+        if (
+          ev.fieldProposals.some(
+            (p) => p.humanDecision === 'accept' || p.humanDecision === 'edit',
+          )
+        ) {
+          next.add(ev.identity.targetId);
+        }
+      }
+      return next;
+    });
+
+    if (commitMode === 'stage-cart' || !onProposeCanonicalPayload) {
+      await onStageOrProposeDrafts(
+        [...sharedApplicationPlan.drafts],
+        commitMode,
+        coverageSummary.isPartial
+          ? `Partial review coverage: ${coverageSummary.reviewedCount} of ${coverageSummary.totalEligibleGroups} candidate groups reviewed.`
+          : null,
+      );
+      return;
+    }
+
+    const firstPayload = sharedApplicationPlan.changeBatches[0]!;
+    await onProposeCanonicalPayload(
+      firstPayload,
+      `Prepared ${sharedApplicationPlan.previewRows.length} accepted field decision(s) across ${sharedApplicationPlan.changeBatches.length} reviewed canonical batch(es).`,
+    );
+  };
+
+  // Compute human review counts for status breakdown strip
+  const humanDecisionCounts = useMemo(() => {
+    let awaitingHumanReview = 0;
+    let decidedTargets = 0;
+    for (const ev of sharedEvaluations) {
+      const hasDecidedField = ev.fieldProposals.some(
+        (p) =>
+          p.humanDecision === 'accept' ||
+          p.humanDecision === 'edit' ||
+          p.humanDecision === 'reject' ||
+          p.humanDecision === 'defer',
+      );
+      const hasDecidedSuitability = ev.suitability.humanDecision !== 'pending';
+      if (hasDecidedField || hasDecidedSuitability) {
+        decidedTargets += 1;
+      } else {
+        awaitingHumanReview += 1;
+      }
+    }
+    return { awaitingHumanReview, decidedTargets };
+  }, [sharedEvaluations]);
+
+  const planIsStale = useMemo(() => {
+    if (!packetPlan) return false;
+    return !isDiscoverAiPacketPlanFresh({
+      plan: packetPlan,
+      run,
+      snapshot,
+      providerId: selectedProvider,
+      modelId: effectiveModelId,
+      refinementInstruction,
+      reviewObjective,
+      deepReview,
+      totalEligibleGroups: eligibleGroups.length,
+    });
+  }, [
+    packetPlan,
+    run,
+    snapshot,
+    selectedProvider,
+    effectiveModelId,
+    refinementInstruction,
+    reviewObjective,
+    deepReview,
+    eligibleGroups.length,
+  ]);
+
   const totalCount = Math.max(1, coverageSummary.totalEligibleGroups);
   const reviewedPct = (coverageSummary.reviewedCount / totalCount) * 100;
   const pendingPct =
@@ -1140,6 +1713,16 @@ export function AiReviewPanel({
         </div>
 
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
+          {onReturnToCandidates && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="ai-review-return-to-discover-btn"
+              onClick={onReturnToCandidates}
+            >
+              {locale === 'tr' ? '← Aday Listesine Dön' : '← Return to Discover Candidates'}
+            </button>
+          )}
           {activePacket && packetPlan && (
             <div
               data-testid="ai-review-packet-summary"
@@ -1237,9 +1820,21 @@ export function AiReviewPanel({
           <strong style={{ fontSize: '0.95rem' }} data-testid="ai-review-scope-total">
             {t('closure26.ai.scopeTotal').replace('{count}', String(coverageSummary.totalEligibleGroups))}
             {coverageSummary.scopeMode === 'selected-subset'
-              ? t('closure26.ai.scopeSubset').replace('{total}', String(coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups)).replace('{rejected}', (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0 ? t('closure26.ai.scopeRejectedSuffix').replace('{count}', String(coverageSummary.excludedBySessionRejectionCount)) : '')
+              ? t('closure26.ai.scopeSubset')
+                  .replace('{total}', String(coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups))
+                  .replace(
+                    '{rejected}',
+                    (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0
+                      ? t('closure26.ai.scopeRejectedSuffix').replace(
+                          '{count}',
+                          String(coverageSummary.excludedBySessionRejectionCount),
+                        )
+                      : '',
+                  )
               : (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0
-                ? t('closure26.ai.scopeEligible').replace('{count}', String(coverageSummary.excludedBySessionRejectionCount)).replace('{total}', String(coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups))
+                ? t('closure26.ai.scopeEligible')
+                    .replace('{count}', String(coverageSummary.excludedBySessionRejectionCount))
+                    .replace('{total}', String(coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups))
                 : ''}
           </strong>
           <span
@@ -1332,7 +1927,9 @@ export function AiReviewPanel({
             {resolvedScope.visibleFilteredGroupCount !== resolvedScope.fullRunGroupCount && (
               <>
                 {' '}
-                {t('closure26.ai.filterNote').replace('{visible}', String(resolvedScope.visibleFilteredGroupCount)).replace('{total}', String(resolvedScope.fullRunGroupCount))}
+                {t('closure26.ai.filterNote')
+                  .replace('{visible}', String(resolvedScope.visibleFilteredGroupCount))
+                  .replace('{total}', String(resolvedScope.fullRunGroupCount))}
               </>
             )}
           </span>
@@ -1342,6 +1939,71 @@ export function AiReviewPanel({
               : coverageSummary.isPartial
                 ? t('closure26.ai.partial')
                 : t('closure26.ai.ready')}
+          </span>
+        </div>
+
+        {/* G01 Explicit Queue & Lifecycle Status Breakdown */}
+        <div
+          data-testid="ai-review-status-breakdown"
+          className="row-inline"
+          style={{
+            flexWrap: 'wrap',
+            gap: '0.35rem',
+            marginTop: '0.55rem',
+            paddingTop: '0.5rem',
+            borderTop: '1px dashed var(--d-border)',
+            fontSize: '0.74rem',
+          }}
+        >
+          <span className="tag">
+            {locale === 'tr' ? 'AI İçin Hazır:' : 'Ready:'}{' '}
+            <strong>{resolvedScope.readyForAiPoolCount}</strong>
+          </span>
+          <span className="tag">
+            {locale === 'tr' ? 'Kuyrukta / Bekleyen:' : 'Queued / Pending:'}{' '}
+            <strong>{coverageSummary.pendingCount}</strong>
+          </span>
+          <span className="tag">
+            {locale === 'tr' ? 'Çalışıyor:' : 'Running:'}{' '}
+            <strong>{coverageSummary.runningCount}</strong>
+          </span>
+          <span className={coverageSummary.reviewedCount > 0 ? 'tag tag-green' : 'tag'}>
+            {locale === 'tr' ? 'Başarılı:' : 'Succeeded:'}{' '}
+            <strong>{coverageSummary.reviewedCount}</strong>
+          </span>
+          {coverageSummary.isPartial && (
+            <span className="tag tag-amber">
+              {locale === 'tr' ? 'Kısmi:' : 'Partial'}
+            </span>
+          )}
+          <span className={(ledgerSummary?.failedGroups ?? 0) > 0 ? 'tag tag-amber' : 'tag'}>
+            {locale === 'tr' ? 'Başarısız:' : 'Failed:'}{' '}
+            <strong>{ledgerSummary?.failedGroups ?? 0}</strong>
+          </span>
+          <span className={(ledgerSummary?.unknownGroups ?? 0) > 0 ? 'tag tag-amber' : 'tag'}>
+            {locale === 'tr' ? 'Belirsiz (Unknown):' : 'Unknown / Uncertain:'}{' '}
+            <strong>{ledgerSummary?.unknownGroups ?? 0}</strong>
+          </span>
+          <span className="tag">
+            {locale === 'tr' ? 'İptal:' : 'Cancelled:'}{' '}
+            <strong>{ledgerSummary?.cancelledGroups ?? 0}</strong>
+          </span>
+          {planIsStale && (
+            <span className="tag tag-amber">
+              {locale === 'tr' ? 'Eski Plan (Stale)' : 'Stale'}
+            </span>
+          )}
+          <span className="tag">
+            {locale === 'tr' ? 'İnsan İncelemesi Bekleyen:' : 'Awaiting Human Review:'}{' '}
+            <strong>{humanDecisionCounts.awaitingHumanReview}</strong>
+          </span>
+          <span className="tag">
+            {locale === 'tr' ? 'Karar Verilen:' : 'Decided:'}{' '}
+            <strong>{humanDecisionCounts.decidedTargets}</strong>
+          </span>
+          <span className="tag">
+            {locale === 'tr' ? 'Uygulanan:' : 'Applied:'}{' '}
+            <strong>{appliedTargetGroupKeys.size}</strong>
           </span>
         </div>
       </div>
@@ -1357,7 +2019,7 @@ export function AiReviewPanel({
           gap: '1rem',
         }}
       >
-        {/* Left Card: Review Mode & Controls */}
+        {/* Left Card: Review Mode, Scope/Count, Objective & Controls */}
         <div
           className="stack-sm"
           style={{
@@ -1376,15 +2038,215 @@ export function AiReviewPanel({
                 data-testid="ai-review-scope-mode-select"
                 style={{ width: 'auto', padding: '0.2rem 0.45rem', fontSize: '0.78rem' }}
                 value={scopeMode}
-                onChange={(e) => setScopeMode(e.target.value as 'all-eligible' | 'selected-subset')}
+                onChange={(e) => setScopeMode(e.target.value as DiscoverAiScopeMode)}
               >
                 <option value="all-eligible">
-                  {t('aiReview.allEligible')} ({resolvedScope.fullRunGroupCount - resolvedScope.excludedBySessionRejectionCount} of {resolvedScope.fullRunGroupCount})
+                  {t('aiReview.allEligible')} ({resolvedScope.nonRejectedGroupCount} of {resolvedScope.fullRunGroupCount})
+                </option>
+                <option value="active-filter">
+                  {locale === 'tr' ? 'Etkin Filtre' : 'Active Filter'} ({activeFilterGroupKeys.size} of {resolvedScope.fullRunGroupCount})
+                </option>
+                <option value="current-page">
+                  {locale === 'tr' ? 'Geçerli Sayfa (ilk 20)' : 'Current Page (first 20)'} ({currentPageGroupKeys.size} of {resolvedScope.fullRunGroupCount})
                 </option>
                 <option value="selected-subset">
                   {t('aiReview.subset')} ({explicitSelectedGroupKeys?.size ?? 0} of {resolvedScope.fullRunGroupCount})
                 </option>
               </select>
+            </label>
+          </div>
+
+          {/* G01 Scope Count, Ready-for-AI Exclusion & Objective Controls */}
+          <div
+            data-testid="ai-review-scope-and-objective-controls"
+            className="stack-xs"
+            style={{
+              padding: '0.65rem 0.75rem',
+              backgroundColor: '#ffffff',
+              border: '1px solid var(--d-border)',
+              borderRadius: '6px',
+              fontSize: '0.78rem',
+            }}
+          >
+            <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+              <label className="row-inline" style={{ gap: '0.35rem', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  data-testid="ai-review-exclude-covered-checkbox"
+                  checked={excludeAlreadyCovered}
+                  onChange={(e) => setExcludeAlreadyCovered(e.target.checked)}
+                />
+                <span>
+                  {locale === 'tr'
+                    ? 'Bu hedef için zaten incelenmiş öğeleri hariç tut (AI için hazır)'
+                    : 'Exclude items already covered for this objective (Ready for AI)'}
+                </span>
+              </label>
+              {resolvedScope.alreadyCoveredExcludedCount > 0 && (
+                <span className="tag">
+                  {resolvedScope.alreadyCoveredExcludedCount}{' '}
+                  {locale === 'tr' ? 'zaten kapsandı' : 'already covered'}
+                </span>
+              )}
+            </div>
+
+            <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem' }}>
+              <label className="row-inline" style={{ gap: '0.35rem' }}>
+                <strong>{locale === 'tr' ? 'Gönderilecek öğe sayısı:' : 'Target item count:'}</strong>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, resolvedScope.readyForAiPoolCount)}
+                  className="input"
+                  data-testid="ai-review-count-input"
+                  style={{ width: '5rem', padding: '0.15rem 0.35rem', fontSize: '0.78rem' }}
+                  value={
+                    maxSelectedCount === 'all'
+                      ? resolvedScope.readyForAiPoolCount
+                      : Math.min(maxSelectedCount, resolvedScope.readyForAiPoolCount)
+                  }
+                  onChange={(e) => {
+                    const parsed = Number.parseInt(e.target.value, 10);
+                    if (!Number.isFinite(parsed) || parsed <= 0) {
+                      setMaxSelectedCount(1);
+                    } else if (parsed >= resolvedScope.readyForAiPoolCount) {
+                      setMaxSelectedCount('all');
+                    } else {
+                      setMaxSelectedCount(parsed);
+                    }
+                  }}
+                />
+              </label>
+              <input
+                type="range"
+                min={1}
+                max={Math.max(1, resolvedScope.readyForAiPoolCount)}
+                data-testid="ai-review-count-slider"
+                style={{ flex: '1 1 110px' }}
+                value={
+                  maxSelectedCount === 'all'
+                    ? Math.max(1, resolvedScope.readyForAiPoolCount)
+                    : Math.min(maxSelectedCount, Math.max(1, resolvedScope.readyForAiPoolCount))
+                }
+                onChange={(e) => {
+                  const parsed = Number.parseInt(e.target.value, 10);
+                  if (parsed >= resolvedScope.readyForAiPoolCount) {
+                    setMaxSelectedCount('all');
+                  } else {
+                    setMaxSelectedCount(Math.max(1, parsed));
+                  }
+                }}
+              />
+            </div>
+
+            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.2rem' }}>
+              {([1, 5, 20, 100, 200, 500, 'all'] as const).map((preset) => {
+                const isActive =
+                  maxSelectedCount === preset ||
+                  (preset === 'all' && maxSelectedCount === 'all');
+                return (
+                  <button
+                    key={String(preset)}
+                    type="button"
+                    className={`btn btn-sm ${isActive ? 'btn-primary' : ''}`}
+                    data-testid={`ai-review-count-preset-${preset}`}
+                    style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
+                    onClick={() => setMaxSelectedCount(preset)}
+                  >
+                    {preset === 'all'
+                      ? locale === 'tr'
+                        ? `Tümü (${resolvedScope.readyForAiPoolCount})`
+                        : `All (${resolvedScope.readyForAiPoolCount})`
+                      : String(preset)}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                gap: '0.45rem',
+                marginTop: '0.35rem',
+                paddingTop: '0.35rem',
+                borderTop: '1px solid var(--d-border)',
+              }}
+            >
+              <label className="small">
+                <strong>{locale === 'tr' ? 'İnceleme Hedefi:' : 'Review Objective:'}</strong>
+                <select
+                  className="select"
+                  data-testid="ai-review-objective-select"
+                  value={reviewObjective}
+                  onChange={(e) => setReviewObjective(e.target.value as ReviewObjective)}
+                  style={{ width: '100%', marginTop: '0.15rem', fontSize: '0.76rem' }}
+                >
+                  <option value="fill-missing">
+                    {locale === 'tr'
+                      ? 'Eksik Alanları Doldur (dolu alanları korur)'
+                      : 'Fill Missing Fields (never overwrites)'}
+                  </option>
+                  <option value="audit-existing">
+                    {locale === 'tr' ? 'Mevcut Alanları Denetle' : 'Audit Existing Fields'}
+                  </option>
+                  <option value="comprehensive">
+                    {locale === 'tr' ? 'Kapsamlı İnceleme' : 'Comprehensive Review'}
+                  </option>
+                  <option value="assessment-only">
+                    {locale === 'tr' ? 'Yalnızca Uygunluk Değerlendirmesi' : 'Assessment Only'}
+                  </option>
+                </select>
+              </label>
+
+              <label className="small">
+                <strong>{locale === 'tr' ? 'Paket Başına Grup:' : 'Groups per Packet:'}</strong>
+                <select
+                  className="select"
+                  data-testid="ai-review-packet-cap-select"
+                  value={String(requestedPacketCap)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRequestedPacketCap(val === 'auto' ? 'auto' : Number.parseInt(val, 10));
+                  }}
+                  style={{ width: '100%', marginTop: '0.15rem', fontSize: '0.76rem' }}
+                >
+                  <option value="auto">
+                    {locale === 'tr'
+                      ? `Otomatik (${effectiveMaxGroupsPerPacket} grup/paket)`
+                      : `Auto (${effectiveMaxGroupsPerPacket} groups/packet)`}
+                  </option>
+                  <option value={String(DEFAULT_EXTERNAL_CHATGPT_MAX_GROUPS_PER_PACKET)}>
+                    {locale === 'tr'
+                      ? '20 grup/paket (ChatGPT önerilen)'
+                      : '20 groups/packet (recommended external)'}
+                  </option>
+                  <option value={String(DIAGNOSTIC_SINGLE_GROUP_PACKET_CAP)}>
+                    {locale === 'tr'
+                      ? '1 grup/paket (bağlantı tanılama)'
+                      : '1 group/packet (connection diagnostic)'}
+                  </option>
+                  <option value={String(DEFAULT_LOCAL_MAX_GROUPS_PER_PACKET)}>
+                    {locale === 'tr'
+                      ? '120 grup/paket (maksimum / çevrimdışı)'
+                      : '120 groups/packet (max / offline)'}
+                  </option>
+                </select>
+              </label>
+            </div>
+
+            <label className="row-inline" style={{ gap: '0.35rem', marginTop: '0.2rem', cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                data-testid="ai-review-deep-review-checkbox"
+                checked={deepReview}
+                onChange={(e) => setDeepReview(e.target.checked)}
+              />
+              <span>
+                {locale === 'tr'
+                  ? 'Derin İnceleme (Deep Review — ayrıntılı tanım ve kanıt gerekçesi)'
+                  : 'Deep Review (request detailed definitions and bilingual rationale)'}
+              </span>
             </label>
           </div>
 
@@ -1417,9 +2279,10 @@ export function AiReviewPanel({
             style={{
               padding: '0.75rem',
               backgroundColor: '#ffffff',
-              border: activeProviderBadge.readyForDirectInvocation && selectedProvider !== 'manual-packet'
-                ? '1px solid #bfd6c8'
-                : '1px solid var(--d-border)',
+              border:
+                activeProviderBadge.readyForDirectInvocation && selectedProvider !== 'manual-packet'
+                  ? '1px solid #bfd6c8'
+                  : '1px solid var(--d-border)',
               borderRadius: '6px',
             }}
             className="stack-sm"
@@ -1434,41 +2297,94 @@ export function AiReviewPanel({
                   hasUserSelectedProviderRef.current = true;
                   setErrorMessage(null);
                   const nextProvider = e.target.value as DiscoverAiProviderId;
-                  if (selectedProvider === 'chatgpt-siwc' && nextProvider !== 'chatgpt-siwc') setChatgptConnectionMode('');
+                  if (selectedProvider === 'chatgpt-siwc' && nextProvider !== 'chatgpt-siwc') {
+                    setChatgptConnectionMode('');
+                  }
                   setSelectedProvider(nextProvider);
                 }}
                 style={{ width: '100%', marginTop: '0.25rem' }}
               >
-                <option value="manual-packet">
-                  {t('aiReview.manual')}
-                </option>
+                <option value="manual-packet">{t('aiReview.manual')}</option>
                 <option value="gemini">
-                  Google Gemini ({providerStatus?.providers.gemini.configured ? t('aiReview.configured') : t('aiReview.notConnected')})
+                  Google Gemini (
+                  {providerStatus?.providers.gemini.configured
+                    ? t('aiReview.configured')
+                    : t('aiReview.notConnected')}
+                  )
                 </option>
                 <option value="chatgpt-siwc">
-                  OpenAI ChatGPT — Responses API ({localChatgptPlanReady ? (locale === 'tr' ? 'plan bağlantısı hazır' : 'plan connection ready') : providerStatus?.providers['chatgpt-siwc'].hasServerCredential ? t('aiReview.configured') : t('aiReview.manualAvailable')})
+                  OpenAI ChatGPT — Responses API (
+                  {localChatgptPlanReady
+                    ? locale === 'tr'
+                      ? 'plan bağlantısı hazır'
+                      : 'plan connection ready'
+                    : providerStatus?.providers['chatgpt-siwc'].hasServerCredential
+                      ? t('aiReview.configured')
+                      : t('aiReview.manualAvailable')}
+                  )
                 </option>
                 <option value="claude">
-                  Anthropic Claude API ({providerStatus?.providers.claude.configured ? t('aiReview.configured') : t('aiReview.notConnected')})
+                  Anthropic Claude API (
+                  {providerStatus?.providers.claude.configured
+                    ? t('aiReview.configured')
+                    : t('aiReview.notConnected')}
+                  )
                 </option>
               </select>
             </label>
 
-            {selectedProvider === 'chatgpt-siwc' && <label className="small" data-testid="chatgpt-connection-mode-control">
-              <strong>{locale === 'tr' ? 'ChatGPT erişim yöntemi' : 'ChatGPT access mode'}</strong>
-              <select className="select" value={chatgptConnectionMode} onChange={(event) => setChatgptConnectionMode(event.target.value as '' | 'chatgpt-plan' | 'api-key')} style={{ width: '100%', marginTop: '0.25rem' }}>
-                <option value="">{locale === 'tr' ? 'Kullanım biçimini seçin' : 'Choose an access mode'}</option>
-                {localChatgptPlanReady && localChatgptSelectedModelId && <option value="chatgpt-plan">{locale === 'tr' ? 'ChatGPT planı · yerel SIWC' : 'ChatGPT plan · local SIWC'}</option>}
-                {activeProviderMeta?.hasServerCredential && <option value="api-key">{locale === 'tr' ? 'OpenAI API anahtarı · API üzerinden ücretlendirilir' : 'OpenAI API key · API billed'}</option>}
-              </select>
-              <span className="small muted">{chatgptConnectionMode === 'chatgpt-plan'
-                ? (locale === 'tr' ? `AI Control Center'da seçilen hesap modeli kullanılacak; başarısızlık API anahtarına yönlendirilmez.` : 'Uses the model selected in AI Control Center; failures never fall back to the API key.')
-                : chatgptConnectionMode === 'api-key'
-                  ? (locale === 'tr' ? 'Bu istek sunucu OpenAI API anahtarını kullanır; ChatGPT plan kotasından ayrıdır.' : 'This request uses the server OpenAI API key; it is separate from ChatGPT plan usage.')
-                  : localChatgptPlanReady && !localChatgptSelectedModelId
-                    ? (locale === 'tr' ? 'Plan modelini önce AI Control Center üzerinden seçip bağlantı testini tamamlayın.' : 'Choose and test a plan model in AI Control Center first.')
-                    : (locale === 'tr' ? 'İstek gönderilmeden önce erişim yöntemi seçilmelidir.' : 'Select an access mode before sending a request.')}</span>
-            </label>}
+            {selectedProvider === 'chatgpt-siwc' && (
+              <label className="small" data-testid="chatgpt-connection-mode-control">
+                <strong>
+                  {locale === 'tr' ? 'ChatGPT erişim yöntemi' : 'ChatGPT access mode'}
+                </strong>
+                <select
+                  className="select"
+                  value={chatgptConnectionMode}
+                  onChange={(event) =>
+                    setChatgptConnectionMode(
+                      event.target.value as '' | 'chatgpt-plan' | 'api-key',
+                    )
+                  }
+                  style={{ width: '100%', marginTop: '0.25rem' }}
+                >
+                  <option value="">
+                    {locale === 'tr' ? 'Kullanım biçimini seçin' : 'Choose an access mode'}
+                  </option>
+                  {localChatgptPlanReady && localChatgptSelectedModelId && (
+                    <option value="chatgpt-plan">
+                      {locale === 'tr'
+                        ? 'ChatGPT planı · yerel SIWC'
+                        : 'ChatGPT plan · local SIWC'}
+                    </option>
+                  )}
+                  {activeProviderMeta?.hasServerCredential && (
+                    <option value="api-key">
+                      {locale === 'tr'
+                        ? 'OpenAI API anahtarı · API üzerinden ücretlendirilir'
+                        : 'OpenAI API key · API billed'}
+                    </option>
+                  )}
+                </select>
+                <span className="small muted">
+                  {chatgptConnectionMode === 'chatgpt-plan'
+                    ? locale === 'tr'
+                      ? `AI Control Center'da seçilen hesap modeli kullanılacak; başarısızlık API anahtarına yönlendirilmez.`
+                      : 'Uses the model selected in AI Control Center; failures never fall back to the API key.'
+                    : chatgptConnectionMode === 'api-key'
+                      ? locale === 'tr'
+                        ? 'Bu istek sunucu OpenAI API anahtarını kullanır; ChatGPT plan kotasından ayrıdır.'
+                        : 'This request uses the server OpenAI API key; it is separate from ChatGPT plan usage.'
+                      : localChatgptPlanReady && !localChatgptSelectedModelId
+                        ? locale === 'tr'
+                          ? 'Plan modelini önce AI Control Center üzerinden seçip bağlantı testini tamamlayın.'
+                          : 'Choose and test a plan model in AI Control Center first.'
+                        : locale === 'tr'
+                          ? 'İstek gönderilmeden önce erişim yöntemi seçilmelidir.'
+                          : 'Select an access mode before sending a request.'}
+                </span>
+              </label>
+            )}
 
             {activeProviderMeta && (
               <div
@@ -1477,16 +2393,24 @@ export function AiReviewPanel({
                 style={{
                   padding: '0.5rem 0.65rem',
                   borderRadius: '4px',
-                  backgroundColor: activeProviderBadge.readyForDirectInvocation ? '#edf5f0' : 'var(--d-warning-surface)',
-                  border: `1px solid ${activeProviderBadge.readyForDirectInvocation ? '#bfd6c8' : '#e6ccb2'}`,
-                  color: activeProviderBadge.readyForDirectInvocation ? 'var(--d-primary)' : 'var(--d-warning)',
+                  backgroundColor: activeProviderBadge.readyForDirectInvocation
+                    ? '#edf5f0'
+                    : 'var(--d-warning-surface)',
+                  border: `1px solid ${
+                    activeProviderBadge.readyForDirectInvocation ? '#bfd6c8' : '#e6ccb2'
+                  }`,
+                  color: activeProviderBadge.readyForDirectInvocation
+                    ? 'var(--d-primary)'
+                    : 'var(--d-warning)',
                 }}
               >
                 <div>
                   <strong>{activeProviderMeta.displayName}</strong> &middot;{' '}
                   {presentProviderBadge(locale, activeProviderBadge.label)}
                 </div>
-                <div style={{ marginTop: '0.2rem' }}>{presentProviderSetup(locale, activeProviderMeta.setupRequirementNote)}</div>
+                <div style={{ marginTop: '0.2rem' }}>
+                  {presentProviderSetup(locale, activeProviderMeta.setupRequirementNote)}
+                </div>
                 {activeProviderMeta.lastSuccessfulRequestIso && (
                   <div className="mono" style={{ marginTop: '0.2rem', fontSize: '0.72rem' }}>
                     {t('ai.lastResponse')} {activeProviderMeta.lastSuccessfulRequestIso}
@@ -1593,7 +2517,9 @@ export function AiReviewPanel({
               <span>
                 <strong>{t('closure.ai.groups')}</strong> {scopePreview.groups}
               </span>
-              <span className={scopePreview.planKnown ? 'tag tag-green' : 'tag'}>{scopePreview.planKnown ? t('aiReview.included') : t('closure26.ai.unknown')}</span>
+              <span className={scopePreview.planKnown ? 'tag tag-green' : 'tag'}>
+                {scopePreview.planKnown ? t('aiReview.included') : t('closure26.ai.unknown')}
+              </span>
             </div>
             <div
               className="row-inline"
@@ -1608,7 +2534,9 @@ export function AiReviewPanel({
               <span>
                 <strong>{t('closure.ai.lexicon')}</strong> {scopePreview.lexicon}
               </span>
-              <span className={scopePreview.contextKnown ? 'tag tag-green' : 'tag'}>{scopePreview.contextKnown ? t('aiReview.included') : t('closure26.ai.unknown')}</span>
+              <span className={scopePreview.contextKnown ? 'tag tag-green' : 'tag'}>
+                {scopePreview.contextKnown ? t('aiReview.included') : t('closure26.ai.unknown')}
+              </span>
             </div>
             <div
               className="row-inline"
@@ -1648,8 +2576,7 @@ export function AiReviewPanel({
                 onChange={(e) => setUserConsented(e.target.checked)}
               />
               <span>
-                <strong>{t('aiReview.consentTitle')}</strong>{' '}
-                {scopePreview.consent}
+                <strong>{t('aiReview.consentTitle')}</strong> {scopePreview.consent}
               </span>
             </label>
           )}
@@ -1663,13 +2590,29 @@ export function AiReviewPanel({
                 disabled={isRunningProvider}
                 onClick={() => void handleInvokeExternalProvider()}
               >
-                {isRunningProvider
-                  ? t('aiReview.request')
-                  : scopePreview.send}
+                {isRunningProvider ? t('aiReview.request') : scopePreview.send}
               </button>
             )}
 
-            {coverageSummary.failedCount > 0 && (
+            {isRunningProvider && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                data-testid="ai-review-pause-after-packet-btn"
+                disabled={pausePending}
+                onClick={handlePauseAfterCurrentPacket}
+              >
+                {pausePending
+                  ? locale === 'tr'
+                    ? 'Paket sonunda duraklatılıyor…'
+                    : 'Pausing after current packet…'
+                  : locale === 'tr'
+                    ? 'Geçerli paketten sonra duraklat'
+                    : 'Pause after current packet'}
+              </button>
+            )}
+
+            {(ledgerSummary?.failedGroups ?? 0) > 0 && (
               <button
                 type="button"
                 className="btn btn-sm btn-primary"
@@ -1687,6 +2630,7 @@ export function AiReviewPanel({
                 <button
                   type="button"
                   className="btn btn-sm"
+                  data-testid="ai-review-continue-remaining-btn"
                   disabled={isRunningProvider}
                   onClick={() => void handleContinueRemainingPackets()}
                 >
@@ -1734,7 +2678,54 @@ export function AiReviewPanel({
             </button>
           </div>
 
-          {/* Multi-packet status list when > 1 packet or when any packet has failed/completed */}
+          {/* G01 Explicit Re-Consent Control for Uncertain ('unknown') Packets */}
+          {(ledgerSummary?.unknownGroups ?? 0) > 0 && (
+            <div
+              data-testid="ai-review-unknown-retry-box"
+              className="stack-xs"
+              style={{
+                padding: '0.55rem 0.65rem',
+                backgroundColor: 'var(--d-warning-surface)',
+                border: '1px solid #e6ccb2',
+                borderRadius: '4px',
+                fontSize: '0.78rem',
+              }}
+            >
+              <label className="row-inline" style={{ gap: '0.45rem', alignItems: 'flex-start' }}>
+                <input
+                  type="checkbox"
+                  data-testid="ai-review-unknown-retry-consent-checkbox"
+                  checked={unknownRetryConsented}
+                  onChange={(e) => setUnknownRetryConsented(e.target.checked)}
+                />
+                <span>
+                  <strong>
+                    {locale === 'tr'
+                      ? 'Belirsiz (Unknown) paketler için açık yeniden onay:'
+                      : 'Explicit re-consent for uncertain (unknown) packets:'}
+                  </strong>{' '}
+                  {locale === 'tr'
+                    ? `${ledgerSummary?.unknownGroups} aday grubunu içeren paket(ler) gönderildikten sonra zaman aşımına uğradı veya bağlantı kesildi. Yeniden göndermenin ek kota tüketebileceğini onaylıyorum.`
+                    : `Packet(s) covering ${ledgerSummary?.unknownGroups} group(s) timed out or disconnected after dispatch. I confirm re-sending may consume additional provider quota.`}
+                </span>
+              </label>
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  data-testid="ai-review-retry-unknown-btn"
+                  disabled={isRunningProvider || !unknownRetryConsented}
+                  onClick={() => void handleRetryUnknownPacketsConsented()}
+                >
+                  {locale === 'tr'
+                    ? 'Belirsiz (Unknown) Paketleri Yeniden Gönder'
+                    : 'Retry uncertain (unknown) packets'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Multi-packet status list when > 1 packet or when any packet has failed/unknown/completed */}
           {packetPlan && packetPlan.packets.length > 1 && (
             <div
               data-testid="ai-review-packet-batch-list"
@@ -1758,15 +2749,20 @@ export function AiReviewPanel({
                   }}
                 >
                   <span>
-                    <strong>{t('aiReview.packet')} {pkt.packetIndex}</strong> ({pkt.groupCount} {t('aiReview.groups')} ·{' '}
+                    <strong>
+                      {t('aiReview.packet')} {pkt.packetIndex}
+                    </strong>{' '}
+                    ({pkt.groupCount} {t('aiReview.groups')} &middot;{' '}
                     {(pkt.byteLength / 1024).toFixed(1)} KiB)
-                    {pkt.errorMessage ? ` — ${presentDiscoverReviewNotice(locale, pkt.errorMessage, 'packet')}` : ''}
+                    {pkt.errorMessage
+                      ? ` — ${presentDiscoverReviewNotice(locale, pkt.errorMessage, 'packet')}`
+                      : ''}
                   </span>
                   <span
                     className={
                       pkt.status === 'completed'
                         ? 'tag tag-green'
-                        : pkt.status === 'failed'
+                        : pkt.status === 'failed' || pkt.status === 'unknown'
                           ? 'tag tag-amber'
                           : 'tag'
                     }
@@ -1794,7 +2790,10 @@ export function AiReviewPanel({
           }}
         >
           <div>
-            <div className="row-inline" style={{ justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div
+              className="row-inline"
+              style={{ justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}
+            >
               <strong className="small">{t('aiReview.preview')}</strong>
               {packetPlan && packetPlan.packets.length > 1 && (
                 <label className="small">
@@ -1869,6 +2868,654 @@ export function AiReviewPanel({
 
       {evaluatedReview && (
         <div className="stack-md">
+          {/* G01 Wide Shared Terminology Review Workbench */}
+          {sharedEvaluations.length > 0 && (
+            <section
+              data-testid="shared-terminology-review-workbench"
+              className="stack-sm"
+              style={{
+                padding: '1rem',
+                backgroundColor: '#ffffff',
+                border: '1px solid var(--d-border)',
+                borderRadius: 'var(--radius-sm)',
+              }}
+            >
+              <div
+                className="row-inline"
+                style={{
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.5rem',
+                  borderBottom: '1px solid var(--d-border)',
+                  paddingBottom: '0.65rem',
+                }}
+              >
+                <div>
+                  <strong style={{ fontSize: '1rem' }}>
+                    {locale === 'tr'
+                      ? 'Ortak Terminoloji İnceleme Tezgâhı (Alan Düzeyinde Karar ve Uygunluk)'
+                      : 'Shared Terminology Review Workbench (Field-Level Decisions & Suitability)'}
+                  </strong>
+                  <p className="small muted" style={{ margin: '0.15rem 0 0' }}>
+                    {locale === 'tr'
+                      ? 'Her alan önerisini (EN, TR, Kısaltma, Alan, Tanım) ve terim uygunluk değerlendirmesini birbirinden bağımsız olarak kabul edin, düzenleyin, reddedin veya erteleyin.'
+                      : 'Accept, edit, reject, or defer individual field proposals (EN, TR, Abbreviation, Subject Field, Definition) independently of term suitability.'}
+                  </p>
+                </div>
+
+                {/* Risk-aware bulk-by-field actions */}
+                <div
+                  data-testid="shared-review-bulk-actions"
+                  className="row-inline"
+                  style={{ flexWrap: 'wrap', gap: '0.35rem' }}
+                >
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="shared-review-bulk-accept-en-btn"
+                    onClick={() =>
+                      handleBulkFieldAction('en-expression', 'accept')
+                    }
+                  >
+                    {locale === 'tr' ? 'Güvenli EN İfadeleri Kabul Et' : 'Accept safe EN'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="shared-review-bulk-accept-tr-btn"
+                    onClick={() =>
+                      handleBulkFieldAction('tr-expression', 'accept')
+                    }
+                  >
+                    {locale === 'tr' ? 'Güvenli TR İfadeleri Kabul Et' : 'Accept safe TR'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="shared-review-bulk-accept-subject-btn"
+                    onClick={() =>
+                      handleBulkFieldAction('subject-field', 'accept')
+                    }
+                  >
+                    {locale === 'tr' ? 'Güvenli Alanları Kabul Et' : 'Accept safe Subject Fields'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    data-testid="shared-review-bulk-accept-all-safe-btn"
+                    onClick={() =>
+                      handleBulkFieldAction('all-actionable', 'accept')
+                    }
+                  >
+                    {locale === 'tr'
+                      ? 'Tüm Çakışmasız Alanları Kabul Et'
+                      : 'Accept all safe non-conflicting fields'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="shared-review-bulk-reset-btn"
+                    onClick={() =>
+                      handleBulkFieldAction('all-actionable', 'pending')
+                    }
+                  >
+                    {locale === 'tr' ? 'Alan Kararlarını Sıfırla' : 'Reset field decisions'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Filter strip */}
+              <div
+                className="row-inline"
+                style={{
+                  flexWrap: 'wrap',
+                  gap: '0.65rem',
+                  fontSize: '0.78rem',
+                  padding: '0.45rem 0.6rem',
+                  backgroundColor: '#f8faf7',
+                  borderRadius: '4px',
+                }}
+              >
+                <label className="row-inline" style={{ gap: '0.3rem' }}>
+                  <span>{locale === 'tr' ? 'Alan Türü:' : 'Field Kind:'}</span>
+                  <select
+                    className="select"
+                    data-testid="shared-review-field-kind-filter"
+                    style={{ width: 'auto', padding: '0.15rem 0.4rem', fontSize: '0.76rem' }}
+                    value={fieldKindFilter}
+                    onChange={(e) =>
+                      setFieldKindFilter(e.target.value as 'all' | ReviewFieldKind)
+                    }
+                  >
+                    <option value="all">{locale === 'tr' ? 'Tüm Alanlar' : 'All Fields'}</option>
+                    <option value="en-expression">EN Expression</option>
+                    <option value="tr-expression">TR Expression</option>
+                    <option value="abbreviation">Abbreviation</option>
+                    <option value="subject-field">Subject Field</option>
+                    <option value="definition">Definition</option>
+                    <option value="concept-link">Concept Link</option>
+                  </select>
+                </label>
+
+                <label className="row-inline" style={{ gap: '0.3rem' }}>
+                  <span>{locale === 'tr' ? 'Uygunluk:' : 'Suitability:'}</span>
+                  <select
+                    className="select"
+                    data-testid="shared-review-suitability-filter"
+                    style={{ width: 'auto', padding: '0.15rem 0.4rem', fontSize: '0.76rem' }}
+                    value={suitabilityFilter}
+                    onChange={(e) =>
+                      setSuitabilityFilter(
+                        e.target.value as 'all' | SuitabilityClassification,
+                      )
+                    }
+                  >
+                    <option value="all">{locale === 'tr' ? 'Tümü' : 'All'}</option>
+                    <option value="suitable">Suitable</option>
+                    <option value="academic-phrasebank">Phrasebank Candidate</option>
+                    <option value="possibly-non-term">Possibly Non-Term</option>
+                    <option value="context-dependent">Context-Dependent</option>
+                    <option value="possible-duplicate">Possible Duplicate</option>
+                    <option value="uncertain">Uncertain</option>
+                  </select>
+                </label>
+
+                <label className="row-inline" style={{ gap: '0.3rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    data-testid="shared-review-missing-only-checkbox"
+                    checked={missingOnlyFilter}
+                    onChange={(e) => setMissingOnlyFilter(e.target.checked)}
+                  />
+                  <span>{locale === 'tr' ? 'Yalnızca eksik alanlar' : 'Missing fields only'}</span>
+                </label>
+
+                <label className="row-inline" style={{ gap: '0.3rem', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    data-testid="shared-review-conflicts-only-checkbox"
+                    checked={conflictsOnlyFilter}
+                    onChange={(e) => setConflictsOnlyFilter(e.target.checked)}
+                  />
+                  <span>
+                    {locale === 'tr' ? 'Yalnızca çakışma / risk' : 'Conflicts / risk only'}
+                  </span>
+                </label>
+              </div>
+
+              {/* Wide Shared Terminology Review Table */}
+              <div style={{ overflowX: 'auto' }}>
+                <table
+                  data-testid="shared-review-targets-table"
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    fontSize: '0.8rem',
+                    border: '1px solid var(--d-border)',
+                  }}
+                >
+                  <thead>
+                    <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
+                      <th style={{ padding: '0.5rem 0.6rem', minWidth: '170px' }}>
+                        {locale === 'tr' ? 'Aday Terim ve Bağlam' : 'Target Term & Context'}
+                      </th>
+                      <th style={{ padding: '0.5rem 0.6rem', minWidth: '210px' }}>
+                        {locale === 'tr'
+                          ? 'Bağımsız Uygunluk Değerlendirmesi'
+                          : 'Independent Suitability Assessment'}
+                      </th>
+                      <th style={{ padding: '0.5rem 0.6rem', minWidth: '380px' }}>
+                        {locale === 'tr'
+                          ? 'Alan Düzeyinde Öneriler ve Kararlar (Accept / Edit / Reject / Defer)'
+                          : 'Field-Level Proposals & Decisions (Accept / Edit / Reject / Defer)'}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSharedEvaluations.map((ev) => {
+                      const targetId = ev.identity.targetId;
+                      const suitMeta = SUITABILITY_LABELS[ev.suitability.classification];
+                      const visibleProposals =
+                        fieldKindFilter === 'all'
+                          ? ev.fieldProposals
+                          : ev.fieldProposals.filter((p) => p.fieldKind === fieldKindFilter);
+                      return (
+                        <tr
+                          key={targetId}
+                          data-testid={`shared-review-target-row-${targetId}`}
+                          style={{
+                            borderBottom: '1px solid var(--d-border)',
+                            verticalAlign: 'top',
+                          }}
+                        >
+                          <td style={{ padding: '0.55rem 0.6rem' }}>
+                            <div>
+                              <strong>{ev.displaySurface}</strong>{' '}
+                              <span className="muted small">
+                                (&times;{ev.occurrenceCount})
+                              </span>
+                            </div>
+                            {ev.isProtected && (
+                              <div style={{ marginTop: '0.25rem' }}>
+                                <span className="tag">
+                                  {locale === 'tr'
+                                    ? 'Korunan Bilimsel Gösterim'
+                                    : 'Protected Notation'}
+                                </span>
+                              </div>
+                            )}
+                            {ev.contextSnippet && (
+                              <div
+                                className="small muted"
+                                style={{
+                                  marginTop: '0.25rem',
+                                  maxWidth: '240px',
+                                  fontSize: '0.73rem',
+                                }}
+                              >
+                                &ldquo;{ev.contextSnippet.slice(0, 120)}&rdquo;
+                              </div>
+                            )}
+                          </td>
+
+                          <td style={{ padding: '0.55rem 0.6rem' }}>
+                            <div className="stack-xs">
+                              <div>
+                                <span className={`tag ${suitMeta.tone}`}>
+                                  {locale === 'tr' ? suitMeta.tr : suitMeta.en}
+                                </span>
+                              </div>
+                              <div className="small muted" style={{ fontSize: '0.74rem' }}>
+                                {ev.suitability.rationale}
+                              </div>
+                              <label className="small" style={{ display: 'block', marginTop: '0.2rem' }}>
+                                <span className="muted">
+                                  {locale === 'tr' ? 'Uygunluk Kararı:' : 'Suitability Decision:'}
+                                </span>
+                                <select
+                                  className="select"
+                                  data-testid={`shared-review-suitability-select-${targetId}`}
+                                  value={ev.suitability.humanDecision}
+                                  onChange={(e) =>
+                                    handleSuitabilityDecision(
+                                      targetId,
+                                      e.target.value as HumanSuitabilityDecision,
+                                    )
+                                  }
+                                  style={{
+                                    width: '100%',
+                                    marginTop: '0.15rem',
+                                    padding: '0.15rem 0.35rem',
+                                    fontSize: '0.75rem',
+                                  }}
+                                >
+                                  <option value="pending">
+                                    {locale === 'tr' ? 'Beklemede (Varsayılan)' : 'Pending (Default)'}
+                                  </option>
+                                  <option value="keep-for-lexicon">
+                                    {locale === 'tr' ? 'Terim Olarak Korunsun' : 'Keep for Lexicon'}
+                                  </option>
+                                  <option value="route-phrasebank">
+                                    {locale === 'tr' ? 'İfade Bankasına Yönlendir' : 'Route to Phrasebank'}
+                                  </option>
+                                  <option value="reject-session">
+                                    {locale === 'tr' ? 'Oturumda Reddet' : 'Reject in Session'}
+                                  </option>
+                                  <option value="defer">
+                                    {locale === 'tr' ? 'Ertele (Defer)' : 'Defer'}
+                                  </option>
+                                </select>
+                              </label>
+                            </div>
+                          </td>
+
+                          <td style={{ padding: '0.55rem 0.6rem' }}>
+                            <div className="stack-xs">
+                              {visibleProposals.map((prop) => {
+                                const labelMeta = FIELD_KIND_LABELS[prop.fieldKind];
+                                const effectiveValue =
+                                  prop.humanDecision === 'edit' && prop.editedValue
+                                    ? prop.editedValue
+                                    : prop.proposedValue;
+                                const isEditing = editingProposalId === prop.proposalId;
+                                const isActionable =
+                                  prop.status === 'proposed' || prop.status === 'conflict-flagged';
+
+                                return (
+                                  <div
+                                    key={prop.proposalId}
+                                    data-testid={`shared-review-field-row-${prop.proposalId}`}
+                                    style={{
+                                      padding: '0.4rem 0.55rem',
+                                      borderRadius: '4px',
+                                      border: '1px solid var(--d-border)',
+                                      backgroundColor:
+                                        prop.humanDecision === 'accept' || prop.humanDecision === 'edit'
+                                          ? '#edf5f0'
+                                          : prop.humanDecision === 'reject'
+                                            ? '#fef2f2'
+                                            : '#f8fafc',
+                                    }}
+                                  >
+                                    <div
+                                      className="row-inline"
+                                      style={{
+                                        justifyContent: 'space-between',
+                                        flexWrap: 'wrap',
+                                        gap: '0.4rem',
+                                      }}
+                                    >
+                                      <div>
+                                        <strong>
+                                          {locale === 'tr' ? labelMeta.tr : labelMeta.en}:
+                                        </strong>{' '}
+                                        <span className="muted">
+                                          {prop.originalValue ? `"${prop.originalValue}"` : '∅'}
+                                        </span>{' '}
+                                        &rarr;{' '}
+                                        {isActionable ? (
+                                          <strong>{effectiveValue ?? '—'}</strong>
+                                        ) : prop.status === 'kept-existing' ? (
+                                          <span className="tag">
+                                            {locale === 'tr'
+                                              ? 'Dolu Alan Korundu (yalnızca eksik alanlar)'
+                                              : 'Protected (kept existing)'}
+                                          </span>
+                                        ) : (
+                                          <span className="tag">
+                                            {locale === 'tr' ? 'Çekimser:' : 'Abstained:'}{' '}
+                                            {prop.abstentionReason === 'insufficient-evidence'
+                                              ? locale === 'tr'
+                                                ? 'yetersiz kanıt'
+                                                : 'insufficient evidence'
+                                              : prop.abstentionReason === 'not-applicable'
+                                                ? locale === 'tr'
+                                                  ? 'uygulanamaz'
+                                                  : 'not applicable'
+                                                : locale === 'tr'
+                                                  ? 'bilinmiyor'
+                                                  : 'unknown'}
+                                          </span>
+                                        )}
+                                        {prop.hasConflict && (
+                                          <span
+                                            className="tag tag-amber"
+                                            style={{ marginLeft: '0.35rem' }}
+                                            title={prop.conflictReason}
+                                          >
+                                            {locale === 'tr' ? 'Çakışma / Risk' : 'Conflict / Risk'}
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {isActionable && (
+                                        <div
+                                          className="row-inline"
+                                          style={{ gap: '0.25rem', flexWrap: 'wrap' }}
+                                        >
+                                          <button
+                                            type="button"
+                                            className={`btn btn-sm ${
+                                              prop.humanDecision === 'accept' ? 'btn-primary' : ''
+                                            }`}
+                                            data-testid={`shared-review-field-accept-${prop.proposalId}`}
+                                            style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
+                                            onClick={() =>
+                                              handleFieldDecision(
+                                                targetId,
+                                                prop.proposalId,
+                                                'accept',
+                                              )
+                                            }
+                                          >
+                                            {locale === 'tr' ? 'Kabul' : 'Accept'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className={`btn btn-sm ${
+                                              prop.humanDecision === 'edit' ? 'btn-primary' : ''
+                                            }`}
+                                            data-testid={`shared-review-field-edit-${prop.proposalId}`}
+                                            style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
+                                            onClick={() => {
+                                              setEditingProposalId(prop.proposalId);
+                                              setEditingProposalText(
+                                                prop.editedValue ?? prop.proposedValue ?? '',
+                                              );
+                                            }}
+                                          >
+                                            {locale === 'tr' ? 'Düzenle' : 'Edit'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className={`btn btn-sm ${
+                                              prop.humanDecision === 'reject' ? 'btn-primary' : ''
+                                            }`}
+                                            data-testid={`shared-review-field-reject-${prop.proposalId}`}
+                                            style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
+                                            onClick={() =>
+                                              handleFieldDecision(
+                                                targetId,
+                                                prop.proposalId,
+                                                'reject',
+                                              )
+                                            }
+                                          >
+                                            {locale === 'tr' ? 'Reddet' : 'Reject'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            className={`btn btn-sm ${
+                                              prop.humanDecision === 'defer' ? 'btn-primary' : ''
+                                            }`}
+                                            data-testid={`shared-review-field-defer-${prop.proposalId}`}
+                                            style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
+                                            onClick={() =>
+                                              handleFieldDecision(
+                                                targetId,
+                                                prop.proposalId,
+                                                'defer',
+                                              )
+                                            }
+                                          >
+                                            {locale === 'tr' ? 'Ertele' : 'Defer'}
+                                          </button>
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {isEditing && (
+                                      <div
+                                        className="row-inline"
+                                        style={{ gap: '0.35rem', marginTop: '0.3rem' }}
+                                      >
+                                        <input
+                                          type="text"
+                                          className="input"
+                                          data-testid={`shared-review-field-edit-input-${prop.proposalId}`}
+                                          value={editingProposalText}
+                                          onChange={(e) => setEditingProposalText(e.target.value)}
+                                          style={{
+                                            flex: 1,
+                                            padding: '0.15rem 0.4rem',
+                                            fontSize: '0.75rem',
+                                          }}
+                                        />
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm btn-primary"
+                                          data-testid={`shared-review-field-edit-save-${prop.proposalId}`}
+                                          style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
+                                          onClick={() =>
+                                            handleFieldDecision(
+                                              targetId,
+                                              prop.proposalId,
+                                              'edit',
+                                              editingProposalText,
+                                            )
+                                          }
+                                        >
+                                          {locale === 'tr' ? 'Kaydet' : 'Save'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn btn-sm"
+                                          style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
+                                          onClick={() => {
+                                            setEditingProposalId(null);
+                                            setEditingProposalText('');
+                                          }}
+                                        >
+                                          {locale === 'tr' ? 'İptal' : 'Cancel'}
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Selective Canonical Apply & Field Diff Preview Bar */}
+              {sharedApplicationPlan && (
+                <div
+                  data-testid="shared-review-apply-bar"
+                  className="stack-xs"
+                  style={{
+                    padding: '0.7rem 0.85rem',
+                    backgroundColor: 'var(--d-primary-soft)',
+                    border: '1px solid #bfd6c8',
+                    borderRadius: '6px',
+                  }}
+                >
+                  <div
+                    className="row-inline"
+                    style={{
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.5rem',
+                    }}
+                  >
+                    <div className="small">
+                      <strong>
+                        {locale === 'tr'
+                          ? 'Seçici Alan Uygulama Özeti:'
+                          : 'Selective Field Application Summary:'}
+                      </strong>{' '}
+                      {sharedPreviewRows.length}{' '}
+                      {locale === 'tr' ? 'kabul edilen alan' : 'accepted field proposal(s)'} &middot;{' '}
+                      {sharedApplicationPlan.phrasebankItems.length}{' '}
+                      {locale === 'tr' ? 'İfade Bankası yönlendirmesi' : 'Phrasebank route(s)'} &middot;{' '}
+                      {sharedApplicationPlan.rejectedTargetIds.length}{' '}
+                      {locale === 'tr' ? 'oturum reddi' : 'session rejection(s)'}
+                    </div>
+                    <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        data-testid="shared-review-toggle-diff-btn"
+                        onClick={() => setShowDiffPreview((v) => !v)}
+                      >
+                        {showDiffPreview
+                          ? locale === 'tr'
+                            ? 'Alan Fark Önizlemesini Gizle'
+                            : 'Hide Before/After Diff Preview'
+                          : locale === 'tr'
+                            ? `Alan Fark Önizlemesi (${sharedPreviewRows.length})`
+                            : `Before/After Field Diff Preview (${sharedPreviewRows.length})`}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        data-testid="shared-review-stage-decisions-btn"
+                        onClick={() => void handleApplySharedDecisions('stage-cart')}
+                      >
+                        {locale === 'tr' ? 'Kabul Edilenleri Sepete Ekle' : 'Stage Accepted in Cart'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        data-testid="shared-review-apply-decisions-btn"
+                        onClick={() => void handleApplySharedDecisions('propose-batches')}
+                      >
+                        {locale === 'tr'
+                          ? `Kabul Edilen Alan Kararlarını İncele ve Uygula (${sharedPreviewRows.length})`
+                          : `Review & Apply Accepted Field Decisions (${sharedPreviewRows.length})`}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showDiffPreview && (
+                    <div
+                      data-testid="shared-review-diff-preview"
+                      style={{
+                        marginTop: '0.45rem',
+                        padding: '0.55rem',
+                        backgroundColor: '#ffffff',
+                        border: '1px solid var(--d-border)',
+                        borderRadius: '4px',
+                        maxHeight: '220px',
+                        overflowY: 'auto',
+                        fontSize: '0.76rem',
+                      }}
+                    >
+                      {sharedPreviewRows.length === 0 ? (
+                        <span className="muted">
+                          {locale === 'tr'
+                            ? 'Henüz kabul edilmiş veya düzenlenmiş alan önerisi yok.'
+                            : 'No accepted or edited field proposals yet.'}
+                        </span>
+                      ) : (
+                        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                          <thead>
+                            <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--d-border)' }}>
+                              <th style={{ padding: '0.25rem 0.4rem' }}>Target</th>
+                              <th style={{ padding: '0.25rem 0.4rem' }}>Field</th>
+                              <th style={{ padding: '0.25rem 0.4rem' }}>Before</th>
+                              <th style={{ padding: '0.25rem 0.4rem' }}>After</th>
+                              <th style={{ padding: '0.25rem 0.4rem' }}>Operation</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {sharedPreviewRows.map((row, idx) => (
+                              <tr
+                                key={`${row.targetId}:${row.proposalId}:${idx}`}
+                                style={{ borderBottom: '1px solid #f1f5f9' }}
+                              >
+                                <td style={{ padding: '0.25rem 0.4rem' }}>
+                                  <strong>{row.displaySurface}</strong>
+                                </td>
+                                <td style={{ padding: '0.25rem 0.4rem' }}>
+                                  {FIELD_KIND_LABELS[row.fieldKind].en}
+                                </td>
+                                <td style={{ padding: '0.25rem 0.4rem' }} className="muted">
+                                  {row.beforeValue ?? '∅'}
+                                </td>
+                                <td style={{ padding: '0.25rem 0.4rem' }}>
+                                  <strong>{row.afterValue}</strong>
+                                </td>
+                                <td style={{ padding: '0.25rem 0.4rem' }}>
+                                  <span className="tag tag-green">{row.operationSummary}</span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Preserved Frame 05 Group-Level Quick Approval Bar & Table */}
           <div
             className="row-inline"
             style={{
@@ -1882,9 +3529,11 @@ export function AiReviewPanel({
             }}
           >
             <div className="small">
-              <strong>{t('closure.ai.approval')}</strong> {t('closure.ai.approvalCount').replace('{count}', String(selectedGroupKeys.size))}
+              <strong>{t('closure.ai.approval')}</strong>{' '}
+              {t('closure.ai.approvalCount').replace('{count}', String(selectedGroupKeys.size))}
               {selectedMissingIds.size > 0
-                ? ', ' + t('closure.ai.missingCount').replace('{count}', String(selectedMissingIds.size))
+                ? ', ' +
+                  t('closure.ai.missingCount').replace('{count}', String(selectedMissingIds.size))
                 : ''}
               {coverageSummary.isPartial && (
                 <span className="tag tag-amber" style={{ marginLeft: '0.5rem' }}>
@@ -1903,11 +3552,7 @@ export function AiReviewPanel({
                 Select recommended (
                 {evaluatedReview.groundedGroups.filter((g) => g.defaultSelected).length})
               </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={handleDeselectAll}
-              >
+              <button type="button" className="btn btn-sm" onClick={handleDeselectAll}>
                 {t('aiReview.clear')}
               </button>
               <button
@@ -1963,7 +3608,10 @@ export function AiReviewPanel({
                       <td style={{ padding: '0.45rem 0.6rem' }}>
                         <input
                           type="checkbox"
-                          aria-label={t('aiReview.selectRecommendation').replace('{surface}', item.group.displaySurface)}
+                          aria-label={t('aiReview.selectRecommendation').replace(
+                            '{surface}',
+                            item.group.displaySurface,
+                          )}
                           disabled={!item.isValid}
                           checked={checked}
                           onChange={() => toggleGroupSelection(groupKey)}

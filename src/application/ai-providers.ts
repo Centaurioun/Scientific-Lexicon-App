@@ -59,6 +59,23 @@ export interface ProviderReviewInvokeRequest {
   expectedPacketDigest?: string;
 }
 
+export type ProviderExecutionOutcomeClassification =
+  | 'completed'
+  | 'rejected-before-dispatch'
+  | 'rejected-by-provider'
+  | 'uncertain-after-dispatch';
+
+export interface SanitizedProviderStageDiagnostic {
+  readonly stage: string;
+  readonly outcomeClassification: ProviderExecutionOutcomeClassification;
+  readonly durationMs: number;
+  readonly requestByteLength: number;
+  readonly responseByteLength?: number;
+  readonly httpStatus?: number;
+  readonly errorCode?: string;
+  readonly aborted?: boolean;
+}
+
 export interface ProviderReviewInvokeResponse {
   ok: boolean;
   configured: boolean;
@@ -71,6 +88,10 @@ export interface ProviderReviewInvokeResponse {
   setupInstructions?: string;
   /** Identifies which network/app boundary produced an HTML or gateway error when known */
   errorBoundary?: 'app-route' | 'upstream-gateway-or-proxy' | 'upstream-provider' | 'unknown';
+  /** Distinguishes known pre-dispatch/provider rejection from uncertain outcome after request dispatch */
+  outcomeClassification?: ProviderExecutionOutcomeClassification;
+  /** Sanitized stage diagnostic (never contains raw text, tokens, cookies, or prompts) */
+  stageDiagnostic?: SanitizedProviderStageDiagnostic;
 }
 
 export const ALLOWED_PROVIDER_MODELS: Record<DiscoverAiProviderId, readonly string[]> = {

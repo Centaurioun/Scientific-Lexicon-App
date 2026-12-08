@@ -303,9 +303,39 @@ function tokenValues(data: Record<string, unknown>, previous?: SiwcRamCredential
   return { accessToken, refreshToken, idToken, expiresAtMs: Date.now() + expiresIn * 1000, scopes };
 }
 
+export type SiwcOutcomeClassification =
+  | 'completed'
+  | 'rejected-before-dispatch'
+  | 'rejected-by-provider'
+  | 'uncertain-after-dispatch';
+
+export type SiwcExecutionStage =
+  | 'preflight'
+  | 'token-refresh'
+  | 'provider-dispatch'
+  | 'response-read'
+  | 'schema-validation';
+
+export interface SiwcStageDiagnostic {
+  readonly stage: SiwcExecutionStage;
+  readonly outcomeClassification: SiwcOutcomeClassification;
+  readonly durationMs: number;
+  readonly requestByteLength: number;
+  readonly responseByteLength?: number;
+  readonly httpStatus?: number;
+  readonly errorCode?: string;
+  readonly aborted?: boolean;
+}
+
 export type SiwcOperationResult<T> =
-  | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly status: number; readonly errorCode: string; readonly message: string };
+  | { readonly ok: true; readonly value: T; readonly diagnostic?: SiwcStageDiagnostic }
+  | {
+      readonly ok: false;
+      readonly status: number;
+      readonly errorCode: string;
+      readonly message: string;
+      readonly diagnostic?: SiwcStageDiagnostic;
+    };
 
 export async function finishSiwcAuthorization(params: {
   readonly session: SiwcLocalSession;
@@ -557,6 +587,26 @@ export async function fetchSiwcModels(session: SiwcLocalSession): Promise<SiwcOp
   }
 }
 
+function extractJsonEnvelopeOutputText(body: Record<string, unknown>): string | null {
+  if (typeof body.output_text === 'string') {
+    return body.output_text;
+  }
+  if (Array.isArray(body.output)) {
+    const texts: string[] = [];
+    for (const item of body.output) {
+      if (isRecord(item) && Array.isArray(item.content)) {
+        for (const part of item.content) {
+          if (isRecord(part) && typeof part.text === 'string') texts.push(part.text);
+        }
+      }
+    }
+    if (texts.length > 0) {
+      return texts.join('');
+    }
+  }
+  return null;
+}
+
 export async function invokeSiwcJson(params: {
   readonly session: SiwcLocalSession;
   readonly modelId: string;
@@ -564,8 +614,36 @@ export async function invokeSiwcJson(params: {
   readonly requestSignal?: AbortSignal;
   readonly expectedIdentity?: { readonly accountRef: string; readonly credentialEpoch: number };
 }): Promise<SiwcOperationResult<Record<string, unknown>>> {
+  const startedAtMs = Date.now();
+  const outboundBodyText = JSON.stringify({
+    model: params.modelId,
+    input: [{ role: 'user', content: params.prompt }],
+    store: false,
+    stream: true,
+  });
+  const requestByteLength = Buffer.byteLength(outboundBodyText, 'utf8');
+  const buildDiag = (
+    stage: SiwcExecutionStage,
+    outcomeClassification: SiwcOutcomeClassification,
+    extra: Partial<Omit<SiwcStageDiagnostic, 'stage' | 'outcomeClassification' | 'durationMs' | 'requestByteLength'>> = {},
+  ): SiwcStageDiagnostic => ({
+    stage,
+    outcomeClassification,
+    durationMs: Math.max(0, Date.now() - startedAtMs),
+    requestByteLength,
+    ...extra,
+  });
+
   const credential = await ensureFreshSiwcCredentials(params.session);
-  if (!credential.ok) return credential;
+  if (!credential.ok) {
+    return {
+      ...credential,
+      diagnostic: buildDiag('token-refresh', 'rejected-before-dispatch', {
+        httpStatus: credential.status,
+        errorCode: credential.errorCode,
+      }),
+    };
+  }
   if (params.expectedIdentity && (
     credential.value.accountRef !== params.expectedIdentity.accountRef ||
     credential.value.credentialEpoch !== params.expectedIdentity.credentialEpoch ||
@@ -573,20 +651,56 @@ export async function invokeSiwcJson(params: {
     params.session.credentials?.credentialEpoch !== params.expectedIdentity.credentialEpoch ||
     params.session.credentialEpoch !== params.expectedIdentity.credentialEpoch
   )) {
-    return { ok: false, status: 409, errorCode: 'CONSENT_CONNECTION_STALE', message: 'The ChatGPT account connection changed after consent. Review the outbound request again.' };
+    return {
+      ok: false,
+      status: 409,
+      errorCode: 'CONSENT_CONNECTION_STALE',
+      message: 'The ChatGPT account connection changed after consent. Review the outbound request again.',
+      diagnostic: buildDiag('preflight', 'rejected-before-dispatch', {
+        httpStatus: 409,
+        errorCode: 'CONSENT_CONNECTION_STALE',
+      }),
+    };
   }
   if (!hasChatgptPlanScope(credential.value.scopes)) {
-    return { ok: false, status: 403, errorCode: 'CHATGPT_PLAN_SCOPE_MISSING', message: 'This account is signed in but did not grant ChatGPT plan usage.' };
+    return {
+      ok: false,
+      status: 403,
+      errorCode: 'CHATGPT_PLAN_SCOPE_MISSING',
+      message: 'This account is signed in but did not grant ChatGPT plan usage.',
+      diagnostic: buildDiag('preflight', 'rejected-before-dispatch', {
+        httpStatus: 403,
+        errorCode: 'CHATGPT_PLAN_SCOPE_MISSING',
+      }),
+    };
   }
   const listedModel = credential.value.models.find((model) => model.id === params.modelId);
   if (!listedModel || !credential.value.modelsFetchedAt) {
-    return { ok: false, status: 400, errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG', message: 'Select a model from the current signed-in account catalogue.' };
+    return {
+      ok: false,
+      status: 400,
+      errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG',
+      message: 'Select a model from the current signed-in account catalogue.',
+      diagnostic: buildDiag('preflight', 'rejected-before-dispatch', {
+        httpStatus: 400,
+        errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG',
+      }),
+    };
   }
 
   const operation = beginSiwcOperation(params.session, params.requestSignal);
   if (!operation.isCurrent()) {
     operation.finish();
-    return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed before inference.' };
+    return {
+      ok: false,
+      status: 409,
+      errorCode: 'STALE_CONNECTION',
+      message: 'The ChatGPT connection changed before inference.',
+      diagnostic: buildDiag('preflight', 'rejected-before-dispatch', {
+        httpStatus: 409,
+        errorCode: 'STALE_CONNECTION',
+      }),
+    };
   }
 
   const timed = createTimedSignal(operation.controller.signal, INFERENCE_TIMEOUT_MS);
@@ -600,12 +714,7 @@ export async function invokeSiwcJson(params: {
         'Content-Type': 'application/json',
         Accept: 'text/event-stream',
       },
-      body: JSON.stringify({
-        model: params.modelId,
-        input: [{ role: 'user', content: params.prompt }],
-        store: false,
-        stream: true,
-      }),
+      body: outboundBodyText,
       signal: timed.signal,
     });
     if (!response.ok) {
@@ -620,119 +729,357 @@ export async function invokeSiwcJson(params: {
       } catch {
         // Admission errors may not use the standard error object.
       }
+      const resolvedCode = errorCode ?? `HTTP_${response.status}`;
+      const classification: SiwcOutcomeClassification =
+        response.status >= 400 && response.status < 500
+          ? 'rejected-by-provider'
+          : 'uncertain-after-dispatch';
       return {
         ok: false,
         status: response.status,
-        errorCode: errorCode ?? `HTTP_${response.status}`,
+        errorCode: resolvedCode,
         message: response.status === 429
           ? 'ChatGPT plan usage is limited for this app right now. No retry was made.'
           : response.status === 403
             ? 'ChatGPT plan access is unavailable for this account, workspace, region, or request.'
             : `ChatGPT plan request was rejected (HTTP ${response.status}).`,
+        diagnostic: buildDiag('provider-dispatch', classification, {
+          httpStatus: response.status,
+          responseByteLength: Buffer.byteLength(text, 'utf8'),
+          errorCode: resolvedCode,
+        }),
       };
     }
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     let modelOutputText: string;
+    let responseByteLength = 0;
     if (contentType.includes('text/event-stream')) {
       const raw = await readResponseTextBounded(response, MAX_SSE_RESPONSE_BYTES);
+      responseByteLength = Buffer.byteLength(raw, 'utf8');
       const parsed = parseSiwcSseText(raw);
-      if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
+      if (!operation.isCurrent()) {
+        return {
+          ok: false,
+          status: 409,
+          errorCode: 'STALE_CONNECTION',
+          message: 'The ChatGPT connection changed during inference. The result was discarded.',
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: 'STALE_CONNECTION',
+          }),
+        };
+      }
       if (!parsed.completed || parsed.failed || parsed.incomplete) {
+        const errCode = parsed.errorCode ?? (parsed.incomplete ? 'RESPONSE_INCOMPLETE' : 'STREAM_NOT_COMPLETED');
         return {
           ok: false,
           status: 502,
-          errorCode: parsed.errorCode ?? (parsed.incomplete ? 'RESPONSE_INCOMPLETE' : 'STREAM_NOT_COMPLETED'),
+          errorCode: errCode,
           message: 'ChatGPT did not complete the response. Partial model output was discarded; no automatic retry was made.',
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: errCode,
+          }),
         };
       }
       modelOutputText = parsed.text;
     } else if (contentType.includes('application/json')) {
       const raw = await readResponseTextBounded(response, MAX_JSON_RESPONSE_BYTES);
-      if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
-      const body = JSON.parse(raw) as unknown;
+      responseByteLength = Buffer.byteLength(raw, 'utf8');
+      if (!operation.isCurrent()) {
+        return {
+          ok: false,
+          status: 409,
+          errorCode: 'STALE_CONNECTION',
+          message: 'The ChatGPT connection changed during inference. The result was discarded.',
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: 'STALE_CONNECTION',
+          }),
+        };
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(raw) as unknown;
+      } catch {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: 'INVALID_RESPONSE',
+          message: 'OpenAI returned an invalid JSON response.',
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: 'INVALID_RESPONSE',
+          }),
+        };
+      }
       if (!isRecord(body)) {
-        return { ok: false, status: 502, errorCode: 'INVALID_RESPONSE', message: 'OpenAI returned an invalid JSON response.' };
+        return {
+          ok: false,
+          status: 502,
+          errorCode: 'INVALID_RESPONSE',
+          message: 'OpenAI returned an invalid JSON response.',
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: 'INVALID_RESPONSE',
+          }),
+        };
       }
-      if (typeof body.output_text === 'string') {
-        modelOutputText = body.output_text;
-      } else if (Array.isArray(body.output)) {
-        const texts: string[] = [];
-        for (const item of body.output) {
-          if (isRecord(item) && Array.isArray(item.content)) {
-            for (const part of item.content) {
-              if (isRecord(part) && typeof part.text === 'string') texts.push(part.text);
-            }
-          }
-        }
-        modelOutputText = texts.join('');
-      } else {
-        return { ok: false, status: 502, errorCode: 'INVALID_RESPONSE', message: 'OpenAI JSON response did not contain output text.' };
+      if (body.status !== 'completed') {
+        const errCode =
+          !body.status || body.status === 'incomplete'
+            ? 'RESPONSE_INCOMPLETE'
+            : (isRecord(body.error) ? safeProviderCode(body.error.code) : null) ?? 'STREAM_NOT_COMPLETED';
+        return {
+          ok: false,
+          status: 502,
+          errorCode: errCode,
+          message: 'ChatGPT did not complete the response. Partial model output was discarded; no automatic retry was made.',
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: errCode,
+          }),
+        };
       }
+      const extractedText = extractJsonEnvelopeOutputText(body);
+      if (extractedText === null) {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: 'INVALID_RESPONSE',
+          message: 'OpenAI JSON response did not contain output text.',
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: 'INVALID_RESPONSE',
+          }),
+        };
+      }
+      modelOutputText = extractedText;
     } else if (contentType === '') {
       const raw = await readResponseTextBounded(response, MAX_SSE_RESPONSE_BYTES);
-      if (!operation.isCurrent()) return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
+      responseByteLength = Buffer.byteLength(raw, 'utf8');
+      if (!operation.isCurrent()) {
+        return {
+          ok: false,
+          status: 409,
+          errorCode: 'STALE_CONNECTION',
+          message: 'The ChatGPT connection changed during inference. The result was discarded.',
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: 'STALE_CONNECTION',
+          }),
+        };
+      }
       const trimmed = raw.trimStart();
       if (trimmed.startsWith('event:') || trimmed.startsWith('data:')) {
         const parsed = parseSiwcSseText(raw);
         if (!parsed.completed || parsed.failed || parsed.incomplete) {
+          const errCode = parsed.errorCode ?? (parsed.incomplete ? 'RESPONSE_INCOMPLETE' : 'STREAM_NOT_COMPLETED');
           return {
             ok: false,
             status: 502,
-            errorCode: parsed.errorCode ?? (parsed.incomplete ? 'RESPONSE_INCOMPLETE' : 'STREAM_NOT_COMPLETED'),
+            errorCode: errCode,
             message: 'ChatGPT did not complete the response. Partial model output was discarded; no automatic retry was made.',
+            diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+              httpStatus: response.status,
+              responseByteLength,
+              errorCode: errCode,
+            }),
           };
         }
         modelOutputText = parsed.text;
       } else if (trimmed.startsWith('{')) {
-        const body = JSON.parse(raw) as unknown;
+        if (responseByteLength > MAX_JSON_RESPONSE_BYTES) {
+          return {
+            ok: false,
+            status: 502,
+            errorCode: 'RESPONSE_TOO_LARGE',
+            message: 'Provider response exceeded its size limit.',
+            diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+              httpStatus: response.status,
+              responseByteLength,
+              errorCode: 'RESPONSE_TOO_LARGE',
+            }),
+          };
+        }
+        let body: unknown;
+        try {
+          body = JSON.parse(raw) as unknown;
+        } catch {
+          return {
+            ok: false,
+            status: 502,
+            errorCode: 'INVALID_RESPONSE',
+            message: 'OpenAI returned an invalid JSON response.',
+            diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+              httpStatus: response.status,
+              responseByteLength,
+              errorCode: 'INVALID_RESPONSE',
+            }),
+          };
+        }
         if (!isRecord(body)) {
-          return { ok: false, status: 502, errorCode: 'INVALID_RESPONSE', message: 'OpenAI returned an invalid JSON response.' };
+          return {
+            ok: false,
+            status: 502,
+            errorCode: 'INVALID_RESPONSE',
+            message: 'OpenAI returned an invalid JSON response.',
+            diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+              httpStatus: response.status,
+              responseByteLength,
+              errorCode: 'INVALID_RESPONSE',
+            }),
+          };
         }
-        if (typeof body.output_text === 'string') {
-          modelOutputText = body.output_text;
-        } else {
-          return { ok: false, status: 502, errorCode: 'INVALID_RESPONSE', message: 'OpenAI JSON response did not contain output text.' };
+        if (body.status !== 'completed') {
+          const errCode =
+            body.status === 'incomplete'
+              ? 'RESPONSE_INCOMPLETE'
+              : (isRecord(body.error) ? safeProviderCode(body.error.code) : null) ?? 'STREAM_NOT_COMPLETED';
+          return {
+            ok: false,
+            status: 502,
+            errorCode: errCode,
+            message: 'ChatGPT did not complete the response. Partial model output was discarded; no automatic retry was made.',
+            diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+              httpStatus: response.status,
+              responseByteLength,
+              errorCode: errCode,
+            }),
+          };
         }
+        const extractedText = extractJsonEnvelopeOutputText(body);
+        if (extractedText === null) {
+          return {
+            ok: false,
+            status: 502,
+            errorCode: 'INVALID_RESPONSE',
+            message: 'OpenAI JSON response did not contain output text.',
+            diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+              httpStatus: response.status,
+              responseByteLength,
+              errorCode: 'INVALID_RESPONSE',
+            }),
+          };
+        }
+        modelOutputText = extractedText;
       } else {
         return {
           ok: false,
           status: 502,
           errorCode: 'SIWC_STREAM_REQUIRED',
           message: `OpenAI returned HTTP ${response.status} without content-type (${trimmed.length === 0 ? 'empty body' : 'non-SSE/non-JSON body'}).`,
+          diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: 'SIWC_STREAM_REQUIRED',
+          }),
         };
       }
     } else {
       await response.body?.cancel().catch(() => undefined);
       const safeType = contentType.split(';')[0]?.trim() || 'none';
-      return { ok: false, status: 502, errorCode: 'SIWC_STREAM_REQUIRED', message: `OpenAI did not return the required streaming response (received content-type: ${safeType}).` };
+      return {
+        ok: false,
+        status: 502,
+        errorCode: 'SIWC_STREAM_REQUIRED',
+        message: `OpenAI did not return the required streaming response (received content-type: ${safeType}).`,
+        diagnostic: buildDiag('response-read', 'uncertain-after-dispatch', {
+          httpStatus: response.status,
+          errorCode: 'SIWC_STREAM_REQUIRED',
+        }),
+      };
     }
     const trimmedOutput = modelOutputText.trim();
-    const fencedMatch = /^```(?:json)?\s*([\s\S]*?)\s*```$/i.exec(trimmedOutput);
-    const jsonCandidate = fencedMatch?.[1]?.trim() ?? trimmedOutput;
+    let jsonCandidate = trimmedOutput;
+    if (trimmedOutput.startsWith('```')) {
+      const fencedMatch = /^```(?:json)?[ \t]*\r?\n?([\s\S]*?)\r?\n?```$/i.exec(trimmedOutput);
+      if (!fencedMatch || (fencedMatch[1] ?? '').includes('```')) {
+        return {
+          ok: false,
+          status: 502,
+          errorCode: 'MALFORMED_MODEL_JSON',
+          message: 'ChatGPT completed but returned invalid JSON. The result was discarded.',
+          diagnostic: buildDiag('schema-validation', 'uncertain-after-dispatch', {
+            httpStatus: response.status,
+            responseByteLength,
+            errorCode: 'MALFORMED_MODEL_JSON',
+          }),
+        };
+      }
+      jsonCandidate = fencedMatch[1]!.trim();
+    }
     let json: unknown;
     try {
       json = JSON.parse(jsonCandidate);
     } catch {
-      return { ok: false, status: 502, errorCode: 'MALFORMED_MODEL_JSON', message: 'ChatGPT completed but returned invalid JSON. The result was discarded.' };
+      return {
+        ok: false,
+        status: 502,
+        errorCode: 'MALFORMED_MODEL_JSON',
+        message: 'ChatGPT completed but returned invalid JSON. The result was discarded.',
+        diagnostic: buildDiag('schema-validation', 'uncertain-after-dispatch', {
+          httpStatus: response.status,
+          responseByteLength,
+          errorCode: 'MALFORMED_MODEL_JSON',
+        }),
+      };
     }
     if (!isRecord(json)) {
-      return { ok: false, status: 502, errorCode: 'INVALID_MODEL_JSON_SHAPE', message: 'ChatGPT completed but returned an invalid JSON shape. The result was discarded.' };
+      return {
+        ok: false,
+        status: 502,
+        errorCode: 'INVALID_MODEL_JSON_SHAPE',
+        message: 'ChatGPT completed but returned an invalid JSON shape. The result was discarded.',
+        diagnostic: buildDiag('schema-validation', 'uncertain-after-dispatch', {
+          httpStatus: response.status,
+          responseByteLength,
+          errorCode: 'INVALID_MODEL_JSON_SHAPE',
+        }),
+      };
     }
     const successAt = new Date().toISOString();
     const live = params.session.credentials;
     if (!live || live.accountRef !== operation.accountRef || live.credentialEpoch !== operation.credentialEpoch) {
-      return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during inference. The result was discarded.' };
+      return {
+        ok: false,
+        status: 409,
+        errorCode: 'STALE_CONNECTION',
+        message: 'The ChatGPT connection changed during inference. The result was discarded.',
+        diagnostic: buildDiag('schema-validation', 'uncertain-after-dispatch', {
+          httpStatus: response.status,
+          responseByteLength,
+          errorCode: 'STALE_CONNECTION',
+        }),
+      };
     }
     params.session.credentials = { ...live, lastSuccessAt: successAt };
-    return { ok: true, value: json };
+    return {
+      ok: true,
+      value: json,
+    };
   } catch {
+    const errCode = timed.signal.aborted ? 'REQUEST_INTERRUPTED' : 'PROVIDER_UNREACHABLE';
     return {
       ok: false,
       status: 502,
-      errorCode: timed.signal.aborted ? 'REQUEST_INTERRUPTED' : 'PROVIDER_UNREACHABLE',
+      errorCode: errCode,
       message: timed.signal.aborted
         ? 'ChatGPT inference was interrupted or timed out. Outcome is uncertain; no automatic retry was made.'
         : 'ChatGPT could not be reached. Outcome is uncertain; no automatic retry was made.',
+      diagnostic: buildDiag('provider-dispatch', 'uncertain-after-dispatch', {
+        httpStatus: 502,
+        errorCode: errCode,
+        aborted: timed.signal.aborted,
+      }),
     };
   } finally {
     timed.clear();

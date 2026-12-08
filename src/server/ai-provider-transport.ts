@@ -102,6 +102,10 @@ const DiscoverAiPacketSchema = z
     sourceTextDigest: z.string().regex(/^[a-f0-9]{64}$/),
     libraryGeneration: z.string().min(1).max(200),
     baseLibraryRevision: z.number().int().min(0),
+    reviewObjective: z
+      .enum(['fill-missing', 'audit-existing', 'comprehensive', 'assessment-only'])
+      .optional(),
+    deepReview: z.boolean().optional(),
     refinementInstruction: z.string().max(1000).optional(),
     candidateGroups: z.array(PacketCandidateGroupSchema).min(1).max(MAX_GROUPS_PER_PACKET),
     lexiconConcepts: z.array(PacketLexiconConceptSchema).max(MAX_LEXICON_CONCEPTS_PER_PACKET),
@@ -516,6 +520,8 @@ export async function computeExpectedDiscoverPacketDigest(
     sourceTextDigest: packet.sourceTextDigest,
     libraryGeneration: packet.libraryGeneration,
     baseLibraryRevision: packet.baseLibraryRevision,
+    ...(packet.reviewObjective ? { reviewObjective: packet.reviewObjective } : {}),
+    ...(packet.deepReview ? { deepReview: packet.deepReview } : {}),
     refinementInstruction: (packet.refinementInstruction ?? '').trim(),
     candidateGroupKeys: packet.candidateGroups.map((g) => g.groupKey),
     lexiconConceptIds: packet.lexiconConcepts.map((c) => c.conceptId),

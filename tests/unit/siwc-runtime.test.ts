@@ -277,4 +277,78 @@ describe('Sign in with ChatGPT inference runtime', () => {
     expect(limited).toMatchObject({ ok: false, status: 429 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('rejects non-streamed and headerless JSON Responses envelopes unless status is explicitly completed', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 1. application/json missing status -> rejected
+    fetchMock.mockImplementationOnce(async () => new Response(
+      JSON.stringify({ output_text: '{"ok":true}' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
+    const missingStatus = await invokeSiwcJson({ session: session(), modelId: 'synthetic-model', prompt: 'test' });
+    expect(missingStatus).toMatchObject({
+      ok: false,
+      errorCode: 'RESPONSE_INCOMPLETE',
+      diagnostic: { outcomeClassification: 'uncertain-after-dispatch' },
+    });
+
+    // 2. application/json with status: 'incomplete' -> rejected
+    fetchMock.mockImplementationOnce(async () => new Response(
+      JSON.stringify({ status: 'incomplete', output_text: '{"ok":true}' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
+    const incompleteStatus = await invokeSiwcJson({ session: session(), modelId: 'synthetic-model', prompt: 'test' });
+    expect(incompleteStatus).toMatchObject({
+      ok: false,
+      errorCode: 'RESPONSE_INCOMPLETE',
+      diagnostic: { outcomeClassification: 'uncertain-after-dispatch' },
+    });
+
+    // 3. headerless JSON envelope missing status -> rejected
+    fetchMock.mockImplementationOnce(async () => new Response(
+      new Uint8Array(Buffer.from(JSON.stringify({ output_text: '{"ok":true}' }), 'utf8')),
+      { status: 200 },
+    ));
+    const headerlessMissingStatus = await invokeSiwcJson({ session: session(), modelId: 'synthetic-model', prompt: 'test' });
+    expect(headerlessMissingStatus).toMatchObject({
+      ok: false,
+      errorCode: 'STREAM_NOT_COMPLETED',
+      diagnostic: { outcomeClassification: 'uncertain-after-dispatch' },
+    });
+
+    // 4. application/json with status: 'completed' -> accepted
+    fetchMock.mockImplementationOnce(async () => new Response(
+      JSON.stringify({ status: 'completed', output_text: '{"ok":true}' }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    ));
+    const completedJson = await invokeSiwcJson({ session: session(), modelId: 'synthetic-model', prompt: 'test' });
+    expect(completedJson).toEqual({
+      ok: true,
+      value: { ok: true },
+    });
+  });
+
+  it('accepts a single valid fenced JSON object but rejects multi-fence or trailing-prose responses', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    // Single clean fenced JSON block -> accepted
+    fetchMock.mockImplementationOnce(async () => new Response(
+      'event: response.completed\ndata: {"type":"response.completed","response":{"output_text":"```json\\n{\\"ok\\":true}\\n```"}}\n\n',
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    ));
+    const singleFence = await invokeSiwcJson({ session: session(), modelId: 'synthetic-model', prompt: 'test' });
+    expect(singleFence).toEqual({ ok: true, value: { ok: true } });
+
+    // Multi-fence / trailing prose -> rejected
+    fetchMock.mockImplementationOnce(async () => new Response(
+      'event: response.completed\ndata: {"type":"response.completed","response":{"output_text":"```json\\n{\\"ok\\":true}\\n```\\nExtra trailing commentary\\n```json\\n{\\"ok\\":false}\\n```"}}\n\n',
+      { status: 200, headers: { 'content-type': 'text/event-stream' } },
+    ));
+    const multiFence = await invokeSiwcJson({ session: session(), modelId: 'synthetic-model', prompt: 'test' });
+    expect(multiFence).toMatchObject({ ok: false, errorCode: 'MALFORMED_MODEL_JSON' });
+  });
 });
+

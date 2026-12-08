@@ -5,6 +5,12 @@ import type {
   LanguageTag,
   OccurrenceState,
 } from './schema';
+import type {
+  FieldAbstentionReason,
+  ReviewFieldKind,
+  ReviewObjective,
+  SuitabilityClassification,
+} from './shared-terminology-review';
 
 /**
  * PR06 — Provider-Neutral Discover AI Review Packet & Response Contract
@@ -57,6 +63,16 @@ export interface DiscoverAiPacketLexiconConceptSummary {
   readonly expressions: readonly string[];
 }
 
+export interface DiscoverAiFieldProposalDto {
+  readonly proposalId?: string;
+  readonly fieldKind: ReviewFieldKind;
+  readonly proposedValue?: string | null;
+  readonly abstentionReason?: FieldAbstentionReason;
+  readonly rationale?: string;
+  readonly targetConceptId?: string;
+  readonly relationKind?: ConceptRelationKind;
+}
+
 export interface DiscoverAiReviewPacketV1 {
   readonly schemaVersion: typeof DISCOVER_AI_REVIEW_SCHEMA_VERSION;
   readonly packetDigest: string;
@@ -65,6 +81,8 @@ export interface DiscoverAiReviewPacketV1 {
   readonly sourceTextDigest: string;
   readonly libraryGeneration: string;
   readonly baseLibraryRevision: number;
+  readonly reviewObjective?: ReviewObjective;
+  readonly deepReview?: boolean;
   readonly refinementInstruction?: string;
   readonly candidateGroups: readonly DiscoverAiPacketCandidateGroup[];
   readonly lexiconConcepts: readonly DiscoverAiPacketLexiconConceptSummary[];
@@ -74,11 +92,19 @@ export interface DiscoverAiGroupRecommendation {
   readonly groupKey: string;
   readonly recommendedAction: DiscoverAiRecommendedAction;
   readonly suggestedSurface?: string;
+  readonly suggestedLanguageTag?: LanguageTag;
+  readonly suggestedEnExpression?: string;
+  readonly suggestedTrExpression?: string;
+  readonly suggestedAbbreviation?: string;
   readonly suggestedSubjectField?: string;
+  readonly suggestedDefinition?: string;
   readonly suggestedRole?: ExpressionRole;
   readonly targetConceptId?: string;
   readonly targetGroupKey?: string;
   readonly homonymOverrideReason?: string;
+  readonly suitabilityClassification?: SuitabilityClassification;
+  readonly suitabilityRationale?: string;
+  readonly fieldProposals?: readonly DiscoverAiFieldProposalDto[];
   readonly rationale: string;
 }
 
