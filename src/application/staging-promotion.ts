@@ -260,8 +260,18 @@ export interface StagingPromotionReconciliationCheck {
   readonly recoveredReceipts: readonly {
     readonly batchPlan: StagingPromotionBatchPlan;
     readonly receipt: StagingPromotionBatchReceipt;
+    readonly verifiedRowOutcomes: Readonly<
+      Record<
+        string,
+        {
+          readonly status: Extract<StagingRowPromotionStatus, 'promoted-new' | 'promoted-enriched'>;
+          readonly conceptId: string;
+        }
+      >
+    >;
   }[];
   readonly pendingBatches: readonly StagingPromotionBatchPlan[];
+  readonly ambiguousCommittedBatchIds?: readonly string[];
 }
 
 export interface StagingPromotionExecutionResult {
@@ -2051,12 +2061,694 @@ function getExpectedOpsForBatchPlan(
   return buildExpectedCanonicalOpSpecs(batchPlan.batchPayload, snapshot);
 }
 
+interface CanonicalStagingBatchAttributionResult {
+  readonly verifiedRowOutcomes: Readonly<
+    Record<
+      string,
+      {
+        readonly status: Extract<StagingRowPromotionStatus, 'promoted-new' | 'promoted-enriched'>;
+        readonly conceptId: string;
+      }
+    >
+  >;
+  readonly verifiedPromotedRowIds: readonly string[];
+  readonly verifiedCreatedConceptIds: readonly string[];
+  readonly verifiedUpdatedConceptIds: readonly string[];
+  readonly sanitizedExpectedOps: readonly StagingExpectedCanonicalOpSpec[];
+  readonly allBatchRowsVerified: boolean;
+  readonly ambiguousRowIds: readonly string[];
+  readonly reason?: string;
+}
+
+const VALID_EXPRESSION_FIELD_KINDS: readonly ('en-expression' | 'tr-expression' | 'abbreviation')[] = [
+  'en-expression',
+  'tr-expression',
+  'abbreviation',
+];
+
+function isStagedImportExternalRef(
+  ref: unknown,
+): ref is StructuredProvenanceRef & {
+  readonly origin: 'staged-import';
+  readonly fileDigest: string;
+  readonly mappingDigest: string;
+  readonly rowIndex: number;
+  readonly rowId: string;
+  readonly reviewedAction: 'create-new-concept' | 'link-existing-concept';
+  readonly targetConceptId?: string;
+} {
+  if (!ref || typeof ref !== 'object' || Array.isArray(ref)) return false;
+  const r = ref as Record<string, unknown>;
+  return (
+    r.origin === 'staged-import' &&
+    typeof r.fileDigest === 'string' &&
+    isSha256HexDigest(r.fileDigest) &&
+    typeof r.mappingDigest === 'string' &&
+    isSha256HexDigest(r.mappingDigest) &&
+    typeof r.rowIndex === 'number' &&
+    Number.isInteger(r.rowIndex) &&
+    r.rowIndex >= 1 &&
+    typeof r.rowId === 'string' &&
+    r.rowId.length > 0 &&
+    (r.reviewedAction === 'create-new-concept' || r.reviewedAction === 'link-existing-concept')
+  );
+}
+
 /**
- * Deterministic fail-closed cross-store reconciliation (TF-HARDEN-01 Task A / SYN-F01):
+ * IC-01 / FC-R01: Independently derives and verifies exact `row -> operation -> target/field`
+ * attribution from canonical snapshot evidence (`snapshot.batches`, `snapshot.audit`,
+ * `snapshot.provenance`, and deterministic IDs) rather than trusting mutable staging
+ * `rowOutcomes` or `expectedOps[].rowId`.
+ */
+function verifyAndDeriveCanonicalStagingBatchAttribution(params: {
+  readonly collection: StagingCollectionRecord;
+  readonly snapshot: LibrarySnapshot;
+  readonly batchId: string;
+  readonly expectedOps: readonly StagingExpectedCanonicalOpSpec[];
+  readonly claimedPromotedRowIds: readonly string[];
+  readonly claimedRowOutcomes: readonly {
+    readonly rowId: string;
+    readonly status: StagingRowPromotionStatus;
+    readonly conceptId: string | null;
+  }[];
+}): CanonicalStagingBatchAttributionResult {
+  const { collection, snapshot, batchId, expectedOps, claimedPromotedRowIds, claimedRowOutcomes } =
+    params;
+
+  const emptyFailure = (reason: string): CanonicalStagingBatchAttributionResult => ({
+    verifiedRowOutcomes: {},
+    verifiedPromotedRowIds: [],
+    verifiedCreatedConceptIds: [],
+    verifiedUpdatedConceptIds: [],
+    sanitizedExpectedOps: expectedOps.map((spec) => ({
+      opId: spec.opId,
+      kind: spec.kind,
+      recordIds: [...spec.recordIds],
+    })),
+    allBatchRowsVerified: false,
+    ambiguousRowIds: [],
+    reason,
+  });
+
+  // 1. Cryptographically bind batchId to this exact (collectionId, collectionGeneration).
+  const expectedColGenHash = sha256Utf8Sync(
+    `${collection.collectionId}:${collection.collectionGeneration}`,
+  ).slice(0, 10);
+  if (!batchId.startsWith(`stg-batch-${expectedColGenHash}-`)) {
+    return emptyFailure(
+      'Canonical batchId prefix does not match this staging collectionId and collectionGeneration.',
+    );
+  }
+
+  const auditEntries = snapshot.audit.filter((a) => a.batchId === batchId);
+  if (auditEntries.length === 0 || auditEntries.length !== expectedOps.length) {
+    return emptyFailure('Canonical audit entry count does not match expected batch operations.');
+  }
+  const auditByOpId = new Map<string, (typeof auditEntries)[number]>();
+  for (const a of auditEntries) {
+    if (auditByOpId.has(a.opId)) {
+      return emptyFailure(`Duplicate canonical audit opId "${a.opId}" in batch "${batchId}".`);
+    }
+    auditByOpId.set(a.opId, a);
+  }
+
+  const provById = new Map(snapshot.provenance.map((p) => [p.id, p]));
+  const rowById = new Map(collection.rows.map((r) => [r.rowId, r]));
+  const sourceById = new Map(collection.sources.map((s) => [s.sourceId, s]));
+
+  interface DerivedOpAttribution {
+    readonly opId: string;
+    readonly rowId: string;
+    readonly status: Extract<StagingRowPromotionStatus, 'promoted-new' | 'promoted-enriched'>;
+    readonly conceptId: string;
+    readonly kind: string;
+    readonly fieldKind?: ReviewFieldKind;
+  }
+
+  const derivedByOpId = new Map<string, DerivedOpAttribution>();
+  const createdConceptToRow = new Map<string, string>();
+  const unresolvedOpIds: string[] = [];
+  const ambiguousRowIds = new Set<string>();
+
+  const verifyRowAndSourceProvenance = (
+    rowId: string,
+    ext: {
+      readonly fileDigest: string;
+      readonly mappingDigest: string;
+      readonly rowIndex: number;
+    },
+  ): boolean => {
+    const row = rowById.get(rowId);
+    if (!row || row.rowNumber !== ext.rowIndex) return false;
+    const src = sourceById.get(row.sourceId);
+    if (!hasValidStagingSourceProvenance(src)) return false;
+    return src.rawByteSha256 === ext.fileDigest && src.mappingDigest === ext.mappingDigest;
+  };
+
+  // Pass 1: derive createConcept, addExpression, updateConceptMetadata independently from canonical data.
+  for (const spec of expectedOps) {
+    const audit = auditByOpId.get(spec.opId);
+    if (!audit || audit.kind !== spec.kind) {
+      unresolvedOpIds.push(spec.opId);
+      if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+      continue;
+    }
+
+    if (audit.kind === 'createConcept') {
+      if (audit.recordIds.length !== 3) {
+        unresolvedOpIds.push(spec.opId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+      const [conceptId, firstExprId, firstProvId] = audit.recordIds as [string, string, string];
+      const prov = provById.get(firstProvId);
+      if (
+        !prov ||
+        prov.kind !== 'staged-import' ||
+        prov.expressionId !== firstExprId ||
+        !isStagedImportExternalRef(prov.externalRef) ||
+        prov.externalRef.reviewedAction !== 'create-new-concept'
+      ) {
+        unresolvedOpIds.push(spec.opId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+      const derivedRowId = prov.externalRef.rowId;
+      const expectedConceptId = `stg-c-${sha256Utf8Sync(`${collection.collectionId}:${derivedRowId}`).slice(0, 16)}`;
+      const expectedFirstExprId = `stg-e0-${sha256Utf8Sync(`${conceptId}:0`).slice(0, 14)}`;
+      const expectedFirstProvId = `stg-pv0-${sha256Utf8Sync(firstExprId).slice(0, 14)}`;
+      const expectedOpId = `op-cc-${sha256Utf8Sync(conceptId).slice(0, 14)}`;
+
+      if (
+        conceptId !== expectedConceptId ||
+        firstExprId !== expectedFirstExprId ||
+        firstProvId !== expectedFirstProvId ||
+        audit.opId !== expectedOpId ||
+        !verifyRowAndSourceProvenance(derivedRowId, prov.externalRef)
+      ) {
+        unresolvedOpIds.push(spec.opId);
+        ambiguousRowIds.add(derivedRowId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+
+      createdConceptToRow.set(conceptId, derivedRowId);
+      derivedByOpId.set(spec.opId, {
+        opId: spec.opId,
+        rowId: derivedRowId,
+        status: 'promoted-new',
+        conceptId,
+        kind: audit.kind,
+      });
+    } else if (audit.kind === 'addExpression') {
+      if (audit.recordIds.length !== 3) {
+        unresolvedOpIds.push(spec.opId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+      const [conceptId, exprId, provId] = audit.recordIds as [string, string, string];
+      const prov = provById.get(provId);
+      if (
+        !prov ||
+        prov.kind !== 'staged-import' ||
+        prov.expressionId !== exprId ||
+        !isStagedImportExternalRef(prov.externalRef)
+      ) {
+        unresolvedOpIds.push(spec.opId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+      const derivedRowId = prov.externalRef.rowId;
+      const expectedProvId = `stg-pv-${sha256Utf8Sync(exprId).slice(0, 14)}`;
+      const expectedOpId = `op-ae-${sha256Utf8Sync(exprId).slice(0, 14)}`;
+      if (
+        provId !== expectedProvId ||
+        audit.opId !== expectedOpId ||
+        !verifyRowAndSourceProvenance(derivedRowId, prov.externalRef)
+      ) {
+        unresolvedOpIds.push(spec.opId);
+        ambiguousRowIds.add(derivedRowId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+
+      if (prov.externalRef.reviewedAction === 'create-new-concept') {
+        const expectedConceptId = `stg-c-${sha256Utf8Sync(`${collection.collectionId}:${derivedRowId}`).slice(0, 16)}`;
+        let matchedFieldKind: ReviewFieldKind | undefined;
+        for (const idx of [1, 2]) {
+          for (const fk of VALID_EXPRESSION_FIELD_KINDS) {
+            if (exprId === `stg-e${idx}-${sha256Utf8Sync(`${conceptId}:${idx}:${fk}`).slice(0, 14)}`) {
+              matchedFieldKind = fk;
+              break;
+            }
+          }
+          if (matchedFieldKind) break;
+        }
+        if (conceptId !== expectedConceptId || !matchedFieldKind) {
+          unresolvedOpIds.push(spec.opId);
+          ambiguousRowIds.add(derivedRowId);
+          if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+          continue;
+        }
+        derivedByOpId.set(spec.opId, {
+          opId: spec.opId,
+          rowId: derivedRowId,
+          status: 'promoted-new',
+          conceptId,
+          kind: audit.kind,
+          fieldKind: matchedFieldKind,
+        });
+      } else if (prov.externalRef.reviewedAction === 'link-existing-concept') {
+        let matchedFieldKind: ReviewFieldKind | undefined;
+        for (const fk of VALID_EXPRESSION_FIELD_KINDS) {
+          if (exprId === `stg-add-${sha256Utf8Sync(`${conceptId}:${derivedRowId}:${fk}`).slice(0, 14)}`) {
+            matchedFieldKind = fk;
+            break;
+          }
+        }
+        if (prov.externalRef.targetConceptId !== conceptId || !matchedFieldKind) {
+          unresolvedOpIds.push(spec.opId);
+          ambiguousRowIds.add(derivedRowId);
+          if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+          continue;
+        }
+        derivedByOpId.set(spec.opId, {
+          opId: spec.opId,
+          rowId: derivedRowId,
+          status: 'promoted-enriched',
+          conceptId,
+          kind: audit.kind,
+          fieldKind: matchedFieldKind,
+        });
+      } else {
+        unresolvedOpIds.push(spec.opId);
+        ambiguousRowIds.add(derivedRowId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+      }
+    } else if (audit.kind === 'updateConceptMetadata') {
+      if (audit.recordIds.length !== 1) {
+        unresolvedOpIds.push(spec.opId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+      const [conceptId] = audit.recordIds as [string];
+      const matchingRows = collection.rows.filter(
+        (r) => audit.opId === `op-um-${sha256Utf8Sync(`${conceptId}:${r.rowId}`).slice(0, 14)}`,
+      );
+      if (matchingRows.length !== 1) {
+        unresolvedOpIds.push(spec.opId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+      const matchedRow = matchingRows[0]!;
+      const src = sourceById.get(matchedRow.sourceId);
+      if (!hasValidStagingSourceProvenance(src)) {
+        unresolvedOpIds.push(spec.opId);
+        ambiguousRowIds.add(matchedRow.rowId);
+        if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+        continue;
+      }
+      derivedByOpId.set(spec.opId, {
+        opId: spec.opId,
+        rowId: matchedRow.rowId,
+        status: 'promoted-enriched',
+        conceptId,
+        kind: audit.kind,
+      });
+    } else if (audit.kind === 'recordCurationDecision') {
+      // Resolved in Pass 2 after all createConcept ops are derived.
+      continue;
+    } else {
+      unresolvedOpIds.push(spec.opId);
+      if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+    }
+  }
+
+  // Pass 2: resolve homonym override recordCurationDecision ops against proven createConcept ops.
+  for (const spec of expectedOps) {
+    const audit = auditByOpId.get(spec.opId);
+    if (!audit || audit.kind !== 'recordCurationDecision') continue;
+    if (audit.recordIds.length !== 1) {
+      unresolvedOpIds.push(spec.opId);
+      if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+      continue;
+    }
+    const [decisionId] = audit.recordIds as [string];
+    const decision = snapshot.decisions.find((d) => d.id === decisionId);
+    const conceptId = decision?.conceptId ?? '';
+    const derivedRowId = conceptId ? createdConceptToRow.get(conceptId) : undefined;
+    const expectedOpId = conceptId ? `op-hom-${sha256Utf8Sync(`${conceptId}:hom`).slice(0, 12)}` : '';
+    const expectedDecisionId = conceptId
+      ? `dec-hom-${sha256Utf8Sync(`${conceptId}:hom`).slice(0, 12)}`
+      : '';
+    if (
+      !decision ||
+      !conceptId ||
+      !derivedRowId ||
+      decision.policyVersion !== 'duplicate-homonym-override-v1' ||
+      audit.opId !== expectedOpId ||
+      decisionId !== expectedDecisionId
+    ) {
+      unresolvedOpIds.push(spec.opId);
+      if (derivedRowId) ambiguousRowIds.add(derivedRowId);
+      if (spec.rowId) ambiguousRowIds.add(spec.rowId);
+      continue;
+    }
+    derivedByOpId.set(spec.opId, {
+      opId: spec.opId,
+      rowId: derivedRowId,
+      status: 'promoted-new',
+      conceptId,
+      kind: audit.kind,
+    });
+  }
+
+  // Cross-check staging expectedOps metadata for contradictions (tampered expectedOps[].rowId / fieldKind).
+  for (const spec of expectedOps) {
+    const derived = derivedByOpId.get(spec.opId);
+    if (!derived) continue;
+    if (spec.rowId !== undefined && spec.rowId !== derived.rowId) {
+      ambiguousRowIds.add(derived.rowId);
+      ambiguousRowIds.add(spec.rowId);
+    }
+    if (
+      spec.fieldKind !== undefined &&
+      derived.fieldKind !== undefined &&
+      spec.fieldKind !== derived.fieldKind
+    ) {
+      ambiguousRowIds.add(derived.rowId);
+    }
+  }
+
+  // Aggregate canonically derived outcomes per row and verify consistency + live row decision freshness.
+  const derivedByRowId = new Map<
+    string,
+    {
+      readonly status: Extract<StagingRowPromotionStatus, 'promoted-new' | 'promoted-enriched'>;
+      readonly conceptId: string;
+      hasCreateOp: boolean;
+    }
+  >();
+
+  for (const d of derivedByOpId.values()) {
+    const existing = derivedByRowId.get(d.rowId);
+    if (!existing) {
+      derivedByRowId.set(d.rowId, {
+        status: d.status,
+        conceptId: d.conceptId,
+        hasCreateOp: d.kind === 'createConcept',
+      });
+    } else {
+      if (existing.status !== d.status || existing.conceptId !== d.conceptId) {
+        ambiguousRowIds.add(d.rowId);
+      }
+      if (d.kind === 'createConcept') {
+        existing.hasCreateOp = true;
+      }
+    }
+  }
+
+  for (const [rowId, derived] of derivedByRowId.entries()) {
+    if (derived.status === 'promoted-new' && !derived.hasCreateOp) {
+      ambiguousRowIds.add(rowId);
+      continue;
+    }
+    const row = rowById.get(rowId);
+    const src = row ? sourceById.get(row.sourceId) : undefined;
+    if (!row || !hasValidStagingSourceProvenance(src)) {
+      ambiguousRowIds.add(rowId);
+      continue;
+    }
+    const dec = row.reconciliationDecision;
+    if (
+      dec.decidedAgainstCollectionGeneration &&
+      dec.decidedAgainstCollectionGeneration !== collection.collectionGeneration
+    ) {
+      ambiguousRowIds.add(rowId);
+      continue;
+    }
+    if (dec.decidedAgainstSourceId && dec.decidedAgainstSourceId !== row.sourceId) {
+      ambiguousRowIds.add(rowId);
+      continue;
+    }
+    if (dec.decidedAgainstMappingDigest && dec.decidedAgainstMappingDigest !== src.mappingDigest) {
+      ambiguousRowIds.add(rowId);
+      continue;
+    }
+    if (
+      dec.decidedAgainstRowDigest &&
+      dec.decidedAgainstRowDigest !== computeStagedRowWorkingDigestSync(row)
+    ) {
+      ambiguousRowIds.add(rowId);
+      continue;
+    }
+    if (derived.status === 'promoted-new') {
+      if (!PROMOTION_CREATE_DECISIONS.has(dec.kind)) {
+        ambiguousRowIds.add(rowId);
+        continue;
+      }
+    } else {
+      if (
+        !PROMOTION_ENRICH_DECISIONS.has(dec.kind) ||
+        (dec.selectedTargetConceptId !== null && dec.selectedTargetConceptId !== derived.conceptId)
+      ) {
+        ambiguousRowIds.add(rowId);
+        continue;
+      }
+    }
+  }
+
+  // Validate claimedPromotedRowIds and claimedRowOutcomes against canonically derived per-row attribution.
+  let hasClaimedInconsistency = false;
+  const seenClaimedPromoted = new Set<string>();
+  const duplicateClaimedPromoted = new Set<string>();
+  for (const rid of claimedPromotedRowIds) {
+    if (seenClaimedPromoted.has(rid)) {
+      duplicateClaimedPromoted.add(rid);
+      ambiguousRowIds.add(rid);
+      hasClaimedInconsistency = true;
+    }
+    seenClaimedPromoted.add(rid);
+    if (!rowById.has(rid)) {
+      hasClaimedInconsistency = true;
+    }
+  }
+
+  const claimedOutcomeByRowId = new Map<
+    string,
+    { readonly status: StagingRowPromotionStatus; readonly conceptId: string | null }
+  >();
+  const duplicateClaimedOutcomes = new Set<string>();
+  for (const ro of claimedRowOutcomes) {
+    if (claimedOutcomeByRowId.has(ro.rowId)) {
+      duplicateClaimedOutcomes.add(ro.rowId);
+      ambiguousRowIds.add(ro.rowId);
+      hasClaimedInconsistency = true;
+    }
+    claimedOutcomeByRowId.set(ro.rowId, { status: ro.status, conceptId: ro.conceptId });
+    if (!rowById.has(ro.rowId) || !seenClaimedPromoted.has(ro.rowId)) {
+      ambiguousRowIds.add(ro.rowId);
+      hasClaimedInconsistency = true;
+    }
+    const derived = derivedByRowId.get(ro.rowId);
+    if (
+      !derived ||
+      ro.status !== derived.status ||
+      ro.conceptId !== derived.conceptId
+    ) {
+      ambiguousRowIds.add(ro.rowId);
+      hasClaimedInconsistency = true;
+    }
+  }
+
+  for (const rid of seenClaimedPromoted) {
+    if (!claimedOutcomeByRowId.has(rid) || !derivedByRowId.has(rid)) {
+      ambiguousRowIds.add(rid);
+      hasClaimedInconsistency = true;
+    }
+  }
+
+  // Partial recovery: retain ONLY rows that are independently canonically proven AND free of any ambiguity/tampering.
+  const verifiedRowOutcomes: Record<
+    string,
+    {
+      readonly status: Extract<StagingRowPromotionStatus, 'promoted-new' | 'promoted-enriched'>;
+      readonly conceptId: string;
+    }
+  > = {};
+  const verifiedPromotedRowIds: string[] = [];
+  const verifiedCreatedSet = new Set<string>();
+  const verifiedUpdatedSet = new Set<string>();
+
+  for (const rid of claimedPromotedRowIds) {
+    if (
+      duplicateClaimedPromoted.has(rid) ||
+      duplicateClaimedOutcomes.has(rid) ||
+      ambiguousRowIds.has(rid) ||
+      verifiedRowOutcomes[rid]
+    ) {
+      continue;
+    }
+    const derived = derivedByRowId.get(rid);
+    const claimed = claimedOutcomeByRowId.get(rid);
+    if (!derived || !claimed) continue;
+    if (claimed.status !== derived.status || claimed.conceptId !== derived.conceptId) {
+      continue;
+    }
+    verifiedRowOutcomes[rid] = {
+      status: derived.status,
+      conceptId: derived.conceptId,
+    };
+    verifiedPromotedRowIds.push(rid);
+    if (derived.status === 'promoted-new') {
+      verifiedCreatedSet.add(derived.conceptId);
+    } else {
+      verifiedUpdatedSet.add(derived.conceptId);
+    }
+  }
+
+  const sanitizedExpectedOps: StagingExpectedCanonicalOpSpec[] = expectedOps.map((spec) => {
+    const derived = derivedByOpId.get(spec.opId);
+    const verifiedRowId =
+      derived && verifiedRowOutcomes[derived.rowId] ? derived.rowId : undefined;
+    return {
+      opId: spec.opId,
+      kind: spec.kind,
+      recordIds: [...spec.recordIds],
+      ...(verifiedRowId ? { rowId: verifiedRowId } : {}),
+      ...(verifiedRowId && derived?.fieldKind ? { fieldKind: derived.fieldKind } : {}),
+    };
+  });
+
+  const allBatchRowsVerified =
+    unresolvedOpIds.length === 0 &&
+    ambiguousRowIds.size === 0 &&
+    !hasClaimedInconsistency &&
+    derivedByRowId.size > 0 &&
+    verifiedPromotedRowIds.length === derivedByRowId.size;
+
+  return {
+    verifiedRowOutcomes,
+    verifiedPromotedRowIds,
+    verifiedCreatedConceptIds: Array.from(verifiedCreatedSet),
+    verifiedUpdatedConceptIds: Array.from(verifiedUpdatedSet),
+    sanitizedExpectedOps,
+    allBatchRowsVerified,
+    ambiguousRowIds: Array.from(ambiguousRowIds),
+    ...(allBatchRowsVerified
+      ? {}
+      : {
+          reason:
+            verifiedPromotedRowIds.length === 0
+              ? 'Canonical attribution verification failed for all claimed rows in this batch.'
+              : 'Canonical attribution verification succeeded only partially; ambiguous/tampered rows were excluded.',
+        }),
+  };
+}
+
+function isExistingStagingReceiptFullyVerified(params: {
+  readonly receipt: StagingPromotionBatchReceipt;
+  readonly collection: StagingCollectionRecord;
+  readonly snapshot: LibrarySnapshot;
+  readonly expectedPayloadDigest: string;
+  readonly expectedOps: readonly StagingExpectedCanonicalOpSpec[];
+  readonly canonicalCommittedRevision: number;
+}): boolean {
+  const {
+    receipt,
+    collection,
+    snapshot,
+    expectedPayloadDigest,
+    expectedOps,
+    canonicalCommittedRevision,
+  } = params;
+  if (
+    receipt.committedLibraryGeneration !== snapshot.libraryGeneration ||
+    !isSha256HexDigest(receipt.batchPayloadDigest) ||
+    receipt.batchPayloadDigest !== expectedPayloadDigest ||
+    receipt.committedLibraryRevision !== canonicalCommittedRevision
+  ) {
+    return false;
+  }
+  if (
+    !receipt.expectedOps ||
+    receipt.expectedOps.length !== expectedOps.length ||
+    receipt.opIds.length !== expectedOps.length
+  ) {
+    return false;
+  }
+  for (let i = 0; i < expectedOps.length; i += 1) {
+    const rOp = receipt.expectedOps[i]!;
+    const eOp = expectedOps[i]!;
+    if (
+      receipt.opIds[i] !== eOp.opId ||
+      rOp.opId !== eOp.opId ||
+      rOp.kind !== eOp.kind ||
+      rOp.recordIds.length !== eOp.recordIds.length ||
+      rOp.recordIds.some((id, idx) => id !== eOp.recordIds[idx])
+    ) {
+      return false;
+    }
+  }
+
+  const rowById = new Map(collection.rows.map((r) => [r.rowId, r]));
+  const claimedRowOutcomes: Array<{
+    readonly rowId: string;
+    readonly status: StagingRowPromotionStatus;
+    readonly conceptId: string | null;
+  }> = [];
+  for (const rid of receipt.promotedRowIds) {
+    const row = rowById.get(rid);
+    if (!row) return false;
+    const dec = row.reconciliationDecision;
+    if (
+      (dec.promotionStatus !== 'promoted-new' && dec.promotionStatus !== 'promoted-enriched') ||
+      !dec.promotedConceptId ||
+      dec.promotedBatchId !== receipt.batchId
+    ) {
+      return false;
+    }
+    claimedRowOutcomes.push({
+      rowId: rid,
+      status: dec.promotionStatus,
+      conceptId: dec.promotedConceptId,
+    });
+  }
+
+  const attribution = verifyAndDeriveCanonicalStagingBatchAttribution({
+    collection,
+    snapshot,
+    batchId: receipt.batchId,
+    expectedOps: receipt.expectedOps,
+    claimedPromotedRowIds: receipt.promotedRowIds,
+    claimedRowOutcomes,
+  });
+
+  if (!attribution.allBatchRowsVerified) return false;
+
+  const expectedCreated = [...attribution.verifiedCreatedConceptIds].sort();
+  const actualCreated = [...receipt.createdConceptIds].sort();
+  const expectedUpdated = [...attribution.verifiedUpdatedConceptIds].sort();
+  const actualUpdated = [...receipt.updatedConceptIds].sort();
+  if (
+    expectedCreated.length !== actualCreated.length ||
+    expectedCreated.some((id, idx) => id !== actualCreated[idx]) ||
+    expectedUpdated.length !== actualUpdated.length ||
+    expectedUpdated.some((id, idx) => id !== actualUpdated[idx])
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Deterministic fail-closed cross-store reconciliation (TF-HARDEN-01 Task A / SYN-F01 / IC-01):
  * Verifies canonical batch ownership by exact `canonicalBatch.digest === batchPayloadDigest`,
  * matching `libraryGeneration`, exact `appliedRevision`, exact full audit batch membership
- * (count + zero duplicates), and exact `opId`, `kind`, and ordered `recordIds`.
- * Legacy or missing-digest receipts fail closed instead of auto-reconciling on `batchId` alone.
+ * (count + zero duplicates), exact `opId`/`kind`/`recordIds`, AND independent canonical
+ * `row -> operation -> target/field` attribution.
+ * Never auto-replays a batch already present in `snapshot.batches` when attribution is ambiguous.
  */
 export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
   readonly collection: StagingCollectionRecord;
@@ -2071,8 +2763,18 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
   const recoveredReceipts: Array<{
     readonly batchPlan: StagingPromotionBatchPlan;
     readonly receipt: StagingPromotionBatchReceipt;
+    readonly verifiedRowOutcomes: Readonly<
+      Record<
+        string,
+        {
+          readonly status: Extract<StagingRowPromotionStatus, 'promoted-new' | 'promoted-enriched'>;
+          readonly conceptId: string;
+        }
+      >
+    >;
   }> = [];
   const pendingBatches: StagingPromotionBatchPlan[] = [];
+  const ambiguousCommittedBatchIds: string[] = [];
 
   for (const b of params.plan.batches) {
     if (b.batchPayload.libraryGeneration !== params.snapshot.libraryGeneration) {
@@ -2083,6 +2785,9 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
     const expectedPayloadDigest =
       b.batchPayloadDigest ?? computeCanonicalProposalDigestSync(b.batchPayload);
     const expectedOps = getExpectedOpsForBatchPlan(b, params.snapshot);
+    const batchExistsInCanonicalHistory = params.snapshot.batches.some(
+      (cb) => cb.batchId === b.batchId && cb.generation === params.snapshot.libraryGeneration,
+    );
     const canonicalVerification = verifyBatchInCanonicalSnapshot({
       batchId: b.batchId,
       expectedOps,
@@ -2091,43 +2796,69 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
     });
 
     const existingReceipt = existingReceiptsByBatchId.get(b.batchId);
-    const existingReceiptMatchesExact =
-      Boolean(existingReceipt) &&
-      existingReceipt!.committedLibraryGeneration === params.snapshot.libraryGeneration &&
-      isSha256HexDigest(existingReceipt!.batchPayloadDigest) &&
-      existingReceipt!.batchPayloadDigest === expectedPayloadDigest &&
-      canonicalVerification.verified &&
-      existingReceipt!.committedLibraryRevision === canonicalVerification.committedRevision;
-
-    if (existingReceiptMatchesExact) {
-      alreadyReceiptedBatchIds.push(b.batchId);
-      continue;
+    if (existingReceipt) {
+      const existingVerified =
+        canonicalVerification.verified &&
+        isExistingStagingReceiptFullyVerified({
+          receipt: existingReceipt,
+          collection: params.collection,
+          snapshot: params.snapshot,
+          expectedPayloadDigest,
+          expectedOps,
+          canonicalCommittedRevision: canonicalVerification.committedRevision,
+        });
+      if (existingVerified) {
+        alreadyReceiptedBatchIds.push(b.batchId);
+        continue;
+      }
+      if (batchExistsInCanonicalHistory) {
+        ambiguousCommittedBatchIds.push(b.batchId);
+        continue;
+      }
+      // Forged receipt with zero canonical backing: ignore forged receipt, treat batch as pending.
     }
 
     if (canonicalVerification.verified) {
-      recoveredReceipts.push({
-        batchPlan: b,
-        receipt: {
-          promotionRunId: params.plan.promotionRunId,
-          batchId: b.batchId,
-          batchIndex: b.batchIndex,
-          batchPayloadDigest: expectedPayloadDigest,
-          opIds: b.batchPayload.ops.map((o) => o.opId),
-          expectedOps: expectedOps.map((spec) => ({
-            opId: spec.opId,
-            kind: spec.kind,
-            recordIds: [...spec.recordIds],
-            ...(spec.rowId ? { rowId: spec.rowId } : {}),
-          })),
-          promotedRowIds: b.rowIds,
-          createdConceptIds: b.createdConceptIds,
-          updatedConceptIds: b.updatedConceptIds,
-          committedLibraryGeneration: params.snapshot.libraryGeneration,
-          committedLibraryRevision: canonicalVerification.committedRevision,
-          committedAtIso: canonicalVerification.committedAtIso,
-          recoveredFromCanonicalAudit: true,
-        },
+      const attribution = verifyAndDeriveCanonicalStagingBatchAttribution({
+        collection: params.collection,
+        snapshot: params.snapshot,
+        batchId: b.batchId,
+        expectedOps,
+        claimedPromotedRowIds: b.rowIds,
+        claimedRowOutcomes: Object.entries(b.rowOutcomes).map(([rowId, ro]) => ({
+          rowId,
+          status: ro.status,
+          conceptId: ro.conceptId,
+        })),
       });
+
+      if (attribution.verifiedPromotedRowIds.length > 0) {
+        recoveredReceipts.push({
+          batchPlan: b,
+          verifiedRowOutcomes: attribution.verifiedRowOutcomes,
+          receipt: {
+            promotionRunId: params.plan.promotionRunId,
+            batchId: b.batchId,
+            batchIndex: b.batchIndex,
+            batchPayloadDigest: expectedPayloadDigest,
+            opIds: b.batchPayload.ops.map((o) => o.opId),
+            expectedOps: attribution.sanitizedExpectedOps,
+            promotedRowIds: attribution.verifiedPromotedRowIds,
+            createdConceptIds: attribution.verifiedCreatedConceptIds,
+            updatedConceptIds: attribution.verifiedUpdatedConceptIds,
+            committedLibraryGeneration: params.snapshot.libraryGeneration,
+            committedLibraryRevision: canonicalVerification.committedRevision,
+            committedAtIso: canonicalVerification.committedAtIso,
+            recoveredFromCanonicalAudit: true,
+          },
+        });
+      }
+      if (!attribution.allBatchRowsVerified) {
+        ambiguousCommittedBatchIds.push(b.batchId);
+      }
+    } else if (batchExistsInCanonicalHistory) {
+      // Never auto-replay a batch that already exists in canonical snapshot history.
+      ambiguousCommittedBatchIds.push(b.batchId);
     } else {
       pendingBatches.push(b);
     }
@@ -2137,6 +2868,7 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
     alreadyReceiptedBatchIds,
     recoveredReceipts,
     pendingBatches,
+    ...(ambiguousCommittedBatchIds.length > 0 ? { ambiguousCommittedBatchIds } : {}),
   };
 }
 
@@ -2144,10 +2876,12 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
  * Reconstructs any missing `StagingPromotionBatchReceipt` and per-row `promotionStatus`
  * (`promoted-new` / `promoted-enriched`) and `promotedConceptId` after reload from a
  * pre-commit versioned `pendingPromotionManifest` (schemaVersion 2) persisted on
- * `StagingCollectionRecord` (TF-HARDEN-01 Task A / SYN-F01).
+ * `StagingCollectionRecord` (TF-HARDEN-01 Task A / SYN-F01 / IC-01).
  *
- * Strictly fails closed on legacy manifests lacking `schemaVersion: 2`, missing
- * `batchPayloadDigest`, or missing/incomplete `expectedOps` (`opId`, `kind`, `recordIds`).
+ * Independently proves exact `row -> operation -> target/field` attribution from canonical
+ * snapshot evidence, rejects tampered/foreign/duplicate/stale row attributions, supports
+ * partial recovery of independently provable rows, and fails closed on legacy or forged
+ * receipts/manifests without emitting fake receipts.
  */
 export async function recoverPendingPromotionManifestFromSnapshot(params: {
   readonly collection: StagingCollectionRecord;
@@ -2155,6 +2889,7 @@ export async function recoverPendingPromotionManifestFromSnapshot(params: {
 }): Promise<{
   readonly collection: StagingCollectionRecord;
   readonly recoveredReceipts: readonly StagingPromotionBatchReceipt[];
+  readonly unresolvedBatchIds: readonly string[];
 }> {
   const manifest = params.collection.pendingPromotionManifest;
   if (
@@ -2163,29 +2898,33 @@ export async function recoverPendingPromotionManifestFromSnapshot(params: {
     manifest.collectionGeneration !== params.collection.collectionGeneration ||
     manifest.libraryGeneration !== params.snapshot.libraryGeneration
   ) {
-    return { collection: params.collection, recoveredReceipts: [] };
+    return { collection: params.collection, recoveredReceipts: [], unresolvedBatchIds: [] };
   }
 
   let workingCollection = params.collection;
   const recoveredReceipts: StagingPromotionBatchReceipt[] = [];
-  const existingReceiptIds = new Set(
-    (workingCollection.promotionReceipts ?? []).map((r) => r.batchId),
+  const unresolvedBatchIds: string[] = [];
+  const existingReceiptsByBatchId = new Map(
+    (workingCollection.promotionReceipts ?? []).map((r) => [r.batchId, r]),
   );
 
   for (const batchSpec of manifest.batches) {
-    if (existingReceiptIds.has(batchSpec.batchId)) continue;
     if (
       !isSha256HexDigest(batchSpec.batchPayloadDigest) ||
       !batchSpec.expectedOps ||
       batchSpec.expectedOps.length === 0 ||
       batchSpec.expectedOps.length !== batchSpec.opIds.length
     ) {
+      unresolvedBatchIds.push(batchSpec.batchId);
       continue;
     }
     const specOpIdsMatch = batchSpec.expectedOps.every(
       (spec, idx) => spec.opId === batchSpec.opIds[idx],
     );
-    if (!specOpIdsMatch) continue;
+    if (!specOpIdsMatch) {
+      unresolvedBatchIds.push(batchSpec.batchId);
+      continue;
+    }
 
     const verification = verifyBatchInCanonicalSnapshot({
       batchId: batchSpec.batchId,
@@ -2194,7 +2933,47 @@ export async function recoverPendingPromotionManifestFromSnapshot(params: {
       expectedAppliedRevision: batchSpec.expectedAppliedRevision,
       snapshot: params.snapshot,
     });
-    if (!verification.verified) continue;
+    if (!verification.verified) {
+      const existsInCanonical = params.snapshot.batches.some(
+        (cb) =>
+          cb.batchId === batchSpec.batchId &&
+          cb.generation === params.snapshot.libraryGeneration,
+      );
+      if (existsInCanonical) {
+        unresolvedBatchIds.push(batchSpec.batchId);
+      }
+      continue;
+    }
+
+    const existingReceipt = existingReceiptsByBatchId.get(batchSpec.batchId);
+    if (existingReceipt) {
+      const existingValid = isExistingStagingReceiptFullyVerified({
+        receipt: existingReceipt,
+        collection: workingCollection,
+        snapshot: params.snapshot,
+        expectedPayloadDigest: batchSpec.batchPayloadDigest,
+        expectedOps: batchSpec.expectedOps,
+        canonicalCommittedRevision: verification.committedRevision,
+      });
+      if (!existingValid) {
+        unresolvedBatchIds.push(batchSpec.batchId);
+      }
+      continue;
+    }
+
+    const attribution = verifyAndDeriveCanonicalStagingBatchAttribution({
+      collection: workingCollection,
+      snapshot: params.snapshot,
+      batchId: batchSpec.batchId,
+      expectedOps: batchSpec.expectedOps,
+      claimedPromotedRowIds: batchSpec.promotedRowIds,
+      claimedRowOutcomes: batchSpec.rowOutcomes,
+    });
+
+    if (attribution.verifiedPromotedRowIds.length === 0) {
+      unresolvedBatchIds.push(batchSpec.batchId);
+      continue;
+    }
 
     const receipt: StagingPromotionBatchReceipt = {
       promotionRunId: manifest.promotionRunId,
@@ -2202,27 +2981,17 @@ export async function recoverPendingPromotionManifestFromSnapshot(params: {
       batchIndex: batchSpec.batchIndex,
       batchPayloadDigest: batchSpec.batchPayloadDigest,
       opIds: batchSpec.opIds,
-      expectedOps: batchSpec.expectedOps.map((spec) => ({
-        opId: spec.opId,
-        kind: spec.kind,
-        recordIds: [...spec.recordIds],
-        ...(spec.rowId ? { rowId: spec.rowId } : {}),
-      })),
-      promotedRowIds: batchSpec.promotedRowIds,
-      createdConceptIds: batchSpec.createdConceptIds,
-      updatedConceptIds: batchSpec.updatedConceptIds,
+      expectedOps: attribution.sanitizedExpectedOps,
+      promotedRowIds: attribution.verifiedPromotedRowIds,
+      createdConceptIds: attribution.verifiedCreatedConceptIds,
+      updatedConceptIds: attribution.verifiedUpdatedConceptIds,
       committedLibraryGeneration: params.snapshot.libraryGeneration,
       committedLibraryRevision: verification.committedRevision,
       committedAtIso: verification.committedAtIso,
       recoveredFromCanonicalAudit: true,
     };
 
-    const rowOutcomesMap = new Map(
-      batchSpec.rowOutcomes.map((ro) => [
-        ro.rowId,
-        { status: ro.status, conceptId: ro.conceptId },
-      ]),
-    );
+    const rowOutcomesMap = new Map(Object.entries(attribution.verifiedRowOutcomes));
     workingCollection = await recordStagingPromotionBatchReceiptOnCollection({
       collection: workingCollection,
       receipt,
@@ -2230,11 +2999,16 @@ export async function recoverPendingPromotionManifestFromSnapshot(params: {
       nowIso: verification.committedAtIso,
     });
     recoveredReceipts.push(receipt);
+
+    if (!attribution.allBatchRowsVerified) {
+      unresolvedBatchIds.push(batchSpec.batchId);
+    }
   }
 
   return {
     collection: workingCollection,
     recoveredReceipts,
+    unresolvedBatchIds,
   };
 }
 
@@ -2255,14 +3029,22 @@ export async function executeStagingPromotionPlan(params: {
     nextCollection: StagingCollectionRecord,
     expectedRevision: number,
   ) => Promise<
-    | { readonly ok: true; readonly collection: StagingCollectionRecord }
+    | {
+        readonly ok: true;
+        readonly collection: StagingCollectionRecord;
+        readonly storeEpoch?: number;
+      }
     | { readonly ok: false; readonly errorMessage: string }
   >;
   readonly persistPendingManifest?: (
     nextCollection: StagingCollectionRecord,
     expectedRevision: number,
   ) => Promise<
-    | { readonly ok: true; readonly collection: StagingCollectionRecord }
+    | {
+        readonly ok: true;
+        readonly collection: StagingCollectionRecord;
+        readonly storeEpoch?: number;
+      }
     | { readonly ok: false; readonly errorMessage: string }
   >;
   readonly readAuthoritativeCollectionState?: () => Promise<AuthoritativeStagingCollectionState>;
@@ -2290,12 +3072,16 @@ export async function executeStagingPromotionPlan(params: {
 
   let latestSnapshot = await fetchSnapshot();
   let workingCollection = params.collection;
+  let expectedStoreEpoch: number | undefined = params.planApproval?.storeEpoch;
 
   const validateLiveAuthoritativeCollection = async (args: {
     readonly expectedCollection: StagingCollectionRecord;
     readonly pendingBatches: readonly StagingPromotionBatchPlan[];
     readonly allowAdvancedSnapshotRevision: boolean;
-  }): Promise<{ readonly ok: true; readonly collection: StagingCollectionRecord } | { readonly ok: false; readonly reason: string }> => {
+  }): Promise<
+    | { readonly ok: true; readonly collection: StagingCollectionRecord }
+    | { readonly ok: false; readonly reason: string }
+  > => {
     let liveCollection = args.expectedCollection;
     let liveRetentionMode: StagingPersistenceMode | undefined =
       params.planApproval?.retentionMode;
@@ -2314,6 +3100,16 @@ export async function executeStagingPromotionPlan(params: {
       liveRetentionMode = liveState.retentionMode;
       liveExecutionEpoch = liveState.executionEpoch;
 
+      if (
+        expectedStoreEpoch !== undefined &&
+        liveState.storeEpoch !== undefined &&
+        liveState.storeEpoch !== expectedStoreEpoch
+      ) {
+        return {
+          ok: false,
+          reason: `Authoritative staging storeEpoch changed concurrently (expected ${expectedStoreEpoch}, observed ${liveState.storeEpoch}). Re-review and re-approve before retrying.`,
+        };
+      }
       if (
         liveCollection.collectionId !== args.expectedCollection.collectionId ||
         liveCollection.collectionGeneration !== args.expectedCollection.collectionGeneration
@@ -2413,6 +3209,21 @@ export async function executeStagingPromotionPlan(params: {
     snapshot: latestSnapshot,
   });
 
+  if (
+    reconciliation.ambiguousCommittedBatchIds &&
+    reconciliation.ambiguousCommittedBatchIds.length > 0
+  ) {
+    return {
+      status: 'stale-blocked',
+      committedReceipts: [],
+      recoveredReceipts: [],
+      updatedCollection: workingCollection,
+      latestSnapshot,
+      failedBatchId: reconciliation.ambiguousCommittedBatchIds[0],
+      errorMessage: `Canonical history contains ambiguous or unverified committed batch attribution (${reconciliation.ambiguousCommittedBatchIds.join(', ')}). Execution halted without auto-replaying.`,
+    };
+  }
+
   const hasPriorPlanProgress =
     reconciliation.alreadyReceiptedBatchIds.length > 0 ||
     reconciliation.recoveredReceipts.length > 0;
@@ -2453,7 +3264,7 @@ export async function executeStagingPromotionPlan(params: {
 
   const recoveredReceipts: StagingPromotionBatchReceipt[] = [];
   for (const rec of reconciliation.recoveredReceipts) {
-    const outcomesMap = new Map(Object.entries(rec.batchPlan.rowOutcomes));
+    const outcomesMap = new Map(Object.entries(rec.verifiedRowOutcomes));
     const nextCol = await recordStagingPromotionBatchReceiptOnCollection({
       collection: workingCollection,
       receipt: rec.receipt,
@@ -2475,6 +3286,9 @@ export async function executeStagingPromotionPlan(params: {
       };
     }
     workingCollection = saved.collection;
+    if (saved.storeEpoch !== undefined) {
+      expectedStoreEpoch = saved.storeEpoch;
+    }
     recoveredReceipts.push(rec.receipt);
   }
 
@@ -2488,79 +3302,203 @@ export async function executeStagingPromotionPlan(params: {
     };
   }
 
-  // Persist or attach versioned pendingPromotionManifest (schemaVersion 2) with exact
-  // canonicalProposalDigest, expectedAppliedRevision, and expectedOps before committing (Task A).
-  const manifestSpecs: StagingPendingPromotionBatchSpec[] =
-    reconciliation.pendingBatches.map((b) => {
-      const expectedOps = getExpectedOpsForBatchPlan(b, latestSnapshot);
-      return {
-        batchId: b.batchId,
-        batchIndex: b.batchIndex,
+  // Track exact verified canonical specs for predecessor batches so every subsequent batch
+  // verifies actual canonical audit evidence rather than trusting receipt lists or counts alone.
+  const committedBatchSpecsById = new Map<
+    string,
+    {
+      readonly batchPayloadDigest: string;
+      readonly expectedOps: readonly ExpectedCanonicalOpSpec[];
+    }
+  >();
+  const existingReceiptById = new Map(
+    (workingCollection.promotionReceipts ?? []).map((r) => [r.batchId, r]),
+  );
+  for (const batchId of reconciliation.alreadyReceiptedBatchIds) {
+    const receipt = existingReceiptById.get(batchId);
+    const planBatch = params.plan.batches.find((b) => b.batchId === batchId);
+    if (receipt && receipt.batchPayloadDigest && receipt.expectedOps) {
+      committedBatchSpecsById.set(batchId, {
+        batchPayloadDigest: receipt.batchPayloadDigest,
+        expectedOps: receipt.expectedOps as readonly ExpectedCanonicalOpSpec[],
+      });
+    } else if (planBatch) {
+      committedBatchSpecsById.set(batchId, {
         batchPayloadDigest:
-          b.batchPayloadDigest ?? computeCanonicalProposalDigestSync(b.batchPayload),
-        expectedAppliedRevision: params.plan.baseLibraryRevision + b.batchIndex,
-        opIds: b.batchPayload.ops.map((o) => o.opId),
-        expectedOps: expectedOps.map((spec) => ({
-          opId: spec.opId,
-          kind: spec.kind,
-          recordIds: [...spec.recordIds],
-          ...(spec.rowId ? { rowId: spec.rowId } : {}),
-        })),
-        promotedRowIds: b.rowIds,
-        createdConceptIds: b.createdConceptIds,
-        updatedConceptIds: b.updatedConceptIds,
-        rowOutcomes: Object.entries(b.rowOutcomes).map(([rowId, ro]) => ({
-          rowId,
-          status: ro.status,
-          conceptId: ro.conceptId,
-        })),
-      };
-    });
-  const pendingManifest: StagingPendingPromotionManifest = {
-    schemaVersion: 2,
-    promotionRunId: params.plan.promotionRunId,
-    planDigest: params.plan.planDigest,
-    collectionGeneration: workingCollection.collectionGeneration,
-    libraryGeneration: params.plan.libraryGeneration,
-    createdAtIso: new Date().toISOString(),
-    batches: manifestSpecs,
+          planBatch.batchPayloadDigest ?? computeCanonicalProposalDigestSync(planBatch.batchPayload),
+        expectedOps: getExpectedOpsForBatchPlan(planBatch, latestSnapshot),
+      });
+    }
+  }
+  for (const rec of recoveredReceipts) {
+    if (rec.batchPayloadDigest && rec.expectedOps) {
+      committedBatchSpecsById.set(rec.batchId, {
+        batchPayloadDigest: rec.batchPayloadDigest,
+        expectedOps: rec.expectedOps as readonly ExpectedCanonicalOpSpec[],
+      });
+    }
+  }
+
+  const verifyPredecessorsInCanonicalAudit = (
+    targetBatchIndex: number,
+    snap: LibrarySnapshot,
+  ): { readonly ok: true } | { readonly ok: false; readonly reason: string } => {
+    for (const prev of params.plan.batches) {
+      if (prev.batchIndex >= targetBatchIndex) continue;
+      const spec = committedBatchSpecsById.get(prev.batchId);
+      const expectedPayloadDigest =
+        spec?.batchPayloadDigest ??
+        prev.batchPayloadDigest ??
+        computeCanonicalProposalDigestSync(prev.batchPayload);
+      const expectedOps = spec?.expectedOps ?? getExpectedOpsForBatchPlan(prev, snap);
+      const check = verifyBatchInCanonicalSnapshot({
+        batchId: prev.batchId,
+        expectedOps,
+        expectedPayloadDigest,
+        snapshot: snap,
+      });
+      if (!check.verified) {
+        return {
+          ok: false,
+          reason: `Predecessor batch #${prev.batchIndex} (${prev.batchId}) failed canonical audit verification (${check.reason}). Halting before batch #${targetBatchIndex}.`,
+        };
+      }
+    }
+    return { ok: true };
   };
 
-  if (params.persistPendingManifest) {
-    const manifestStep = await runStepLocked(async () => {
-      const preManifestCheck = await validateLiveAuthoritativeCollection({
-        expectedCollection: workingCollection,
-        pendingBatches: reconciliation.pendingBatches,
-        allowAdvancedSnapshotRevision: hasPriorPlanProgress,
-      });
-      if (!preManifestCheck.ok) {
-        return { ok: false as const, errorMessage: preManifestCheck.reason };
+  const buildPendingManifestSpec = (
+    b: StagingPromotionBatchPlan,
+    payload: ChangePayload,
+    payloadDigest: string,
+    expectedAppliedRevision: number,
+    snapForOps: LibrarySnapshot,
+  ): StagingPendingPromotionBatchSpec => {
+    const rowIdByOpId = new Map<string, { readonly rowId: string; readonly fieldKind?: ReviewFieldKind }>();
+    if (b.expectedOps) {
+      for (const spec of b.expectedOps) {
+        if (spec.rowId) {
+          rowIdByOpId.set(spec.opId, {
+            rowId: spec.rowId,
+            ...(spec.fieldKind ? { fieldKind: spec.fieldKind } : {}),
+          });
+        }
       }
-      const manifestCol = await attachPendingPromotionManifestToCollection({
-        collection: preManifestCheck.collection,
-        manifest: pendingManifest,
-      });
-      return await params.persistPendingManifest!(
-        manifestCol,
-        preManifestCheck.collection.collectionRevision,
+    }
+    const derivedOps = buildExpectedCanonicalOpSpecs(payload, snapForOps, rowIdByOpId);
+    return {
+      batchId: b.batchId,
+      batchIndex: b.batchIndex,
+      batchPayloadDigest: payloadDigest,
+      expectedAppliedRevision,
+      opIds: payload.ops.map((o) => o.opId),
+      expectedOps: derivedOps.map((spec) => ({
+        opId: spec.opId,
+        kind: spec.kind,
+        recordIds: [...spec.recordIds],
+        ...(spec.rowId ? { rowId: spec.rowId } : {}),
+      })),
+      promotedRowIds: b.rowIds,
+      createdConceptIds: b.createdConceptIds,
+      updatedConceptIds: b.updatedConceptIds,
+      rowOutcomes: Object.entries(b.rowOutcomes).map(([rowId, ro]) => ({
+        rowId,
+        status: ro.status,
+        conceptId: ro.conceptId,
+      })),
+    };
+  };
+
+  // IC-02: Persist pre-commit pendingPromotionManifest ONLY for already-authorized canonical
+  // proposal identities. When using planApproval (without per-batch confirmBatchApproval),
+  // every pending batch digest is already bound by planApproval.batchPayloadDigests.
+  // When using confirmBatchApproval, defer persisting each batch's manifest until AFTER the
+  // human explicitly approves that exact final ProposedChange digest!
+  const usePerBatchHumanConfirm = Boolean(params.confirmBatchApproval);
+  if (!usePerBatchHumanConfirm && params.planApproval) {
+    const manifestSpecs: StagingPendingPromotionBatchSpec[] = [];
+    for (const b of reconciliation.pendingBatches) {
+      const payloadDigest =
+        b.batchPayloadDigest ?? computeCanonicalProposalDigestSync(b.batchPayload);
+      const approvedEntry = params.planApproval.batchPayloadDigests.find(
+        (entry) => entry.batchIndex === b.batchIndex && entry.batchId === b.batchId,
       );
-    });
-    if (!manifestStep.ok) {
-      return {
-        status: 'stale-blocked',
-        committedReceipts: [],
-        recoveredReceipts,
-        updatedCollection: workingCollection,
-        latestSnapshot,
-        errorMessage: `Failed persisting pre-commit promotion manifest: ${manifestStep.errorMessage}`,
+      if (
+        !approvedEntry ||
+        approvedEntry.batchPayloadDigest !== payloadDigest ||
+        b.batchPayload.ops.length === 0 ||
+        b.batchPayload.ops.length > MAX_CHANGE_OPS_PER_BATCH
+      ) {
+        return {
+          status: recoveredReceipts.length > 0 ? 'partial-failed' : 'stale-blocked',
+          committedReceipts: [],
+          recoveredReceipts,
+          updatedCollection: workingCollection,
+          latestSnapshot,
+          failedBatchId: b.batchId,
+          errorMessage: `Batch #${b.batchIndex} (${b.batchId}) is not covered by an exact human-authorized canonical payload digest or exceeds the ${MAX_CHANGE_OPS_PER_BATCH}-op batch bound.`,
+        };
+      }
+      manifestSpecs.push(
+        buildPendingManifestSpec(
+          b,
+          b.batchPayload,
+          approvedEntry.batchPayloadDigest,
+          params.plan.baseLibraryRevision + b.batchIndex,
+          latestSnapshot,
+        ),
+      );
+    }
+
+    const pendingManifest: StagingPendingPromotionManifest = {
+      schemaVersion: 2,
+      promotionRunId: params.plan.promotionRunId,
+      planDigest: params.plan.planDigest,
+      collectionGeneration: workingCollection.collectionGeneration,
+      libraryGeneration: params.plan.libraryGeneration,
+      createdAtIso: new Date().toISOString(),
+      batches: manifestSpecs,
+    };
+
+    if (params.persistPendingManifest) {
+      const manifestStep = await runStepLocked(async () => {
+        const preManifestCheck = await validateLiveAuthoritativeCollection({
+          expectedCollection: workingCollection,
+          pendingBatches: reconciliation.pendingBatches,
+          allowAdvancedSnapshotRevision: hasPriorPlanProgress,
+        });
+        if (!preManifestCheck.ok) {
+          return { ok: false as const, errorMessage: preManifestCheck.reason };
+        }
+        const manifestCol = await attachPendingPromotionManifestToCollection({
+          collection: preManifestCheck.collection,
+          manifest: pendingManifest,
+        });
+        return await params.persistPendingManifest!(
+          manifestCol,
+          preManifestCheck.collection.collectionRevision,
+        );
+      });
+      if (!manifestStep.ok) {
+        return {
+          status: 'stale-blocked',
+          committedReceipts: [],
+          recoveredReceipts,
+          updatedCollection: workingCollection,
+          latestSnapshot,
+          errorMessage: `Failed persisting pre-commit promotion manifest: ${manifestStep.errorMessage}`,
+        };
+      }
+      workingCollection = manifestStep.collection;
+      if (manifestStep.storeEpoch !== undefined) {
+        expectedStoreEpoch = manifestStep.storeEpoch;
+      }
+    } else {
+      workingCollection = {
+        ...workingCollection,
+        pendingPromotionManifest: pendingManifest,
       };
     }
-    workingCollection = manifestStep.collection;
-  } else {
-    workingCollection = {
-      ...workingCollection,
-      pendingPromotionManifest: pendingManifest,
-    };
   }
 
   // Compute expected libraryRevision and expectedConceptRevisions after any prior self-committed batches
@@ -2631,17 +3569,26 @@ export async function executeStagingPromotionPlan(params: {
   const committedReceipts: StagingPromotionBatchReceipt[] = [];
   const totalBatches = params.plan.batches.length;
 
+  const failStatus = (): 'partial-failed' | 'stale-blocked' =>
+    committedReceipts.length > 0 || recoveredReceipts.length > 0
+      ? 'partial-failed'
+      : 'stale-blocked';
+
   for (let batchIdx = 0; batchIdx < reconciliation.pendingBatches.length; batchIdx += 1) {
     const batchPlan = reconciliation.pendingBatches[batchIdx]!;
     const remainingPending = reconciliation.pendingBatches.slice(batchIdx);
 
-    const stepResult = await runStepLocked(async (): Promise<
-      | { readonly ok: true; readonly receipt: StagingPromotionBatchReceipt }
+    const prepareBatchProposalUnderLock = async (): Promise<
+      | {
+          readonly ok: true;
+          readonly proposal: ProposedChange;
+          readonly reconciledPayload: ChangePayload;
+          readonly snapshotBeforeCommit: LibrarySnapshot;
+        }
       | { readonly ok: false; readonly result: StagingPromotionExecutionResult }
     > => {
       latestSnapshot = await fetchSnapshot();
 
-      // Re-read and validate live authoritative staging collection before EVERY batch (Task C).
       const liveCheck = await validateLiveAuthoritativeCollection({
         expectedCollection: workingCollection,
         pendingBatches: remainingPending,
@@ -2652,10 +3599,7 @@ export async function executeStagingPromotionPlan(params: {
         return {
           ok: false,
           result: {
-            status:
-              committedReceipts.length > 0 || recoveredReceipts.length > 0
-                ? 'partial-failed'
-                : 'stale-blocked',
+            status: failStatus(),
             committedReceipts,
             recoveredReceipts,
             updatedCollection: workingCollection,
@@ -2666,6 +3610,26 @@ export async function executeStagingPromotionPlan(params: {
         };
       }
       workingCollection = liveCheck.collection;
+
+      // IC-02: Verify all predecessor batches using actual canonical audit evidence.
+      const predCheck = verifyPredecessorsInCanonicalAudit(
+        batchPlan.batchIndex,
+        latestSnapshot,
+      );
+      if (!predCheck.ok) {
+        return {
+          ok: false,
+          result: {
+            status: failStatus(),
+            committedReceipts,
+            recoveredReceipts,
+            updatedCollection: workingCollection,
+            latestSnapshot,
+            failedBatchId: batchPlan.batchId,
+            errorMessage: predCheck.reason,
+          },
+        };
+      }
 
       // Reject unexpected external canonical writes between batches.
       const foreignBatchNow = latestSnapshot.batches.find(
@@ -2682,10 +3646,7 @@ export async function executeStagingPromotionPlan(params: {
         return {
           ok: false,
           result: {
-            status:
-              committedReceipts.length > 0 || recoveredReceipts.length > 0
-                ? 'partial-failed'
-                : 'stale-blocked',
+            status: failStatus(),
             committedReceipts,
             recoveredReceipts,
             updatedCollection: workingCollection,
@@ -2709,16 +3670,31 @@ export async function executeStagingPromotionPlan(params: {
         return {
           ok: false,
           result: {
-            status:
-              committedReceipts.length > 0 || recoveredReceipts.length > 0
-                ? 'partial-failed'
-                : 'stale-blocked',
+            status: failStatus(),
             committedReceipts,
             recoveredReceipts,
             updatedCollection: workingCollection,
             latestSnapshot,
             failedBatchId: batchPlan.batchId,
             errorMessage: reconciledBatch.reason,
+          },
+        };
+      }
+
+      if (
+        reconciledBatch.payload.ops.length === 0 ||
+        reconciledBatch.payload.ops.length > MAX_CHANGE_OPS_PER_BATCH
+      ) {
+        return {
+          ok: false,
+          result: {
+            status: failStatus(),
+            committedReceipts,
+            recoveredReceipts,
+            updatedCollection: workingCollection,
+            latestSnapshot,
+            failedBatchId: batchPlan.batchId,
+            errorMessage: `Reconciled batch #${batchPlan.batchIndex} has ${reconciledBatch.payload.ops.length} operations, outside the [1, ${MAX_CHANGE_OPS_PER_BATCH}] atomic batch bound.`,
           },
         };
       }
@@ -2732,10 +3708,7 @@ export async function executeStagingPromotionPlan(params: {
         return {
           ok: false,
           result: {
-            status:
-              committedReceipts.length > 0 || recoveredReceipts.length > 0
-                ? 'partial-failed'
-                : 'stale-blocked',
+            status: failStatus(),
             committedReceipts,
             recoveredReceipts,
             updatedCollection: workingCollection,
@@ -2747,28 +3720,77 @@ export async function executeStagingPromotionPlan(params: {
         };
       }
 
-      const approval = params.confirmBatchApproval
-        ? await params.confirmBatchApproval({ batchPlan, proposal })
-        : params.planApproval
-          ? approveChange(proposal)
-          : null;
-      if (!approval || approval.digest !== proposal.digest) {
-        return {
-          ok: false,
-          result: {
-            status:
-              committedReceipts.length > 0 || recoveredReceipts.length > 0
-                ? 'partial-failed'
-                : 'stale-blocked',
-            committedReceipts,
-            recoveredReceipts,
-            updatedCollection: workingCollection,
-            latestSnapshot,
-            failedBatchId: batchPlan.batchId,
-            errorMessage:
-              'Canonical batch approval was declined, cancelled, or did not match proposal digest.',
-          },
+      return {
+        ok: true,
+        proposal,
+        reconciledPayload: reconciledBatch.payload,
+        snapshotBeforeCommit: latestSnapshot,
+      };
+    };
+
+    const commitAuthorizedProposalUnderLock = async (args: {
+      readonly proposal: ProposedChange;
+      readonly approval: Approval;
+      readonly reconciledPayload: ChangePayload;
+      readonly snapshotBeforeCommit: LibrarySnapshot;
+      readonly persistSingleBatchManifestFirst: boolean;
+    }): Promise<
+      | { readonly ok: true; readonly receipt: StagingPromotionBatchReceipt }
+      | { readonly ok: false; readonly result: StagingPromotionExecutionResult }
+    > => {
+      const { proposal, approval, reconciledPayload, snapshotBeforeCommit } = args;
+
+      if (args.persistSingleBatchManifestFirst) {
+        const singleBatchManifest: StagingPendingPromotionManifest = {
+          schemaVersion: 2,
+          promotionRunId: params.plan.promotionRunId,
+          planDigest: params.plan.planDigest,
+          collectionGeneration: workingCollection.collectionGeneration,
+          libraryGeneration: params.plan.libraryGeneration,
+          createdAtIso: new Date().toISOString(),
+          batches: [
+            buildPendingManifestSpec(
+              batchPlan,
+              reconciledPayload,
+              proposal.digest,
+              expectedLibraryRevision + 1,
+              snapshotBeforeCommit,
+            ),
+          ],
         };
+        if (params.persistPendingManifest) {
+          const manifestCol = await attachPendingPromotionManifestToCollection({
+            collection: workingCollection,
+            manifest: singleBatchManifest,
+          });
+          const manifestSaved = await params.persistPendingManifest(
+            manifestCol,
+            workingCollection.collectionRevision,
+          );
+          if (!manifestSaved.ok) {
+            return {
+              ok: false,
+              result: {
+                status: failStatus(),
+                committedReceipts,
+                recoveredReceipts,
+                updatedCollection: workingCollection,
+                latestSnapshot,
+                failedBatchId: batchPlan.batchId,
+                errorMessage: `Failed persisting authorized pre-commit manifest for batch #${batchPlan.batchIndex}: ${manifestSaved.errorMessage}`,
+              },
+            };
+          }
+          workingCollection = manifestSaved.collection;
+          if (manifestSaved.storeEpoch !== undefined) {
+            expectedStoreEpoch = manifestSaved.storeEpoch;
+          }
+        } else {
+          workingCollection = {
+            ...workingCollection,
+            pendingPromotionManifest: singleBatchManifest,
+          };
+        }
       }
 
       const applyResult = await applyChange(params.repo, proposal, approval);
@@ -2776,10 +3798,7 @@ export async function executeStagingPromotionPlan(params: {
         return {
           ok: false,
           result: {
-            status:
-              committedReceipts.length > 0 || recoveredReceipts.length > 0
-                ? 'partial-failed'
-                : 'stale-blocked',
+            status: failStatus(),
             committedReceipts,
             recoveredReceipts,
             updatedCollection: workingCollection,
@@ -2795,7 +3814,7 @@ export async function executeStagingPromotionPlan(params: {
       }
 
       expectedLibraryRevision = applyResult.revision;
-      for (const op of reconciledBatch.payload.ops) {
+      for (const op of reconciledPayload.ops) {
         if (op.kind === 'createConcept') {
           expectedConceptRevisions.set(op.concept.id, 0);
         } else if (op.kind === 'addExpression') {
@@ -2813,16 +3832,30 @@ export async function executeStagingPromotionPlan(params: {
         }
       }
 
-      const snapshotBeforeCommit = latestSnapshot;
       latestSnapshot = await fetchSnapshot();
       const nowIso = new Date().toISOString();
-      const expectedOps = getExpectedOpsForBatchPlan(batchPlan, snapshotBeforeCommit);
+      const rowIdByOpId = new Map<string, { readonly rowId: string; readonly fieldKind?: ReviewFieldKind }>();
+      if (batchPlan.expectedOps) {
+        for (const spec of batchPlan.expectedOps) {
+          if (spec.rowId) {
+            rowIdByOpId.set(spec.opId, {
+              rowId: spec.rowId,
+              ...(spec.fieldKind ? { fieldKind: spec.fieldKind } : {}),
+            });
+          }
+        }
+      }
+      const expectedOps = buildExpectedCanonicalOpSpecs(
+        reconciledPayload,
+        snapshotBeforeCommit,
+        rowIdByOpId,
+      );
       const receipt: StagingPromotionBatchReceipt = {
         promotionRunId: params.plan.promotionRunId,
         batchId: batchPlan.batchId,
         batchIndex: batchPlan.batchIndex,
         batchPayloadDigest: proposal.digest,
-        opIds: reconciledBatch.payload.ops.map((o) => o.opId),
+        opIds: reconciledPayload.ops.map((o) => o.opId),
         expectedOps: expectedOps.map((spec) => ({
           opId: spec.opId,
           kind: spec.kind,
@@ -2836,6 +3869,11 @@ export async function executeStagingPromotionPlan(params: {
         committedLibraryRevision: applyResult.revision,
         committedAtIso: nowIso,
       };
+
+      committedBatchSpecsById.set(batchPlan.batchId, {
+        batchPayloadDigest: proposal.digest,
+        expectedOps,
+      });
 
       committedReceipts.push(receipt);
       const outcomesMap = new Map(Object.entries(batchPlan.rowOutcomes));
@@ -2864,8 +3902,114 @@ export async function executeStagingPromotionPlan(params: {
         };
       }
       workingCollection = saved.collection;
+      if (saved.storeEpoch !== undefined) {
+        expectedStoreEpoch = saved.storeEpoch;
+      }
       return { ok: true, receipt };
-    });
+    };
+
+    let stepResult:
+      | { readonly ok: true; readonly receipt: StagingPromotionBatchReceipt }
+      | { readonly ok: false; readonly result: StagingPromotionExecutionResult };
+
+    if (usePerBatchHumanConfirm) {
+      // Phase 1 (short lock): prepare reconciled final ProposedChange, then RELEASE lock.
+      const prepared = await runStepLocked(() => prepareBatchProposalUnderLock());
+      if (!prepared.ok) {
+        return prepared.result;
+      }
+
+      // Phase 2 (OUTSIDE any lock): await explicit human confirmation of exact final ProposedChange.
+      const humanApproval = await params.confirmBatchApproval!({
+        batchPlan,
+        proposal: prepared.proposal,
+      });
+      if (!humanApproval || humanApproval.digest !== prepared.proposal.digest) {
+        return {
+          status: failStatus(),
+          committedReceipts,
+          recoveredReceipts,
+          updatedCollection: workingCollection,
+          latestSnapshot,
+          failedBatchId: batchPlan.batchId,
+          errorMessage:
+            'Canonical batch approval was declined, cancelled, or did not match proposal digest.',
+        };
+      }
+
+      // Phase 3 (reacquire short lock): re-read authoritative state & snapshot, re-validate exact
+      // final proposal digest & CAS, persist authorized single-batch manifest, then apply.
+      stepResult = await runStepLocked(async () => {
+        const rechecked = await prepareBatchProposalUnderLock();
+        if (!rechecked.ok) {
+          return rechecked;
+        }
+        if (
+          rechecked.proposal.digest !== prepared.proposal.digest ||
+          rechecked.proposal.digest !== humanApproval.digest
+        ) {
+          return {
+            ok: false,
+            result: {
+              status: failStatus(),
+              committedReceipts,
+              recoveredReceipts,
+              updatedCollection: workingCollection,
+              latestSnapshot,
+              failedBatchId: batchPlan.batchId,
+              errorMessage: `Canonical proposal digest changed while awaiting confirmation for batch #${batchPlan.batchIndex} (approved ${humanApproval.digest.slice(0, 12)}, current ${rechecked.proposal.digest.slice(0, 12)}). Re-preview and re-approve before retrying.`,
+            },
+          };
+        }
+        return await commitAuthorizedProposalUnderLock({
+          proposal: rechecked.proposal,
+          approval: humanApproval,
+          reconciledPayload: rechecked.reconciledPayload,
+          snapshotBeforeCommit: rechecked.snapshotBeforeCommit,
+          persistSingleBatchManifestFirst: true,
+        });
+      });
+    } else {
+      // Plan-approved execution: verify exact final reconciled ProposedChange.digest matches
+      // the human-approved planApproval.batchPayloadDigests entry before approving & applying.
+      stepResult = await runStepLocked(async () => {
+        const prepared = await prepareBatchProposalUnderLock();
+        if (!prepared.ok) {
+          return prepared;
+        }
+        const approvedBatchEntry = params.planApproval!.batchPayloadDigests.find(
+          (entry) =>
+            entry.batchIndex === batchPlan.batchIndex &&
+            entry.batchId === batchPlan.batchId,
+        );
+        if (
+          !approvedBatchEntry ||
+          prepared.reconciledPayload.batchId !== approvedBatchEntry.batchId ||
+          prepared.proposal.digest !== approvedBatchEntry.batchPayloadDigest
+        ) {
+          return {
+            ok: false,
+            result: {
+              status: failStatus(),
+              committedReceipts,
+              recoveredReceipts,
+              updatedCollection: workingCollection,
+              latestSnapshot,
+              failedBatchId: batchPlan.batchId,
+              errorMessage: `Reconciled canonical payload digest for batch #${batchPlan.batchIndex} (${batchPlan.batchId}) diverged from the human-approved batch payload digest (approved ${approvedBatchEntry?.batchPayloadDigest.slice(0, 12) ?? 'missing'}, reconciled ${prepared.proposal.digest.slice(0, 12)}). Zero unapproved operations were written; rebuild preview and explicitly re-approve.`,
+            },
+          };
+        }
+        const approval = approveChange(prepared.proposal);
+        return await commitAuthorizedProposalUnderLock({
+          proposal: prepared.proposal,
+          approval,
+          reconciledPayload: prepared.reconciledPayload,
+          snapshotBeforeCommit: prepared.snapshotBeforeCommit,
+          persistSingleBatchManifestFirst: false,
+        });
+      });
+    }
 
     if (!stepResult.ok) {
       return stepResult.result;

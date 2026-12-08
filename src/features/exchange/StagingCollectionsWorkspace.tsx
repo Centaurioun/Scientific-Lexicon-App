@@ -1053,11 +1053,14 @@ export function StagingCollectionsWorkspace({
 
     setErrorBanner(null);
     const incoming = pendingRecoveryBundle.collections;
+    const capturedMode = persistenceModeRef.current;
+    const capturedStoreEpoch = storeEpochRef.current;
+    const capturedMutationEpoch = mutationEpochRef.current;
 
-    if (persistenceModeRef.current === 'saved-local-collections') {
+    if (capturedMode === 'saved-local-collections') {
       const store = getBrowserStagingCollectionsStore();
       const res = await store.restoreCollections({
-        expectedStoreEpoch: storeEpochRef.current,
+        expectedStoreEpoch: capturedStoreEpoch,
         collections: incoming,
         mode,
       });
@@ -1066,8 +1069,27 @@ export function StagingCollectionsWorkspace({
         setErrorBanner(res.errorMessage);
         return;
       }
+      if (persistenceModeRef.current !== 'saved-local-collections') {
+        setStaleEpochConflict(true);
+        return;
+      }
+      setStoreEpoch(res.data.storeEpoch);
+      storeEpochRef.current = res.data.storeEpoch;
+      setStaleEpochConflict(false);
       await reloadFromLocalStore(false);
     } else {
+      if (
+        persistenceModeRef.current !== capturedMode ||
+        mutationEpochRef.current !== capturedMutationEpoch
+      ) {
+        setStaleEpochConflict(true);
+        setErrorBanner(
+          tr
+            ? 'Eşzamanlı durum veya saklama modu değişikliği nedeniyle kurtarma işlemi durduruldu.'
+            : 'Aborted staging recovery because workspace state or retention mode changed concurrently.',
+        );
+        return;
+      }
       const combined =
         mode === 'replace-all'
           ? [...incoming]
@@ -1393,7 +1415,11 @@ export function StagingCollectionsWorkspace({
       expectedRevision: number,
       options?: { readonly coordinationLockHeld?: boolean },
     ): Promise<
-      | { readonly ok: true; readonly collection: StagingCollectionRecord }
+      | {
+          readonly ok: true;
+          readonly collection: StagingCollectionRecord;
+          readonly storeEpoch?: number;
+        }
       | { readonly ok: false; readonly errorMessage: string }
     > => {
       const capturedMode = persistenceModeRef.current;
@@ -1425,7 +1451,13 @@ export function StagingCollectionsWorkspace({
         collectionsRef.current = updated;
         return updated;
       });
-      return { ok: true, collection: nextCollection };
+      return {
+        ok: true,
+        collection: nextCollection,
+        ...(capturedMode === 'saved-local-collections'
+          ? { storeEpoch: storeEpochRef.current }
+          : {}),
+      };
     },
     [persistCollectionIfSaved, tr],
   );
@@ -1446,7 +1478,9 @@ export function StagingCollectionsWorkspace({
             executionEpoch: executionEpochRef.current,
           };
         }
-        storeEpochRef.current = res.data.meta.storeEpoch;
+        // IC-03: NEVER overwrite storeEpochRef.current with an externally observed epoch.
+        // Return the authoritative storeEpoch so executeStagingPromotionPlan and saveCollection
+        // CAS fail closed when another tab/restore bumped the epoch.
         const found =
           res.data.collections.find((c) => c.collectionId === collectionId) ?? null;
         return {
@@ -1489,11 +1523,25 @@ export function StagingCollectionsWorkspace({
         collection: activeCollection,
         snapshot,
       });
-      if (cancelled || recovered.recoveredReceipts.length === 0) return;
+      if (cancelled) return;
+      const unresolved = recovered.unresolvedBatchIds ?? [];
+      if (recovered.recoveredReceipts.length === 0) {
+        if (unresolved.length > 0) {
+          setWarningBanner(
+            `Interrupted promotion manifest attribution could not be verified independently for batch(es): ${unresolved.join(', ')}. False row promotion was prevented; canonical history was preserved.`,
+          );
+        }
+        return;
+      }
       await persistCollectionUpdateFromG05(
         recovered.collection,
         activeCollection.collectionRevision,
       );
+      if (unresolved.length > 0) {
+        setWarningBanner(
+          `Partially recovered ${recovered.recoveredReceipts.length} verified batch receipt(s); excluded unverified batch(es): ${unresolved.join(', ')}.`,
+        );
+      }
     })();
     return () => {
       cancelled = true;

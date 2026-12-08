@@ -97,7 +97,11 @@ export interface StagingPromotionAndAiPanelProps {
     expectedRevision: number,
     options?: { readonly coordinationLockHeld?: boolean },
   ) => Promise<
-    | { readonly ok: true; readonly collection: StagingCollectionRecord }
+    | {
+        readonly ok: true;
+        readonly collection: StagingCollectionRecord;
+        readonly storeEpoch?: number;
+      }
     | { readonly ok: false; readonly errorMessage: string }
   >;
   readonly onCanonicalSnapshotChanged?: (providedSnapshot?: LibrarySnapshot) => Promise<void>;
@@ -1246,11 +1250,13 @@ export function StagingPromotionAndAiPanel({
       const repo = getBrowserLibraryRepository();
       if (recoveryOnly) {
         let working = collection;
+        let recoveredCount = 0;
         for (const rec of recoveryCheck.recoveredReceipts) {
           const { recordStagingPromotionBatchReceiptOnCollection } = await import(
             '@/domain/staging-collections'
           );
-          const outcomesMap = new Map(Object.entries(rec.batchPlan.rowOutcomes));
+          const outcomesMap = new Map(Object.entries(rec.verifiedRowOutcomes));
+          if (outcomesMap.size === 0) continue;
           const nextCol = await recordStagingPromotionBatchReceiptOnCollection({
             collection: working,
             receipt: rec.receipt,
@@ -1266,11 +1272,21 @@ export function StagingPromotionAndAiPanel({
             return;
           }
           working = saved.collection;
+          recoveredCount += 1;
+        }
+        const ambiguousIds = recoveryCheck.ambiguousCommittedBatchIds ?? [];
+        if (ambiguousIds.length > 0) {
+          setPromotionError(
+            tr
+              ? `${ambiguousIds.length} kanonik grup için satır eşleştirmesi doğrulanamadı (${ambiguousIds.join(', ')}); güvenli kalmak için yeniden yürütülmedi.${recoveredCount > 0 ? ` Doğrulanan ${recoveredCount} makbuz kurtarıldı.` : ''}`
+              : `${ambiguousIds.length} canonical batch(es) had ambiguous attribution (${ambiguousIds.join(', ')}) and were not auto-replayed.${recoveredCount > 0 ? ` Recovered ${recoveredCount} verified receipt(s).` : ''}`,
+          );
+          return;
         }
         setPromotionNotice(
           tr
-            ? `${recoveryCheck.recoveredReceipts.length} kesintiye uğramış aktarım makbuzu kanonik denetim günlüğünden kurtarıldı (tekrar yazma yapılmadı).`
-            : `Recovered ${recoveryCheck.recoveredReceipts.length} interrupted staging receipt(s) from canonical audit logs with zero duplicate writes.`,
+            ? `${recoveredCount} kesintiye uğramış aktarım makbuzu kanonik denetim günlüğünden kurtarıldı (tekrar yazma yapılmadı).`
+            : `Recovered ${recoveredCount} interrupted staging receipt(s) from canonical audit logs with zero duplicate writes.`,
         );
         return;
       }

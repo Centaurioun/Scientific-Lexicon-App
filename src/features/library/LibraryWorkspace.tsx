@@ -652,6 +652,19 @@ export function LibraryWorkspace() {
     try {
       const repo = getBrowserLibraryRepository();
       const approval = approveChange(proposalToCommit);
+      if (committedGroup && reviewInbox) {
+        await reviewInbox.registerApprovedCanonicalPlan({
+          sourceKind: 'saved-lexicon',
+          batchGroups: [
+            {
+              ...committedGroup,
+              batchPayload: proposalToCommit.payload,
+            },
+          ],
+          libraryGeneration: proposalToCommit.payload.libraryGeneration,
+          snapshot: snapshot ?? undefined,
+        });
+      }
       const result = await applyChange(repo, proposalToCommit, approval);
 
       if (!mountedRef.current) return;
@@ -671,7 +684,7 @@ export function LibraryWorkspace() {
           const committedProposalIdsByTarget: Record<string, readonly string[]> = {};
           const batchOpSpecs = buildExpectedCanonicalOpSpecs(
             proposalToCommit.payload,
-            freshSnapshot ?? snapshot ?? undefined,
+            snapshot ?? freshSnapshot ?? undefined,
           );
           const opSpecById = new Map(batchOpSpecs.map((o) => [o.opId, o]));
           if (committedGroup.targetOpSpecs) {

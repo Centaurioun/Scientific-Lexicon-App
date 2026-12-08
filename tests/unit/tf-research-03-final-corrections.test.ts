@@ -653,7 +653,8 @@ describe('TF-HARDEN-01 Final Corrections — Task A Exact Canonical Ownership, R
       snapshot: fakeSnap,
     });
     expect(reconFake.recoveredReceipts).toHaveLength(0);
-    expect(reconFake.pendingBatches).toHaveLength(1);
+    expect(reconFake.pendingBatches).toHaveLength(0);
+    expect(reconFake.ambiguousCommittedBatchIds).toEqual([batch0.batchId]);
 
     // Inbox receipt reconciliation fails closed on missing canonicalProposalDigest
     const inboxReceipt = buildCoverageReceiptFromEvaluation({

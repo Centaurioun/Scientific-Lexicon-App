@@ -96,6 +96,44 @@ Every defect below was discovered during code audit, static typechecking, unit t
 ## 3. Environment Limitations & Next Steps
 
 1. **No Git remote / push from Studio:** Owner handles manual sync from Google AI Studio to GitHub `main`.
-2. **`package-lock.json` absent in Studio container:** `npm run test:gate` passes subtest 4 (`1/4`) in Studio; full `4/4` lock/SRI gate + `npm audit` + full `111`-test Playwright E2E suite must run in native GitHub Actions (`.github/workflows/termforge-native-qualification.yml`) after Owner syncs to `main`.
-3. **Playwright binary version in Studio:** Local Chromium E2E runs used the container's pre-installed `/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell` against `NODE_ENV=production next start` via a temporary `/tmp` config (cleaned up on exit; repo `playwright.config.ts` untouched).
+2. **`package-lock.json` absent in Studio container:** `npm run test:gate` passes subtest 4 (`1/4`) in Studio; full `4/4` lock/SRI gate + `npm audit` + full `111+`-test Playwright E2E suite must run in native GitHub Actions (`.github/workflows/termforge-native-qualification.yml`) after Owner syncs to `main`.
+3. **Playwright binary version in Studio:** Local Chromium E2E runs used the container's pre-installed `/ms-playwright/chromium_headless_shell-1247/chrome-headless-shell-linux64/chrome-headless-shell` via a temporary `/tmp` config (cleaned up on exit; repo `playwright.config.ts` untouched).
 4. **No live external AI calls / real data / R4:** Preserved throughout; `G4`/`G5`/`G6` remain unchanged.
+
+---
+
+## 4. Independent Review Closure (`INDEPENDENT-REVIEW-CLOSURE-DISPATCH.md` — `IC-01`–`IC-03` & Section 6)
+
+**Reviewer Mode Disclosure:** Executed in Google AI Studio single-agent workspace with **documented adversarial self-review** (no separate subagent runtime invoked).
+
+### Six-Cycle Refinement Summary (`IC-01`–`IC-03` + Section 6)
+1. **Frame & Investigate:** Scoped strictly to `IC-01` (`FC-R01`), `IC-02` (`FC-R03`), `IC-03` (`FC-R02`), and Section 6 bounded adjacent shared-contract inspection (`LibraryWorkspace`, `ExtractionWorkspace`, `shared-terminology-review`, `review-inbox`), excluding Section 7 follow-ups (`SC-01`, `SC-02`, `UI-01`, `AX-01`, `MA-01`) and `AiReviewPanel` `M01`–`M06` modularization.
+2. **Design & Adversarial Challenge:**
+   - **`IC-01` Catch (Audit `recordIds` Order):** Initial switch logic checked `audit.recordIds[0]` for `exprId` on `addExpression` and `[decisionId, ...]` on `recordCurationDecision`; checking `src/domain/canonical-audit-ownership.ts` directly showed `addExpression` emits `[conceptId, exprId, provId]` and `recordCurationDecision` emits `[decisionId]` (with `conceptId` and `policyVersion` resolved independently from `snapshot.decisions`). Fixed `verifyAndDeriveCanonicalStagingBatchAttribution` so create, enrich (`addExpression` + `updateConceptMetadata`), and homonym override (`recordCurationDecision`) all validate against actual canonical audit tuples without false rejections.
+   - **`IC-02` Three-Phase Lock-Free Confirmation:** `executeStagingPromotionPlan` verifies final `proposal.digest === approvedBatchEntry.batchPayloadDigest` after `reconcileSharedReviewBatchAgainstSnapshot`; if a clean reconciled proposal diverges from initial pre-commit digest, it releases the cooperative lock cleanly (Phase 1 -> Phase 2 unlocked `confirmBatchApproval(proposal)` -> Phase 3 re-lock + re-validate drift + persist single-batch manifest + apply). Declining or concurrent drift aborts with zero canonical/manifest writes.
+   - **`IC-03` BroadcastChannel vs Queue Contention (Real Chromium E2E):** Multi-tab sync via `BroadcastChannel` automatically reconciles `storeEpoch` in idle tabs, whereas queueing `Tab 2 restoreCollections` and `Tab 1 saveCollection` concurrently behind a real `navigator.locks` exclusive hold reproduces exact FIFO serialization and `EPOCH_CONFLICT` fail-closed protection in IndexedDB (`tests/e2e/tf-research-03-independent-review-closure-idb.spec.ts`).
+   - **Section 6 Adjacent Catch (`LibraryWorkspace.tsx`):** `LibraryWorkspace::handleApproveAndSave` previously passed stale pre-reconcile `committedGroup` instead of the reconciled `proposalToCommit.payload` and omitted the pre-commit `snapshot` when calling `reviewInbox.registerApprovedCanonicalPlan` for multi-batch Batch 2+. Updated `LibraryWorkspace.tsx` so Batch 2 receipts recover cleanly via exact post-reconcile `ProposedChange.digest`. Other inspected Section 6 paths (`ExtractionWorkspace::handleApproveAndSave`, `filterUncommittedSharedReviewBatches`, `registerApprovedCanonicalPlan`, `recordCanonicalCommitReceipt`, `buildExpectedCanonicalOpSpecs`) were verified clean.
+
+### Additional Files Created & Modified in Independent Review Closure
+- **Created:**
+  - `tests/unit/tf-research-03-independent-review-closure.test.ts` (`14` unit/integration tests across `IC-01`, `IC-02`, `IC-03`, and Section 6)
+  - `tests/e2e/tf-research-03-independent-review-closure-idb.spec.ts` (`2` real Chromium IndexedDB & Web Locks E2E tests for `IC-01` & `IC-03`)
+- **Modified:**
+  - `src/domain/staging-collections.ts`
+  - `src/application/staging-promotion.ts`
+  - `src/adapters/storage/staging-collections-store.ts`
+  - `src/features/exchange/StagingPromotionAndAiPanel.tsx`
+  - `src/features/exchange/StagingCollectionsWorkspace.tsx`
+  - `src/features/library/LibraryWorkspace.tsx`
+  - `tests/unit/tf-research-03-final-corrections.test.ts`
+  - `docs/product-design/tf-research-03-hardening/DELIVERY-REPORT.md`
+  - `docs/product-design/tf-research-03-hardening/FINDINGS-VERIFICATION-LEDGER.md`
+  - `docs/product-design/tf-research-03-hardening/FINAL-CORRECTIONS-AND-REVIEW.md`
+
+### Closure Verification Summary (Executed Locally)
+- `npm run typecheck`: **PASS** (`0` errors)
+- `env -u K_SERVICE -u K_REVISION -u GAE_ENV -u VERCEL -u CLOUD_RUN_JOB -u CLOUD_RUN_EXECUTION npm test`: **PASS** (`138/138` files, `727/727` tests; default Cloud Run env passes `134/138` files / `718/727` tests)
+- `NODE_ENV=production npm run build`: **PASS** (Next.js `16.4.6` Turbopack)
+- `npm run test:gate`: **PARTIAL (`1/4` PASS in Studio container; `package-lock.json` absent per Studio environment)**
+- Real Chromium E2E (closure + adjacent specs): **PASS (`6/6` across 5 specs)**
+

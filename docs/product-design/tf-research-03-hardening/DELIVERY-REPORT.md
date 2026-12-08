@@ -4,19 +4,20 @@
 **Dispatch Authority:**
 - Initial two-block hardening: `docs/product-design/tf-research-03-hardening/IMPLEMENTATION-ROADMAP.md`, `B01-INTEGRITY-AND-CANONICAL-APPLICATION.md`, `B02-AI-SCIENTIFIC-UX-QUALIFICATION.md`
 - Final targeted corrections: `docs/product-design/tf-research-03-hardening/FINAL-CORRECTION-DISPATCH.md` (Owner main-only Google AI Studio pull/push workflow)
+- Independent review closure: `docs/product-design/tf-research-03-hardening/INDEPENDENT-REVIEW-CLOSURE-DISPATCH.md` (`IC-01` / `FC-R01`, `IC-02` / `FC-R03`, `IC-03` / `FC-R02`, Section 6 adjacent shared-contract review)
 
 **Baselines & Historical Runs:**
 - Pre-dispatch qualified `main`: `3ee492d742a5658612d0e0e4a937befb61b6df80` (tree `f56847b80a83e8235e413c744b43f7bdf168151f`, native run `48055657339` green)
 - Published B01/B02 `main`: `209684a189195fc90fce4d39baaa0bdd98c23ddc` (tree `cdd6b976b1a6096bf5a1389364d8076c0fdcd444`), native runs `48079853431` and `48120204353` **FAILED** (`707/707` unit tests passed; `108/111` E2E passed; `3` E2E failures `N01`–`N03`)
 
 **Separate Statuses (Strict Gate Distinction):**
-- **STUDIO IMPLEMENTED & LOCALLY VERIFIED:** `YES` — `N01`–`N03` and Tasks `A`–`F` implemented and locally verified in Google AI Studio (`/app/applet`).
+- **STUDIO IMPLEMENTED & LOCALLY VERIFIED:** `YES` — `N01`–`N03`, Tasks `A`–`F`, and Independent Review Closure (`IC-01`–`IC-03` + Section 6 adjacent review) implemented and locally verified in Google AI Studio (`/app/applet`).
 - **SOURCE PUBLISHED (`main`):** `PENDING OWNER SYNC` — Owner performs manual sync to `main` from Google AI Studio; Studio has no `.git` remote access.
 - **NATIVE CI QUALIFIED:** `PENDING` — Requires exact-head automatic GitHub Actions run (`.github/workflows/termforge-native-qualification.yml`) against authoritative `package-lock.json` after Owner syncs to `main`.
 - **LIVE PROVIDER VERIFIED:** `NOT RUN / SEPARATE` — No live external AI API calls or paid requests were executed.
 - **OWNER ACCEPTED:** `PENDING` — Requires explicit Owner acceptance after native CI qualification.
 
-> **Report Reconstruction Notice (Task F):** An earlier version of this report and ledger written during the initial B01/B02 pass contained unverified/nonexistent file paths, mis-mapped `SYN-F01`–`SYN-F25` descriptions, and container-only `/tmp/b01-checkpoint` / `/tmp/b02-checkpoint` SHA-256 hashes. Those historical `/tmp` checkpoint manifests are not available in this workspace and are **not** independent proof of file contents. This report and `FINDINGS-VERIFICATION-LEDGER.md` have been fully reconstructed exclusively from actual inspected source files on disk and actual executed verification runs.
+> **Report Reconstruction Notice (Task F):** An earlier version of this report and ledger written during the initial B01/B02 pass contained unverified/nonexistent file paths, mis-mapped `SYN-F01`–`SYN-F25` descriptions, and container-only `/tmp/b01-checkpoint` / `/tmp/b02-checkpoint` SHA-256 hashes. Those historical `/tmp` checkpoint manifests are not available in this workspace and are **not** independent proof of file contents. This report and `FINDINGS-VERIFICATION-LEDGER.md` have been reconstructed exclusively from actual inspected source files on disk and actual executed verification runs.
 
 ---
 
@@ -35,7 +36,7 @@
 3. **`N03` — Staging Field Decision Semantics (`reject` vs `keep-original` vs `exclude` vs `defer`):**
    - **Root cause:** `resolveHumanSelectedFieldValue` in `src/application/staging-promotion.ts` treated `'reject'` as falling back to `workingValue`, causing a rejected abbreviation (`STA`) to remain in Layer 5 and be promoted instead of showing `'—'` and excluding the field.
    - **Correction:** Added explicit `'keep-original'` to `HumanFieldDecisionKind` (`src/domain/shared-terminology-review.ts`, `src/adapters/storage/review-inbox-store.ts`, `src/features/exchange/staging-collections-i18n.ts`, `src/features/library/SavedLexiconAiReviewPanel.tsx`, `src/features/exchange/StagingCollectionsWorkspace.tsx`). In `resolveHumanSelectedFieldValue` (`src/application/staging-promotion.ts`), `'reject'`, `'exclude'`, and `'defer'` all return `null` (omitting the field from Layer 5 and canonical promotion while leaving immutable Layer 1 `originalValues` untouched), whereas explicit `'keep-original'` retains the working value.
-   - **Verification:** `tests/unit/tf-ai-01-g05-staging-review-promotion.test.ts`, `tests/unit/tf-research-03-final-corrections.test.ts`, and `tests/e2e/tf-ai-01-g05-staging-review-promotion-idb.spec.ts` (`11.6s`) **PASS**.
+   - **Verification:** `tests/unit/tf-ai-01-g05-staging-review-promotion.test.ts`, `tests/unit/tf-research-03-final-corrections.test.ts`, and `tests/e2e/tf-ai-01-g05-staging-review-promotion-idb.spec.ts` (`32.4s` on closure run) **PASS**.
 
 ---
 
@@ -70,15 +71,30 @@
 
 ---
 
-## 3. Actual Verification Results (Executed Locally in Google AI Studio)
+## 2A. Independent Review Closure (`IC-01`–`IC-03` & Section 6 Adjacent Shared-Contract Review)
+
+1. **`IC-01` / `FC-R01` (High) — Independent Canonical Attribution for Crash Recovery & Receipt Writing:**
+   - **Closure fix (`src/application/staging-promotion.ts`, `src/domain/staging-collections.ts`, `src/adapters/storage/staging-collections-store.ts`, `src/features/exchange/StagingPromotionAndAiPanel.tsx`, `src/features/exchange/StagingCollectionsWorkspace.tsx`):** Added `verifyAndDeriveCanonicalStagingBatchAttribution` and `isExistingStagingReceiptFullyVerified`. Recovery and receipt writing now prove exact `row -> operation -> target/field` attribution from independent canonical audit + snapshot evidence (`audit.recordIds` parity for `createConcept`, `addExpression`, `updateConceptMetadata`, and `recordCurationDecision` homonym override; concept/expression field & subject parity; non-empty valid `rowOutcomes`). Tampered `rowOutcomes` or tampered `expectedOps[].rowId` fail closed cleanly (`ambiguousCommittedBatchIds`, explicit warning banner in `StagingCollectionsWorkspace`) while preserving canonical history and partial recovery of independently provable rows; ambiguous committed batches never auto-replay. `recordStagingPromotionBatchReceiptOnCollection` and `validateAndBuildAllowlistedCollection` reject duplicate/foreign `promotedRowIds`, invalid `rowOutcomes`, and malformed manifests.
+2. **`IC-02` / `FC-R03` (High) — Final Post-Reconcile `ProposedChange.digest` Consent & Unlocked Batch Confirmation:**
+   - **Closure fix (`src/application/staging-promotion.ts`):** `executeStagingPromotionPlan` enforces exact final `proposal.digest === approvedBatchEntry.batchPayloadDigest` after `reconcileSharedReviewBatchAgainstSnapshot`. When canonical state evolved and a reconciled proposal differs cleanly, execution supports explicit unlocked `confirmBatchApproval` of that exact final `ProposedChange` (with cooperative lock released before UI confirmation and re-acquired + re-validated after). Pre-commit recovery manifests are written per batch only AFTER exact final proposal digest approval, predecessor batches are verified in canonical audit before subsequent batches proceed, and mid-batch `storeEpoch` drift fails closed.
+3. **`IC-03` / `FC-R02` (Medium) — Global Cooperative Lock Serialization for `restoreCollections` & Authoritative `storeEpoch` Hygiene:**
+   - **Closure fix (`src/adapters/storage/staging-collections-store.ts`, `src/features/exchange/StagingCollectionsWorkspace.tsx`):** Added optional `coordinationLockHeld?: boolean` to `StagingCollectionsStorePort` and wrapped `DexieStagingCollectionsStore.restoreCollections` + `InMemoryStagingCollectionsStore` write operations in `runUnderLock` (`buildStagingGlobalLockKey`), keeping input/quota validation outside the lock and eliminating lock-reentry deadlocks via `coordinationLockHeld`. Removed blind external `storeEpochRef.current = res.data.meta.storeEpoch` adoption in `readAuthoritativeStagingStateForPromotion`, returning self-generated `storeEpoch` verified inside IndexedDB CAS writes.
+4. **Section 6 Bounded Adjacent Shared-Contract Review:**
+   - **Fix applied (`src/features/library/LibraryWorkspace.tsx`):** Fixed `handleApproveAndSave` so reconciled Batch 2 proposals register their exact final `proposalToCommit.payload` and pre-commit `snapshot` via `reviewInbox.registerApprovedCanonicalPlan` before `applyChange`.
+   - **Verified clean (no defect found):** `ExtractionWorkspace::handleApproveAndSave` (re-opens updated `openProposal` for separate human approval after reconciliation), `filterUncommittedSharedReviewBatches`, `registerApprovedCanonicalPlan`, `recordCanonicalCommitReceipt`, and `buildExpectedCanonicalOpSpecs`.
+5. **Preserved Deferrals (Per Dispatch §7):** `SC-01`, `SC-02`, `UI-01`, `AX-01`, `MA-01`, and `AiReviewPanel` `M01`–`M06` modularization remain untouched on hold.
+
+---
+
+## 3. Actual Verification Results (Executed Locally in Google AI Studio After Closure Changes)
 
 | Check | Exact Command | Outcome | Notes / Limitations |
 |---|---|---|---|
 | TypeScript Typecheck | `npm run typecheck` | **PASS** | `0` errors across all `src/` and `tests/` files. |
 | Dependency Gate | `npm run test:gate` | **PARTIAL (`1/4` PASS in Studio)** | Subtest 4 (direct package entry points resolve) **PASS**. Subtests 1–3 fail with `authoritative package-lock.json is missing` because the AI Studio container omits `package-lock.json`. Per contract, `package.json` was untouched and `package-lock.json` was NOT regenerated. Full `4/4` gate runs in native GitHub Actions CI. |
-| Full Unit Test Suite | `env -u K_SERVICE -u K_REVISION -u GAE_ENV -u VERCEL -u CLOUD_RUN_JOB -u CLOUD_RUN_EXECUTION npx vitest run --maxWorkers=1` | **PASS** | **`137/137` files, `713/713` tests PASS** (includes `6` new comprehensive regression tests in `tests/unit/tf-research-03-final-corrections.test.ts` and `9` tests in `tests/unit/tf-research-03-b02-ai-scientific-ux.test.ts`). Cloud Run env vars were unset so local loopback SIWC unit tests run without modifying `isLocalSiwcRuntimeAvailable()`; `--maxWorkers=1` avoided 5s CPU-contention timeout on the 5,000-expression benchmark in `tests/unit/block01-synthetic-evaluation.test.ts`. |
+| Full Unit Test Suite | `env -u K_SERVICE -u K_REVISION -u GAE_ENV -u VERCEL -u CLOUD_RUN_JOB -u CLOUD_RUN_EXECUTION npm test` | **PASS** | **`138/138` files, `727/727` tests PASS** (includes `14` new closure tests in `tests/unit/tf-research-03-independent-review-closure.test.ts`, `6` tests in `tests/unit/tf-research-03-final-corrections.test.ts`, and `9` tests in `tests/unit/tf-research-03-b02-ai-scientific-ux.test.ts`). Cloud Run env vars were unset so local loopback SIWC unit tests run without modifying `isLocalSiwcRuntimeAvailable()`; default container `npm test` passes `134/138` files (`718/727` tests), failing only the `4` SIWC loopback tests that require non-Cloud-Run runtime. |
 | Production Build | `NODE_ENV=production npm run build` | **PASS** | Next.js `16.4.6` (Turbopack) compiled cleanly (`0` TypeScript errors, `17/17` static pages + all API routes generated). |
-| Real Chromium E2E — N01–N03 & Adjacent Flows | `npx playwright test` against `NODE_ENV=production next start` using pre-installed headless Chromium (`/ms-playwright/chromium_headless_shell-1247/...`) | **PASS (`17/17`)** | All `3` previously failing native CI specs **PASS**: `library-storage.spec.ts` (`N01`), `shell.spec.ts` (`N02`), `tf-ai-01-g05-staging-review-promotion-idb.spec.ts` (`N03` + Task B). Also verified **PASS**: `backup-selection-race.spec.ts`, `export-recovery-ui.spec.ts`, `restore.spec.ts`, `tf-ai-01-g01-discover-journey.spec.ts`, `tf-ai-01-g03-integrated-review-and-idb.spec.ts`, `tf-ai-01-g04-staging-collections-idb.spec.ts`, `block02-active-storage.spec.ts`, `block02-physical-migration.spec.ts`, `fc09-data-operations.spec.ts`, `hub-navigation.spec.ts`, `uxp01-shell.spec.ts` (`3`), `s2-performance.spec.ts`. Full `111`-test native E2E matrix + `npm audit` + lock integrity run in GitHub Actions after Owner sync. |
+| Real Chromium E2E — Closure & Adjacent Storage/Inbox Specs | `npx playwright test --config=/tmp/pw-closure.config.mjs` (temporary `/tmp` config targeting pre-installed `/ms-playwright/chromium_headless_shell-1247/...` against `http://127.0.0.1:3000`; deleted on completion; `playwright.config.ts` untouched) | **PASS (`6/6` across 5 specs)** | Verified **PASS**: `tests/e2e/tf-research-03-independent-review-closure-idb.spec.ts` (`2/2`: IC-01 durable close/reopen crash recovery & tamper rejection `29.8s`; IC-03 2-tab real Web Locks + IndexedDB `restoreCollections` vs stale `saveCollection` contention `11.8s`), `tf-ai-01-g04-staging-collections-idb.spec.ts` (`51.4s`), `tf-ai-01-g05-staging-review-promotion-idb.spec.ts` (`32.4s`), `tf-ai-01-g03-integrated-review-and-idb.spec.ts` (`27.4s`), `multibatch-persistence.spec.ts` (`4.6s`). Previously verified prior to closure: `N01` (`library-storage.spec.ts`), `N02` (`shell.spec.ts`), and `15` other E2E tests (`17/17`). Full `111+`-test native E2E matrix + `npm audit` + lock integrity run in GitHub Actions after Owner sync. |
 
 ---
 
@@ -89,3 +105,4 @@
 - **`G5` (Scientific evaluation):** `NOT ESTABLISHED`.
 - **`G6` (Release readiness):** `NOT APPROVED`.
 - **R4 / New Features / Dependencies:** Not started; `package.json` 16 pinned direct dependencies unchanged.
+

@@ -1310,6 +1310,42 @@ export async function recordStagingPromotionBatchReceiptOnCollection(params: {
   readonly nowIso?: string;
 }): Promise<StagingCollectionRecord> {
   const nowIso = params.nowIso ?? params.receipt.committedAtIso;
+  const collectionRowIds = new Set(params.collection.rows.map((r) => r.rowId));
+  const promotedRowIdSet = new Set<string>();
+  for (const rowId of params.receipt.promotedRowIds) {
+    if (promotedRowIdSet.has(rowId)) {
+      throw new Error(
+        `Promotion receipt "${params.receipt.batchId}" contains duplicate promotedRowId "${rowId}".`,
+      );
+    }
+    if (!collectionRowIds.has(rowId)) {
+      throw new Error(
+        `Promotion receipt "${params.receipt.batchId}" references foreign rowId "${rowId}" not present in collection "${params.collection.collectionId}".`,
+      );
+    }
+    promotedRowIdSet.add(rowId);
+  }
+  for (const [rowId, outcome] of params.rowOutcomes.entries()) {
+    if (!collectionRowIds.has(rowId)) {
+      throw new Error(
+        `Promotion rowOutcome references foreign rowId "${rowId}" not present in collection "${params.collection.collectionId}".`,
+      );
+    }
+    if (!promotedRowIdSet.has(rowId)) {
+      throw new Error(
+        `Promotion rowOutcome for "${rowId}" is not listed in receipt "${params.receipt.batchId}" promotedRowIds.`,
+      );
+    }
+    if (
+      (outcome.status !== 'promoted-new' && outcome.status !== 'promoted-enriched') ||
+      !outcome.conceptId
+    ) {
+      throw new Error(
+        `Promotion rowOutcome for "${rowId}" must have status "promoted-new" or "promoted-enriched" and a non-empty conceptId.`,
+      );
+    }
+  }
+
   const existingReceipts = params.collection.promotionReceipts ?? [];
   const alreadyRecorded = existingReceipts.some(
     (r) => r.batchId === params.receipt.batchId,

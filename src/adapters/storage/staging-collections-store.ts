@@ -132,6 +132,7 @@ export interface StagingCollectionsStorePort {
     readonly collections: readonly StagingCollectionRecord[];
     readonly mode: 'merge-by-id' | 'replace-all';
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly storeEpoch: number;
@@ -1174,6 +1175,7 @@ export function validateAndBuildAllowlistedCollection(
       };
     }
     const parsed: StagingExpectedCanonicalOpSpec[] = [];
+    const seenOpIds = new Set<string>();
     for (const rawOp of rawList) {
       if (!rawOp || typeof rawOp !== 'object' || Array.isArray(rawOp)) {
         return {
@@ -1197,6 +1199,14 @@ export function validateAndBuildAllowlistedCollection(
           errorMessage: `${contextLabel} expectedOps entry has invalid opId, kind, or recordIds.`,
         };
       }
+      if (seenOpIds.has(o.opId)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `${contextLabel} expectedOps contains duplicate opId "${o.opId}".`,
+        };
+      }
+      seenOpIds.add(o.opId);
       if (o.rowId !== undefined && !isNonEmptyString(o.rowId, 160)) {
         return {
           ok: false,
@@ -1257,6 +1267,7 @@ export function validateAndBuildAllowlistedCollection(
     };
 
     const parsedReceipts: StagingPromotionBatchReceipt[] = [];
+    const seenReceiptBatchIds = new Set<string>();
     for (const rawReceipt of obj.promotionReceipts) {
       if (!rawReceipt || typeof rawReceipt !== 'object' || Array.isArray(rawReceipt)) {
         return {
@@ -1284,16 +1295,48 @@ export function validateAndBuildAllowlistedCollection(
           errorMessage: 'Promotion receipt has invalid run/batch/revision metadata.',
         };
       }
+      if (seenReceiptBatchIds.has(rObj.batchId)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Promotion receipts contain duplicate batchId "${rObj.batchId}".`,
+        };
+      }
+      seenReceiptBatchIds.add(rObj.batchId);
       const opIdsRes = validateIdList(rObj.opIds, 'opIds', 250);
       if (!opIdsRes.ok) return opIdsRes;
+      if (new Set(opIdsRes.data).size !== opIdsRes.data.length) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Promotion receipt "${rObj.batchId}" contains duplicate opIds.`,
+        };
+      }
       let expectedOps: StagingExpectedCanonicalOpSpec[] | undefined;
       if (rObj.expectedOps !== undefined) {
         const expectedOpsRes = validateExpectedOpsList(rObj.expectedOps, 'Promotion receipt');
         if (!expectedOpsRes.ok) return expectedOpsRes;
         expectedOps = expectedOpsRes.data;
+        if (
+          expectedOps.length !== opIdsRes.data.length ||
+          expectedOps.some((spec, idx) => spec.opId !== opIdsRes.data[idx])
+        ) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `Promotion receipt "${rObj.batchId}" expectedOps does not match opIds.`,
+          };
+        }
       }
       const rowIdsRes = validateIdList(rObj.promotedRowIds, 'promotedRowIds', STAGING_LIMITS.maxRowsPerCollection);
       if (!rowIdsRes.ok) return rowIdsRes;
+      if (new Set(rowIdsRes.data).size !== rowIdsRes.data.length) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `Promotion receipt "${rObj.batchId}" contains duplicate promotedRowIds.`,
+        };
+      }
       const createdIdsRes = validateIdList(rObj.createdConceptIds, 'createdConceptIds', 250);
       if (!createdIdsRes.ok) return createdIdsRes;
       const updatedIdsRes = validateIdList(rObj.updatedConceptIds, 'updatedConceptIds', 250);
@@ -1401,6 +1444,7 @@ export function validateAndBuildAllowlistedCollection(
     };
 
     const parsedBatches: StagingPendingPromotionBatchSpec[] = [];
+    const seenManifestBatchIds = new Set<string>();
     for (const rawBatch of mObj.batches) {
       if (!rawBatch || typeof rawBatch !== 'object' || Array.isArray(rawBatch)) {
         return {
@@ -1429,8 +1473,23 @@ export function validateAndBuildAllowlistedCollection(
           errorMessage: 'pendingPromotionManifest batch spec is invalid.',
         };
       }
+      if (seenManifestBatchIds.has(bObj.batchId)) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `pendingPromotionManifest contains duplicate batchId "${bObj.batchId}".`,
+        };
+      }
+      seenManifestBatchIds.add(bObj.batchId);
       const opIdsRes = validateManifestIdList(bObj.opIds, 'opIds', 250);
       if (!opIdsRes.ok) return opIdsRes;
+      if (opIdsRes.data.length === 0 || new Set(opIdsRes.data).size !== opIdsRes.data.length) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `pendingPromotionManifest batch "${bObj.batchId}" opIds must be non-empty and unique.`,
+        };
+      }
       let expectedOps: StagingExpectedCanonicalOpSpec[] | undefined;
       if (bObj.expectedOps !== undefined) {
         const expectedOpsRes = validateExpectedOpsList(
@@ -1439,6 +1498,16 @@ export function validateAndBuildAllowlistedCollection(
         );
         if (!expectedOpsRes.ok) return expectedOpsRes;
         expectedOps = expectedOpsRes.data;
+        if (
+          expectedOps.length !== opIdsRes.data.length ||
+          expectedOps.some((spec, idx) => spec.opId !== opIdsRes.data[idx])
+        ) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `pendingPromotionManifest batch "${bObj.batchId}" expectedOps must match opIds.`,
+          };
+        }
       }
       const rowIdsRes = validateManifestIdList(
         bObj.promotedRowIds,
@@ -1446,12 +1515,42 @@ export function validateAndBuildAllowlistedCollection(
         STAGING_LIMITS.maxRowsPerCollection,
       );
       if (!rowIdsRes.ok) return rowIdsRes;
+      const seenBatchPromotedRowIds = new Set<string>();
+      for (const rid of rowIdsRes.data) {
+        if (seenBatchPromotedRowIds.has(rid)) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `pendingPromotionManifest batch "${bObj.batchId}" contains duplicate promotedRowId "${rid}".`,
+          };
+        }
+        if (!seenRowIds.has(rid)) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `pendingPromotionManifest batch "${bObj.batchId}" references unknown promotedRowId "${rid}".`,
+          };
+        }
+        seenBatchPromotedRowIds.add(rid);
+      }
+      if (expectedOps) {
+        for (const spec of expectedOps) {
+          if (spec.rowId !== undefined && (!seenRowIds.has(spec.rowId) || !seenBatchPromotedRowIds.has(spec.rowId))) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: `pendingPromotionManifest batch "${bObj.batchId}" expectedOps references unknown or out-of-list rowId "${spec.rowId}".`,
+            };
+          }
+        }
+      }
       const createdIdsRes = validateManifestIdList(bObj.createdConceptIds, 'createdConceptIds', 250);
       if (!createdIdsRes.ok) return createdIdsRes;
       const updatedIdsRes = validateManifestIdList(bObj.updatedConceptIds, 'updatedConceptIds', 250);
       if (!updatedIdsRes.ok) return updatedIdsRes;
 
       const parsedRowOutcomes: StagingPendingPromotionRowOutcomeSpec[] = [];
+      const seenOutcomeRowIds = new Set<string>();
       for (const rawRo of bObj.rowOutcomes) {
         if (!rawRo || typeof rawRo !== 'object' || Array.isArray(rawRo)) {
           return {
@@ -1463,21 +1562,42 @@ export function validateAndBuildAllowlistedCollection(
         const roObj = rawRo as Record<string, unknown>;
         if (
           !isNonEmptyString(roObj.rowId, 160) ||
-          typeof roObj.status !== 'string' ||
-          !VALID_PROMOTION_STATUSES.has(roObj.status as StagingRowPromotionStatus) ||
-          (roObj.conceptId !== null && !isNonEmptyString(roObj.conceptId, 160))
+          (roObj.status !== 'promoted-new' && roObj.status !== 'promoted-enriched') ||
+          !isNonEmptyString(roObj.conceptId, 160)
         ) {
           return {
             ok: false,
             errorCode: 'VALIDATION_ERROR',
-            errorMessage: 'pendingPromotionManifest rowOutcome has invalid fields.',
+            errorMessage: 'pendingPromotionManifest rowOutcome has invalid rowId, status, or conceptId.',
           };
         }
+        if (seenOutcomeRowIds.has(roObj.rowId)) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `pendingPromotionManifest batch "${bObj.batchId}" contains duplicate rowOutcome for "${roObj.rowId}".`,
+          };
+        }
+        if (!seenRowIds.has(roObj.rowId) || !seenBatchPromotedRowIds.has(roObj.rowId)) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: `pendingPromotionManifest batch "${bObj.batchId}" rowOutcome "${roObj.rowId}" is foreign or outside promotedRowIds.`,
+          };
+        }
+        seenOutcomeRowIds.add(roObj.rowId);
         parsedRowOutcomes.push({
           rowId: roObj.rowId,
-          status: roObj.status as StagingRowPromotionStatus,
-          conceptId: (roObj.conceptId as string | null) ?? null,
+          status: roObj.status,
+          conceptId: roObj.conceptId,
         });
+      }
+      if (parsedRowOutcomes.length !== seenBatchPromotedRowIds.size) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: `pendingPromotionManifest batch "${bObj.batchId}" rowOutcomes count must match promotedRowIds.`,
+        };
       }
 
       parsedBatches.push({
@@ -2664,6 +2784,7 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
     readonly collections: readonly StagingCollectionRecord[];
     readonly mode: 'merge-by-id' | 'replace-all';
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly storeEpoch: number;
@@ -2693,136 +2814,138 @@ export class DexieStagingCollectionsStore implements StagingCollectionsStorePort
       seenIds.add(v.data.collectionId);
       validated.push(v.data);
     }
-    const nowIso = params.nowIso ?? new Date().toISOString();
-    try {
-      const outcome = await this.db.transaction(
-        'rw',
-        this.db.meta,
-        this.db.collections,
-        this.db.rows,
-        async (): Promise<
-          StagingStoreResult<{
-            readonly storeEpoch: number;
-            readonly restoredCount: number;
-            readonly usage: StagingStoreUsageStats;
-          }>
-        > => {
-          const meta = await this.ensureMetaInTx();
-          if (meta.persistenceMode !== 'saved-local-collections') {
-            return {
-              ok: false,
-              errorCode: 'VALIDATION_ERROR',
-              errorMessage: 'Enable local saved collections before restoring into IndexedDB.',
-            };
-          }
-          if (meta.storeEpoch !== params.expectedStoreEpoch) {
-            return {
-              ok: false,
-              errorCode: 'EPOCH_CONFLICT',
-              errorMessage: `Staging store changed in another tab (expected epoch ${params.expectedStoreEpoch}, current ${meta.storeEpoch}).`,
-            };
-          }
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
+      const nowIso = params.nowIso ?? new Date().toISOString();
+      try {
+        const outcome = await this.db.transaction(
+          'rw',
+          this.db.meta,
+          this.db.collections,
+          this.db.rows,
+          async (): Promise<
+            StagingStoreResult<{
+              readonly storeEpoch: number;
+              readonly restoredCount: number;
+              readonly usage: StagingStoreUsageStats;
+            }>
+          > => {
+            const meta = await this.ensureMetaInTx();
+            if (meta.persistenceMode !== 'saved-local-collections') {
+              return {
+                ok: false,
+                errorCode: 'VALIDATION_ERROR',
+                errorMessage: 'Enable local saved collections before restoring into IndexedDB.',
+              };
+            }
+            if (meta.storeEpoch !== params.expectedStoreEpoch) {
+              return {
+                ok: false,
+                errorCode: 'EPOCH_CONFLICT',
+                errorMessage: `Staging store changed in another tab (expected epoch ${params.expectedStoreEpoch}, current ${meta.storeEpoch}).`,
+              };
+            }
 
-          let finalSet: StagingCollectionRecord[];
-          if (params.mode === 'replace-all') {
-            finalSet = validated;
-          } else {
-            const existingHeaders = await this.db.collections.toArray();
-            const existingRows = await this.db.rows.toArray();
-            const incomingIds = new Set(validated.map((c) => c.collectionId));
-            const kept: StagingCollectionRecord[] = [];
-            for (const h of existingHeaders) {
-              if (incomingIds.has(h.collectionId)) continue;
-              kept.push({
-                collectionId: h.collectionId,
-                name: h.name,
-                description: h.description,
-                collectionGeneration: h.collectionGeneration,
-                collectionRevision: h.collectionRevision,
-                contentDigest: h.contentDigest,
-                createdAtIso: h.createdAtIso,
-                updatedAtIso: h.updatedAtIso,
-                sources: h.sources,
-                ...(h.promotionReceipts ? { promotionReceipts: h.promotionReceipts } : {}),
-                ...(h.pendingPromotionManifest
-                  ? { pendingPromotionManifest: h.pendingPromotionManifest }
+            let finalSet: StagingCollectionRecord[];
+            if (params.mode === 'replace-all') {
+              finalSet = validated;
+            } else {
+              const existingHeaders = await this.db.collections.toArray();
+              const existingRows = await this.db.rows.toArray();
+              const incomingIds = new Set(validated.map((c) => c.collectionId));
+              const kept: StagingCollectionRecord[] = [];
+              for (const h of existingHeaders) {
+                if (incomingIds.has(h.collectionId)) continue;
+                kept.push({
+                  collectionId: h.collectionId,
+                  name: h.name,
+                  description: h.description,
+                  collectionGeneration: h.collectionGeneration,
+                  collectionRevision: h.collectionRevision,
+                  contentDigest: h.contentDigest,
+                  createdAtIso: h.createdAtIso,
+                  updatedAtIso: h.updatedAtIso,
+                  sources: h.sources,
+                  ...(h.promotionReceipts ? { promotionReceipts: h.promotionReceipts } : {}),
+                  ...(h.pendingPromotionManifest
+                    ? { pendingPromotionManifest: h.pendingPromotionManifest }
+                    : {}),
+                  rows: existingRows.filter((r) => r.collectionId === h.collectionId).map((r) => r.row),
+                });
+              }
+              finalSet = [...kept, ...validated];
+            }
+
+            const quotaCheck = verifyAggregateStagingQuotas(finalSet);
+            if (!quotaCheck.ok) return quotaCheck;
+
+            if (params.mode === 'replace-all') {
+              await this.db.collections.clear();
+              await this.db.rows.clear();
+            }
+
+            for (const col of validated) {
+              await this.db.rows.where('collectionId').equals(col.collectionId).delete();
+              await this.db.collections.put({
+                collectionId: col.collectionId,
+                name: col.name,
+                description: col.description,
+                collectionGeneration: col.collectionGeneration,
+                collectionRevision: col.collectionRevision,
+                contentDigest: col.contentDigest,
+                createdAtIso: col.createdAtIso,
+                updatedAtIso: nowIso,
+                sources: col.sources,
+                ...(col.promotionReceipts ? { promotionReceipts: col.promotionReceipts } : {}),
+                ...(col.pendingPromotionManifest
+                  ? { pendingPromotionManifest: col.pendingPromotionManifest }
                   : {}),
-                rows: existingRows.filter((r) => r.collectionId === h.collectionId).map((r) => r.row),
+                rowCount: col.rows.length,
               });
+              if (col.rows.length > 0) {
+                await this.db.rows.bulkPut(
+                  col.rows.map((r) => ({
+                    storageRowKey: `${col.collectionId}::${r.rowId}`,
+                    collectionId: col.collectionId,
+                    sourceId: r.sourceId,
+                    rowNumber: r.rowNumber,
+                    row: r,
+                  })),
+                );
+              }
             }
-            finalSet = [...kept, ...validated];
-          }
 
-          const quotaCheck = verifyAggregateStagingQuotas(finalSet);
-          if (!quotaCheck.ok) return quotaCheck;
-
-          if (params.mode === 'replace-all') {
-            await this.db.collections.clear();
-            await this.db.rows.clear();
-          }
-
-          for (const col of validated) {
-            await this.db.rows.where('collectionId').equals(col.collectionId).delete();
-            await this.db.collections.put({
-              collectionId: col.collectionId,
-              name: col.name,
-              description: col.description,
-              collectionGeneration: col.collectionGeneration,
-              collectionRevision: col.collectionRevision,
-              contentDigest: col.contentDigest,
-              createdAtIso: col.createdAtIso,
-              updatedAtIso: nowIso,
-              sources: col.sources,
-              ...(col.promotionReceipts ? { promotionReceipts: col.promotionReceipts } : {}),
-              ...(col.pendingPromotionManifest
-                ? { pendingPromotionManifest: col.pendingPromotionManifest }
-                : {}),
-              rowCount: col.rows.length,
-            });
-            if (col.rows.length > 0) {
-              await this.db.rows.bulkPut(
-                col.rows.map((r) => ({
-                  storageRowKey: `${col.collectionId}::${r.rowId}`,
-                  collectionId: col.collectionId,
-                  sourceId: r.sourceId,
-                  rowNumber: r.rowNumber,
-                  row: r,
-                })),
-              );
-            }
-          }
-
-          const nextEpoch = meta.storeEpoch + 1;
-          await this.db.meta.put({
-            ...meta,
-            storeEpoch: nextEpoch,
-            updatedAtIso: nowIso,
-          });
-          return {
-            ok: true,
-            data: {
+            const nextEpoch = meta.storeEpoch + 1;
+            await this.db.meta.put({
+              ...meta,
               storeEpoch: nextEpoch,
-              restoredCount: validated.length,
-              usage: quotaCheck.data,
-            },
-          };
-        },
-      );
-      if (outcome.ok) {
-        this.emitSync({
-          kind: 'restored',
-          storeEpoch: outcome.data.storeEpoch,
-        });
+              updatedAtIso: nowIso,
+            });
+            return {
+              ok: true,
+              data: {
+                storeEpoch: nextEpoch,
+                restoredCount: validated.length,
+                usage: quotaCheck.data,
+              },
+            };
+          },
+        );
+        if (outcome.ok) {
+          this.emitSync({
+            kind: 'restored',
+            storeEpoch: outcome.data.storeEpoch,
+          });
+        }
+        return outcome;
+      } catch (err) {
+        return {
+          ok: false,
+          errorCode: 'STORAGE_UNAVAILABLE',
+          errorMessage:
+            err instanceof Error ? err.message : 'Unable to restore staging collections.',
+        };
       }
-      return outcome;
-    } catch (err) {
-      return {
-        ok: false,
-        errorCode: 'STORAGE_UNAVAILABLE',
-        errorMessage:
-          err instanceof Error ? err.message : 'Unable to restore staging collections.',
-      };
-    }
+    });
   }
 }
 
@@ -2904,6 +3027,7 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
     readonly expectedStoreEpoch?: number;
     readonly expectedPersistenceMode?: StagingPersistenceMode;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<StagingStoreResult<StagingStoreMeta>> {
     if (!VALID_MODES.has(params.mode)) {
       return {
@@ -2912,48 +3036,58 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
         errorMessage: `Unsupported mode "${String(params.mode)}".`,
       };
     }
-    if (
-      params.expectedStoreEpoch !== undefined &&
-      this.meta.storeEpoch !== params.expectedStoreEpoch
-    ) {
-      return {
-        ok: false,
-        errorCode: 'EPOCH_CONFLICT',
-        errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
+      if (
+        params.expectedStoreEpoch !== undefined &&
+        this.meta.storeEpoch !== params.expectedStoreEpoch
+      ) {
+        return {
+          ok: false,
+          errorCode: 'EPOCH_CONFLICT',
+          errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+        };
+      }
+      if (
+        params.expectedPersistenceMode !== undefined &&
+        this.meta.persistenceMode !== params.expectedPersistenceMode
+      ) {
+        return {
+          ok: false,
+          errorCode: 'EPOCH_CONFLICT',
+          errorMessage: `Expected persistence mode ${params.expectedPersistenceMode}, found ${this.meta.persistenceMode}.`,
+        };
+      }
+      if (params.mode === 'ram-only') {
+        this.storedCollections.clear();
+      }
+      this.meta = {
+        key: 'staging-store-meta',
+        schemaVersion: STAGING_SCHEMA_VERSION,
+        persistenceMode: params.mode,
+        storeEpoch: this.meta.storeEpoch + 1,
+        updatedAtIso: params.nowIso ?? new Date().toISOString(),
       };
-    }
-    if (
-      params.expectedPersistenceMode !== undefined &&
-      this.meta.persistenceMode !== params.expectedPersistenceMode
-    ) {
-      return {
-        ok: false,
-        errorCode: 'EPOCH_CONFLICT',
-        errorMessage: `Expected persistence mode ${params.expectedPersistenceMode}, found ${this.meta.persistenceMode}.`,
-      };
-    }
-    if (params.mode === 'ram-only') {
-      this.storedCollections.clear();
-    }
-    this.meta = {
-      key: 'staging-store-meta',
-      schemaVersion: STAGING_SCHEMA_VERSION,
-      persistenceMode: params.mode,
-      storeEpoch: this.meta.storeEpoch + 1,
-      updatedAtIso: params.nowIso ?? new Date().toISOString(),
-    };
-    this.broadcast({
-      kind: 'mode-changed',
-      persistenceMode: this.meta.persistenceMode,
-      storeEpoch: this.meta.storeEpoch,
+      this.broadcast({
+        kind: 'mode-changed',
+        persistenceMode: this.meta.persistenceMode,
+        storeEpoch: this.meta.storeEpoch,
+      });
+      return { ok: true, data: this.meta };
     });
-    return { ok: true, data: this.meta };
   }
 
   private readonly lockKey = buildStagingGlobalLockKey(`in-memory-${Math.random().toString(36).slice(2, 10)}`);
 
   withCoordinationLock<T>(fn: () => Promise<T>): Promise<T> {
     return withStagingCoordinationLock(this.lockKey, fn);
+  }
+
+  private async runUnderLock<T>(
+    coordinationLockHeld: boolean | undefined,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    if (coordinationLockHeld) return await fn();
+    return await withStagingCoordinationLock(this.lockKey, fn);
   }
 
   async enableSavedModeWithCollections(params: {
@@ -2968,26 +3102,6 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
       readonly usage: StagingStoreUsageStats;
     }>
   > {
-    if (
-      params.expectedStoreEpoch !== undefined &&
-      this.meta.storeEpoch !== params.expectedStoreEpoch
-    ) {
-      return {
-        ok: false,
-        errorCode: 'EPOCH_CONFLICT',
-        errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
-      };
-    }
-    if (
-      params.expectedPersistenceMode !== undefined &&
-      this.meta.persistenceMode !== params.expectedPersistenceMode
-    ) {
-      return {
-        ok: false,
-        errorCode: 'EPOCH_CONFLICT',
-        errorMessage: `Expected persistence mode ${params.expectedPersistenceMode}, found ${this.meta.persistenceMode}.`,
-      };
-    }
     const validated: StagingCollectionRecord[] = [];
     const seenIds = new Set<string>();
     for (const raw of params.collections) {
@@ -3007,23 +3121,46 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
     const quota = verifyAggregateStagingQuotas(validated);
     if (!quota.ok) return quota;
 
-    this.storedCollections.clear();
-    for (const col of validated) {
-      this.storedCollections.set(col.collectionId, col);
-    }
-    this.meta = {
-      key: 'staging-store-meta',
-      schemaVersion: STAGING_SCHEMA_VERSION,
-      persistenceMode: 'saved-local-collections',
-      storeEpoch: this.meta.storeEpoch + 1,
-      updatedAtIso: params.nowIso ?? new Date().toISOString(),
-    };
-    this.broadcast({
-      kind: 'mode-changed',
-      persistenceMode: this.meta.persistenceMode,
-      storeEpoch: this.meta.storeEpoch,
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
+      if (
+        params.expectedStoreEpoch !== undefined &&
+        this.meta.storeEpoch !== params.expectedStoreEpoch
+      ) {
+        return {
+          ok: false,
+          errorCode: 'EPOCH_CONFLICT',
+          errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+        };
+      }
+      if (
+        params.expectedPersistenceMode !== undefined &&
+        this.meta.persistenceMode !== params.expectedPersistenceMode
+      ) {
+        return {
+          ok: false,
+          errorCode: 'EPOCH_CONFLICT',
+          errorMessage: `Expected persistence mode ${params.expectedPersistenceMode}, found ${this.meta.persistenceMode}.`,
+        };
+      }
+
+      this.storedCollections.clear();
+      for (const col of validated) {
+        this.storedCollections.set(col.collectionId, col);
+      }
+      this.meta = {
+        key: 'staging-store-meta',
+        schemaVersion: STAGING_SCHEMA_VERSION,
+        persistenceMode: 'saved-local-collections',
+        storeEpoch: this.meta.storeEpoch + 1,
+        updatedAtIso: params.nowIso ?? new Date().toISOString(),
+      };
+      this.broadcast({
+        kind: 'mode-changed',
+        persistenceMode: this.meta.persistenceMode,
+        storeEpoch: this.meta.storeEpoch,
+      });
+      return { ok: true, data: { meta: this.meta, usage: quota.data } };
     });
-    return { ok: true, data: { meta: this.meta, usage: quota.data } };
   }
 
   async saveCollection(params: {
@@ -3033,6 +3170,7 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
     readonly writeMode?: StagingSaveWriteMode;
     readonly collection: StagingCollectionRecord;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly storeEpoch: number;
@@ -3056,129 +3194,139 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
       };
     }
 
-    if (this.meta.persistenceMode !== 'saved-local-collections') {
-      return {
-        ok: false,
-        errorCode: 'VALIDATION_ERROR',
-        errorMessage: 'Staging store is in RAM-only mode.',
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
+      if (this.meta.persistenceMode !== 'saved-local-collections') {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'Staging store is in RAM-only mode.',
+        };
+      }
+      if (this.meta.storeEpoch !== params.expectedStoreEpoch) {
+        return {
+          ok: false,
+          errorCode: 'EPOCH_CONFLICT',
+          errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+        };
+      }
+
+      const existing = this.storedCollections.get(col.collectionId) as
+        | StagingCollectionRecord
+        | undefined;
+
+      if (resolvedWriteMode === 'create-only') {
+        if (existing) {
+          return {
+            ok: false,
+            errorCode: 'REVISION_CONFLICT',
+            errorMessage: `Collection "${col.name}" (${col.collectionId}) already exists (rev ${existing.collectionRevision}).`,
+          };
+        }
+      } else {
+        if (!existing) {
+          return {
+            ok: false,
+            errorCode: 'NOT_FOUND',
+            errorMessage: `Collection "${col.name}" (${col.collectionId}) no longer exists in storage and cannot be resurrected.`,
+          };
+        }
+        const expectedGen = params.expectedCollectionGeneration ?? col.collectionGeneration;
+        if (existing.collectionGeneration !== expectedGen) {
+          return {
+            ok: false,
+            errorCode: 'REVISION_CONFLICT',
+            errorMessage: `Collection "${col.name}" generation mismatch (expected ${expectedGen}, found ${existing.collectionGeneration}).`,
+          };
+        }
+        if (existing.collectionRevision !== params.expectedCollectionRevision) {
+          return {
+            ok: false,
+            errorCode: 'REVISION_CONFLICT',
+            errorMessage: `Expected collection revision ${params.expectedCollectionRevision}, found ${existing.collectionRevision}.`,
+          };
+        }
+      }
+
+      const nextList: StagingCollectionRecord[] = [];
+      for (const [k, raw] of this.storedCollections.entries()) {
+        if (k === col.collectionId) continue;
+        const v = validateAndBuildAllowlistedCollection(raw);
+        if (v.ok) nextList.push(v.data);
+      }
+      nextList.push(col);
+      const quota = verifyAggregateStagingQuotas(nextList);
+      if (!quota.ok) return quota;
+
+      const updatedCol: StagingCollectionRecord = {
+        ...col,
+        updatedAtIso: params.nowIso ?? col.updatedAtIso,
       };
-    }
-    if (this.meta.storeEpoch !== params.expectedStoreEpoch) {
-      return {
-        ok: false,
-        errorCode: 'EPOCH_CONFLICT',
-        errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+      this.storedCollections.set(col.collectionId, updatedCol);
+      this.meta = {
+        ...this.meta,
+        storeEpoch: this.meta.storeEpoch + 1,
+        updatedAtIso: params.nowIso ?? new Date().toISOString(),
       };
-    }
-
-    const existing = this.storedCollections.get(col.collectionId) as
-      | StagingCollectionRecord
-      | undefined;
-
-    if (resolvedWriteMode === 'create-only') {
-      if (existing) {
-        return {
-          ok: false,
-          errorCode: 'REVISION_CONFLICT',
-          errorMessage: `Collection "${col.name}" (${col.collectionId}) already exists (rev ${existing.collectionRevision}).`,
-        };
-      }
-    } else {
-      if (!existing) {
-        return {
-          ok: false,
-          errorCode: 'NOT_FOUND',
-          errorMessage: `Collection "${col.name}" (${col.collectionId}) no longer exists in storage and cannot be resurrected.`,
-        };
-      }
-      const expectedGen = params.expectedCollectionGeneration ?? col.collectionGeneration;
-      if (existing.collectionGeneration !== expectedGen) {
-        return {
-          ok: false,
-          errorCode: 'REVISION_CONFLICT',
-          errorMessage: `Collection "${col.name}" generation mismatch (expected ${expectedGen}, found ${existing.collectionGeneration}).`,
-        };
-      }
-      if (existing.collectionRevision !== params.expectedCollectionRevision) {
-        return {
-          ok: false,
-          errorCode: 'REVISION_CONFLICT',
-          errorMessage: `Expected collection revision ${params.expectedCollectionRevision}, found ${existing.collectionRevision}.`,
-        };
-      }
-    }
-
-    const nextList: StagingCollectionRecord[] = [];
-    for (const [k, raw] of this.storedCollections.entries()) {
-      if (k === col.collectionId) continue;
-      const v = validateAndBuildAllowlistedCollection(raw);
-      if (v.ok) nextList.push(v.data);
-    }
-    nextList.push(col);
-    const quota = verifyAggregateStagingQuotas(nextList);
-    if (!quota.ok) return quota;
-
-    const updatedCol: StagingCollectionRecord = {
-      ...col,
-      updatedAtIso: params.nowIso ?? col.updatedAtIso,
-    };
-    this.storedCollections.set(col.collectionId, updatedCol);
-    this.meta = {
-      ...this.meta,
-      storeEpoch: this.meta.storeEpoch + 1,
-      updatedAtIso: params.nowIso ?? new Date().toISOString(),
-    };
-    this.broadcast({
-      kind: 'collection-saved',
-      collectionId: col.collectionId,
-      collectionRevision: col.collectionRevision,
-      storeEpoch: this.meta.storeEpoch,
-    });
-    return {
-      ok: true,
-      data: {
-        storeEpoch: this.meta.storeEpoch,
+      this.broadcast({
+        kind: 'collection-saved',
+        collectionId: col.collectionId,
         collectionRevision: col.collectionRevision,
-        usage: quota.data,
-      },
-    };
+        storeEpoch: this.meta.storeEpoch,
+      });
+      return {
+        ok: true,
+        data: {
+          storeEpoch: this.meta.storeEpoch,
+          collectionRevision: col.collectionRevision,
+          usage: quota.data,
+        },
+      };
+    });
   }
 
   async deleteCollection(params: {
     readonly expectedStoreEpoch: number;
     readonly collectionId: string;
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<StagingStoreResult<{ readonly storeEpoch: number; readonly deleted: boolean }>> {
-    if (this.meta.storeEpoch !== params.expectedStoreEpoch) {
-      return {
-        ok: false,
-        errorCode: 'EPOCH_CONFLICT',
-        errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
+      if (this.meta.storeEpoch !== params.expectedStoreEpoch) {
+        return {
+          ok: false,
+          errorCode: 'EPOCH_CONFLICT',
+          errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+        };
+      }
+      const existed = this.storedCollections.delete(params.collectionId);
+      this.meta = {
+        ...this.meta,
+        storeEpoch: this.meta.storeEpoch + 1,
+        updatedAtIso: params.nowIso ?? new Date().toISOString(),
       };
-    }
-    const existed = this.storedCollections.delete(params.collectionId);
-    this.meta = {
-      ...this.meta,
-      storeEpoch: this.meta.storeEpoch + 1,
-      updatedAtIso: params.nowIso ?? new Date().toISOString(),
-    };
-    this.broadcast({
-      kind: 'collection-deleted',
-      collectionId: params.collectionId,
-      storeEpoch: this.meta.storeEpoch,
+      this.broadcast({
+        kind: 'collection-deleted',
+        collectionId: params.collectionId,
+        storeEpoch: this.meta.storeEpoch,
+      });
+      return { ok: true, data: { storeEpoch: this.meta.storeEpoch, deleted: existed } };
     });
-    return { ok: true, data: { storeEpoch: this.meta.storeEpoch, deleted: existed } };
   }
 
-  async clearAll(nowIso?: string): Promise<StagingStoreResult<StagingStoreMeta>> {
-    this.storedCollections.clear();
-    this.meta = {
-      ...this.meta,
-      storeEpoch: this.meta.storeEpoch + 1,
-      updatedAtIso: nowIso ?? new Date().toISOString(),
-    };
-    this.broadcast({ kind: 'cleared-all', storeEpoch: this.meta.storeEpoch });
-    return { ok: true, data: this.meta };
+  async clearAll(
+    nowIso?: string,
+    options?: { readonly coordinationLockHeld?: boolean },
+  ): Promise<StagingStoreResult<StagingStoreMeta>> {
+    return await this.runUnderLock(options?.coordinationLockHeld, async () => {
+      this.storedCollections.clear();
+      this.meta = {
+        ...this.meta,
+        storeEpoch: this.meta.storeEpoch + 1,
+        updatedAtIso: nowIso ?? new Date().toISOString(),
+      };
+      this.broadcast({ kind: 'cleared-all', storeEpoch: this.meta.storeEpoch });
+      return { ok: true, data: this.meta };
+    });
   }
 
   async restoreCollections(params: {
@@ -3186,6 +3334,7 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
     readonly collections: readonly StagingCollectionRecord[];
     readonly mode: 'merge-by-id' | 'replace-all';
     readonly nowIso?: string;
+    readonly coordinationLockHeld?: boolean;
   }): Promise<
     StagingStoreResult<{
       readonly storeEpoch: number;
@@ -3198,20 +3347,6 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
         ok: false,
         errorCode: 'VALIDATION_ERROR',
         errorMessage: `Unsupported recovery mode "${String(params.mode)}".`,
-      };
-    }
-    if (this.meta.persistenceMode !== 'saved-local-collections') {
-      return {
-        ok: false,
-        errorCode: 'VALIDATION_ERROR',
-        errorMessage: 'Staging store is in RAM-only mode.',
-      };
-    }
-    if (this.meta.storeEpoch !== params.expectedStoreEpoch) {
-      return {
-        ok: false,
-        errorCode: 'EPOCH_CONFLICT',
-        errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
       };
     }
     const validated: StagingCollectionRecord[] = [];
@@ -3229,42 +3364,58 @@ export class InMemoryStagingCollectionsStore implements StagingCollectionsStoreP
       seenIds.add(v.data.collectionId);
       validated.push(v.data);
     }
-    let combined: StagingCollectionRecord[];
-    if (params.mode === 'replace-all') {
-      combined = validated;
-    } else {
-      const incomingIds = new Set(validated.map((c) => c.collectionId));
-      const kept: StagingCollectionRecord[] = [];
-      for (const [k, raw] of this.storedCollections.entries()) {
-        if (incomingIds.has(k)) continue;
-        const v = validateAndBuildAllowlistedCollection(raw);
-        if (v.ok) kept.push(v.data);
+    return await this.runUnderLock(params.coordinationLockHeld, async () => {
+      if (this.meta.persistenceMode !== 'saved-local-collections') {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'Staging store is in RAM-only mode.',
+        };
       }
-      combined = [...kept, ...validated];
-    }
-    const quota = verifyAggregateStagingQuotas(combined);
-    if (!quota.ok) return quota;
+      if (this.meta.storeEpoch !== params.expectedStoreEpoch) {
+        return {
+          ok: false,
+          errorCode: 'EPOCH_CONFLICT',
+          errorMessage: `Expected store epoch ${params.expectedStoreEpoch}, found ${this.meta.storeEpoch}.`,
+        };
+      }
+      let combined: StagingCollectionRecord[];
+      if (params.mode === 'replace-all') {
+        combined = validated;
+      } else {
+        const incomingIds = new Set(validated.map((c) => c.collectionId));
+        const kept: StagingCollectionRecord[] = [];
+        for (const [k, raw] of this.storedCollections.entries()) {
+          if (incomingIds.has(k)) continue;
+          const v = validateAndBuildAllowlistedCollection(raw);
+          if (v.ok) kept.push(v.data);
+        }
+        combined = [...kept, ...validated];
+      }
+      const quota = verifyAggregateStagingQuotas(combined);
+      if (!quota.ok) return quota;
 
-    if (params.mode === 'replace-all') {
-      this.storedCollections.clear();
-    }
-    for (const c of validated) {
-      this.storedCollections.set(c.collectionId, c);
-    }
-    this.meta = {
-      ...this.meta,
-      storeEpoch: this.meta.storeEpoch + 1,
-      updatedAtIso: params.nowIso ?? new Date().toISOString(),
-    };
-    this.broadcast({ kind: 'restored', storeEpoch: this.meta.storeEpoch });
-    return {
-      ok: true,
-      data: {
-        storeEpoch: this.meta.storeEpoch,
-        restoredCount: validated.length,
-        usage: quota.data,
-      },
-    };
+      if (params.mode === 'replace-all') {
+        this.storedCollections.clear();
+      }
+      for (const c of validated) {
+        this.storedCollections.set(c.collectionId, c);
+      }
+      this.meta = {
+        ...this.meta,
+        storeEpoch: this.meta.storeEpoch + 1,
+        updatedAtIso: params.nowIso ?? new Date().toISOString(),
+      };
+      this.broadcast({ kind: 'restored', storeEpoch: this.meta.storeEpoch });
+      return {
+        ok: true,
+        data: {
+          storeEpoch: this.meta.storeEpoch,
+          restoredCount: validated.length,
+          usage: quota.data,
+        },
+      };
+    });
   }
 }
 
