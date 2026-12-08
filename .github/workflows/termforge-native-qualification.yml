@@ -6,6 +6,7 @@ on:
       - main
       - 'ux/tf-owner-usability-01'
       - 'codex/tf-ai-01-p0-connectivity'
+      - 'fix/tf-research-03-hardening'
   workflow_dispatch:
 
 permissions:
