@@ -2,7 +2,7 @@
 
 ## 1. Exact comparison
 
-The Owner reports that the prompt intended for ChatGPT was accidentally given to Codex; therefore X is a second Codex execution, not an independent ChatGPT model trial. Branch naming is historical and retained. We have two execution approaches on Codex and one Google AI Studio stream; no controlled model benchmark. Correlated findings from the two Codex reports are useful for checking call chains, not independent empirical replications.
+The Owner clarified that there were **four research executions**, not three: Codex with the intended Codex prompt; Codex with the ChatGPT prompt by mistake; ChatGPT with the ChatGPT prompt; and Google AI Studio. They are represented in **three published report directories**. Git history confirms the shared ChatGPT-prompt branch has two consecutive additive commits: [68aebc05](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/68aebc05e153ccaab45416097e60ff585526207e) adds the original nine reports; [cfe64d3](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/cfe64d3a6a1a5be3abf4d695ced30d71c0273f08) adds reports 09–11 without modifying those nine. Based on the Owner's clarification and the reported continuation, the original nine are attributed to the unintended Codex execution, and the three annexes to the actual ChatGPT continuation. Git independently establishes the additive history, not the producing model identity. Both stages were already included in the synthesis. This is four executions represented by three report streams, not four independently isolated full audits or a controlled model benchmark.
 
 The common dispatch commit is `a679e7d9d2fe3840757f53520d4765db0b36d85c`, tree `20754a442948bc9dc6e83c3180282eec3eedc28a`, with 720 tracked blobs (251 src, 205 tests, 245 docs, remainder root/scripts/other). Exact recursive tree comparisons were not truncated. Compared mode + blob SHA for every non-tree path, not simply changed-file totals.
 
@@ -22,7 +22,7 @@ Historical exact-head evidence:
 
 ## 2. Coverage and methodological quality
 
-| Dimension | S — Studio | C — parallel Codex | X — second Codex |
+| Dimension | S — Studio | C — parallel Codex | X — combined ChatGPT-prompt stream |
 |---|---|---|---|
 | Actual environment | Studio snapshot without .git; reports static inspection | Isolated pinned checkout; separate active Lab repository left untouched per report | GitHub pinned source; no local runtime; prior active Lab checkout not used |
 | Inventory | Reports 720 files, 251 src and 205 tests; reported non-report hash over 718 files | 720 paths; eight lane annexes and independent review dispositions | 720 exact blob inventory; 88 paths with identifiable inspected slices (lower bound) |
@@ -97,7 +97,7 @@ Some Studio citations point at non-existent locations at the pinned baseline: pr
 | [agent-reports/A07-product-ux.md](https://github.com/Centaurioun/Scientific-Lexicon-App/blob/d28726c0987936e4d9514b12d454b53e0106c590/docs/product-research/02-post-tf-ai-01-codex/agent-reports/A07-product-ux.md) | 34724 | `c933fb93fd868e7e5d84e8161040e0ab53f9eacd` |
 | [agent-reports/A08-engineering-quality.md](https://github.com/Centaurioun/Scientific-Lexicon-App/blob/d28726c0987936e4d9514b12d454b53e0106c590/docs/product-research/02-post-tf-ai-01-codex/agent-reports/A08-engineering-quality.md) | 19999 | `7aadd01b4c7e5956110fac3acfe1b761ee559b77` |
 
-### X — Codex second pass (branch named chatgpt)
+### X — ChatGPT-prompt stream (Codex initial pass + ChatGPT continuation)
 
 | Report | Bytes | Blob SHA |
 |---|---:|---|

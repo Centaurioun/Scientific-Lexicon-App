@@ -20,13 +20,15 @@ The correct response is neither a wholesale rewrite nor immediate execution of S
 5. **Long-term vision: a local-first bilingual scientific language workbench with evidence continuity.** Evidence-linked terminology dossiers, manuscript-to-lexicon-to-writing continuity and cross-manuscript terminology drift analysis are more distinctive than a generic chatbot. Start with links and existing records; do not create another persistent scientific database without a justified retention design.
 6. **Enable useful real-world formats only by their actual gates.** Bounded real CSV/TSV staging is an important workflow bottleneck but currently intentionally restricted. DOCX/PDF, TBX/TMX and corpus acquisition need separate qualification and rights/security decisions. Do not unlock via recovery, fixtures or a digest alone.
 
-## What the three streams establish
+## What the three published streams establish
+
+**Research provenance correction (Owner clarification):** Four executions are represented by the three directories below. The ChatGPT-prompt stream includes the unintended Codex run (nine initial reports at `68aebc05e153ccaab45416097e60ff585526207e`) and actual ChatGPT continuation (three additional reports at `cfe64d3a6a1a5be3abf4d695ced30d71c0273f08`). The latter commit adds only the annexes and preserves the original reports. All 12 were already included in this synthesis. Attribution follows the Owner's clarification; Git proves the document history, not the model identity. The 39-file evidence corpus and technical dispositions are unchanged.
 
 | Stream | Exact head | New reports | Assessment |
 |---|---|---:|---|
 | Google AI Studio | [`bbb6364`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/bbb636489f98e153eb4445af6c5bf260da2123cc) | 9 | Broad 24 finding groups, 18 improvements, 12 opportunities; useful but some overclaims and untested design assumptions |
 | Codex parallel | [`d28726c`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/d28726c0987936e4d9514b12d454b53e0106c590) | 18 | Eight specialist lanes and five reviewer identities reported; strong narrow findings and adversarial corrections; not exhaustive line audit |
-| Codex second pass (branch named chatgpt) | [`cfe64d3`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/cfe64d3a6a1a5be3abf4d695ced30d71c0273f08) | 12 | 13 findings/risks across original nine and three continuation annexes; explicit PARTIAL; valuable targeted integrity traces |
+| ChatGPT-prompt stream (Codex initial pass + ChatGPT continuation) | [`cfe64d3`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/cfe64d3a6a1a5be3abf4d695ced30d71c0273f08) | 12 | 13 findings/risks across original nine and three continuation annexes; explicit PARTIAL; valuable targeted integrity traces |
 
 All 39 research files were retrieved for comparative inspection of their report structure, finding registers, relevant passages, annex summaries, crosswalks and proposal catalogues. The selected high-impact assertions were checked again against actual pinned source. This is a comprehensive comparative *research synthesis*, not a claim that every line of the 39 reports or all 720 product files was independently re-audited. No additional live provider, browser, benchmark, tests or scientific holdout were run by the Architect. See the exact scope and confidence levels in report 01.
 
@@ -35,7 +37,7 @@ All 39 research files were retrieved for comparative inspection of their report 
 - **Studio F-003:** the asserted use of session-selected model instead of the validated request model is contradicted by current ChatGPT route and SIWC outbound body. The synthetic test does mutate selectedModelId; model-selection UX/state contract still deserves a targeted check. Do not implement an unnecessary equality gate without deciding whether model selection is session-global or request-scoped.
 - **Studio F-018:** Markdown all-sections segmentation is already implemented in writing-qa-editorial.ts. The full assertion that it is absent is rejected; verify variants and stale disclosure instead.
 - **Studio F-008 vs Codex A03:** a checkbox is not a verified backup. However, whether backup is mandatory for a particular additive promotion depends on the approved operation policy. The generic gateway is not shown to bypass canonical transactions. Approval drift is a separate, stronger problem.
-- **Studio F-013 vs actual guard:** separate IndexedDB reads are real, but current staging corruption purge checks store epoch/mode and revalidates row/header identity. Do not assert demonstrated cross-tab data destruction from torn reads. The second Codex's unguarded saved-mode replacement trace is a more direct destructive path and needs priority.
+- **Studio F-013 vs actual guard:** separate IndexedDB reads are real, but current staging corruption purge checks store epoch/mode and revalidates row/header identity. Do not assert demonstrated cross-tab data destruction from torn reads. The ChatGPT continuation's unguarded saved-mode replacement trace is a more direct destructive path and needs priority.
 - **Studio's 5-hub/large refactor and numeric speedup claims:** design concepts and estimated complexity, not measured user benefit. Prefer reversible targeted convergence with acceptance oracles.
 
 ## Reports
