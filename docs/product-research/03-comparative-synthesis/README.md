@@ -48,3 +48,8 @@ All 39 research files were retrieved for comparative inspection of their report 
 - [04 — Proposed work sequence, acceptance tests and six-cycle critical review](04-prioritized-roadmap-and-six-cycle-review.md)
 
 Original studies stay on their existing refs; their IDs and dissent remain traceable. No source changes, merging of research branches, gate changes or implementation dispatch is part of this synthesis. Do not construe prioritization as approval to start coding.
+
+
+## Antigravity addendum — final research delta (2026-12-08)
+
+[05 — Antigravity delta, verifier adjudication and revised priorities](05-antigravity-delta-and-verifier-adjudication.md) extends the original comparative synthesis with 14 further research Markdown files (53 total across four report directories / five reported executions). Exact common source is unchanged. The published AG package lacks its referenced AI-provider annex; treat the scope as partial. One new materially significant source-confirmed gap, **SYN-F25: existing verification assertion revocation omitted from the Dexie durable update path**, joins R1 as the first targeted integrity slice. Other findings refine existing recommendations; no new general audit or broad rewrite is recommended. The original 39-file corpus statistics and source-attribution correction above describe the earlier synthesis snapshot, not an updated total. No implementation has been authorized.
