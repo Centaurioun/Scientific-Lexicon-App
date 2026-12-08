@@ -1,0 +1,99 @@
+# TF-HARDEN-01 — Final Evidence and Pre-Modularization Qualification
+
+**Status:** Main-resident bounded execution dispatch. Execute only on the Owner's explicit prompt. Publication of this document is not implementation or qualification.
+
+**Goal:** Establish a trustworthy behavioral baseline for the upcoming AiReviewPanel decomposition by settling the specific remaining integrity evidence gaps, investigating the two scientific QA findings and characterizing the affected mounted panel behavior. Do not restart the previous hardening package or undertake another repository-wide audit.
+
+**Architecture:** Keep current canonical/staging/Inbox authorities, current Discover panel state owner, existing execution controller and application/domain helpers. Separate intentional correctness fixes from characterization and later behavior-preserving structural extraction.
+
+**Tech stack:** Existing pinned TypeScript, React/Next.js, Dexie, Vitest, Playwright/Chromium. No dependency changes.
+
+**Spec and precedence:** Read [INDEPENDENT-REVIEW-CLOSURE-DISPATCH.md](INDEPENDENT-REVIEW-CLOSURE-DISPATCH.md), [FINAL-CORRECTIONS-AND-REVIEW.md](FINAL-CORRECTIONS-AND-REVIEW.md), [FINDINGS-VERIFICATION-LEDGER.md](FINDINGS-VERIFICATION-LEDGER.md), AGENTS.md enduring constraints, and [engineering decision workflow](../../decisions/ENGINEERING-DECISION-WORKFLOW.md). This dispatch supersedes their historical pending-work descriptions only. All requirements needed for this assignment are in main; no access to PR #10, any other branch, GitHub or external documents is required.
+
+## 1. Baseline and decision
+
+Product source `033137bb6922fa065d6931101658275a896dd3e9` passed native [run 48168849171](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48168849171), workflow #129, job 147841000322:
+- 138/138 unit files; 727/727 unit tests (14 new independent-closure regression cases).
+- 113/113 real Chromium E2E (including both new independent-closure tests).
+- 4/4 dependency gate; 2/2 performance; typecheck, production build, audit (0 vulnerabilities), canonical lock and tracked-source integrity passed.
+- Qualification artifact 16223126131, SHA-256 7756fb2f494fb18488ab780ad277dacc7bf146de00ea95f11f67d8d4b286f003. Metadata verified by Architect; archive contents not independently inspected.
+
+The previous implementation published the three IC-01–03 corrections and a bounded Library receipt correction. The actual final digest comparison, restore lock participation and non-adoption of observed external storeEpoch are present. The native suite is green. No repeat of B01/B02, N01–N03, IC-02/IC-03 implementation or broad shared-contract review.
+
+The Architect retained two specific IC-01 evidence concerns: whether current row content/field attribution is independently bound to what was actually authorized and committed; and whether the browser crash test proves the real executor's pre-commit manifest survives a failure of receipt persistence. The existing two-tab test covers restore versus save, not the exact promotion critical section. These are targeted verification obligations, not claims that the entire previous fix failed.
+
+**Decision:** Do not begin M01–M06 yet. Correctness-first and narrow characterization-first are combined: prove or refute the remaining concrete gaps and correct only demonstrated violations, then capture the panel baseline. Immediate structural extraction would mix behavior changes with moved code; another general review would duplicate PR #10. This finite, three-checkpoint package is the remaining preparation, not an open-ended hardening loop.
+
+## 2. Global constraints
+
+- Preserve canonical v2, legacy v1 compatibility, sole proposeChange → approveChange → applyChange gateway, exact human digest/backup/approval binding and maximum 250 actual ops per atomic batch. Preserve all prior successful commits, audit and provenance. No duplicate write, implicit approval, silent rebase or cross-store atomicity claim.
+- Keep staging/Inbox/Phrasebank/canonical/derived index authorities separate, RAM-only defaults and existing explicit persistence permissions. No new database/schema/format or raw prompt/response/credential/manuscript retention; no automatic provider call/fallback/retry. Synthetic data only; no live providers, paid usage, real data, model download or release.
+- Preserve nine routes, EN/TR locale, scientific identity/case/notation, source text and original half-open UTF-16 spans, G1/G4/G5/G6 and all pinned dependencies/lock/CI. No R4 or UI redesign.
+- Use actual available Superpowers skills, systematic debugging, RED/GREEN, proportionate review and the local six-cycle workflow. If unavailable, use documented equivalent and disclose. Do not invent independent subagents or test results. Separate evidence, severity and confidence. No test weakening or duplicate speculative abstractions.
+
+## 3. Checkpoint Q01 — Specific remaining integrity evidence
+
+**Owning files:** `src/application/staging-promotion.ts`, `src/domain/staging-collections.ts`, existing staging store/coordination and browser harness; extend `tests/unit/tf-research-03-independent-review-closure.test.ts` and `tests/e2e/tf-research-03-independent-review-closure-idb.spec.ts` or narrow adjacent owning tests.
+
+### Q01-A — Historical row-content and selected-field binding
+
+The new `verifyAndDeriveCanonicalStagingBatchAttribution` (~2123–2648) is materially stronger than the old rowOutcomes trust path. It derives row/target identity from canonical provenance, deterministic IDs and audit membership. However:
+- `buildStagedImportProvenanceRef` (~718–743) records file/mapping digests, row ID/index and action, not the exact reviewed working-row digest.
+- The metadata-only updateConceptMetadata branch (~2347–2379) matches deterministic opId against row ID and checks a syntactically valid source receipt. It does not itself derive which changed fields or values belonged to that historical authorized operation.
+- The freshness checks (~2469–2519) compare optional decision digest to current working-row digest and optional decision source/mapping identity to current source. A locally recomputed decision and collection checksum is not necessarily independent evidence of historical authorization.
+These are precise source concerns, not yet reproduced runtime defects.
+
+- [ ] Add a discriminating synthetic case: authorize and actually commit a row; retain real canonical digest/audit/provenance; alter that same staging row's working value and recompute its mutable decision/content digests while keeping row ID/source receipt. Test both create/add-expression and metadata-only enrich (including changed definition/subject field). Also test missing optional freshness fields and contradicted claimed field attribution where relevant. Assert no false success for the changed/unprovable row, no replay, canonical history intact. Use the normal validated import/recovery path wherever feasible. Distinguish untrusted imported metadata from trusted current in-session approval.
+- [ ] If the current implementation already rejects the fixture for a valid reason, document the actual proof and do not change code. Otherwise correct only the demonstrated gap: require existing independently verifiable exact authorized row/content/field evidence, or classify that row as unresolved/history-only. Derive from historical evidence, not current canonical equality alone (subsequent valid edits may change canonical content). A syntactically valid source digest, deterministic row/op ID or locally recomputed hash alone cannot prove the authorized working value. Do not introduce new canonical schema/provenance fields or persistence permissions. If existing evidence is insufficient, safely refuse automatic attribution and document the specific limitation. Preserve positive controls for independently provable rows and no replay.
+- [ ] Check existing receipt and UI status handling for the same case: an unverified imported receipt/status must not be presented as verified promotion success. Do not silently rewrite or delete verified canonical history. Verify only affected paths.
+
+### Q01-B — Real executor interruption and promotion-lock interleaving
+
+The current native browser test is valuable durable reopen evidence, but reconstructs a pre-receipt manifest from post-commit receipt after a successful promotion. That is a simulated recovered state, not direct proof of the actual persisted manifest at the real failure boundary.
+
+- [ ] Add a test using the existing executor + real durable IndexedDB with a controlled receipt persistence failure/interruption after successful canonical apply and before receipt completion. Use a test-owned fault injection at the existing persistCollectionUpdate seam (or equivalent existing harness), not a production fault flag. Observe actual pre-commit manifest produced by executor, actual committed canonical digest/audit, and absent receipt. Close/reopen the database/page without reconstructing the manifest after commit. Verify exactly-once recovery for provable attribution or explicit safe unresolved status, no second canonical apply. Retain the existing simulated recovery test.
+- [ ] Add one deterministic real-browser same-origin restore-versus-promotion critical-section test using actual lock and authoritative epoch checks, not merely a manual lock holder or restore-versus-save proxy. Verify lock ordering, expected epoch outcomes, no stale canonical apply, no resurrected collection and no partial staging state. Preserve transaction/CAS, exact digest checks and brief lock sections. Test direct executor seam if mounted UI harness cannot deterministically arrange the interleaving; report what was actually exercised. Existing successful two-tab restore/save test remains.
+- [ ] Verify the changed-digest behavior of the real StagingPromotionAndAiPanel caller: it supplies planApproval, not confirmBatchApproval. Safe stop, preserve prior batches, explain re-preview/reapproval requirement, clear stale captured approval and allow the user to build a new valid remaining plan. Do not claim interactive per-batch confirmation in the mounted UI merely because executor callback support exists. No new UI workflow if the current stop/re-preview path is correct. Add a focused test only for a demonstrated missing guarantee.
+
+**Q01 exit:** All three specific questions have a concrete disposition with actual test evidence or explicit environment blocker. Do not reopen unrelated historical findings. A verified canonical commit may remain history-only for an unprovable row. If a high-impact safety invariant cannot be protected within existing approved contracts, report it as a blocker instead of expanding architecture or declaring closure.
+
+## 4. Checkpoint Q02 — Scientific QA counterexamples and minimal corrections
+
+The independent review classified SC-01 Medium and SC-02 Low; neither had a runtime reproduction. They concern advisory behavior, not canonical corruption or broad scientific validation.
+
+**Owning files:** `src/application/writing-qa-bilingual.ts`, `src/application/turkish-tokenizer.ts` only as necessary, existing `tests/unit/writing-qa-bilingual.test.ts` and owning Turkish/QA tests. Keep these changes distinct from Q01 and Q03.
+
+### SC-01 — Locale-sensitive numerical ambiguity
+- [ ] Test paired EN source and TR target with identical surface `1,000`; under conventional locale notation this can be thousand versus one. Test reverse direction and identical ambiguous `1.000`. Confirm whether the actual bilingual QA pairing silently equates ambiguous quantities. Include EN `0.05` / TR `0,05`, `45%` / `%45`, same-language equal values, repeated quantities, grouping/mixed separators, negatives, exponents, units, protected identifiers (p53, HLA-B27, CD4+) and exact original source/target spans. Existing tokenizer has bounded supported patterns; do not claim general numerical parser coverage.
+- [ ] If demonstrated, minimally use source/target language and conservative numeric-shape ambiguity detection in the existing advisory comparison. Reuse existing bilingual numeric warning contract where suitable; no new schema or automatic rewrite. Ambiguity requires human review; do not infer every occurrence is a magnitude error. Preserve unambiguous localized decimal/percentage equivalences and all existing exclusions. Do not silently convert, round or rewrite values. Avoid broad parser redesign; record unhandled complex shapes explicitly.
+- [ ] Verify the actual emitted finding/summary and source slices, not just helper equality. Verify GREEN and unchanged positive controls.
+
+### SC-02 — Turkish canonical Unicode equivalence
+- [ ] Test composed `İstanbul` against decomposed `I\u0307stanbul` in actual derived lexical advisory matching, both directions. Include I/ı and İ/i positive/negative controls, protected scientific notation and original UTF-16 slice integrity. Verify the tokenizer retains/handles combining marks for the relevant path; a helper-only test is insufficient.
+- [ ] If demonstrated, implement the smallest comparison-only equivalent key on both matching sides. Preserve `turkishSurfaceLowercase` width-preserving contract used for offset-bearing text; do not globally NFC-normalize stored/canonical text, exact matcher identity or source strings. Apply normalization only after original spans are established, with separate comparison keys if necessary.
+- [ ] Verify GREEN and all existing Turkish/notation/span regressions. Record no broad G5 qualification.
+
+## 5. Checkpoint Q03 — Discover AI panel mounted behavior characterization
+
+**Owning files:** `src/features/extraction/AiReviewPanel.tsx`, existing `ai-review-controller.ts`, relevant Discover application helpers and parent `ExtractionWorkspace.tsx`, existing mounted/browser test harnesses. Do not add test libraries or a replacement controller.
+
+The independent review identified two plausible post-await identity risks, not proven bugs. The existing controller and shared evaluation guard already protect significant external execution paths.
+
+- [ ] UI-01a: test `handleRunLocalPrioritizer` (~1119–1164) with a controlled deferred local-rule completion while relevant run/source/library/eligible target identity changes. Verify actual mounted behavior: old output must not publish under new context, overwrite ledger/field decisions or claim external AI coverage. Also verify valid same-context completion and hidden-versus-unmounted behavior. Use existing browser/test seams; no artificial production delays.
+- [ ] UI-01b: test `handleImportResponseJson` (~1407–1492), including deferred refreshPacketPlan when no active plan, context switch before completion, matching versus mismatching packet digest, selected packet/response draft and omitted groups. Verify no stale ledger, recommendation, coverage or notice publication, no ungrounded action/canonical write. Positive same-context import must work. A refresh-sequence guard alone is not proof of captured grounding-context identity; test actual result. If a race cannot be produced through supported mounted flow, record limitation/refutation rather than inventing a defect.
+- [ ] Correct only a reproduced stale-state violation, at the existing owner boundary with exact live identity/sequence revalidation. Do not duplicate external controller policy or move state/effects. Preserve genuine cancellation, partial/unknown outcomes, local/external coverage distinction, hidden-mounted drawer state and true unmount abort. No provider request; use synthetic transports/fixtures.
+- [ ] Capture the narrow baseline for the first upcoming static view extractions: packet inspector (packet selection, clamping, exact JSON preview/copy/export/import wiring, disabled controls, EN/TR labels and stable test IDs), and status view (local vs external coverage, partial/omitted/failed/unknown and pending vs committed classification). Use structured observations or focused DOM/callback assertions, not screenshot-only equivalence. Reuse existing tests rather than rebuilding every helper test in a mounted suite. Preserve actual current behavior except deliberate Q01–Q03 correctness fixes. Record which remaining lifecycle/parity scenarios must be exercised when later view boundaries move.
+
+**Q03 exit:** Actual evidence for both UI-01 paths and a practical characterization baseline for M01/M02. Do not require the entire future integration parity matrix before the first low-risk static view move; reserve broad lifecycle, consent, field-decision and receipt parity for the relevant later checkpoints and integrated gate.
+
+## 6. Future decomposition design — HOLD (not executable here)
+
+Codex's independent review of the 3,991-line physical AiReviewPanel source recommended controlled feature-local presentational components, not a new controller or a giant useAiReviewPanelController hook. Retain AiReviewPanel as the single Discover review UI state/handler owner; existing DiscoverAiPlanExecutionController as packet lifecycle authority; existing application/domain logic and ExtractionWorkspace canonical handoff. Candidate order: M01 DiscoverAiReviewPacketInspector, M02 DiscoverAiReviewStatusView, M03 SharedReviewTargetTable + SharedReviewApplicationBar, M04 DiscoverAiRecommendationResults, M05 DiscoverAiReviewScopeProviderControls, M06 DiscoverAiReviewPacketControls. Each later extraction must preserve exact observable behavior and have narrow differential evidence, with no new policy or duplicated state in views. Actual boundaries/types require separate dispatch after this baseline. Do not create or move these components yet. AX-01 and unrelated maintainability debt remain deferred.
+
+## 7. Verification and finite delivery
+
+- [ ] For each checkpoint record baseline hypothesis, exact test and observed RED (or valid prior protection/refutation), bounded change if needed, GREEN and positive controls. Preserve independent checkpoint evidence; do not claim unrun tests. Run applicable full `npm run typecheck`, `npm test`, `npm run build`, real Chromium `npm run test:e2e` or supported focused suite, `npm run test:gate`. Use existing pinned commands; report Studio lock/browser/environment limitations, hosted SIWC failures separately and any environment workaround exactly. Do not claim native qualification from Studio.
+- [ ] Update existing DELIVERY-REPORT.md, FINDINGS-VERIFICATION-LEDGER.md and FINAL-CORRECTIONS-AND-REVIEW.md in the same directory. Create `PRE-MODULARIZATION-QUALIFICATION-REPORT.md` as the concise baseline/decision register for the next modularization package. Include actual symbols/paths, test names, counts and execution limits, prior native evidence and each Q01-A/B, SC-01, SC-02, UI-01a/b disposition, intentional behavior changes versus parity observations, and remaining M01/M02 preconditions. Record Six-Cycle decisions (intent, authority boundaries, evidence, failure, proportional testing, self-review/reconciliation); no invented review or CodeScene metrics.
+- [ ] Return one final report. Label each issue fixed and locally verified / already protected or refuted with evidence / safe unresolved by design / verification pending / blocked. Separate source publication, native CI, Architect acceptance, live provider and scientific/real-data/release status.
+
+**Execution:** Work exclusively in current main-synchronized Google AI Studio workspace. No GitHub access, branch, pull, push, PR, merge or Git commands requested; Owner manually synchronizes, Architect checks exact native CI. Preserve the previous qualified implementation. Complete Q01–Q03 in one bounded execution, continue independent safe tasks around a genuine blocker, and stop. Do not start M01–M06, R4, live-provider acceptance or broader research. This is not permission to repeatedly investigate unrelated code until no possible concern exists.
