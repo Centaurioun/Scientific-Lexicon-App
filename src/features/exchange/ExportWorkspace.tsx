@@ -19,6 +19,7 @@ import { getSessionExtractionRun } from '@/features/extraction/session-run-store
 import { BackupPanel } from './BackupPanel';
 import { DataOperationsPanel } from './DataOperationsPanel';
 import { QualityInspectorPanel } from './QualityInspectorPanel';
+import { StagingCollectionsWorkspace } from './StagingCollectionsWorkspace';
 
 function downloadExportFile(content: string, format: ExportFormat, scope: ExportScope): string {
   const mimeByFormat: Record<ExportFormat, string> = {
@@ -47,6 +48,7 @@ export type DataManagementTask = typeof DATA_TASKS[number];
 export function ExportWorkspace() {
   const {t,locale}=useUiLocale();
   const [task,setTask]=useState<DataManagementTask>('import');
+  const [importMode,setImportMode]=useState<'direct'|'staging-collections'>('direct');
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -209,7 +211,65 @@ export function ExportWorkspace() {
         )}
 
         <div role="tabpanel" id="data-panel-import" aria-labelledby="data-task-import" hidden={task!=='import'} inert={task!=='import'} style={task!=='import'?{display:'none'}:undefined}>
-          <DataOperationsPanel snapshot={snapshot} disabled={loading || Boolean(storageError)} onSnapshotChanged={loadSnapshot}/>
+          <div className="stack-md">
+            <div
+              className="row-inline"
+              style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.65rem' }}
+            >
+              <div
+                role="group"
+                aria-label={locale === 'tr' ? 'İçe aktarım çalışma modu' : 'Import workflow mode'}
+                className="tabs"
+                data-testid="import-workflow-mode-switcher"
+              >
+                <button
+                  type="button"
+                  className="tab-btn"
+                  data-testid="import-mode-direct-btn"
+                  aria-pressed={importMode === 'direct'}
+                  onClick={() => setImportMode('direct')}
+                >
+                  {locale === 'tr'
+                    ? 'Doğrudan Paket ve Dosya İçe Aktarımı'
+                    : 'Direct Pack & File Import'}
+                </button>
+                <button
+                  type="button"
+                  className="tab-btn"
+                  data-testid="import-mode-staging-collections-btn"
+                  aria-pressed={importMode === 'staging-collections'}
+                  onClick={() => setImportMode('staging-collections')}
+                >
+                  {locale === 'tr'
+                    ? 'Hazırlık Koleksiyonları ve Yerel Uzlaştırma (G04)'
+                    : 'Staging Collections & Local Reconciliation (G04)'}
+                </button>
+              </div>
+              <span className="muted small">
+                {importMode === 'staging-collections'
+                  ? locale === 'tr'
+                    ? 'Kanonik Sözlükten ayrı çoklu dosya hazırlık ve karşılaştırma çalışma alanı'
+                    : 'Multi-file staging and comparison area strictly isolated from the canonical Lexicon'
+                  : locale === 'tr'
+                    ? 'Sözlük paketleri ve onaylı tekil sentetik aktarım'
+                    : 'Dictionary packs and single-file approved synthetic import'}
+              </span>
+            </div>
+
+            <div
+              hidden={importMode !== 'direct'}
+              style={importMode !== 'direct' ? { display: 'none' } : undefined}
+            >
+              <DataOperationsPanel snapshot={snapshot} disabled={loading || Boolean(storageError)} onSnapshotChanged={loadSnapshot}/>
+            </div>
+
+            <div
+              hidden={importMode !== 'staging-collections'}
+              style={importMode !== 'staging-collections' ? { display: 'none' } : undefined}
+            >
+              <StagingCollectionsWorkspace snapshot={snapshot} disabled={loading || Boolean(storageError)} />
+            </div>
+          </div>
         </div>
         <div role="tabpanel" id="data-panel-export" aria-labelledby="data-task-export" hidden={task!=='export'} inert={task!=='export'} style={task!=='export'?{display:'none'}:undefined}>
           {/* C1 Presentation Exports */}
