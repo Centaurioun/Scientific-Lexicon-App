@@ -1,9 +1,15 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import { presentProviderBadge, presentProviderSetup, presentProviderBilling } from '@/features/ui-locale/ai-connection-copy';
 import { presentDiscoverReviewNotice } from './ai-review-copy';
 import { presentAiScopePreview, presentAiContextSummary } from './ai-scope-copy';
+import { DiscoverAiRecommendationResults } from './ai-review/DiscoverAiRecommendationResults';
+import { DiscoverAiReviewPacketControls } from './ai-review/DiscoverAiReviewPacketControls';
+import { DiscoverAiReviewPacketInspector } from './ai-review/DiscoverAiReviewPacketInspector';
+import { DiscoverAiReviewScopeProviderControls } from './ai-review/DiscoverAiReviewScopeProviderControls';
+import { DiscoverAiReviewStatusView } from './ai-review/DiscoverAiReviewStatusView';
+import { SharedReviewApplicationBar } from './ai-review/SharedReviewApplicationBar';
+import { SharedReviewTargetTable } from './ai-review/SharedReviewTargetTable';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
@@ -11,9 +17,6 @@ import type { CurationCartItemDraft } from '@/application/curation-cart';
 import {
   buildDiscoverAiReviewPacketPlan,
   buildProviderReviewPrompt,
-  DEFAULT_EXTERNAL_CHATGPT_MAX_GROUPS_PER_PACKET,
-  DEFAULT_LOCAL_MAX_GROUPS_PER_PACKET,
-  DIAGNOSTIC_SINGLE_GROUP_PACKET_CAP,
   isDiscoverAiPacketPlanFresh,
   mergeEvaluatedDiscoverAiReviews,
   resolveDiscoverAiPacketOperatingCap,
@@ -25,8 +28,6 @@ import {
   type DiscoverAiPacketExecutionStatus,
   type DiscoverAiScopeMode,
   type EvaluatedDiscoverAiReview,
-  type GroundedAiGroupRecommendation,
-  type GroundedAiMissingTermProposal,
   type GroundedAiRelationProposal,
 } from '@/application/discover-ai-review';
 import {
@@ -147,25 +148,6 @@ export interface AiReviewPanelProps {
 function toLanguageUse(tag: 'en' | 'en-US' | 'en-GB' | 'tr'): LanguageUse {
   return { kind: 'language', tag };
 }
-
-const FIELD_KIND_LABELS: Record<ReviewFieldKind, { en: string; tr: string }> = {
-  'en-expression': { en: 'EN Expression', tr: 'İngilizce İfade' },
-  'tr-expression': { en: 'TR Expression', tr: 'Türkçe İfade' },
-  abbreviation: { en: 'Abbreviation', tr: 'Kısaltma' },
-  'subject-field': { en: 'Subject Field', tr: 'Alan / Disiplin' },
-  definition: { en: 'Definition', tr: 'Tanım' },
-  relation: { en: 'Relation', tr: 'İlişki' },
-  'concept-link': { en: 'Concept Link', tr: 'Kavram Bağlantısı' },
-};
-
-const SUITABILITY_LABELS: Record<SuitabilityClassification, { en: string; tr: string; tone: string }> = {
-  suitable: { en: 'Suitable Term', tr: 'Uygun Terim', tone: 'tag-green' },
-  'academic-phrasebank': { en: 'Phrasebank Candidate', tr: 'İfade Bankası Adayı', tone: 'tag-amber' },
-  'possibly-non-term': { en: 'Possibly Non-Term', tr: 'Terim Olmayabilir', tone: 'tag-amber' },
-  'context-dependent': { en: 'Context-Dependent', tr: 'Bağlama Bağlı', tone: 'tag' },
-  'possible-duplicate': { en: 'Possible Duplicate', tr: 'Olası Tekrar / Eşdeğer', tone: 'tag-amber' },
-  uncertain: { en: 'Uncertain Suitability', tr: 'Belirsiz Uygunluk', tone: 'tag' },
-};
 
 export function AiReviewPanel({
   run,
@@ -2362,226 +2344,19 @@ export function AiReviewPanel({
       )}
 
       {/* Unified Design D Coverage Bar (Frame 05 & Frame 20) */}
-      <div
-        data-testid="ai-review-coverage-bar"
-        style={{
-          padding: '0.85rem 1rem',
-          backgroundColor: '#ffffff',
-          border: '1px solid var(--d-border)',
-          borderRadius: 'var(--radius-sm)',
-        }}
-      >
-        <div
-          className="row-inline"
-          style={{
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '0.75rem',
-            marginBottom: '0.45rem',
-          }}
-        >
-          <strong style={{ fontSize: '0.95rem' }} data-testid="ai-review-scope-total">
-            {t('closure26.ai.scopeTotal').replace('{count}', String(coverageSummary.totalEligibleGroups))}
-            {coverageSummary.scopeMode === 'selected-subset'
-              ? t('closure26.ai.scopeSubset')
-                  .replace('{total}', String(coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups))
-                  .replace(
-                    '{rejected}',
-                    (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0
-                      ? t('closure26.ai.scopeRejectedSuffix').replace(
-                          '{count}',
-                          String(coverageSummary.excludedBySessionRejectionCount),
-                        )
-                      : '',
-                  )
-              : (coverageSummary.excludedBySessionRejectionCount ?? 0) > 0
-                ? t('closure26.ai.scopeEligible')
-                    .replace('{count}', String(coverageSummary.excludedBySessionRejectionCount))
-                    .replace('{total}', String(coverageSummary.fullRunGroupCount ?? coverageSummary.totalEligibleGroups))
-                : ''}
-          </strong>
-          <span
-            style={{
-              fontSize: '0.85rem',
-              fontWeight: 600,
-              color:
-                coverageSummary.reviewedCount > 0 ? 'var(--d-primary)' : 'var(--d-muted)',
-            }}
-          >
-            {t('closure26.ai.reviewed').replace('{count}', String(coverageSummary.reviewedCount))}
-          </span>
-          <span style={{ fontSize: '0.85rem', color: 'var(--d-text)' }}>
-            {t('closure26.ai.pending').replace('{count}', String(coverageSummary.pendingCount + coverageSummary.runningCount))}
-          </span>
-          <span
-            style={{
-              fontSize: '0.85rem',
-              fontWeight: coverageSummary.failedCount > 0 ? 600 : 400,
-              color:
-                coverageSummary.failedCount > 0 ? 'var(--d-warning)' : 'var(--d-muted)',
-            }}
-          >
-            {t('closure26.ai.failed').replace('{count}', String(coverageSummary.failedCount))}
-          </span>
-          <span style={{ fontSize: '0.85rem', color: 'var(--d-muted)' }}>
-            {t('closure26.ai.excluded').replace('{count}', String(coverageSummary.excludedOrCancelledCount))}
-          </span>
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            height: '8px',
-            width: '100%',
-            borderRadius: '4px',
-            overflow: 'hidden',
-            backgroundColor: '#e2e8dc',
-          }}
-        >
-          {reviewedPct > 0 && (
-            <div
-              style={{
-                width: `${reviewedPct}%`,
-                backgroundColor: 'var(--d-primary)',
-              }}
-            />
-          )}
-          {pendingPct > 0 && (
-            <div
-              style={{
-                width: `${pendingPct}%`,
-                backgroundColor: '#cbd5cb',
-              }}
-            />
-          )}
-          {failedPct > 0 && (
-            <div
-              style={{
-                width: `${failedPct}%`,
-                backgroundColor: 'var(--d-warning)',
-              }}
-            />
-          )}
-          {excludedPct > 0 && (
-            <div
-              style={{
-                width: `${excludedPct}%`,
-                backgroundColor: '#94a3b8',
-              }}
-            />
-          )}
-        </div>
-
-        <div
-          className="row-inline"
-          style={{
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            marginTop: '0.4rem',
-            fontSize: '0.76rem',
-            color: 'var(--d-muted)',
-          }}
-        >
-          <span>
-            {coverageSummary.reviewedCount} +{' '}
-            {coverageSummary.pendingCount + coverageSummary.runningCount} +{' '}
-            {coverageSummary.failedCount} + {coverageSummary.excludedOrCancelledCount} ={' '}
-            {coverageSummary.totalEligibleGroups}. {t('closure26.ai.countNote')}
-            {resolvedScope.visibleFilteredGroupCount !== resolvedScope.fullRunGroupCount && (
-              <>
-                {' '}
-                {t('closure26.ai.filterNote')
-                  .replace('{visible}', String(resolvedScope.visibleFilteredGroupCount))
-                  .replace('{total}', String(resolvedScope.fullRunGroupCount))}
-              </>
-            )}
-          </span>
-          <span>
-            {coverageSummary.isComplete
-              ? t('closure26.ai.complete')
-              : coverageSummary.isPartial
-                ? t('closure26.ai.partial')
-                : t('closure26.ai.ready')}
-          </span>
-        </div>
-
-        {/* G01 Explicit Queue & Lifecycle Status Breakdown */}
-        <div
-          data-testid="ai-review-status-breakdown"
-          className="row-inline"
-          style={{
-            flexWrap: 'wrap',
-            gap: '0.35rem',
-            marginTop: '0.55rem',
-            paddingTop: '0.5rem',
-            borderTop: '1px dashed var(--d-border)',
-            fontSize: '0.74rem',
-          }}
-        >
-          <span className="tag">
-            {locale === 'tr' ? 'AI İçin Hazır:' : 'Ready:'}{' '}
-            <strong>{resolvedScope.readyForAiPoolCount}</strong>
-          </span>
-          <span className="tag">
-            {locale === 'tr' ? 'Kuyrukta / Bekleyen:' : 'Queued / Pending:'}{' '}
-            <strong>{coverageSummary.pendingCount}</strong>
-          </span>
-          <span className="tag">
-            {locale === 'tr' ? 'Çalışıyor:' : 'Running:'}{' '}
-            <strong>{coverageSummary.runningCount}</strong>
-          </span>
-          <span className={coverageSummary.reviewedCount > 0 ? 'tag tag-green' : 'tag'}>
-            {locale === 'tr' ? 'Başarılı:' : 'Succeeded:'}{' '}
-            <strong>{coverageSummary.reviewedCount}</strong>
-          </span>
-          {coverageSummary.isPartial && (
-            <span className="tag tag-amber">
-              {locale === 'tr' ? 'Kısmi:' : 'Partial'}
-            </span>
-          )}
-          <span className={(ledgerSummary?.failedGroups ?? 0) > 0 ? 'tag tag-amber' : 'tag'}>
-            {locale === 'tr' ? 'Başarısız:' : 'Failed:'}{' '}
-            <strong>{ledgerSummary?.failedGroups ?? 0}</strong>
-          </span>
-          <span className={(ledgerSummary?.unknownGroups ?? 0) > 0 ? 'tag tag-amber' : 'tag'}>
-            {locale === 'tr' ? 'Belirsiz (Unknown):' : 'Unknown / Uncertain:'}{' '}
-            <strong>{ledgerSummary?.unknownGroups ?? 0}</strong>
-          </span>
-          <span className="tag">
-            {locale === 'tr' ? 'İptal:' : 'Cancelled:'}{' '}
-            <strong>{ledgerSummary?.cancelledGroups ?? 0}</strong>
-          </span>
-          {planIsStale && (
-            <span className="tag tag-amber">
-              {locale === 'tr' ? 'Eski Plan (Stale)' : 'Stale'}
-            </span>
-          )}
-          <span className="tag">
-            {locale === 'tr' ? 'İnsan İncelemesi Bekleyen:' : 'Awaiting Human Review:'}{' '}
-            <strong>{humanDecisionCounts.awaitingHumanReview}</strong>
-          </span>
-          <span className="tag">
-            {locale === 'tr' ? 'Karar Verilen:' : 'Decided:'}{' '}
-            <strong>{humanDecisionCounts.decidedTargets}</strong>
-          </span>
-          {humanDecisionCounts.stagedTargets > 0 && (
-            <span className="tag">
-              {locale === 'tr' ? 'Sepette (Staged):' : 'Staged:'}{' '}
-              <strong>{humanDecisionCounts.stagedTargets}</strong>
-            </span>
-          )}
-          {humanDecisionCounts.pendingCommitTargets > 0 && (
-            <span className="tag tag-amber">
-              {locale === 'tr' ? 'Onay Bekleyen (Pending Commit):' : 'Pending Commit:'}{' '}
-              <strong>{humanDecisionCounts.pendingCommitTargets}</strong>
-            </span>
-          )}
-          <span className={humanDecisionCounts.committedTargets > 0 ? 'tag tag-green' : 'tag'}>
-            {locale === 'tr' ? 'Kanonik Kaydedilen (Committed):' : 'Committed:'}{' '}
-            <strong>{humanDecisionCounts.committedTargets}</strong>
-          </span>
-        </div>
-      </div>
+      <DiscoverAiReviewStatusView
+        coverageSummary={coverageSummary}
+        resolvedScope={resolvedScope}
+        ledgerSummary={ledgerSummary}
+        humanDecisionCounts={humanDecisionCounts}
+        planIsStale={planIsStale}
+        reviewedPct={reviewedPct}
+        pendingPct={pendingPct}
+        failedPct={failedPct}
+        excludedPct={excludedPct}
+        locale={locale}
+        t={t}
+      />
 
       {/* Consolidated Frame 17 AI Connection Settings drawer */}
       {showConnectionSettings && <AiConnectionSettingsPanel />}
@@ -2595,831 +2370,95 @@ export function AiReviewPanel({
         }}
       >
         {/* Left Card: Review Mode, Scope/Count, Objective & Controls */}
-        <div
-          className="stack-sm"
-          style={{
-            padding: '1rem',
-            backgroundColor: '#f8faf7',
-            borderRadius: 'var(--radius-sm)',
-            border: '1px solid var(--d-border)',
+        <DiscoverAiReviewScopeProviderControls
+          scopeMode={scopeMode}
+          excludeAlreadyCovered={excludeAlreadyCovered}
+          maxSelectedCount={maxSelectedCount}
+          reviewObjective={reviewObjective}
+          deepReview={deepReview}
+          requestedPacketCap={requestedPacketCap}
+          effectiveMaxGroupsPerPacket={effectiveMaxGroupsPerPacket}
+          refinementInstruction={refinementInstruction}
+          resolvedScope={resolvedScope}
+          activeFilterGroupCount={activeFilterGroupKeys.size}
+          currentPageGroupCount={currentPageGroupKeys.size}
+          explicitSelectedGroupCount={explicitSelectedGroupKeys?.size ?? 0}
+          eligibleGroupsCount={eligibleGroups.length}
+          selectedProvider={selectedProvider}
+          chatgptConnectionMode={chatgptConnectionMode}
+          providerStatus={providerStatus}
+          localChatgptPlanReady={localChatgptPlanReady}
+          localChatgptSelectedModelId={localChatgptSelectedModelId}
+          activeProviderMeta={activeProviderMeta}
+          activeProviderBadge={activeProviderBadge}
+          scopePreview={scopePreview}
+          userConsented={userConsented}
+          isRunningProvider={isRunningProvider}
+          locale={locale}
+          t={t}
+          onScopeModeChange={setScopeMode}
+          onExcludeAlreadyCoveredChange={setExcludeAlreadyCovered}
+          onMaxSelectedCountChange={setMaxSelectedCount}
+          onReviewObjectiveChange={setReviewObjective}
+          onRequestedPacketCapChange={setRequestedPacketCap}
+          onDeepReviewChange={setDeepReview}
+          onRunLocalReview={() => void handleRunLocalPrioritizer()}
+          onSelectProvider={(nextProvider) => {
+            hasUserSelectedProviderRef.current = true;
+            setErrorMessage(null);
+            if (selectedProvider === 'chatgpt-siwc' && nextProvider !== 'chatgpt-siwc') {
+              setChatgptConnectionMode('');
+            }
+            setSelectedProvider(nextProvider);
           }}
-        >
-          <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <h4 style={{ margin: 0 }}>{t('aiReview.mode')}</h4>
-            <label className="small row-inline" style={{ gap: '0.35rem' }}>
-              <span>{t('aiReview.scope')}</span>
-              <select
-                className="select"
-                data-testid="ai-review-scope-mode-select"
-                style={{ width: 'auto', padding: '0.2rem 0.45rem', fontSize: '0.78rem' }}
-                value={scopeMode}
-                onChange={(e) => setScopeMode(e.target.value as DiscoverAiScopeMode)}
-              >
-                <option value="all-eligible">
-                  {t('aiReview.allEligible')} ({resolvedScope.nonRejectedGroupCount} of {resolvedScope.fullRunGroupCount})
-                </option>
-                <option value="active-filter">
-                  {locale === 'tr' ? 'Etkin Filtre' : 'Active Filter'} ({activeFilterGroupKeys.size} of {resolvedScope.fullRunGroupCount})
-                </option>
-                <option value="current-page">
-                  {locale === 'tr' ? 'Geçerli Sayfa (ilk 20)' : 'Current Page (first 20)'} ({currentPageGroupKeys.size} of {resolvedScope.fullRunGroupCount})
-                </option>
-                <option value="selected-subset">
-                  {t('aiReview.subset')} ({explicitSelectedGroupKeys?.size ?? 0} of {resolvedScope.fullRunGroupCount})
-                </option>
-              </select>
-            </label>
-          </div>
-
-          {/* G01 Scope Count, Ready-for-AI Exclusion & Objective Controls */}
-          <div
-            data-testid="ai-review-scope-and-objective-controls"
-            className="stack-xs"
-            style={{
-              padding: '0.65rem 0.75rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid var(--d-border)',
-              borderRadius: '6px',
-              fontSize: '0.78rem',
-            }}
-          >
-            <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-              <label className="row-inline" style={{ gap: '0.35rem', cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  data-testid="ai-review-exclude-covered-checkbox"
-                  checked={excludeAlreadyCovered}
-                  onChange={(e) => setExcludeAlreadyCovered(e.target.checked)}
-                />
-                <span>
-                  {locale === 'tr'
-                    ? 'Bu hedef için zaten incelenmiş öğeleri hariç tut (AI için hazır)'
-                    : 'Exclude items already covered for this objective (Ready for AI)'}
-                </span>
-              </label>
-              {resolvedScope.alreadyCoveredExcludedCount > 0 && (
-                <span className="tag">
-                  {resolvedScope.alreadyCoveredExcludedCount}{' '}
-                  {locale === 'tr' ? 'zaten kapsandı' : 'already covered'}
-                </span>
-              )}
-            </div>
-
-            <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.25rem' }}>
-              <label className="row-inline" style={{ gap: '0.35rem' }}>
-                <strong>{locale === 'tr' ? 'Gönderilecek öğe sayısı:' : 'Target item count:'}</strong>
-                <input
-                  type="number"
-                  min={1}
-                  max={Math.max(1, resolvedScope.readyForAiPoolCount)}
-                  className="input"
-                  data-testid="ai-review-count-input"
-                  style={{ width: '5rem', padding: '0.15rem 0.35rem', fontSize: '0.78rem' }}
-                  value={
-                    maxSelectedCount === 'all'
-                      ? resolvedScope.readyForAiPoolCount
-                      : Math.min(maxSelectedCount, resolvedScope.readyForAiPoolCount)
-                  }
-                  onChange={(e) => {
-                    const parsed = Number.parseInt(e.target.value, 10);
-                    if (!Number.isFinite(parsed) || parsed <= 0) {
-                      setMaxSelectedCount(1);
-                    } else if (parsed >= resolvedScope.readyForAiPoolCount) {
-                      setMaxSelectedCount('all');
-                    } else {
-                      setMaxSelectedCount(parsed);
-                    }
-                  }}
-                />
-              </label>
-              <input
-                type="range"
-                min={1}
-                max={Math.max(1, resolvedScope.readyForAiPoolCount)}
-                data-testid="ai-review-count-slider"
-                style={{ flex: '1 1 110px' }}
-                value={
-                  maxSelectedCount === 'all'
-                    ? Math.max(1, resolvedScope.readyForAiPoolCount)
-                    : Math.min(maxSelectedCount, Math.max(1, resolvedScope.readyForAiPoolCount))
-                }
-                onChange={(e) => {
-                  const parsed = Number.parseInt(e.target.value, 10);
-                  if (parsed >= resolvedScope.readyForAiPoolCount) {
-                    setMaxSelectedCount('all');
-                  } else {
-                    setMaxSelectedCount(Math.max(1, parsed));
-                  }
-                }}
-              />
-            </div>
-
-            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.3rem', marginTop: '0.2rem' }}>
-              {([1, 5, 20, 100, 200, 500, 'all'] as const).map((preset) => {
-                const isActive =
-                  maxSelectedCount === preset ||
-                  (preset === 'all' && maxSelectedCount === 'all');
-                return (
-                  <button
-                    key={String(preset)}
-                    type="button"
-                    className={`btn btn-sm ${isActive ? 'btn-primary' : ''}`}
-                    data-testid={`ai-review-count-preset-${preset}`}
-                    style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
-                    onClick={() => setMaxSelectedCount(preset)}
-                  >
-                    {preset === 'all'
-                      ? locale === 'tr'
-                        ? `Tümü (${resolvedScope.readyForAiPoolCount})`
-                        : `All (${resolvedScope.readyForAiPoolCount})`
-                      : String(preset)}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-                gap: '0.45rem',
-                marginTop: '0.35rem',
-                paddingTop: '0.35rem',
-                borderTop: '1px solid var(--d-border)',
-              }}
-            >
-              <label className="small">
-                <strong>{locale === 'tr' ? 'İnceleme Hedefi:' : 'Review Objective:'}</strong>
-                <select
-                  className="select"
-                  data-testid="ai-review-objective-select"
-                  value={reviewObjective}
-                  onChange={(e) => setReviewObjective(e.target.value as ReviewObjective)}
-                  style={{ width: '100%', marginTop: '0.15rem', fontSize: '0.76rem' }}
-                >
-                  <option value="fill-missing">
-                    {locale === 'tr'
-                      ? 'Eksik Alanları Doldur (dolu alanları korur)'
-                      : 'Fill Missing Fields (never overwrites)'}
-                  </option>
-                  <option value="audit-existing">
-                    {locale === 'tr' ? 'Mevcut Alanları Denetle' : 'Audit Existing Fields'}
-                  </option>
-                  <option value="comprehensive">
-                    {locale === 'tr' ? 'Kapsamlı İnceleme' : 'Comprehensive Review'}
-                  </option>
-                  <option value="assessment-only">
-                    {locale === 'tr' ? 'Yalnızca Uygunluk Değerlendirmesi' : 'Assessment Only'}
-                  </option>
-                </select>
-              </label>
-
-              <label className="small">
-                <strong>{locale === 'tr' ? 'Paket Başına Grup:' : 'Groups per Packet:'}</strong>
-                <select
-                  className="select"
-                  data-testid="ai-review-packet-cap-select"
-                  value={String(requestedPacketCap)}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setRequestedPacketCap(val === 'auto' ? 'auto' : Number.parseInt(val, 10));
-                  }}
-                  style={{ width: '100%', marginTop: '0.15rem', fontSize: '0.76rem' }}
-                >
-                  <option value="auto">
-                    {locale === 'tr'
-                      ? `Otomatik (${effectiveMaxGroupsPerPacket} grup/paket)`
-                      : `Auto (${effectiveMaxGroupsPerPacket} groups/packet)`}
-                  </option>
-                  <option value={String(DEFAULT_EXTERNAL_CHATGPT_MAX_GROUPS_PER_PACKET)}>
-                    {locale === 'tr'
-                      ? '20 grup/paket (ChatGPT önerilen)'
-                      : '20 groups/packet (recommended external)'}
-                  </option>
-                  <option value={String(DIAGNOSTIC_SINGLE_GROUP_PACKET_CAP)}>
-                    {locale === 'tr'
-                      ? '1 grup/paket (bağlantı tanılama)'
-                      : '1 group/packet (connection diagnostic)'}
-                  </option>
-                  <option value={String(DEFAULT_LOCAL_MAX_GROUPS_PER_PACKET)}>
-                    {locale === 'tr'
-                      ? '120 grup/paket (maksimum / çevrimdışı)'
-                      : '120 groups/packet (max / offline)'}
-                  </option>
-                </select>
-              </label>
-            </div>
-
-            <label className="row-inline" style={{ gap: '0.35rem', marginTop: '0.2rem', cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                data-testid="ai-review-deep-review-checkbox"
-                checked={deepReview}
-                onChange={(e) => setDeepReview(e.target.checked)}
-              />
-              <span>
-                {locale === 'tr'
-                  ? 'Derin İnceleme (Deep Review — ayrıntılı tanım ve kanıt gerekçesi)'
-                  : 'Deep Review (request detailed definitions and bilingual rationale)'}
-              </span>
-            </label>
-          </div>
-
-          <div
-            style={{
-              padding: '0.75rem',
-              backgroundColor: '#ffffff',
-              border: '1px solid var(--d-border)',
-              borderRadius: '6px',
-            }}
-          >
-            <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-              <strong className="small">{t('aiReview.local')}</strong>
-              <span className="tag tag-green">{t('aiReview.offline')}</span>
-            </div>
-            <p className="small muted" style={{ margin: '0.25rem 0 0.6rem' }}>
-              {t('aiReview.localBody').replace('{count}', String(eligibleGroups.length))}
-            </p>
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              data-testid="run-local-ai-review-btn"
-              onClick={() => void handleRunLocalPrioritizer()}
-            >
-              {t('aiReview.localRun')} ({eligibleGroups.length} {t('aiReview.groups')})
-            </button>
-          </div>
-
-          <div
-            style={{
-              padding: '0.75rem',
-              backgroundColor: '#ffffff',
-              border:
-                activeProviderBadge.readyForDirectInvocation && selectedProvider !== 'manual-packet'
-                  ? '1px solid #bfd6c8'
-                  : '1px solid var(--d-border)',
-              borderRadius: '6px',
-            }}
-            className="stack-sm"
-          >
-            <label className="small">
-              <strong>{t('aiReview.external')}</strong>
-              <select
-                className="select"
-                data-testid="ai-review-provider-select"
-                value={selectedProvider}
-                onChange={(e) => {
-                  hasUserSelectedProviderRef.current = true;
-                  setErrorMessage(null);
-                  const nextProvider = e.target.value as DiscoverAiProviderId;
-                  if (selectedProvider === 'chatgpt-siwc' && nextProvider !== 'chatgpt-siwc') {
-                    setChatgptConnectionMode('');
-                  }
-                  setSelectedProvider(nextProvider);
-                }}
-                style={{ width: '100%', marginTop: '0.25rem' }}
-              >
-                <option value="manual-packet">{t('aiReview.manual')}</option>
-                <option value="gemini">
-                  Google Gemini (
-                  {providerStatus?.providers.gemini.configured
-                    ? t('aiReview.configured')
-                    : t('aiReview.notConnected')}
-                  )
-                </option>
-                <option value="chatgpt-siwc">
-                  OpenAI ChatGPT — Responses API (
-                  {localChatgptPlanReady
-                    ? locale === 'tr'
-                      ? 'plan bağlantısı hazır'
-                      : 'plan connection ready'
-                    : providerStatus?.providers['chatgpt-siwc'].hasServerCredential
-                      ? t('aiReview.configured')
-                      : t('aiReview.manualAvailable')}
-                  )
-                </option>
-                <option value="claude">
-                  Anthropic Claude API (
-                  {providerStatus?.providers.claude.configured
-                    ? t('aiReview.configured')
-                    : t('aiReview.notConnected')}
-                  )
-                </option>
-              </select>
-            </label>
-
-            {selectedProvider === 'chatgpt-siwc' && (
-              <label className="small" data-testid="chatgpt-connection-mode-control">
-                <strong>
-                  {locale === 'tr' ? 'ChatGPT erişim yöntemi' : 'ChatGPT access mode'}
-                </strong>
-                <select
-                  className="select"
-                  value={chatgptConnectionMode}
-                  onChange={(event) =>
-                    setChatgptConnectionMode(
-                      event.target.value as '' | 'chatgpt-plan' | 'api-key',
-                    )
-                  }
-                  style={{ width: '100%', marginTop: '0.25rem' }}
-                >
-                  <option value="">
-                    {locale === 'tr' ? 'Kullanım biçimini seçin' : 'Choose an access mode'}
-                  </option>
-                  {localChatgptPlanReady && localChatgptSelectedModelId && (
-                    <option value="chatgpt-plan">
-                      {locale === 'tr'
-                        ? 'ChatGPT planı · yerel SIWC'
-                        : 'ChatGPT plan · local SIWC'}
-                    </option>
-                  )}
-                  {activeProviderMeta?.hasServerCredential && (
-                    <option value="api-key">
-                      {locale === 'tr'
-                        ? 'OpenAI API anahtarı · API üzerinden ücretlendirilir'
-                        : 'OpenAI API key · API billed'}
-                    </option>
-                  )}
-                </select>
-                <span className="small muted">
-                  {chatgptConnectionMode === 'chatgpt-plan'
-                    ? locale === 'tr'
-                      ? `AI Control Center'da seçilen hesap modeli kullanılacak; başarısızlık API anahtarına yönlendirilmez.`
-                      : 'Uses the model selected in AI Control Center; failures never fall back to the API key.'
-                    : chatgptConnectionMode === 'api-key'
-                      ? locale === 'tr'
-                        ? 'Bu istek sunucu OpenAI API anahtarını kullanır; ChatGPT plan kotasından ayrıdır.'
-                        : 'This request uses the server OpenAI API key; it is separate from ChatGPT plan usage.'
-                      : localChatgptPlanReady && !localChatgptSelectedModelId
-                        ? locale === 'tr'
-                          ? 'Plan modelini önce AI Control Center üzerinden seçip bağlantı testini tamamlayın.'
-                          : 'Choose and test a plan model in AI Control Center first.'
-                        : locale === 'tr'
-                          ? 'İstek gönderilmeden önce erişim yöntemi seçilmelidir.'
-                          : 'Select an access mode before sending a request.'}
-                </span>
-              </label>
-            )}
-
-            {activeProviderMeta && (
-              <div
-                data-testid="ai-provider-capability-note"
-                className="small"
-                style={{
-                  padding: '0.5rem 0.65rem',
-                  borderRadius: '4px',
-                  backgroundColor: activeProviderBadge.readyForDirectInvocation
-                    ? '#edf5f0'
-                    : 'var(--d-warning-surface)',
-                  border: `1px solid ${
-                    activeProviderBadge.readyForDirectInvocation ? '#bfd6c8' : '#e6ccb2'
-                  }`,
-                  color: activeProviderBadge.readyForDirectInvocation
-                    ? 'var(--d-primary)'
-                    : 'var(--d-warning)',
-                }}
-              >
-                <div>
-                  <strong>{activeProviderMeta.displayName}</strong> &middot;{' '}
-                  {presentProviderBadge(locale, activeProviderBadge.label)}
-                </div>
-                <div style={{ marginTop: '0.2rem' }}>
-                  {presentProviderSetup(locale, activeProviderMeta.setupRequirementNote)}
-                </div>
-                {activeProviderMeta.lastSuccessfulRequestIso && (
-                  <div className="mono" style={{ marginTop: '0.2rem', fontSize: '0.72rem' }}>
-                    {t('ai.lastResponse')} {activeProviderMeta.lastSuccessfulRequestIso}
-                  </div>
-                )}
-                <div style={{ marginTop: '0.2rem', fontStyle: 'italic' }}>
-                  {presentProviderBilling(locale, activeProviderMeta.costOrBillingDisclosure)}
-                </div>
-              </div>
-            )}
-
-            <label className="small">
-              <strong>{t('aiReview.instruction')}</strong>
-              <input
-                type="text"
-                className="input"
-                data-testid="ai-review-refinement-input"
-                placeholder={t('aiReview.focusPlaceholder')}
-                value={refinementInstruction}
-                onChange={(e) => setRefinementInstruction(e.target.value)}
-                style={{ width: '100%', marginTop: '0.25rem' }}
-              />
-            </label>
-
-            {selectedProvider !== 'manual-packet' && (
-              <div
-                className="stack-xs"
-                style={{
-                  paddingTop: '0.45rem',
-                  borderTop: '1px solid var(--d-border)',
-                }}
-              >
-                <label
-                  className="small"
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: '0.45rem',
-                    cursor: scopePreview.planKnown ? 'pointer' : 'not-allowed',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={userConsented}
-                    disabled={!scopePreview.planKnown}
-                    onChange={(e) => {
-                      setErrorMessage(null);
-                      setUserConsented(e.target.checked);
-                    }}
-                  />
-                  <span>
-                    <strong>{t('aiReview.consentTitle')}</strong> {scopePreview.consent}
-                  </span>
-                </label>
-                <div>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    data-testid="quick-invoke-external-ai-provider-btn"
-                    disabled={isRunningProvider}
-                    onClick={() => void handleInvokeExternalProvider()}
-                  >
-                    {isRunningProvider ? t('aiReview.request') : scopePreview.send}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+          onChatgptConnectionModeChange={setChatgptConnectionMode}
+          onRefinementInstructionChange={setRefinementInstruction}
+          onQuickConsentChange={(checked) => {
+            setErrorMessage(null);
+            setUserConsented(checked);
+          }}
+          onQuickInvokeExternalProvider={() => void handleInvokeExternalProvider()}
+        />
 
         {/* Right Card: Before External Review / Pre-transmission Preview & Batch Controls (Frame 19 & Frame 20) */}
-        <div
-          className="stack-sm"
-          style={{
-            padding: '1rem',
-            backgroundColor: '#f8faf7',
-            borderRadius: 'var(--radius-sm)',
-            border: '1px solid var(--d-border)',
-          }}
-        >
-          <h4 style={{ margin: 0 }}>{t('aiReview.before')}</h4>
-          <p className="small muted" style={{ margin: 0 }}>
-            {t('aiReview.beforeBody')}
-          </p>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr',
-              gap: '0.4rem',
-              fontSize: '0.82rem',
-            }}
-          >
-            <div
-              className="row-inline"
-              style={{
-                justifyContent: 'space-between',
-                padding: '0.45rem 0.65rem',
-                backgroundColor: '#ffffff',
-                border: '1px solid var(--d-border)',
-                borderRadius: '4px',
-              }}
-            >
-              <span>
-                <strong>{t('closure.ai.groups')}</strong> {scopePreview.groups}
-              </span>
-              <span className={scopePreview.planKnown ? 'tag tag-green' : 'tag'}>
-                {scopePreview.planKnown ? t('aiReview.included') : t('closure26.ai.unknown')}
-              </span>
-            </div>
-            <div
-              className="row-inline"
-              style={{
-                justifyContent: 'space-between',
-                padding: '0.45rem 0.65rem',
-                backgroundColor: '#ffffff',
-                border: '1px solid var(--d-border)',
-                borderRadius: '4px',
-              }}
-            >
-              <span>
-                <strong>{t('closure.ai.lexicon')}</strong> {scopePreview.lexicon}
-              </span>
-              <span className={scopePreview.contextKnown ? 'tag tag-green' : 'tag'}>
-                {scopePreview.contextKnown ? t('aiReview.included') : t('closure26.ai.unknown')}
-              </span>
-            </div>
-            <div
-              className="row-inline"
-              style={{
-                justifyContent: 'space-between',
-                padding: '0.45rem 0.65rem',
-                backgroundColor: '#ffffff',
-                border: '1px solid var(--d-border)',
-                borderRadius: '4px',
-              }}
-            >
-              <span>
-                <strong>{t('aiReview.fullText')}</strong> {t('aiReview.temporary')}
-              </span>
-              <span className="tag">{t('aiReview.excluded')}</span>
-            </div>
-          </div>
-
-          {selectedProvider !== 'manual-packet' && (
-            <label
-              className="small"
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: '0.45rem',
-                padding: '0.55rem',
-                backgroundColor: '#ffffff',
-                border: '1px solid var(--d-border)',
-                borderRadius: '4px',
-              }}
-            >
-              <input
-                type="checkbox"
-                data-testid="ai-review-consent-checkbox"
-                checked={userConsented}
-                disabled={!scopePreview.planKnown}
-                onChange={(e) => setUserConsented(e.target.checked)}
-              />
-              <span>
-                <strong>{t('aiReview.consentTitle')}</strong> {scopePreview.consent}
-              </span>
-            </label>
-          )}
-
-          <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
-            {selectedProvider !== 'manual-packet' && (
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                data-testid="invoke-external-ai-provider-btn"
-                disabled={isRunningProvider}
-                onClick={() => void handleInvokeExternalProvider()}
-              >
-                {isRunningProvider ? t('aiReview.request') : scopePreview.send}
-              </button>
-            )}
-
-            {isRunningProvider && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                data-testid="ai-review-pause-after-packet-btn"
-                disabled={pausePending}
-                onClick={handlePauseAfterCurrentPacket}
-              >
-                {pausePending
-                  ? locale === 'tr'
-                    ? 'Paket sonunda duraklatılıyor…'
-                    : 'Pausing after current packet…'
-                  : locale === 'tr'
-                    ? 'Geçerli paketten sonra duraklat'
-                    : 'Pause after current packet'}
-              </button>
-            )}
-
-            {(ledgerSummary?.failedGroups ?? 0) > 0 && (
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                data-testid="ai-review-retry-failed-btn"
-                disabled={isRunningProvider}
-                onClick={() => void handleRetryFailedPacketsOnly()}
-              >
-                {t('aiReview.retry')}
-              </button>
-            )}
-
-            {coverageSummary.pendingCount > 0 &&
-              coverageSummary.reviewedCount > 0 &&
-              selectedProvider !== 'manual-packet' && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  data-testid="ai-review-continue-remaining-btn"
-                  disabled={isRunningProvider}
-                  onClick={() => void handleContinueRemainingPackets()}
-                >
-                  {t('aiReview.continue')}
-                </button>
-              )}
-
-            {(isRunningProvider ||
-              (coverageSummary.pendingCount > 0 && coverageSummary.reviewedCount > 0)) && (
-              <button
-                type="button"
-                className="btn btn-sm"
-                data-testid="ai-review-cancel-remaining-btn"
-                onClick={handleCancelRemainingPackets}
-              >
-                {t('aiReview.cancel')}
-              </button>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="export-ai-review-packet-btn"
-              onClick={() => void handleDownloadPacketJson()}
-            >
-              {t('aiReview.export')}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => void handleCopyProviderPrompt()}
-            >
-              {t('aiReview.copy')}
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-sm"
-              onClick={() => setShowPacketInspector((v) => !v)}
-            >
-              {showPacketInspector
-                ? t('aiReview.hidePacket')
-                : t('aiReview.inspectPacket')}
-            </button>
-          </div>
-
-          {/* G01 Explicit Re-Consent Control for Uncertain ('unknown') Packets */}
-          {(ledgerSummary?.unknownGroups ?? 0) > 0 && (
-            <div
-              data-testid="ai-review-unknown-retry-box"
-              className="stack-xs"
-              style={{
-                padding: '0.55rem 0.65rem',
-                backgroundColor: 'var(--d-warning-surface)',
-                border: '1px solid #e6ccb2',
-                borderRadius: '4px',
-                fontSize: '0.78rem',
-              }}
-            >
-              <label className="row-inline" style={{ gap: '0.45rem', alignItems: 'flex-start' }}>
-                <input
-                  type="checkbox"
-                  data-testid="ai-review-unknown-retry-consent-checkbox"
-                  checked={unknownRetryConsented}
-                  onChange={(e) => setUnknownRetryConsented(e.target.checked)}
-                />
-                <span>
-                  <strong>
-                    {locale === 'tr'
-                      ? 'Belirsiz (Unknown) paketler için açık yeniden onay:'
-                      : 'Explicit re-consent for uncertain (unknown) packets:'}
-                  </strong>{' '}
-                  {locale === 'tr'
-                    ? `${ledgerSummary?.unknownGroups} aday grubunu içeren paket(ler) gönderildikten sonra zaman aşımına uğradı veya bağlantı kesildi. Yeniden göndermenin ek kota tüketebileceğini onaylıyorum.`
-                    : `Packet(s) covering ${ledgerSummary?.unknownGroups} group(s) timed out or disconnected after dispatch. I confirm re-sending may consume additional provider quota.`}
-                </span>
-              </label>
-              <div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  data-testid="ai-review-retry-unknown-btn"
-                  disabled={isRunningProvider || !unknownRetryConsented}
-                  onClick={() => void handleRetryUnknownPacketsConsented()}
-                >
-                  {locale === 'tr'
-                    ? 'Belirsiz (Unknown) Paketleri Yeniden Gönder'
-                    : 'Retry uncertain (unknown) packets'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Multi-packet status list when > 1 packet or when any packet has failed/unknown/completed */}
-          {packetPlan && packetPlan.packets.length > 1 && (
-            <div
-              data-testid="ai-review-packet-batch-list"
-              className="stack-xs"
-              style={{ marginTop: '0.35rem' }}
-            >
-              <strong className="small">
-                {t('aiReview.batches').replace('{count}', String(packetPlan.packets.length))}
-              </strong>
-              {packetPlan.packets.map((pkt) => (
-                <div
-                  key={pkt.packet.packetDigest}
-                  className="row-inline"
-                  style={{
-                    justifyContent: 'space-between',
-                    padding: '0.35rem 0.6rem',
-                    backgroundColor: '#ffffff',
-                    border: '1px solid var(--d-border)',
-                    borderRadius: '4px',
-                    fontSize: '0.78rem',
-                  }}
-                >
-                  <span>
-                    <strong>
-                      {t('aiReview.packet')} {pkt.packetIndex}
-                    </strong>{' '}
-                    ({pkt.groupCount} {t('aiReview.groups')} &middot;{' '}
-                    {(pkt.byteLength / 1024).toFixed(1)} KiB)
-                    {pkt.errorMessage
-                      ? ` — ${presentDiscoverReviewNotice(locale, pkt.errorMessage, 'packet')}`
-                      : ''}
-                  </span>
-                  <span
-                    className={
-                      pkt.status === 'completed'
-                        ? 'tag tag-green'
-                        : pkt.status === 'failed' || pkt.status === 'unknown'
-                          ? 'tag tag-amber'
-                          : 'tag'
-                    }
-                  >
-                    {t(`aiReview.packetStatus.${pkt.status}`)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <DiscoverAiReviewPacketControls
+          packetPlan={packetPlan}
+          scopePreview={scopePreview}
+          ledgerSummary={ledgerSummary}
+          coverageSummary={coverageSummary}
+          selectedProvider={selectedProvider}
+          userConsented={userConsented}
+          unknownRetryConsented={unknownRetryConsented}
+          isRunningProvider={isRunningProvider}
+          pausePending={pausePending}
+          showPacketInspector={showPacketInspector}
+          locale={locale}
+          t={t}
+          onConsentChange={setUserConsented}
+          onInvokeExternalProvider={() => void handleInvokeExternalProvider()}
+          onPauseAfterCurrentPacket={handlePauseAfterCurrentPacket}
+          onRetryFailedPacketsOnly={() => void handleRetryFailedPacketsOnly()}
+          onContinueRemainingPackets={() => void handleContinueRemainingPackets()}
+          onCancelRemainingPackets={handleCancelRemainingPackets}
+          onDownloadPacketJson={() => void handleDownloadPacketJson()}
+          onCopyProviderPrompt={() => void handleCopyProviderPrompt()}
+          onTogglePacketInspector={() => setShowPacketInspector((v) => !v)}
+          onUnknownRetryConsentChange={setUnknownRetryConsented}
+          onRetryUnknownPacketsConsented={() => void handleRetryUnknownPacketsConsented()}
+        />
       </div>
 
       {showPacketInspector && (
-        <div
-          data-testid="ai-review-packet-inspector"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-            gap: '0.85rem',
-            padding: '0.85rem',
-            backgroundColor: '#f1f5f9',
-            borderRadius: '6px',
-            border: '1px solid #cbd5e1',
-          }}
-        >
-          <div>
-            <div
-              className="row-inline"
-              style={{ justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}
-            >
-              <strong className="small">{t('aiReview.preview')}</strong>
-              {packetPlan && packetPlan.packets.length > 1 && (
-                <label className="small">
-                  Packet:{' '}
-                  <select
-                    className="select"
-                    data-testid="ai-review-packet-inspector-select"
-                    value={safeInspectedIdx}
-                    onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
-                  >
-                    {packetPlan.packets.map((pkt, idx) => (
-                      <option key={pkt.packet.packetDigest} value={idx}>
-                        Packet {pkt.packetIndex} of {packetPlan.packets.length} ({pkt.groupCount} groups)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </div>
-            <textarea
-              readOnly
-              className="input mono"
-              value={activePacket ? JSON.stringify(activePacket, null, 2) : ''}
-              rows={7}
-              style={{ width: '100%', marginTop: '0.35rem', fontSize: '0.75rem' }}
-            />
-          </div>
-          <div>
-            <strong className="small">
-              Import Structured Response JSON (DiscoverAiReviewResponseV1):
-            </strong>
-            <textarea
-              className="input mono"
-              data-testid="ai-review-import-textarea"
-              placeholder={t('aiReview.jsonPlaceholder')}
-              value={importJsonText}
-              onChange={(e) => setImportJsonText(e.target.value)}
-              rows={5}
-              style={{ width: '100%', marginTop: '0.35rem', fontSize: '0.75rem' }}
-            />
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              data-testid="import-ai-review-response-btn"
-              onClick={() => void handleImportResponseJson()}
-              style={{ marginTop: '0.4rem' }}
-            >
-              {t('aiReview.validateJson')}
-            </button>
-          </div>
-        </div>
+        <DiscoverAiReviewPacketInspector
+          activePacket={activePacket}
+          packetPlan={packetPlan}
+          safeInspectedIdx={safeInspectedIdx}
+          importJsonText={importJsonText}
+          t={t}
+          onSelectPacket={setInspectedPacketIdx}
+          onImportTextChange={setImportJsonText}
+          onImportResponse={() => void handleImportResponseJson()}
+        />
       )}
 
       {errorMessage && (
@@ -3455,872 +2494,62 @@ export function AiReviewPanel({
                 borderRadius: 'var(--radius-sm)',
               }}
             >
-              <div
-                className="row-inline"
-                style={{
-                  justifyContent: 'space-between',
-                  flexWrap: 'wrap',
-                  gap: '0.5rem',
-                  borderBottom: '1px solid var(--d-border)',
-                  paddingBottom: '0.65rem',
+              <SharedReviewTargetTable
+                filteredEvaluations={filteredSharedEvaluations}
+                fieldKindFilter={fieldKindFilter}
+                suitabilityFilter={suitabilityFilter}
+                missingOnlyFilter={missingOnlyFilter}
+                conflictsOnlyFilter={conflictsOnlyFilter}
+                editingProposalId={editingProposalId}
+                editingProposalText={editingProposalText}
+                locale={locale}
+                onBulkFieldAction={handleBulkFieldAction}
+                onFieldKindFilterChange={setFieldKindFilter}
+                onSuitabilityFilterChange={setSuitabilityFilter}
+                onMissingOnlyFilterChange={setMissingOnlyFilter}
+                onConflictsOnlyFilterChange={setConflictsOnlyFilter}
+                onSuitabilityDecision={handleSuitabilityDecision}
+                onFieldDecision={handleFieldDecision}
+                onStartEditProposal={(proposalId, initialText) => {
+                  setEditingProposalId(proposalId);
+                  setEditingProposalText(initialText);
                 }}
-              >
-                <div>
-                  <strong style={{ fontSize: '1rem' }}>
-                    {locale === 'tr'
-                      ? 'Ortak Terminoloji İnceleme Tezgâhı (Alan Düzeyinde Karar ve Uygunluk)'
-                      : 'Shared Terminology Review Workbench (Field-Level Decisions & Suitability)'}
-                  </strong>
-                  <p className="small muted" style={{ margin: '0.15rem 0 0' }}>
-                    {locale === 'tr'
-                      ? 'Her alan önerisini (EN, TR, Kısaltma, Alan, Tanım) ve terim uygunluk değerlendirmesini birbirinden bağımsız olarak kabul edin, düzenleyin, reddedin veya erteleyin.'
-                      : 'Accept, edit, reject, or defer individual field proposals (EN, TR, Abbreviation, Subject Field, Definition) independently of term suitability.'}
-                  </p>
-                </div>
-
-                {/* Risk-aware bulk-by-field actions */}
-                <div
-                  data-testid="shared-review-bulk-actions"
-                  className="row-inline"
-                  style={{ flexWrap: 'wrap', gap: '0.35rem' }}
-                >
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="shared-review-bulk-accept-en-btn"
-                    onClick={() =>
-                      handleBulkFieldAction('en-expression', 'accept')
-                    }
-                  >
-                    {locale === 'tr' ? 'Güvenli EN İfadeleri Kabul Et' : 'Accept safe EN'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="shared-review-bulk-accept-tr-btn"
-                    onClick={() =>
-                      handleBulkFieldAction('tr-expression', 'accept')
-                    }
-                  >
-                    {locale === 'tr' ? 'Güvenli TR İfadeleri Kabul Et' : 'Accept safe TR'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="shared-review-bulk-accept-subject-btn"
-                    onClick={() =>
-                      handleBulkFieldAction('subject-field', 'accept')
-                    }
-                  >
-                    {locale === 'tr' ? 'Güvenli Alanları Kabul Et' : 'Accept safe Subject Fields'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    data-testid="shared-review-bulk-accept-all-safe-btn"
-                    onClick={() =>
-                      handleBulkFieldAction('all-actionable', 'accept')
-                    }
-                  >
-                    {locale === 'tr'
-                      ? 'Tüm Çakışmasız Alanları Kabul Et'
-                      : 'Accept all safe non-conflicting fields'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="shared-review-bulk-reset-btn"
-                    onClick={() =>
-                      handleBulkFieldAction('all-actionable', 'pending')
-                    }
-                  >
-                    {locale === 'tr' ? 'Alan Kararlarını Sıfırla' : 'Reset field decisions'}
-                  </button>
-                </div>
-              </div>
-
-              {/* Filter strip */}
-              <div
-                className="row-inline"
-                style={{
-                  flexWrap: 'wrap',
-                  gap: '0.65rem',
-                  fontSize: '0.78rem',
-                  padding: '0.45rem 0.6rem',
-                  backgroundColor: '#f8faf7',
-                  borderRadius: '4px',
+                onEditingProposalTextChange={setEditingProposalText}
+                onCancelEditProposal={() => {
+                  setEditingProposalId(null);
+                  setEditingProposalText('');
                 }}
-              >
-                <label className="row-inline" style={{ gap: '0.3rem' }}>
-                  <span>{locale === 'tr' ? 'Alan Türü:' : 'Field Kind:'}</span>
-                  <select
-                    className="select"
-                    data-testid="shared-review-field-kind-filter"
-                    style={{ width: 'auto', padding: '0.15rem 0.4rem', fontSize: '0.76rem' }}
-                    value={fieldKindFilter}
-                    onChange={(e) =>
-                      setFieldKindFilter(e.target.value as 'all' | ReviewFieldKind)
-                    }
-                  >
-                    <option value="all">{locale === 'tr' ? 'Tüm Alanlar' : 'All Fields'}</option>
-                    <option value="en-expression">EN Expression</option>
-                    <option value="tr-expression">TR Expression</option>
-                    <option value="abbreviation">Abbreviation</option>
-                    <option value="subject-field">Subject Field</option>
-                    <option value="definition">Definition</option>
-                    <option value="concept-link">Concept Link</option>
-                  </select>
-                </label>
-
-                <label className="row-inline" style={{ gap: '0.3rem' }}>
-                  <span>{locale === 'tr' ? 'Uygunluk:' : 'Suitability:'}</span>
-                  <select
-                    className="select"
-                    data-testid="shared-review-suitability-filter"
-                    style={{ width: 'auto', padding: '0.15rem 0.4rem', fontSize: '0.76rem' }}
-                    value={suitabilityFilter}
-                    onChange={(e) =>
-                      setSuitabilityFilter(
-                        e.target.value as 'all' | SuitabilityClassification,
-                      )
-                    }
-                  >
-                    <option value="all">{locale === 'tr' ? 'Tümü' : 'All'}</option>
-                    <option value="suitable">Suitable</option>
-                    <option value="academic-phrasebank">Phrasebank Candidate</option>
-                    <option value="possibly-non-term">Possibly Non-Term</option>
-                    <option value="context-dependent">Context-Dependent</option>
-                    <option value="possible-duplicate">Possible Duplicate</option>
-                    <option value="uncertain">Uncertain</option>
-                  </select>
-                </label>
-
-                <label className="row-inline" style={{ gap: '0.3rem', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    data-testid="shared-review-missing-only-checkbox"
-                    checked={missingOnlyFilter}
-                    onChange={(e) => setMissingOnlyFilter(e.target.checked)}
-                  />
-                  <span>{locale === 'tr' ? 'Yalnızca eksik alanlar' : 'Missing fields only'}</span>
-                </label>
-
-                <label className="row-inline" style={{ gap: '0.3rem', cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    data-testid="shared-review-conflicts-only-checkbox"
-                    checked={conflictsOnlyFilter}
-                    onChange={(e) => setConflictsOnlyFilter(e.target.checked)}
-                  />
-                  <span>
-                    {locale === 'tr' ? 'Yalnızca çakışma / risk' : 'Conflicts / risk only'}
-                  </span>
-                </label>
-              </div>
-
-              {/* Wide Shared Terminology Review Table */}
-              <div style={{ overflowX: 'auto' }}>
-                <table
-                  data-testid="shared-review-targets-table"
-                  style={{
-                    width: '100%',
-                    borderCollapse: 'collapse',
-                    fontSize: '0.8rem',
-                    border: '1px solid var(--d-border)',
-                  }}
-                >
-                  <thead>
-                    <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
-                      <th style={{ padding: '0.5rem 0.6rem', minWidth: '170px' }}>
-                        {locale === 'tr' ? 'Aday Terim ve Bağlam' : 'Target Term & Context'}
-                      </th>
-                      <th style={{ padding: '0.5rem 0.6rem', minWidth: '210px' }}>
-                        {locale === 'tr'
-                          ? 'Bağımsız Uygunluk Değerlendirmesi'
-                          : 'Independent Suitability Assessment'}
-                      </th>
-                      <th style={{ padding: '0.5rem 0.6rem', minWidth: '380px' }}>
-                        {locale === 'tr'
-                          ? 'Alan Düzeyinde Öneriler ve Kararlar (Accept / Edit / Reject / Defer)'
-                          : 'Field-Level Proposals & Decisions (Accept / Edit / Reject / Defer)'}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredSharedEvaluations.map((ev) => {
-                      const targetId = ev.identity.targetId;
-                      const suitMeta = SUITABILITY_LABELS[ev.suitability.classification];
-                      const visibleProposals =
-                        fieldKindFilter === 'all'
-                          ? ev.fieldProposals
-                          : ev.fieldProposals.filter((p) => p.fieldKind === fieldKindFilter);
-                      return (
-                        <tr
-                          key={targetId}
-                          data-testid={`shared-review-target-row-${targetId}`}
-                          style={{
-                            borderBottom: '1px solid var(--d-border)',
-                            verticalAlign: 'top',
-                          }}
-                        >
-                          <td style={{ padding: '0.55rem 0.6rem' }}>
-                            <div>
-                              <strong>{ev.displaySurface}</strong>{' '}
-                              <span className="muted small">
-                                (&times;{ev.occurrenceCount})
-                              </span>
-                            </div>
-                            {ev.isProtected && (
-                              <div style={{ marginTop: '0.25rem' }}>
-                                <span className="tag">
-                                  {locale === 'tr'
-                                    ? 'Korunan Bilimsel Gösterim'
-                                    : 'Protected Notation'}
-                                </span>
-                              </div>
-                            )}
-                            <div
-                              className="row-inline"
-                              style={{ flexWrap: 'wrap', gap: '0.25rem', marginTop: '0.25rem' }}
-                            >
-                              <span
-                                className={
-                                  ev.isFullyFieldCovered ? 'tag tag-green' : 'tag tag-amber'
-                                }
-                              >
-                                {ev.isFullyFieldCovered
-                                  ? locale === 'tr'
-                                    ? `Kapsam: ${ev.coveredFields?.length ?? 0}/${ev.requestedFields?.length ?? 0} alan`
-                                    : `Covered: ${ev.coveredFields?.length ?? 0}/${ev.requestedFields?.length ?? 0} fields`
-                                  : locale === 'tr'
-                                    ? `Eksik Kapsam: ${ev.coveredFields?.length ?? 0}/${ev.requestedFields?.length ?? 0} alan`
-                                    : `Partial coverage: ${ev.coveredFields?.length ?? 0}/${ev.requestedFields?.length ?? 0} fields`}
-                              </span>
-                              {ev.canonicalApplicationStatus === 'staged' && (
-                                <span className="tag">
-                                  {locale === 'tr' ? 'Sepette (Staged)' : 'Staged in Cart'}
-                                </span>
-                              )}
-                              {ev.canonicalApplicationStatus === 'approved-pending-commit' && (
-                                <span className="tag tag-amber">
-                                  {locale === 'tr' ? 'Onay Bekliyor' : 'Pending Commit'}
-                                </span>
-                              )}
-                              {ev.canonicalApplicationStatus === 'committed' && (
-                                <span className="tag tag-green">
-                                  {locale === 'tr'
-                                    ? `Kaydedildi${ev.appliedLibraryRevision !== undefined ? ` (Rev ${ev.appliedLibraryRevision})` : ''}`
-                                    : `Committed${ev.appliedLibraryRevision !== undefined ? ` (Rev ${ev.appliedLibraryRevision})` : ''}`}
-                                </span>
-                              )}
-                            </div>
-                            {ev.contextSnippet && (
-                              <div
-                                className="small muted"
-                                style={{
-                                  marginTop: '0.25rem',
-                                  maxWidth: '240px',
-                                  fontSize: '0.73rem',
-                                }}
-                              >
-                                &ldquo;{ev.contextSnippet.slice(0, 120)}&rdquo;
-                              </div>
-                            )}
-                          </td>
-
-                          <td style={{ padding: '0.55rem 0.6rem' }}>
-                            <div className="stack-xs">
-                              <div>
-                                <span className={`tag ${suitMeta.tone}`}>
-                                  {locale === 'tr' ? suitMeta.tr : suitMeta.en}
-                                </span>
-                              </div>
-                              <div className="small muted" style={{ fontSize: '0.74rem' }}>
-                                {ev.suitability.rationale}
-                              </div>
-                              <label className="small" style={{ display: 'block', marginTop: '0.2rem' }}>
-                                <span className="muted">
-                                  {locale === 'tr' ? 'Uygunluk Kararı:' : 'Suitability Decision:'}
-                                </span>
-                                <select
-                                  className="select"
-                                  data-testid={`shared-review-suitability-select-${targetId}`}
-                                  value={ev.suitability.humanDecision}
-                                  onChange={(e) =>
-                                    handleSuitabilityDecision(
-                                      targetId,
-                                      e.target.value as HumanSuitabilityDecision,
-                                    )
-                                  }
-                                  style={{
-                                    width: '100%',
-                                    marginTop: '0.15rem',
-                                    padding: '0.15rem 0.35rem',
-                                    fontSize: '0.75rem',
-                                  }}
-                                >
-                                  <option value="pending">
-                                    {locale === 'tr' ? 'Beklemede (Varsayılan)' : 'Pending (Default)'}
-                                  </option>
-                                  <option value="keep-for-lexicon">
-                                    {locale === 'tr' ? 'Terim Olarak Korunsun' : 'Keep for Lexicon'}
-                                  </option>
-                                  <option value="route-phrasebank">
-                                    {locale === 'tr' ? 'İfade Bankasına Yönlendir' : 'Route to Phrasebank'}
-                                  </option>
-                                  <option value="reject-session">
-                                    {locale === 'tr' ? 'Oturumda Reddet' : 'Reject in Session'}
-                                  </option>
-                                  <option value="defer">
-                                    {locale === 'tr' ? 'Ertele (Defer)' : 'Defer'}
-                                  </option>
-                                </select>
-                              </label>
-                            </div>
-                          </td>
-
-                          <td style={{ padding: '0.55rem 0.6rem' }}>
-                            <div className="stack-xs">
-                              {visibleProposals.map((prop) => {
-                                const labelMeta = FIELD_KIND_LABELS[prop.fieldKind];
-                                const effectiveValue =
-                                  prop.humanDecision === 'edit' && prop.editedValue
-                                    ? prop.editedValue
-                                    : prop.proposedValue;
-                                const isEditing = editingProposalId === prop.proposalId;
-                                const isActionable =
-                                  prop.status === 'proposed' || prop.status === 'conflict-flagged';
-
-                                return (
-                                  <div
-                                    key={prop.proposalId}
-                                    data-testid={`shared-review-field-row-${prop.proposalId}`}
-                                    style={{
-                                      padding: '0.4rem 0.55rem',
-                                      borderRadius: '4px',
-                                      border: '1px solid var(--d-border)',
-                                      backgroundColor:
-                                        prop.humanDecision === 'accept' || prop.humanDecision === 'edit'
-                                          ? '#edf5f0'
-                                          : prop.humanDecision === 'reject'
-                                            ? '#fef2f2'
-                                            : '#f8fafc',
-                                    }}
-                                  >
-                                    <div
-                                      className="row-inline"
-                                      style={{
-                                        justifyContent: 'space-between',
-                                        flexWrap: 'wrap',
-                                        gap: '0.4rem',
-                                      }}
-                                    >
-                                      <div>
-                                        <strong>
-                                          {locale === 'tr' ? labelMeta.tr : labelMeta.en}:
-                                        </strong>{' '}
-                                        <span className="muted">
-                                          {prop.originalValue ? `"${prop.originalValue}"` : '∅'}
-                                        </span>{' '}
-                                        &rarr;{' '}
-                                        {isActionable ? (
-                                          <strong>{effectiveValue ?? '—'}</strong>
-                                        ) : prop.status === 'kept-existing' ? (
-                                          <span className="tag">
-                                            {locale === 'tr'
-                                              ? 'Dolu Alan Korundu (yalnızca eksik alanlar)'
-                                              : 'Protected (kept existing)'}
-                                          </span>
-                                        ) : prop.status === 'unreviewed' ? (
-                                          <span className="tag tag-amber">
-                                            {locale === 'tr'
-                                              ? 'İncelenmedi (Sağlayıcı yanıtında eksik)'
-                                              : 'Unreviewed (omitted by provider)'}
-                                          </span>
-                                        ) : (
-                                          <span className="tag">
-                                            {locale === 'tr' ? 'Çekimser:' : 'Abstained:'}{' '}
-                                            {prop.abstentionReason === 'insufficient-evidence'
-                                              ? locale === 'tr'
-                                                ? 'yetersiz kanıt'
-                                                : 'insufficient evidence'
-                                              : prop.abstentionReason === 'not-applicable'
-                                                ? locale === 'tr'
-                                                  ? 'uygulanamaz'
-                                                  : 'not applicable'
-                                                : prop.abstentionReason === 'omitted-by-provider'
-                                                  ? locale === 'tr'
-                                                    ? 'sağlayıcı atladı'
-                                                    : 'omitted by provider'
-                                                  : locale === 'tr'
-                                                    ? 'bilinmiyor'
-                                                    : 'unknown'}
-                                          </span>
-                                        )}
-                                        {prop.hasConflict && (
-                                          <span
-                                            className="tag tag-amber"
-                                            style={{ marginLeft: '0.35rem' }}
-                                            title={prop.conflictReason}
-                                          >
-                                            {locale === 'tr' ? 'Çakışma / Risk' : 'Conflict / Risk'}
-                                          </span>
-                                        )}
-                                      </div>
-
-                                      {isActionable && (
-                                        <div
-                                          className="row-inline"
-                                          style={{ gap: '0.25rem', flexWrap: 'wrap' }}
-                                        >
-                                          <button
-                                            type="button"
-                                            className={`btn btn-sm ${
-                                              prop.humanDecision === 'accept' ? 'btn-primary' : ''
-                                            }`}
-                                            data-testid={`shared-review-field-accept-${prop.proposalId}`}
-                                            style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
-                                            onClick={() =>
-                                              handleFieldDecision(
-                                                targetId,
-                                                prop.proposalId,
-                                                'accept',
-                                              )
-                                            }
-                                          >
-                                            {locale === 'tr' ? 'Kabul' : 'Accept'}
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className={`btn btn-sm ${
-                                              prop.humanDecision === 'edit' ? 'btn-primary' : ''
-                                            }`}
-                                            data-testid={`shared-review-field-edit-${prop.proposalId}`}
-                                            style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
-                                            onClick={() => {
-                                              setEditingProposalId(prop.proposalId);
-                                              setEditingProposalText(
-                                                prop.editedValue ?? prop.proposedValue ?? '',
-                                              );
-                                            }}
-                                          >
-                                            {locale === 'tr' ? 'Düzenle' : 'Edit'}
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className={`btn btn-sm ${
-                                              prop.humanDecision === 'reject' ? 'btn-primary' : ''
-                                            }`}
-                                            data-testid={`shared-review-field-reject-${prop.proposalId}`}
-                                            style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
-                                            onClick={() =>
-                                              handleFieldDecision(
-                                                targetId,
-                                                prop.proposalId,
-                                                'reject',
-                                              )
-                                            }
-                                          >
-                                            {locale === 'tr' ? 'Reddet' : 'Reject'}
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className={`btn btn-sm ${
-                                              prop.humanDecision === 'defer' ? 'btn-primary' : ''
-                                            }`}
-                                            data-testid={`shared-review-field-defer-${prop.proposalId}`}
-                                            style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
-                                            onClick={() =>
-                                              handleFieldDecision(
-                                                targetId,
-                                                prop.proposalId,
-                                                'defer',
-                                              )
-                                            }
-                                          >
-                                            {locale === 'tr' ? 'Ertele' : 'Defer'}
-                                          </button>
-                                        </div>
-                                      )}
-                                    </div>
-
-                                    {isEditing && (
-                                      <div
-                                        className="row-inline"
-                                        style={{ gap: '0.35rem', marginTop: '0.3rem' }}
-                                      >
-                                        <input
-                                          type="text"
-                                          className="input"
-                                          data-testid={`shared-review-field-edit-input-${prop.proposalId}`}
-                                          value={editingProposalText}
-                                          onChange={(e) => setEditingProposalText(e.target.value)}
-                                          style={{
-                                            flex: 1,
-                                            padding: '0.15rem 0.4rem',
-                                            fontSize: '0.75rem',
-                                          }}
-                                        />
-                                        <button
-                                          type="button"
-                                          className="btn btn-sm btn-primary"
-                                          data-testid={`shared-review-field-edit-save-${prop.proposalId}`}
-                                          style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
-                                          onClick={() =>
-                                            handleFieldDecision(
-                                              targetId,
-                                              prop.proposalId,
-                                              'edit',
-                                              editingProposalText,
-                                            )
-                                          }
-                                        >
-                                          {locale === 'tr' ? 'Kaydet' : 'Save'}
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="btn btn-sm"
-                                          style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
-                                          onClick={() => {
-                                            setEditingProposalId(null);
-                                            setEditingProposalText('');
-                                          }}
-                                        >
-                                          {locale === 'tr' ? 'İptal' : 'Cancel'}
-                                        </button>
-                                      </div>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+              />
 
               {/* Selective Canonical Apply & Field Diff Preview Bar */}
               {sharedApplicationPlan && (
-                <div
-                  data-testid="shared-review-apply-bar"
-                  className="stack-xs"
-                  style={{
-                    padding: '0.7rem 0.85rem',
-                    backgroundColor: 'var(--d-primary-soft)',
-                    border: '1px solid #bfd6c8',
-                    borderRadius: '6px',
-                  }}
-                >
-                  <div
-                    className="row-inline"
-                    style={{
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      gap: '0.5rem',
-                    }}
-                  >
-                    <div className="small">
-                      <strong>
-                        {locale === 'tr'
-                          ? 'Seçici Alan Uygulama Özeti:'
-                          : 'Selective Field Application Summary:'}
-                      </strong>{' '}
-                      {sharedPreviewRows.length}{' '}
-                      {locale === 'tr' ? 'kabul edilen alan' : 'accepted field proposal(s)'} &middot;{' '}
-                      {sharedApplicationPlan.phrasebankItems.length}{' '}
-                      {locale === 'tr' ? 'İfade Bankası yönlendirmesi' : 'Phrasebank route(s)'} &middot;{' '}
-                      {sharedApplicationPlan.rejectedTargetIds.length}{' '}
-                      {locale === 'tr' ? 'oturum reddi' : 'session rejection(s)'}
-                    </div>
-                    <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        data-testid="shared-review-toggle-diff-btn"
-                        onClick={() => setShowDiffPreview((v) => !v)}
-                      >
-                        {showDiffPreview
-                          ? locale === 'tr'
-                            ? 'Alan Fark Önizlemesini Gizle'
-                            : 'Hide Before/After Diff Preview'
-                          : locale === 'tr'
-                            ? `Alan Fark Önizlemesi (${sharedPreviewRows.length})`
-                            : `Before/After Field Diff Preview (${sharedPreviewRows.length})`}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        data-testid="shared-review-stage-decisions-btn"
-                        onClick={() => void handleApplySharedDecisions('stage-cart')}
-                      >
-                        {locale === 'tr' ? 'Kabul Edilenleri Sepete Ekle' : 'Stage Accepted in Cart'}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-primary"
-                        data-testid="shared-review-apply-decisions-btn"
-                        onClick={() => void handleApplySharedDecisions('propose-batches')}
-                      >
-                        {locale === 'tr'
-                          ? `Kabul Edilen Alan Kararlarını İncele ve Uygula (${sharedPreviewRows.length})`
-                          : `Review & Apply Accepted Field Decisions (${sharedPreviewRows.length})`}
-                      </button>
-                    </div>
-                  </div>
-
-                  {showDiffPreview && (
-                    <div
-                      data-testid="shared-review-diff-preview"
-                      style={{
-                        marginTop: '0.45rem',
-                        padding: '0.55rem',
-                        backgroundColor: '#ffffff',
-                        border: '1px solid var(--d-border)',
-                        borderRadius: '4px',
-                        maxHeight: '220px',
-                        overflowY: 'auto',
-                        fontSize: '0.76rem',
-                      }}
-                    >
-                      {sharedApplicationPlan.skippedUnattachedProposals.length > 0 && (
-                        <div
-                          className="banner banner-info"
-                          data-testid="shared-review-skipped-unattached-notice"
-                          style={{ marginBottom: '0.45rem', fontSize: '0.75rem' }}
-                        >
-                          {locale === 'tr'
-                            ? `${sharedApplicationPlan.skippedUnattachedProposals.length} ikincil alan önerisi, karşılık gelen birincil ifade veya kavram bağlantısı kabul edilmediği için atlandı (onaysız kavram oluşturulmaz).`
-                            : `${sharedApplicationPlan.skippedUnattachedProposals.length} secondary field proposal(s) skipped because no primary expression or concept link was accepted for their target (no unapproved concept created).`}
-                        </div>
-                      )}
-                      {sharedPreviewRows.length === 0 ? (
-                        <span className="muted">
-                          {locale === 'tr'
-                            ? 'Henüz kabul edilmiş veya düzenlenmiş alan önerisi yok.'
-                            : 'No accepted or edited field proposals yet.'}
-                        </span>
-                      ) : (
-                        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
-                          <thead>
-                            <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--d-border)' }}>
-                              <th style={{ padding: '0.25rem 0.4rem' }}>Target</th>
-                              <th style={{ padding: '0.25rem 0.4rem' }}>Field</th>
-                              <th style={{ padding: '0.25rem 0.4rem' }}>Before</th>
-                              <th style={{ padding: '0.25rem 0.4rem' }}>After</th>
-                              <th style={{ padding: '0.25rem 0.4rem' }}>Operation</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {sharedPreviewRows.map((row, idx) => (
-                              <tr
-                                key={`${row.targetId}:${row.proposalId}:${idx}`}
-                                style={{ borderBottom: '1px solid #f1f5f9' }}
-                              >
-                                <td style={{ padding: '0.25rem 0.4rem' }}>
-                                  <strong>{row.displaySurface}</strong>
-                                </td>
-                                <td style={{ padding: '0.25rem 0.4rem' }}>
-                                  {FIELD_KIND_LABELS[row.fieldKind].en}
-                                </td>
-                                <td style={{ padding: '0.25rem 0.4rem' }} className="muted">
-                                  {row.beforeValue ?? '∅'}
-                                </td>
-                                <td style={{ padding: '0.25rem 0.4rem' }}>
-                                  <strong>{row.afterValue}</strong>
-                                </td>
-                                <td style={{ padding: '0.25rem 0.4rem' }}>
-                                  <span className="tag tag-green">{row.operationSummary}</span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                    </div>
-                  )}
-                </div>
+                <SharedReviewApplicationBar
+                  sharedApplicationPlan={sharedApplicationPlan}
+                  showDiffPreview={showDiffPreview}
+                  locale={locale}
+                  onToggleDiffPreview={() => setShowDiffPreview((v) => !v)}
+                  onApplySharedDecisions={(mode) => void handleApplySharedDecisions(mode)}
+                />
               )}
             </section>
           )}
 
           {/* Preserved Frame 05 Group-Level Quick Approval Bar & Table */}
-          <div
-            className="row-inline"
-            style={{
-              justifyContent: 'space-between',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-              padding: '0.75rem 0.9rem',
-              backgroundColor: 'var(--d-primary-soft)',
-              border: '1px solid #bfd6c8',
-              borderRadius: '6px',
-            }}
-          >
-            <div className="small">
-              <strong>{t('closure.ai.approval')}</strong>{' '}
-              {t('closure.ai.approvalCount').replace('{count}', String(selectedGroupKeys.size))}
-              {selectedMissingIds.size > 0
-                ? ', ' +
-                  t('closure.ai.missingCount').replace('{count}', String(selectedMissingIds.size))
-                : ''}
-              {coverageSummary.isPartial && (
-                <span className="tag tag-amber" style={{ marginLeft: '0.5rem' }}>
-                  Partial coverage ({coverageSummary.reviewedCount}/
-                  {coverageSummary.totalEligibleGroups} groups reviewed)
-                </span>
-              )}
-            </div>
-            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.45rem' }}>
-              <button
-                type="button"
-                className="btn btn-sm"
-                data-testid="ai-review-select-recommended-btn"
-                onClick={handleSelectAllLowRisk}
-              >
-                Select recommended (
-                {evaluatedReview.groundedGroups.filter((g) => g.defaultSelected).length})
-              </button>
-              <button type="button" className="btn btn-sm" onClick={handleDeselectAll}>
-                {t('aiReview.clear')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => void handleApproveSelectedRecommendations('stage-cart')}
-              >
-                {t('aiReview.stage')}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                data-testid="ai-review-approve-selected-btn"
-                onClick={() => void handleApproveSelectedRecommendations('propose-batches')}
-              >
-                Review &amp; Approve Selected ({selectedGroupKeys.size + selectedMissingIds.size})
-              </button>
-            </div>
-          </div>
-
-          <div style={{ overflowX: 'auto' }}>
-            <table
-              data-testid="ai-review-recommendations-table"
-              style={{
-                width: '100%',
-                borderCollapse: 'collapse',
-                fontSize: '0.82rem',
-                border: '1px solid var(--d-border)',
-              }}
-            >
-              <thead>
-                <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.approve')}</th>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.candidate')}</th>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.recommend')}</th>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.target')}</th>
-                  <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.grounding')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {evaluatedReview.groundedGroups.map((item: GroundedAiGroupRecommendation) => {
-                  const groupKey = item.recommendation.groupKey;
-                  const checked = selectedGroupKeys.has(groupKey);
-                  const repOcc = item.group.occurrences[0];
-                  return (
-                    <tr
-                      key={groupKey}
-                      style={{
-                        borderBottom: '1px solid var(--d-border)',
-                        backgroundColor: checked ? '#edf5f0' : '#ffffff',
-                      }}
-                    >
-                      <td style={{ padding: '0.45rem 0.6rem' }}>
-                        <input
-                          type="checkbox"
-                          aria-label={t('aiReview.selectRecommendation').replace(
-                            '{surface}',
-                            item.group.displaySurface,
-                          )}
-                          disabled={!item.isValid}
-                          checked={checked}
-                          onChange={() => toggleGroupSelection(groupKey)}
-                        />
-                      </td>
-                      <td style={{ padding: '0.45rem 0.6rem' }}>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-subtle"
-                          onClick={() =>
-                            repOcc && onSelectGroupAndOccurrence(item.group.key, repOcc.id)
-                          }
-                        >
-                          {item.group.displaySurface}
-                        </button>{' '}
-                        <span className="muted small">(&times;{item.group.occurrenceCount})</span>
-                      </td>
-                      <td style={{ padding: '0.45rem 0.6rem' }}>
-                        <span className="tag">{item.recommendation.recommendedAction}</span>
-                      </td>
-                      <td style={{ padding: '0.45rem 0.6rem' }}>
-                        {item.recommendation.targetConceptId
-                          ? `Link -> ${item.recommendation.targetConceptId.slice(0, 8)}`
-                          : item.recommendation.suggestedRole || 'preferred'}
-                      </td>
-                      <td style={{ padding: '0.45rem 0.6rem' }}>
-                        {item.hasConflictOrRisk && (
-                          <span className="tag tag-amber" style={{ marginRight: '0.35rem' }}>
-                            {t('aiReview.needs')}
-                          </span>
-                        )}
-                        {item.validationNote}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-
-          {evaluatedReview.groundedMissingTerms.length > 0 && (
-            <div className="stack-sm">
-              <h4 style={{ margin: 0 }}>
-                Source-Grounded Missing Term Proposals ({evaluatedReview.groundedMissingTerms.length})
-              </h4>
-              {evaluatedReview.groundedMissingTerms.map((m: GroundedAiMissingTermProposal) => {
-                const checked = selectedMissingIds.has(m.proposal.proposalId);
-                return (
-                  <div
-                    key={m.proposal.proposalId}
-                    className="row-inline"
-                    style={{
-                      justifyContent: 'space-between',
-                      padding: '0.45rem 0.65rem',
-                      borderRadius: '4px',
-                      border: '1px solid var(--d-border)',
-                      backgroundColor: m.isSourceGrounded ? '#ffffff' : '#fef2f2',
-                      fontSize: '0.8rem',
-                    }}
-                  >
-                    <label className="row-inline" style={{ gap: '0.5rem' }}>
-                      <input
-                        type="checkbox"
-                        disabled={!m.isSourceGrounded}
-                        checked={checked}
-                        onChange={() => toggleMissingSelection(m.proposal.proposalId)}
-                      />
-                      <strong>{m.proposal.surface}</strong>
-                      <span className="muted">({m.validationNote})</span>
-                    </label>
-                    <span className="tag">
-                      {m.isSourceGrounded ? 'Verified UTF-16 Span' : 'Unresolved (Blocked)'}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <DiscoverAiRecommendationResults
+            evaluatedReview={evaluatedReview}
+            coverageSummary={coverageSummary}
+            selectedGroupKeys={selectedGroupKeys}
+            selectedMissingIds={selectedMissingIds}
+            t={t}
+            onSelectAllLowRisk={handleSelectAllLowRisk}
+            onDeselectAll={handleDeselectAll}
+            onApproveSelectedRecommendations={(mode) =>
+              void handleApproveSelectedRecommendations(mode)
+            }
+            onToggleGroupSelection={toggleGroupSelection}
+            onToggleMissingSelection={toggleMissingSelection}
+            onSelectGroupAndOccurrence={onSelectGroupAndOccurrence}
+          />
         </div>
       )}
     </div>

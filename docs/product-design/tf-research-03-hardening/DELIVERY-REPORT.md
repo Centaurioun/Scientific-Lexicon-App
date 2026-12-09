@@ -102,6 +102,15 @@
 
 ---
 
+## 2C. Behavior-Preserving `AiReviewPanel` Modularization (`M01`–`M06` — See `AI-REVIEW-PANEL-MODULARIZATION-REPORT.md`)
+
+- **Post-Q03 Qualified Main Baseline:** `a2d93ac1fd247455e9c9b44f119436f1ba497ea1` (native run `48185609392` **GREEN**: `138/138` unit files, `733/733` unit tests, `119/119` E2E, `4/4` gate).
+- **Extracted Controlled Views (`src/features/extraction/ai-review/`):** `DiscoverAiReviewPacketInspector.tsx` (`M01`, `98` lines), `DiscoverAiReviewStatusView.tsx` (`M02`, `267` lines), `SharedReviewTargetTable.tsx` (`M03a`, `620` lines), `SharedReviewApplicationBar.tsx` (`M03b`, `164` lines), `DiscoverAiRecommendationResults.tsx` (`M04`, `219` lines), `DiscoverAiReviewScopeProviderControls.tsx` (`M05`, `570` lines), and `DiscoverAiReviewPacketControls.tsx` (`M06`, `348` lines).
+- **Preserved Single Owner:** `src/features/extraction/AiReviewPanel.tsx` (`4,328` -> `2,557` lines) retains all public props (`AiReviewPanelProps`), React state, refs, effects, derived policies, controller orchestration, and canonical handoff handlers.
+- **Post-Extraction Studio Verification:** `npm run typecheck` (`0` errors), full unit suite (`138/138` files, `733/733` tests PASS with Cloud Run env vars unset and `--testTimeout=15000`), `tests/e2e/tf-research-03-q03-ai-panel.spec.ts` (`3/3` PASS), `tests/e2e/tf-research-03-m03-m06-ai-panel-parity.spec.ts` (`4/4` PASS), and `9/9` single-tab Discover/Async/Connectivity/Settings E2E cases (`16/16` executed Chromium E2E PASS; `tf-ai-01-g03-integrated-review-and-idb` and `uxp06-review-data` stalled headless Chromium in Studio sandbox and remain queued for native CI along with the full `123`-case E2E suite and `4/4` lock gate).
+
+---
+
 ## 3. Actual Verification Results (Executed Locally in Google AI Studio After `Q01`–`Q03` Changes)
 
 | Check | Exact Command | Outcome | Notes / Limitations |

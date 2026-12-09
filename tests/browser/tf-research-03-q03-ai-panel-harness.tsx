@@ -129,10 +129,30 @@ export function buildContextFromSpec(spec: Q03ContextSpec): Q03ContextBundle {
 }
 
 export interface Q03CallbackLog {
-  stageOrProposeCalls: Array<{ draftsCount: number; mode: string; notice: string | null | undefined }>;
+  stageOrProposeCalls: Array<{
+    draftsCount: number;
+    mode: string;
+    notice: string | null | undefined;
+  }>;
+  stageOrProposePayloads: Array<{
+    mode: string;
+    notice: string | null | undefined;
+    drafts: CurationCartItemDraft[];
+  }>;
   proposePayloadCalls: number;
   proposeBatchesCalls: number;
+  proposeBatchesDetails: Array<{
+    batches: readonly ChangePayload[];
+    targetIdsByBatch: readonly (readonly string[])[];
+    summaryNotice?: string | null;
+  }>;
   phrasebankCalls: number;
+  phrasebankDetails: Array<{
+    surfaces: Array<{ surface: string; rationale: string }>;
+    section?: string;
+  }>;
+  rejectedTargetGroupCalls: Array<readonly string[]>;
+  callbackOrder: string[];
   proposedRelationsCalls: Array<{ count: number; surfaces: string[] }>;
   selectGroupCalls: Array<{ groupKey: string; occurrenceId: string }>;
   returnToCandidatesCalls: number;
@@ -145,6 +165,7 @@ export interface Q03MountedHandle {
   unmountPanelOnly: () => void;
   remountPanel: () => void;
   setCallerToken: (token: string) => void;
+  refreshProviderStatus: () => Promise<void>;
   emitCanonicalCommitReceipt: (targetIds: readonly string[], committedRevision: number) => void;
   emitCanonicalCancelSeq: () => void;
   setLocale: (loc: 'en' | 'tr') => void;
@@ -186,6 +207,7 @@ function HarnessHost({
     unmountPanelOnly: () => void;
     remountPanel: () => void;
     setCallerToken: (token: string) => void;
+    refreshProviderStatus: () => Promise<void>;
     emitCanonicalCommitReceipt: (targetIds: readonly string[], committedRevision: number) => void;
     emitCanonicalCancelSeq: () => void;
     setLocale: (loc: 'en' | 'tr') => void;
@@ -197,7 +219,7 @@ function HarnessHost({
   }) => void;
 }) {
   const { setLocale } = useUiLocale();
-  const { setCallerAccessToken } = useAiSession();
+  const { setCallerAccessToken, refreshProviderStatus } = useAiSession();
   const [ctx, setCtx] = useState<Q03ContextBundle>(initialContext);
   const [drawerHidden, setDrawerHidden] = useState(false);
   const [panelMounted, setPanelMounted] = useState(true);
@@ -213,6 +235,7 @@ function HarnessHost({
       unmountPanelOnly: () => setPanelMounted(false),
       remountPanel: () => setPanelMounted(true),
       setCallerToken: (tok) => setCallerAccessToken(tok),
+      refreshProviderStatus: () => refreshProviderStatus(),
       emitCanonicalCommitReceipt: (targetIds, committedRevision) =>
         setCommitReceipt((prev) => ({
           seq: (prev?.seq ?? 0) + 1,
@@ -227,7 +250,7 @@ function HarnessHost({
         groupKeys: Object.fromEntries(ctx.groups.map((g) => [g.displaySurface, g.key])),
       }),
     });
-  }, [ctx, onBindHandle, setCallerAccessToken, setLocale]);
+  }, [ctx, onBindHandle, refreshProviderStatus, setCallerAccessToken, setLocale]);
 
   return (
     <div>
@@ -276,20 +299,42 @@ function HarnessHost({
               mode: 'stage-cart' | 'propose-batches',
               partialNotice?: string | null,
             ) => {
+              logs.callbackOrder.push(`stageOrPropose:${mode}`);
               logs.stageOrProposeCalls.push({
                 draftsCount: drafts.length,
                 mode,
                 notice: partialNotice,
               });
+              logs.stageOrProposePayloads.push({
+                mode,
+                notice: partialNotice,
+                drafts: [...drafts],
+              });
             }}
             onProposeCanonicalPayload={async (_payload: ChangePayload) => {
+              logs.callbackOrder.push('proposePayload');
               logs.proposePayloadCalls += 1;
             }}
-            onProposeCanonicalBatches={async () => {
+            onProposeCanonicalBatches={async (batches, targetIdsByBatch, summaryNotice) => {
+              logs.callbackOrder.push('proposeBatches');
               logs.proposeBatchesCalls += 1;
+              logs.proposeBatchesDetails.push({
+                batches: [...batches],
+                targetIdsByBatch: targetIdsByBatch.map((ids) => [...ids]),
+                summaryNotice,
+              });
             }}
-            onRouteToPhrasebank={async () => {
+            onRejectTargetGroups={(groupKeys) => {
+              logs.callbackOrder.push('rejectTargetGroups');
+              logs.rejectedTargetGroupCalls.push([...groupKeys]);
+            }}
+            onRouteToPhrasebank={async (surfaces, section) => {
+              logs.callbackOrder.push('routeToPhrasebank');
               logs.phrasebankCalls += 1;
+              logs.phrasebankDetails.push({
+                surfaces: [...surfaces],
+                section,
+              });
             }}
             onProposedRelationsChange={(relations: readonly GroundedAiRelationProposal[]) => {
               logs.proposedRelationsCalls.push({
@@ -310,9 +355,14 @@ function mount(initialSpec: Q03ContextSpec): Q03MountedHandle {
 
   const logs: Q03CallbackLog = {
     stageOrProposeCalls: [],
+    stageOrProposePayloads: [],
     proposePayloadCalls: 0,
     proposeBatchesCalls: 0,
+    proposeBatchesDetails: [],
     phrasebankCalls: 0,
+    phrasebankDetails: [],
+    rejectedTargetGroupCalls: [],
+    callbackOrder: [],
     proposedRelationsCalls: [],
     selectGroupCalls: [],
     returnToCandidatesCalls: 0,
@@ -359,6 +409,9 @@ function mount(initialSpec: Q03ContextSpec): Q03MountedHandle {
     unmountPanelOnly: () => latestApi?.unmountPanelOnly(),
     remountPanel: () => latestApi?.remountPanel(),
     setCallerToken: (token) => latestApi?.setCallerToken(token),
+    refreshProviderStatus: async () => {
+      await latestApi?.refreshProviderStatus();
+    },
     emitCanonicalCommitReceipt: (targetIds, rev) =>
       latestApi?.emitCanonicalCommitReceipt(targetIds, rev),
     emitCanonicalCancelSeq: () => latestApi?.emitCanonicalCancelSeq(),
