@@ -2114,4 +2114,443 @@ describe('TF-HARDEN-01 Independent Review Closure — IC-01, IC-02, IC-03 & Sect
       expect(tamperedAudit.unverifiedPromotedRowIds.has(row0.rowId)).toBe(true);
     });
   });
+
+  describe('CS-A1a-00 — Baseline Characterization of Canonical Staging Batch Attribution', () => {
+    it('characterizes retain-distinct-concept (homonym override recordCurationDecision + createConcept + secondary addExpression) and exact sanitizedExpectedOps property omission across all three public routes', async () => {
+      const { repo, snapshot: snap0 } = await createSeededRepoWithConcept();
+      let col = await buildCollectionFromCsv({
+        name: 'CSA1a00 Homonym Create',
+        csvText: [
+          'en_term,tr_term,abbr,subject_field,definition',
+          // Same English surface 'Periodontal ligament' as seeded concept triggers duplicate preflight -> retain-distinct-concept emits recordCurationDecision
+          'Periodontal ligament,Periodontal lif sistemi,PLS,Implantology,Distinct implant-adjacent ligamentous complex.',
+        ].join('\n'),
+      });
+      const row0 = col.rows[0]!;
+      col = await updateStagedRowReconciliationDecision({
+        collection: col,
+        rowIds: [row0.rowId],
+        decision: {
+          kind: 'retain-distinct-concept',
+          selectedTargetConceptId: null,
+          selectedComplementaryFields: [],
+          decisionNote: 'Distinct anatomical sense in implantology.',
+          decidedAtIso: '2026-12-09T07:00:00.000Z',
+          decidedAgainstLibraryGeneration: snap0.libraryGeneration,
+          decidedAgainstLibraryRevision: snap0.libraryRevision,
+          decidedAgainstRowDigest: null,
+        },
+        nowIso: '2026-12-09T07:00:00.000Z',
+      });
+
+      const plan = buildStagingPromotionPlan({
+        collection: col,
+        snapshot: snap0,
+        reconciliationReport: reconcileStagingCollection({ collection: col, snapshot: snap0 }),
+        evaluationsByRowIdRAM: new Map(),
+      });
+      expect(plan.batches).toHaveLength(1);
+      const b0 = plan.batches[0]!;
+      expect(b0.batchPayload.ops.map((o) => o.kind)).toEqual([
+        'createConcept',
+        'recordCurationDecision',
+        'addExpression',
+        'addExpression',
+      ]);
+
+      const prop = await proposeChange(snap0, b0.batchPayload);
+      expect((await applyChange(repo, prop, approveChange(prop))).status).toBe('applied');
+      const snapAfter = await listLibrary(repo);
+      const createdConceptId = b0.createdConceptIds[0]!;
+
+      // 1) In-session reconcileStagingPromotionWithCanonicalSnapshot (with trusted batchPayload)
+      const recon = reconcileStagingPromotionWithCanonicalSnapshot({
+        collection: col,
+        plan,
+        snapshot: snapAfter,
+      });
+      expect(recon.recoveredReceipts).toHaveLength(1);
+      expect(recon.ambiguousCommittedBatchIds).toBeUndefined();
+      const recReceipt = recon.recoveredReceipts[0]!.receipt;
+      expect(recReceipt.promotedRowIds).toEqual([row0.rowId]);
+      expect(recReceipt.createdConceptIds).toEqual([createdConceptId]);
+      expect(recReceipt.updatedConceptIds).toEqual([]);
+      // Exact sanitizedExpectedOps: createConcept & recordCurationDecision omit fieldKind; addExpression includes fieldKind
+      expect(recReceipt.expectedOps).toEqual([
+        {
+          opId: b0.expectedOps![0]!.opId,
+          kind: 'createConcept',
+          recordIds: [...b0.expectedOps![0]!.recordIds],
+          rowId: row0.rowId,
+        },
+        {
+          opId: b0.expectedOps![1]!.opId,
+          kind: 'recordCurationDecision',
+          recordIds: [...b0.expectedOps![1]!.recordIds],
+          rowId: row0.rowId,
+        },
+        {
+          opId: b0.expectedOps![2]!.opId,
+          kind: 'addExpression',
+          recordIds: [...b0.expectedOps![2]!.recordIds],
+          rowId: row0.rowId,
+          fieldKind: 'tr-expression',
+        },
+        {
+          opId: b0.expectedOps![3]!.opId,
+          kind: 'addExpression',
+          recordIds: [...b0.expectedOps![3]!.recordIds],
+          rowId: row0.rowId,
+          fieldKind: 'abbreviation',
+        },
+      ]);
+      expect('fieldKind' in recReceipt.expectedOps![0]!).toBe(false);
+      expect('fieldKind' in recReceipt.expectedOps![1]!).toBe(false);
+
+      // 2) Durable recoverPendingPromotionManifestFromSnapshot (without batchPayload)
+      const manifest: StagingPendingPromotionManifest = {
+        schemaVersion: 2,
+        promotionRunId: plan.promotionRunId,
+        planDigest: plan.planDigest,
+        collectionGeneration: col.collectionGeneration,
+        libraryGeneration: snap0.libraryGeneration,
+        createdAtIso: '2026-12-09T07:00:05.000Z',
+        batches: [
+          {
+            batchId: b0.batchId,
+            batchIndex: 1,
+            batchPayloadDigest: prop.digest,
+            expectedAppliedRevision: snapAfter.libraryRevision,
+            opIds: b0.batchPayload.ops.map((o) => o.opId),
+            expectedOps: b0.expectedOps,
+            promotedRowIds: [row0.rowId],
+            createdConceptIds: [createdConceptId],
+            updatedConceptIds: [],
+            rowOutcomes: [{ rowId: row0.rowId, status: 'promoted-new', conceptId: createdConceptId }],
+          },
+        ],
+      };
+      const colWithManifest = await attachPendingPromotionManifestToCollection({
+        collection: col,
+        manifest,
+      });
+      const durableRec = await recoverPendingPromotionManifestFromSnapshot({
+        collection: colWithManifest,
+        snapshot: snapAfter,
+      });
+      expect(durableRec.recoveredReceipts).toHaveLength(1);
+      expect(durableRec.unresolvedBatchIds).toEqual([]);
+      expect(durableRec.recoveredReceipts[0]!.expectedOps).toEqual(recReceipt.expectedOps);
+
+      // 3) verifyRecordedStagingPromotionStatusAgainstSnapshot on recovered collection
+      const statusCheck = verifyRecordedStagingPromotionStatusAgainstSnapshot({
+        collection: durableRec.collection,
+        snapshot: snapAfter,
+      });
+      expect(Array.from(statusCheck.verifiedBatchIds)).toEqual([b0.batchId]);
+      expect(Array.from(statusCheck.verifiedPromotedRowIds)).toEqual([row0.rowId]);
+      expect(statusCheck.unverifiedBatchIds.size).toBe(0);
+
+      // 4) In-session homonym decisionNote mismatch against trusted batchPayload fails closed
+      const noteDriftedCol: StagingCollectionRecord = {
+        ...col,
+        rows: [
+          {
+            ...row0,
+            reconciliationDecision: {
+              ...row0.reconciliationDecision,
+              decisionNote: 'Drifted homonym rationale note.',
+            },
+          },
+        ],
+      };
+      const noteDriftRecon = reconcileStagingPromotionWithCanonicalSnapshot({
+        collection: noteDriftedCol,
+        plan,
+        snapshot: snapAfter,
+      });
+      expect(noteDriftRecon.recoveredReceipts).toHaveLength(0);
+      expect(noteDriftRecon.ambiguousCommittedBatchIds).toEqual([b0.batchId]);
+    });
+
+    it('characterizes batchId collection/generation prefix mismatch vs outer canonical ownership gates, provenance mismatches, and duplicate/foreign claim inconsistencies', async () => {
+      const { repo, snapshot: snap0 } = await createSeededRepoWithConcept();
+      let col = await buildCollectionFromCsv({
+        name: 'CSA1a00 Prefix And Provenance',
+        csvText: [
+          'en_term,tr_term,abbr,subject_field,definition',
+          'Cementoblast,Sementoblast,CMB,Periodontology,Cementum-forming cell.',
+          'Periodontal fiber,Periodontal lif,PF,Periodontology,Principal collagen fiber bundle.',
+        ].join('\n'),
+      });
+      const rowA = col.rows[0]!;
+      const rowB = col.rows[1]!;
+      col = await updateStagedRowReconciliationDecision({
+        collection: col,
+        rowIds: [rowA.rowId, rowB.rowId],
+        decision: makeDecision({
+          kind: 'prepare-new-concept',
+          selectedTargetConceptId: null,
+          snapshot: snap0,
+          note: 'Approve both',
+          decidedAtIso: '2026-12-09T07:05:00.000Z',
+        }),
+        nowIso: '2026-12-09T07:05:00.000Z',
+      });
+
+      const plan = buildStagingPromotionPlan({
+        collection: col,
+        snapshot: snap0,
+        reconciliationReport: reconcileStagingCollection({ collection: col, snapshot: snap0 }),
+        evaluationsByRowIdRAM: new Map(),
+      });
+      const b0 = plan.batches[0]!;
+      const prop = await proposeChange(snap0, b0.batchPayload);
+      expect((await applyChange(repo, prop, approveChange(prop))).status).toBe('applied');
+      const snapAfter = await listLibrary(repo);
+
+      const baseManifestBatch = {
+        batchId: b0.batchId,
+        batchIndex: 1,
+        batchPayloadDigest: prop.digest,
+        expectedAppliedRevision: snapAfter.libraryRevision,
+        opIds: b0.batchPayload.ops.map((o) => o.opId),
+        expectedOps: b0.expectedOps,
+        promotedRowIds: b0.rowIds,
+        createdConceptIds: b0.createdConceptIds,
+        updatedConceptIds: b0.updatedConceptIds,
+        rowOutcomes: Object.entries(b0.rowOutcomes).map(([rowId, ro]) => ({
+          rowId,
+          status: ro.status,
+          conceptId: ro.conceptId,
+        })),
+      };
+
+      // (a) Wrong collectionGeneration prefix: batch was committed for collectionGeneration 1,
+      // but collection + row decisions + manifest claim collectionGeneration 2 -> rejected by prefix check inside attribution
+      const colGen2: StagingCollectionRecord = {
+        ...col,
+        collectionGeneration: col.collectionGeneration + 1,
+        rows: col.rows.map((r) => ({
+          ...r,
+          reconciliationDecision: {
+            ...r.reconciliationDecision,
+            decidedAgainstCollectionGeneration: col.collectionGeneration + 1,
+          },
+        })),
+        pendingPromotionManifest: {
+          schemaVersion: 2,
+          promotionRunId: plan.promotionRunId,
+          planDigest: plan.planDigest,
+          collectionGeneration: col.collectionGeneration + 1,
+          libraryGeneration: snap0.libraryGeneration,
+          createdAtIso: '2026-12-09T07:05:05.000Z',
+          batches: [baseManifestBatch],
+        },
+      };
+      const prefixRec = await recoverPendingPromotionManifestFromSnapshot({
+        collection: colGen2,
+        snapshot: snapAfter,
+      });
+      expect(prefixRec.recoveredReceipts).toHaveLength(0);
+      expect(prefixRec.unresolvedBatchIds).toEqual([b0.batchId]);
+
+      // (b) Outer gate rejection when expectedOps count or opId membership does not match canonical audit
+      const colTruncatedExpectedOps = await attachPendingPromotionManifestToCollection({
+        collection: col,
+        manifest: {
+          schemaVersion: 2,
+          promotionRunId: plan.promotionRunId,
+          planDigest: plan.planDigest,
+          collectionGeneration: col.collectionGeneration,
+          libraryGeneration: snap0.libraryGeneration,
+          createdAtIso: '2026-12-09T07:05:05.000Z',
+          batches: [
+            {
+              ...baseManifestBatch,
+              opIds: baseManifestBatch.opIds.slice(0, 1),
+              expectedOps: baseManifestBatch.expectedOps!.slice(0, 1),
+            },
+          ],
+        },
+      });
+      const outerGateRec = await recoverPendingPromotionManifestFromSnapshot({
+        collection: colTruncatedExpectedOps,
+        snapshot: snapAfter,
+      });
+      expect(outerGateRec.recoveredReceipts).toHaveLength(0);
+      expect(outerGateRec.unresolvedBatchIds).toEqual([b0.batchId]);
+
+      // (c) Provenance rowNumber mismatch on Row A only -> Row A excluded as ambiguous, Row B still partially recovered with exact sanitizedExpectedOps
+      const colRowNumberMismatch: StagingCollectionRecord = {
+        ...col,
+        rows: col.rows.map((r, idx) => (idx === 0 ? { ...r, rowNumber: 999 } : r)),
+        pendingPromotionManifest: {
+          schemaVersion: 2,
+          promotionRunId: plan.promotionRunId,
+          planDigest: plan.planDigest,
+          collectionGeneration: col.collectionGeneration,
+          libraryGeneration: snap0.libraryGeneration,
+          createdAtIso: '2026-12-09T07:05:05.000Z',
+          batches: [baseManifestBatch],
+        },
+      };
+      const partialProvRec = await recoverPendingPromotionManifestFromSnapshot({
+        collection: colRowNumberMismatch,
+        snapshot: snapAfter,
+      });
+      expect(partialProvRec.recoveredReceipts).toHaveLength(1);
+      expect(partialProvRec.recoveredReceipts[0]!.promotedRowIds).toEqual([rowB.rowId]);
+      expect(partialProvRec.unresolvedBatchIds).toEqual([b0.batchId]);
+      // In sanitizedExpectedOps, Row A's ops omit rowId/fieldKind while Row B's ops retain rowId/fieldKind
+      const recoveredOps = partialProvRec.recoveredReceipts[0]!.expectedOps!;
+      const rowAOps = recoveredOps.filter((_, i) => b0.expectedOps![i]!.rowId === rowA.rowId);
+      const rowBOps = recoveredOps.filter((_, i) => b0.expectedOps![i]!.rowId === rowB.rowId);
+      expect(rowAOps.length).toBeGreaterThan(0);
+      expect(rowBOps.length).toBeGreaterThan(0);
+      expect(rowAOps.every((op) => !('rowId' in op) && !('fieldKind' in op))).toBe(true);
+      expect(rowBOps.every((op) => op.rowId === rowB.rowId)).toBe(true);
+
+      // (d) Duplicate claimedPromotedRowIds for Row A excludes Row A while preserving valid Row B in partial recovery
+      const colDupClaimedRowA = await attachPendingPromotionManifestToCollection({
+        collection: col,
+        manifest: {
+          schemaVersion: 2,
+          promotionRunId: plan.promotionRunId,
+          planDigest: plan.planDigest,
+          collectionGeneration: col.collectionGeneration,
+          libraryGeneration: snap0.libraryGeneration,
+          createdAtIso: '2026-12-09T07:05:05.000Z',
+          batches: [
+            {
+              ...baseManifestBatch,
+              promotedRowIds: [rowA.rowId, rowA.rowId, rowB.rowId],
+            },
+          ],
+        },
+      });
+      const dupClaimRec = await recoverPendingPromotionManifestFromSnapshot({
+        collection: colDupClaimedRowA,
+        snapshot: snapAfter,
+      });
+      expect(dupClaimRec.recoveredReceipts).toHaveLength(1);
+      expect(dupClaimRec.recoveredReceipts[0]!.promotedRowIds).toEqual([rowB.rowId]);
+      expect(dupClaimRec.unresolvedBatchIds).toEqual([b0.batchId]);
+    });
+
+    it('characterizes post-commit canonical edits on created concepts: no-payload or forged-payload verification fails closed while authentic digest-verified payload succeeds', async () => {
+      const { repo, snapshot: snap0 } = await createSeededRepoWithConcept();
+      let col = await buildCollectionFromCsv({
+        name: 'CSA1a00 PostCommit Create Edit',
+        csvText: [
+          'en_term,tr_term,abbr,subject_field,definition',
+          'Sharpey fibers,Sharpey lifleri,SHF,Histology,Terminal collagen fibers embedded in cementum.',
+        ].join('\n'),
+      });
+      const row0 = col.rows[0]!;
+      col = await updateStagedRowReconciliationDecision({
+        collection: col,
+        rowIds: [row0.rowId],
+        decision: makeDecision({
+          kind: 'prepare-new-concept',
+          selectedTargetConceptId: null,
+          snapshot: snap0,
+          note: 'Approve Sharpey fibers',
+          decidedAtIso: '2026-12-09T07:10:00.000Z',
+        }),
+        nowIso: '2026-12-09T07:10:00.000Z',
+      });
+
+      const basePlan = buildStagingPromotionPlan({
+        collection: col,
+        snapshot: snap0,
+        reconciliationReport: reconcileStagingCollection({ collection: col, snapshot: snap0 }),
+        evaluationsByRowIdRAM: new Map(),
+      });
+      const offer = await createStagingPromotionBackupOffer({ plan: basePlan, snapshot: snap0 });
+      const plan: StagingPromotionPlan = {
+        ...basePlan,
+        backupProofAvailable: true,
+        existingBackupCount: 1,
+        backupProof: offer.proof,
+      };
+      const approval = approveStagingPromotionPlan({
+        plan,
+        collection: col,
+        snapshot: snap0,
+        backupProof: offer.proof,
+        preCommitBackupAcknowledged: true,
+      });
+      const execRes = await executeStagingPromotionPlan({
+        repo,
+        plan,
+        collection: col,
+        planApproval: approval,
+        requireVerifiedBackupProof: true,
+        persistCollectionUpdate: async (nextCol) => ({ ok: true, collection: nextCol }),
+      });
+      expect(execRes.status).toBe('completed');
+      const b0 = basePlan.batches[0]!;
+      const createdConceptId = b0.createdConceptIds[0]!;
+      const snapAfterCommit = execRes.latestSnapshot;
+      const promotedCol = execRes.updatedCollection;
+
+      // Apply a subsequent canonical metadata update to the created concept so concept.revision increases
+      const createdConceptNow = snapAfterCommit.concepts.find((c) => c.id === createdConceptId)!;
+      const laterProp = await proposeChange(snapAfterCommit, {
+        schemaVersion: 2,
+        libraryGeneration: snapAfterCommit.libraryGeneration,
+        batchId: 'later-edit-created-concept',
+        baseLibraryRevision: snapAfterCommit.libraryRevision,
+        ops: [
+          {
+            opId: 'op-later-created-meta',
+            kind: 'updateConceptMetadata',
+            conceptId: createdConceptId,
+            expectedRevision: createdConceptNow.revision,
+            labels: createdConceptNow.labels,
+            subjectFields: ['Histology', 'Periodontology'],
+            definitions: createdConceptNow.definitions,
+            notes: createdConceptNow.notes,
+            domainProfileIds: createdConceptNow.domainProfileIds,
+          },
+        ],
+      });
+      expect((await applyChange(repo, laterProp, approveChange(laterProp))).status).toBe('applied');
+      const snapAfterLaterEdit = await listLibrary(repo);
+
+      // 1) Without verifiedPayloadsByBatchId, concept.revision !== secAddAttrs.length so no-payload check fails closed
+      const noPayloadAudit = verifyRecordedStagingPromotionStatusAgainstSnapshot({
+        collection: promotedCol,
+        snapshot: snapAfterLaterEdit,
+      });
+      expect(noPayloadAudit.verifiedBatchIds.size).toBe(0);
+      expect(noPayloadAudit.unverifiedBatchIds.has(b0.batchId)).toBe(true);
+      expect(noPayloadAudit.unverifiedReasonByBatchId[b0.batchId]).toBe('unverified-attribution');
+
+      // 2) With a FORGED payload (whose digest does not match snapshot.batches[].digest), trustedBatchPayload is rejected -> fails closed
+      const forgedPayload: ChangePayload = {
+        ...b0.batchPayload,
+        baseLibraryRevision: b0.batchPayload.baseLibraryRevision + 999,
+      };
+      const forgedPayloadAudit = verifyRecordedStagingPromotionStatusAgainstSnapshot({
+        collection: promotedCol,
+        snapshot: snapAfterLaterEdit,
+        verifiedPayloadsByBatchId: new Map([[b0.batchId, forgedPayload]]),
+      });
+      expect(forgedPayloadAudit.verifiedBatchIds.size).toBe(0);
+      expect(forgedPayloadAudit.unverifiedBatchIds.has(b0.batchId)).toBe(true);
+
+      // 3) With the AUTHENTIC payload (digest matches immutable snapshot.batches[].digest), verifies positively!
+      const authenticPayloadAudit = verifyRecordedStagingPromotionStatusAgainstSnapshot({
+        collection: promotedCol,
+        snapshot: snapAfterLaterEdit,
+        verifiedPayloadsByBatchId: new Map([[b0.batchId, b0.batchPayload]]),
+      });
+      expect(Array.from(authenticPayloadAudit.verifiedBatchIds)).toEqual([b0.batchId]);
+      expect(Array.from(authenticPayloadAudit.verifiedPromotedRowIds)).toEqual([row0.rowId]);
+      expect(authenticPayloadAudit.unverifiedBatchIds.size).toBe(0);
+    });
+  });
 });
+
