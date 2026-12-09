@@ -4,8 +4,18 @@ import {
   createConceptRecord,
   createEmptySnapshot,
   createExpressionRecord,
+  createProvenanceRecord,
+  type ExpressionRole,
+  type LanguageTag,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import {
+  canonicalJson,
+  type ChangeOp,
+  type ChangePayload,
+} from '@/domain/changes';
+import { computeCanonicalProposalDigestSync } from '@/domain/canonical-audit-ownership';
+import { createHomonymOverrideDecisionOp } from '@/domain/duplicate-policy';
 import { stageBoundedGeneralSyntheticDelimitedInput } from '@/domain/general-delimited-intake';
 import {
   appendMappedSourceToCollection,
@@ -14,6 +24,7 @@ import {
   createEmptyStagingCollection,
   inferDefaultCollectionColumnMapping,
   mapDelimitedStageToCollectionRows,
+  sha256Utf8Sync,
   updateStagedRowReconciliationDecision,
   type StagingCollectionRecord,
 } from '@/domain/staging-collections';
@@ -1093,3 +1104,607 @@ describe('CS-W1-00 Independent Characterization Tests (W1 Failure Classes 1-5)',
     });
   });
 });
+
+describe('CS-W1-E1 Independent Expected-Object Oracle (Non-Circular)', () => {
+  it('E1a. Full independent 13-op batchPayload, IDs, provenance, expectedConceptRevision, 12 ordered expression triples, batchPayloadDigest, planDigest, and mutation discrimination', async () => {
+    const snapshot = makeBaseSnapshot();
+    let collection = await createMultiSourceCollection();
+    const [row0, row1, row2, row3] = collection.rows;
+    expect(row0 && row1 && row2 && row3).toBeTruthy();
+
+    const homonymReason = 'Distinct isoform context in synthetic characterization test.';
+    collection = await updateStagedRowReconciliationDecision({
+      collection,
+      rowIds: [row0!.rowId],
+      decision: {
+        kind: 'retain-distinct-concept',
+        selectedTargetConceptId: 'concept-alpha',
+        selectedComplementaryFields: [],
+        decisionNote: homonymReason,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: null,
+        decidedAtIso: FIXED_NOW_ISO,
+      },
+      nowIso: FIXED_NOW_ISO,
+    });
+    collection = await updateStagedRowReconciliationDecision({
+      collection,
+      rowIds: [row1!.rowId, row2!.rowId, row3!.rowId],
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: '',
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: null,
+        decidedAtIso: FIXED_NOW_ISO,
+      },
+      nowIso: FIXED_NOW_ISO,
+    });
+
+    // Execute system under test once (never used to build expected values below).
+    const actualPlan = buildStagingPromotionPlan({
+      collection,
+      snapshot,
+      nowIso: FIXED_NOW_ISO,
+    });
+
+    // Construct the COMPLETE expected payload independently from fixture inputs + pinned domain rules.
+    const sourcesById = new Map(collection.sources.map((s) => [s.sourceId, s]));
+    interface IndependentRowExpectation {
+      readonly rowIndexInCollection: number;
+      readonly isProtected: boolean;
+      readonly homonymReason?: string;
+      readonly subjectField: string;
+      readonly definition: string;
+      readonly expressions: readonly [
+        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole },
+        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole },
+        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole },
+      ];
+    }
+
+    const pinnedFixtureExpectations: readonly IndependentRowExpectation[] = [
+      {
+        rowIndexInCollection: 0,
+        isProtected: true,
+        homonymReason,
+        subjectField: 'Oncology',
+        definition: 'Tumor suppressor protein p53',
+        expressions: [
+          { fieldKind: 'en-expression', text: 'p53', lang: 'en', role: 'preferred' },
+          { fieldKind: 'tr-expression', text: 'p53 proteini', lang: 'tr', role: 'preferred' },
+          { fieldKind: 'abbreviation', text: 'TP53', lang: 'en', role: 'abbreviation' },
+        ],
+      },
+      {
+        rowIndexInCollection: 1,
+        isProtected: true,
+        subjectField: 'Immunology',
+        definition: 'Pro-inflammatory cytokine',
+        expressions: [
+          { fieldKind: 'en-expression', text: 'interleukin-6', lang: 'en', role: 'preferred' },
+          { fieldKind: 'tr-expression', text: 'interlökin-6', lang: 'tr', role: 'preferred' },
+          { fieldKind: 'abbreviation', text: 'IL-6', lang: 'en', role: 'abbreviation' },
+        ],
+      },
+      {
+        rowIndexInCollection: 2,
+        isProtected: false,
+        subjectField: 'Immunology',
+        definition: 'Phenotypic macrophage differentiation',
+        expressions: [
+          { fieldKind: 'en-expression', text: 'macrophage polarization', lang: 'en', role: 'preferred' },
+          { fieldKind: 'tr-expression', text: 'makrofaj polarizasyonu', lang: 'tr', role: 'preferred' },
+          { fieldKind: 'abbreviation', text: 'MP', lang: 'en', role: 'abbreviation' },
+        ],
+      },
+      {
+        rowIndexInCollection: 3,
+        isProtected: false,
+        subjectField: 'Immunology',
+        definition: 'Severe hyperinflammatory syndrome',
+        expressions: [
+          { fieldKind: 'en-expression', text: 'cytokine storm', lang: 'en', role: 'preferred' },
+          { fieldKind: 'tr-expression', text: 'sitokin fırtınası', lang: 'tr', role: 'preferred' },
+          { fieldKind: 'abbreviation', text: 'CS', lang: 'en', role: 'abbreviation' },
+        ],
+      },
+    ];
+
+    const expectedOps: ChangeOp[] = [];
+    const expectedRowIds: string[] = [];
+    const expectedRowOutcomes: Record<string, { readonly status: 'promoted-new'; readonly conceptId: string }> = {};
+    const expectedCreatedConceptIds: string[] = [];
+
+    for (const spec of pinnedFixtureExpectations) {
+      const row = collection.rows[spec.rowIndexInCollection]!;
+      const src = sourcesById.get(row.sourceId)!;
+      const conceptId = `stg-c-${sha256Utf8Sync(`${collection.collectionId}:${row.rowId}`).slice(0, 16)}`;
+      const firstExprId = `stg-e0-${sha256Utf8Sync(`${conceptId}:0`).slice(0, 14)}`;
+      const defId = `stg-def-${sha256Utf8Sync(`${conceptId}:def`).slice(0, 14)}`;
+      const externalRef = {
+        origin: 'staged-import' as const,
+        importFormat: 'csv' as const,
+        fileDigest: src.rawByteSha256,
+        mappingDigest: src.mappingDigest,
+        rowIndex: row.rowNumber,
+        rowId: row.rowId,
+        reviewedAction: 'create-new-concept' as const,
+        sourceLabel: (src.sourceName || row.sourceName).slice(0, 512),
+      };
+
+      const primary = spec.expressions[0];
+      expectedOps.push({
+        kind: 'createConcept',
+        opId: `op-cc-${sha256Utf8Sync(conceptId).slice(0, 14)}`,
+        concept: createConceptRecord({
+          id: conceptId,
+          subjectFields: [spec.subjectField],
+          definitions: [
+            {
+              id: defId,
+              language: { kind: 'language', tag: primary.lang },
+              text: spec.definition,
+              evidenceIds: [],
+            },
+          ],
+          createdAt: FIXED_NOW_ISO,
+          updatedAt: FIXED_NOW_ISO,
+        }),
+        firstExpression: createExpressionRecord({
+          id: firstExprId,
+          conceptId,
+          text: primary.text,
+          language: { kind: 'language', tag: primary.lang },
+          role: primary.role,
+          lexicalMetadata: {
+            classKind: spec.isProtected ? 'scientific-symbol' : 'unknown',
+            allowlistedAlternates: [],
+            blockedForms: [],
+            note: '',
+            policyRevision: 0,
+          },
+          createdAt: FIXED_NOW_ISO,
+          updatedAt: FIXED_NOW_ISO,
+        }),
+        provenance: createProvenanceRecord({
+          id: `stg-pv0-${sha256Utf8Sync(firstExprId).slice(0, 14)}`,
+          expressionId: firstExprId,
+          kind: 'staged-import',
+          createdAt: FIXED_NOW_ISO,
+          source: null,
+          externalRef,
+        }),
+      });
+
+      if (spec.homonymReason) {
+        expectedOps.push(
+          createHomonymOverrideDecisionOp({
+            opId: `op-hom-${sha256Utf8Sync(`${conceptId}:hom`).slice(0, 12)}`,
+            decisionId: `dec-hom-${sha256Utf8Sync(`${conceptId}:hom`).slice(0, 12)}`,
+            conceptId,
+            observedSurface: primary.text,
+            language: { kind: 'language', tag: primary.lang },
+            reason: spec.homonymReason,
+            nowIso: FIXED_NOW_ISO,
+          }),
+        );
+      }
+
+      for (let i = 1; i < spec.expressions.length; i += 1) {
+        const sec = spec.expressions[i]!;
+        const secExprId = `stg-e${i}-${sha256Utf8Sync(`${conceptId}:${i}:${sec.fieldKind}`).slice(0, 14)}`;
+        expectedOps.push({
+          kind: 'addExpression',
+          opId: `op-ae-${sha256Utf8Sync(secExprId).slice(0, 14)}`,
+          expectedConceptRevision: i - 1,
+          expression: createExpressionRecord({
+            id: secExprId,
+            conceptId,
+            text: sec.text,
+            language: { kind: 'language', tag: sec.lang },
+            role: sec.role,
+            lexicalMetadata: {
+              classKind: spec.isProtected ? 'scientific-symbol' : 'unknown',
+              allowlistedAlternates: [],
+              blockedForms: [],
+              note: '',
+              policyRevision: 0,
+            },
+            createdAt: FIXED_NOW_ISO,
+            updatedAt: FIXED_NOW_ISO,
+          }),
+          provenance: createProvenanceRecord({
+            id: `stg-pv-${sha256Utf8Sync(secExprId).slice(0, 14)}`,
+            expressionId: secExprId,
+            kind: 'staged-import',
+            createdAt: FIXED_NOW_ISO,
+            source: null,
+            externalRef,
+          }),
+        });
+      }
+
+      expectedRowIds.push(row.rowId);
+      expectedRowOutcomes[row.rowId] = { status: 'promoted-new', conceptId };
+      expectedCreatedConceptIds.push(conceptId);
+    }
+
+    const expectedOpsCanonicalDigest = sha256Utf8Sync(canonicalJson(expectedOps)).slice(0, 14);
+    const expectedColGenHash = sha256Utf8Sync(
+      `${collection.collectionId}:${collection.collectionGeneration}`,
+    ).slice(0, 10);
+    const expectedBatchId = `stg-batch-${expectedColGenHash}-r${collection.collectionRevision}-b1-${expectedOpsCanonicalDigest}`;
+    const expectedBatchPayload: ChangePayload = {
+      schemaVersion: 2,
+      libraryGeneration: snapshot.libraryGeneration,
+      batchId: expectedBatchId,
+      baseLibraryRevision: snapshot.libraryRevision,
+      ops: expectedOps,
+    };
+    const expectedBatchPayloadDigest = computeCanonicalProposalDigestSync(expectedBatchPayload);
+    const expectedPlanDigest = sha256Utf8Sync(
+      canonicalJson({
+        collectionId: collection.collectionId,
+        collectionGeneration: collection.collectionGeneration,
+        collectionRevision: collection.collectionRevision,
+        collectionContentDigest: collection.contentDigest,
+        libraryGeneration: snapshot.libraryGeneration,
+        baseLibraryRevision: snapshot.libraryRevision,
+        batches: [
+          {
+            batchIndex: 1,
+            batchId: expectedBatchId,
+            batchPayloadDigest: expectedBatchPayloadDigest,
+            batchPayload: expectedBatchPayload,
+            rowIds: expectedRowIds,
+            rowOutcomes: expectedRowOutcomes,
+            createdConceptIds: expectedCreatedConceptIds,
+            updatedConceptIds: [],
+          },
+        ],
+        skippedDuplicates: [],
+        alreadyPromotedRowIds: [],
+        excludedRows: [],
+      }),
+    );
+
+    // 1. Exact 13-op sequence & full deep payload equality against independent oracle
+    expect(actualPlan.batches).toHaveLength(1);
+    const actualBatch = actualPlan.batches[0]!;
+    expect(actualBatch.batchPayload.ops.map((op) => op.kind)).toEqual([
+      'createConcept',
+      'recordCurationDecision',
+      'addExpression',
+      'addExpression',
+      'createConcept',
+      'addExpression',
+      'addExpression',
+      'createConcept',
+      'addExpression',
+      'addExpression',
+      'createConcept',
+      'addExpression',
+      'addExpression',
+    ]);
+    expect(actualBatch.batchId).toBe(expectedBatchId);
+    expect(actualBatch.batchPayload).toEqual(expectedBatchPayload);
+    expect(actualBatch.batchPayloadDigest).toBe(expectedBatchPayloadDigest);
+    expect(actualPlan.planDigest).toBe(expectedPlanDigest);
+
+    // 2. Explicit verification of all 12 ordered expression triples (text / lang / role)
+    const actualExprTriples = actualBatch.batchPayload.ops.flatMap((op) => {
+      if (op.kind === 'createConcept') {
+        const lang = op.firstExpression.language.kind === 'language' ? op.firstExpression.language.tag : 'other';
+        return [[op.firstExpression.text, lang, op.firstExpression.role]];
+      }
+      if (op.kind === 'addExpression') {
+        const lang = op.expression.language.kind === 'language' ? op.expression.language.tag : 'other';
+        return [[op.expression.text, lang, op.expression.role]];
+      }
+      return [];
+    });
+    expect(actualExprTriples).toEqual([
+      ['p53', 'en', 'preferred'],
+      ['p53 proteini', 'tr', 'preferred'],
+      ['TP53', 'en', 'abbreviation'],
+      ['interleukin-6', 'en', 'preferred'],
+      ['interlökin-6', 'tr', 'preferred'],
+      ['IL-6', 'en', 'abbreviation'],
+      ['macrophage polarization', 'en', 'preferred'],
+      ['makrofaj polarizasyonu', 'tr', 'preferred'],
+      ['MP', 'en', 'abbreviation'],
+      ['cytokine storm', 'en', 'preferred'],
+      ['sitokin fırtınası', 'tr', 'preferred'],
+      ['CS', 'en', 'abbreviation'],
+    ]);
+
+    // 3. Explicit verification of expectedConceptRevision progression (0, 1 for each of the 4 concepts)
+    const actualAddRevisions = actualBatch.batchPayload.ops
+      .filter((op): op is Extract<ChangeOp, { kind: 'addExpression' }> => op.kind === 'addExpression')
+      .map((op) => op.expectedConceptRevision);
+    expect(actualAddRevisions).toEqual([0, 1, 0, 1, 0, 1, 0, 1]);
+
+    // 4. Discriminating mutation proof: flipping a secondary expression role or language breaks both deep equality and digest
+    const mutatedPayload: ChangePayload = {
+      ...actualBatch.batchPayload,
+      ops: actualBatch.batchPayload.ops.map((op, idx) => {
+        if (idx === 3 && op.kind === 'addExpression') {
+          return {
+            ...op,
+            expression: {
+              ...op.expression,
+              role: 'alternative' as const,
+            },
+          };
+        }
+        return op;
+      }),
+    };
+    expect(mutatedPayload).not.toEqual(expectedBatchPayload);
+    expect(computeCanonicalProposalDigestSync(mutatedPayload)).not.toBe(expectedBatchPayloadDigest);
+
+    const swappedOrderPayload: ChangePayload = {
+      ...actualBatch.batchPayload,
+      ops: [
+        ...actualBatch.batchPayload.ops.slice(0, 2),
+        actualBatch.batchPayload.ops[3]!,
+        actualBatch.batchPayload.ops[2]!,
+        ...actualBatch.batchPayload.ops.slice(4),
+      ],
+    };
+    expect(swappedOrderPayload).not.toEqual(expectedBatchPayload);
+    expect(computeCanonicalProposalDigestSync(swappedOrderPayload)).not.toBe(expectedBatchPayloadDigest);
+  });
+
+  it('E1b. Adverse/edge independent oracle fixtures: TR-first, EN/TR identical text, duplicate/blank abbr omission, reject/defer/edit/keep-original, and protected p53/P53 + CD4+/CD4++ distinction', async () => {
+    const snapshot = makeBaseSnapshot();
+    const empty = await createEmptyStagingCollection({
+      name: 'W1-E1 Adverse Edge Collection',
+      description: 'Independent oracle adverse/edge cases',
+      nowIso: FIXED_NOW_ISO,
+    });
+    const csv = [
+      'en_term,tr_term,abbr,subject_field,definition',
+      ',hücre döngüsü,HD,Biyoloji,Hücre bölünme süreci',
+      'apoptosis,apoptosis,APOP,Oncology,Programmed cell death',
+      'DNA,DNA zinciri,DNA,Genetics,Deoxyribonucleic acid',
+      'mitosis,mitoz,   ,Cell Biology,Nuclear division',
+      'P53,P53 varyantı,P53V,Oncology,Protected uppercase P53 distinct from p53',
+      'CD4++,CD4++ alt kümesi,CD4PP,Immunology,Protected CD4++ distinct from CD4+',
+    ].join('\n');
+    const stage = await stageBoundedGeneralSyntheticDelimitedInput(csv, {
+      delimiter: ',',
+      sourceName: 'w1-e1-edges.csv',
+      allowGeneralSyntheticQualification: true,
+    });
+    const mapping = inferDefaultCollectionColumnMapping(stage.stage.headers);
+    const mapped = await mapDelimitedStageToCollectionRows({
+      collectionId: empty.collectionId,
+      rawStage: stage.stage,
+      mapping,
+      intakeMode: stage.mode,
+      nowIso: FIXED_NOW_ISO,
+    });
+    let collection = await appendMappedSourceToCollection({
+      collection: empty,
+      sourceReceipt: mapped.sourceReceipt,
+      incomingRows: mapped.rows,
+      nowIso: FIXED_NOW_ISO,
+    });
+    collection = await updateStagedRowReconciliationDecision({
+      collection,
+      rowIds: collection.rows.map((r) => r.rowId),
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: '',
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: null,
+        decidedAtIso: FIXED_NOW_ISO,
+      },
+      nowIso: FIXED_NOW_ISO,
+    });
+
+    // Attach fresh human-reviewed RAM evaluation on row 3 (mitosis) covering reject, defer, edit, keep-original:
+    // - en-expression: keep-original -> keeps 'mitosis'
+    // - tr-expression: edit -> uses editedValue 'mitoz bölünmesi'
+    // - abbreviation: reject -> omitted
+    // - definition: defer -> omitted, while originalValues.definition remains 'Nuclear division'
+    const rowMitosis = collection.rows[3]!;
+    const mitosisWorkingDigest = computeStagedRowWorkingDigestSync(rowMitosis);
+    const mitosisEval: SharedReviewTargetEvaluation = {
+      identity: {
+        sourceKind: 'staging-collection',
+        targetId: rowMitosis.rowId,
+        sourceRunId: collection.collectionId,
+        sourceTextDigest: collection.collectionGeneration,
+        libraryGeneration: snapshot.libraryGeneration,
+        baseLibraryRevision: snapshot.libraryRevision,
+        contentDigest: mitosisWorkingDigest,
+      },
+      displaySurface: 'mitosis',
+      normalizedSurface: 'mitosis',
+      languageTag: 'en',
+      occurrenceCount: 1,
+      representativeOccurrenceId: rowMitosis.rowId,
+      contextSnippet: 'mitosis',
+      recommendedAction: 'approve-create-concept',
+      objective: 'fill-missing',
+      deepReview: false,
+      providerId: 'gemini',
+      modelId: 'gemini-3.5-flash',
+      suitability: {
+        targetId: rowMitosis.rowId,
+        classification: 'suitable',
+        rationale: 'Valid biological term.',
+        independentOfEnrichment: true,
+        humanDecision: 'keep-for-lexicon',
+      },
+      fieldProposals: [
+        {
+          proposalId: 'prop-mitosis-en',
+          targetId: rowMitosis.rowId,
+          fieldKind: 'en-expression',
+          fieldLabel: 'English Expression',
+          status: 'proposed',
+          originalValue: 'mitosis',
+          proposedValue: 'mitotic division',
+          languageTag: 'en',
+          expressionRole: 'preferred',
+          rationale: 'Suggest alternate.',
+          hasConflict: true,
+          isProtectedNotation: false,
+          humanDecision: 'keep-original',
+        },
+        {
+          proposalId: 'prop-mitosis-tr',
+          targetId: rowMitosis.rowId,
+          fieldKind: 'tr-expression',
+          fieldLabel: 'Turkish Expression',
+          status: 'proposed',
+          originalValue: 'mitoz',
+          proposedValue: 'mitoz bölünme',
+          editedValue: 'mitoz bölünmesi',
+          languageTag: 'tr',
+          expressionRole: 'preferred',
+          rationale: 'Human edited.',
+          hasConflict: false,
+          isProtectedNotation: false,
+          humanDecision: 'edit',
+        },
+        {
+          proposalId: 'prop-mitosis-abbr',
+          targetId: rowMitosis.rowId,
+          fieldKind: 'abbreviation',
+          fieldLabel: 'Abbreviation',
+          status: 'proposed',
+          originalValue: null,
+          proposedValue: 'MIT',
+          languageTag: 'en',
+          expressionRole: 'abbreviation',
+          rationale: 'Rejected abbreviation.',
+          hasConflict: false,
+          isProtectedNotation: false,
+          humanDecision: 'reject',
+        },
+        {
+          proposalId: 'prop-mitosis-def',
+          targetId: rowMitosis.rowId,
+          fieldKind: 'definition',
+          fieldLabel: 'Definition',
+          status: 'proposed',
+          originalValue: 'Nuclear division',
+          proposedValue: 'Eukaryotic nuclear division.',
+          languageTag: 'en',
+          rationale: 'Deferred definition.',
+          hasConflict: true,
+          isProtectedNotation: false,
+          humanDecision: 'defer',
+        },
+      ],
+      requestedFields: ['en-expression', 'tr-expression', 'abbreviation', 'definition'],
+      coveredFields: ['en-expression', 'tr-expression', 'abbreviation', 'definition'],
+      uncoveredFields: [],
+      isFullyFieldCovered: true,
+      hasAnyConflict: true,
+      isProtected: false,
+      humanTargetStatus: 'decided',
+    };
+
+    const evaluationsByRowIdRAM = new Map<string, SharedReviewTargetEvaluation>([
+      [
+        computeStagingEvaluationCompositeKey({
+          collectionId: collection.collectionId,
+          collectionGeneration: collection.collectionGeneration,
+          row: rowMitosis,
+        }),
+        mitosisEval,
+      ],
+    ]);
+
+    const actualPlan = buildStagingPromotionPlan({
+      collection,
+      snapshot,
+      evaluationsByRowIdRAM,
+      nowIso: FIXED_NOW_ISO,
+    });
+
+    expect(actualPlan.excludedRows).toHaveLength(0);
+    expect(actualPlan.batches).toHaveLength(1);
+    const ops = actualPlan.batches[0]!.batchPayload.ops;
+
+    // Group actual emitted expressions & definitions per conceptId in deterministic order
+    const emittedByConceptId = new Map<
+      string,
+      {
+        readonly definitions: readonly string[];
+        readonly expressions: Array<readonly [string, string, string]>;
+      }
+    >();
+    for (const op of ops) {
+      if (op.kind === 'createConcept') {
+        const lang = op.firstExpression.language.kind === 'language' ? op.firstExpression.language.tag : 'other';
+        emittedByConceptId.set(op.concept.id, {
+          definitions: op.concept.definitions.map((d) => d.text),
+          expressions: [[op.firstExpression.text, lang, op.firstExpression.role]],
+        });
+      } else if (op.kind === 'addExpression') {
+        const lang = op.expression.language.kind === 'language' ? op.expression.language.tag : 'other';
+        emittedByConceptId.get(op.expression.conceptId)!.expressions.push([
+          op.expression.text,
+          lang,
+          op.expression.role,
+        ]);
+      }
+    }
+
+    const conceptIdForRow = (idx: number) =>
+      `stg-c-${sha256Utf8Sync(`${collection.collectionId}:${collection.rows[idx]!.rowId}`).slice(0, 16)}`;
+
+    // Row 0: TR-first row -> primary is TR preferred, abbreviation inherits language 'tr'
+    expect(emittedByConceptId.get(conceptIdForRow(0))!.expressions).toEqual([
+      ['hücre döngüsü', 'tr', 'preferred'],
+      ['HD', 'tr', 'abbreviation'],
+    ]);
+
+    // Row 1: EN/TR identical text ('apoptosis') with distinct languages -> BOTH kept
+    expect(emittedByConceptId.get(conceptIdForRow(1))!.expressions).toEqual([
+      ['apoptosis', 'en', 'preferred'],
+      ['apoptosis', 'tr', 'preferred'],
+      ['APOP', 'en', 'abbreviation'],
+    ]);
+
+    // Row 2: Abbreviation ('DNA') identical to EN primary ('DNA') in same language -> abbreviation omitted
+    expect(emittedByConceptId.get(conceptIdForRow(2))!.expressions).toEqual([
+      ['DNA', 'en', 'preferred'],
+      ['DNA zinciri', 'tr', 'preferred'],
+    ]);
+
+    // Row 3: Blank/rejected abbr omitted, keep-original EN kept, edited TR exact, deferred definition omitted while originalValues stays intact
+    expect(emittedByConceptId.get(conceptIdForRow(3))!.expressions).toEqual([
+      ['mitosis', 'en', 'preferred'],
+      ['mitoz bölünmesi', 'tr', 'preferred'],
+    ]);
+    expect(emittedByConceptId.get(conceptIdForRow(3))!.definitions).toEqual([]);
+    expect(collection.rows[3]!.originalValues.definition).toBe('Nuclear division');
+
+    // Rows 4 & 5: Protected P53 (vs canonical p53) and CD4++ (vs canonical CD4+) kept distinct and created cleanly
+    expect(emittedByConceptId.get(conceptIdForRow(4))!.expressions).toEqual([
+      ['P53', 'en', 'preferred'],
+      ['P53 varyantı', 'tr', 'preferred'],
+      ['P53V', 'en', 'abbreviation'],
+    ]);
+    expect(emittedByConceptId.get(conceptIdForRow(5))!.expressions).toEqual([
+      ['CD4++', 'en', 'preferred'],
+      ['CD4++ alt kümesi', 'tr', 'preferred'],
+      ['CD4PP', 'en', 'abbreviation'],
+    ]);
+  });
+});
+
