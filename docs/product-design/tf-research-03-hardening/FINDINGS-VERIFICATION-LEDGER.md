@@ -8,7 +8,7 @@
 - `docs/product-design/tf-research-03-hardening/INDEPENDENT-REVIEW-CLOSURE-DISPATCH.md` (`IC-01`–`IC-03`, Section 6 adjacent shared-contract review)
 - `docs/product-design/tf-research-03-hardening/PRE-MODULARIZATION-QUALIFICATION-DISPATCH.md` (`Q01-A`/`Q01-B`, `Q02` `SC-01`/`SC-02`, `Q03` `UI-01a`/`UI-01b` & `M01`/`M02` baseline)
 
-> **Integrity & Reconstruction Note:** Every file path, symbol name, and test reference in this ledger was verified directly against disk in `/app/applet` on 2026-12-08. Previously fabricated paths and unverified `/tmp` checkpoint hashes have been removed. Status labels distinguish **FIXED AND VERIFIED (LOCAL)** (pending native GitHub Actions CI after Owner sync) from **PRESERVED / INTENTIONAL RESTRICTION**, **CONDITIONAL RISK / MEASURED FOLLOW-UP**, and **DEFERRED PER ROADMAP**.
+> **Integrity & Reconstruction Note:** The original ledger was reconstructed from Studio disk evidence dated 2026-12-08; historical local-verification labels and individual test evidence below are preserved. Native qualification subsequently passed for the exact product baseline in Section 7. Local labels no longer imply that this baseline is waiting for its native run. Deferred and intentional restrictions remain distinct.
 
 ---
 
@@ -109,3 +109,17 @@
 | **M05** | Controlled Left-Card Scope, Objective, Provider & Quick-Send view | **EXTRACTED AND LOCALLY VERIFIED** in `src/features/extraction/ai-review/DiscoverAiReviewScopeProviderControls.tsx` (`570` lines) + `src/features/extraction/AiReviewPanel.tsx` | `tests/e2e/tf-research-03-m03-m06-ai-panel-parity.spec.ts` (`M05 parity` PASS), `tests/e2e/tf-ai-01-provider-connectivity.spec.ts` PASS, `tests/e2e/tf-ai-01-settings-stability.spec.ts` PASS, `tests/e2e/uxp04-discover.spec.ts` PASS |
 | **M06** | Controlled Right-Card Pre-Transmission Preview & Batch Execution Controls | **EXTRACTED AND LOCALLY VERIFIED** in `src/features/extraction/ai-review/DiscoverAiReviewPacketControls.tsx` (`348` lines) + `src/features/extraction/AiReviewPanel.tsx` (`2,557` lines) | `tests/e2e/tf-research-03-m03-m06-ai-panel-parity.spec.ts` (`M06 parity` PASS), `tests/e2e/s2-async-races.spec.ts` (`5/5` PASS), `npm run typecheck` (`0` errors), `138/138` unit files (`733/733` tests) PASS |
 
+---
+
+## 7. Final Native Qualification and Independent Review Reconciliation (2026-12-09)
+
+Exact product baseline [`8992d9497c436b867465b6c8dbbdb337bc79a32a`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/8992d9497c436b867465b6c8dbbdb337bc79a32a); [native run 48313854722](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48313854722), workflow #134, job 148337874505, completed successfully on 2026-12-09. Logs confirm 138/138 unit files, 733/733 unit tests, 123/123 Chromium E2E (all four M03–M06 parity cases and the multi-tab G03 IndexedDB case), 4/4 dependency gates, 2/2 performance cases, typecheck, production build, audit (0 vulnerabilities), canonical lock and final tracked-source integrity. [Artifact 16291198932](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48313854722/artifacts/16291198932), SHA-256 `ce25a35e43a80fcd4c87ba681476b2d4cd0b2a19ebc6ae5fa43f02852fa6ab29` (metadata verified; ZIP contents not independently inspected).
+
+| Scope | Final evidence disposition |
+|---|---|
+| IC-01–IC-03, adjacent shared contract, Q01–Q03 | Native regression matrix passed; final independent review reported no release-blocking regression. Preserve safe unresolved attribution and existing restrictions. |
+| M01–M06 | Seven controlled views published; four new parity E2E scenarios and the prior three Q03 scenarios passed in the full native matrix. Single-owner contract retained. |
+| DOC-STATUS-01 | Low severity, high confidence: stale readiness lines in delivery and modularization reports. Reconciled in this documentation-only update; historical local evidence preserved. |
+| Remaining | CodeScene comparative evidence, Architect final closure and separate Owner live acceptance pending; AX-01/MA-01 remain deferred. No G4/G5/G6 elevation, live-provider claim, R4 authorization, or new product-code task. |
+
+The Owner supplied Codex's read-only final independent review of the seven-commit range `4fad756f14d5707373eb25423456544c89708982..8992d9497c436b867465b6c8dbbdb337bc79a32a` and three-commit modularization range `a2d93ac1fd247455e9c9b44f119436f1ba497ea1..8992d9497c436b867465b6c8dbbdb337bc79a32a`. Codex reported a separate GPT-6 Luna Medium reviewer and six-cycle review, no release-blocking code regression, no required product-code fixes, and one Low/high-confidence documentation finding (stale publication and native qualification statuses). It traced canonical ownership, staging attribution, final digest authorization, restore CAS, single-owner view extraction and parity evidence. No independent concurrency stress test was claimed. The Architect reconciled this supplied report with prior source inspection, exact-head Actions logs and artifact metadata; the separate reviewer execution transcript was not independently retrieved.

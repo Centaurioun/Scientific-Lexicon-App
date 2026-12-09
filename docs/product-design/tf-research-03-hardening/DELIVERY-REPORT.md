@@ -1,6 +1,7 @@
 # TF-HARDEN-01 — Delivery Report: Research Hardening (`B01` + `B02` + Final Targeted Corrections)
 
 **Date:** 2026-12-08  
+**Status reconciliation:** 2026-12-09 — post-modularization qualification and final independent review.
 **Dispatch Authority:**
 - Initial two-block hardening: `docs/product-design/tf-research-03-hardening/IMPLEMENTATION-ROADMAP.md`, `B01-INTEGRITY-AND-CANONICAL-APPLICATION.md`, `B02-AI-SCIENTIFIC-UX-QUALIFICATION.md`
 - Final targeted corrections: `docs/product-design/tf-research-03-hardening/FINAL-CORRECTION-DISPATCH.md` (Owner main-only Google AI Studio pull/push workflow)
@@ -13,10 +14,10 @@
 - Post-closure qualified `main`: `033137bb6922fa065d6931101658275a896dd3e9` (native run `48168849171` **GREEN**: `138/138` unit files, `727/727` unit tests, `113/113` E2E, `4/4` gate, `2/2` perf, typecheck, build, artifact `16223126131`)
 
 **Separate Statuses (Strict Gate Distinction):**
-- **STUDIO IMPLEMENTED & LOCALLY VERIFIED:** `YES` — `N01`–`N03`, Tasks `A`–`F`, Independent Review Closure (`IC-01`–`IC-03` + §6), and Pre-Modularization Qualification (`Q01`–`Q03`) implemented and locally verified in Google AI Studio (`/app/applet`).
-- **SOURCE PUBLISHED (`main`):** `PENDING OWNER SYNC` — Owner performs manual sync to `main` from Google AI Studio; Studio has no `.git` remote access.
-- **NATIVE CI QUALIFIED:** `PENDING` — Requires exact-head automatic GitHub Actions run (`.github/workflows/termforge-native-qualification.yml`) against authoritative `package-lock.json` after Owner syncs to `main`.
-- **ARCHITECT ACCEPTED:** `PENDING`
+- **STUDIO IMPLEMENTED & LOCALLY VERIFIED:** `YES` — `N01`–`N03`, Tasks `A`–`F`, IC-01–IC-03 and bounded adjacent review, Q01–Q03, and M01–M06.
+- **SOURCE PUBLISHED (`main`):** `YES` — Owner sync confirmed at [`8992d9497c436b867465b6c8dbbdb337bc79a32a`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/8992d9497c436b867465b6c8dbbdb337bc79a32a).
+- **NATIVE CI QUALIFIED:** `YES` — exact product baseline [`8992d9497c436b867465b6c8dbbdb337bc79a32a`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/8992d9497c436b867465b6c8dbbdb337bc79a32a), [native run 48313854722](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48313854722); 733/733 unit and 123/123 E2E, full native gate green.
+- **ARCHITECT ACCEPTED:** `PENDING FINAL CLOSURE` — native qualification and independent code review complete; CodeScene comparison and final Architect decision remain.
 - **LIVE PROVIDER VERIFIED:** `NOT RUN / SEPARATE` — No live external AI API calls or paid requests were executed.
 - **OWNER ACCEPTED:** `PENDING` — Requires explicit Owner acceptance after native CI qualification.
 
@@ -107,7 +108,7 @@
 - **Post-Q03 Qualified Main Baseline:** `a2d93ac1fd247455e9c9b44f119436f1ba497ea1` (native run `48185609392` **GREEN**: `138/138` unit files, `733/733` unit tests, `119/119` E2E, `4/4` gate).
 - **Extracted Controlled Views (`src/features/extraction/ai-review/`):** `DiscoverAiReviewPacketInspector.tsx` (`M01`, `98` lines), `DiscoverAiReviewStatusView.tsx` (`M02`, `267` lines), `SharedReviewTargetTable.tsx` (`M03a`, `620` lines), `SharedReviewApplicationBar.tsx` (`M03b`, `164` lines), `DiscoverAiRecommendationResults.tsx` (`M04`, `219` lines), `DiscoverAiReviewScopeProviderControls.tsx` (`M05`, `570` lines), and `DiscoverAiReviewPacketControls.tsx` (`M06`, `348` lines).
 - **Preserved Single Owner:** `src/features/extraction/AiReviewPanel.tsx` (`4,328` -> `2,557` lines) retains all public props (`AiReviewPanelProps`), React state, refs, effects, derived policies, controller orchestration, and canonical handoff handlers.
-- **Post-Extraction Studio Verification:** `npm run typecheck` (`0` errors), full unit suite (`138/138` files, `733/733` tests PASS with Cloud Run env vars unset and `--testTimeout=15000`), `tests/e2e/tf-research-03-q03-ai-panel.spec.ts` (`3/3` PASS), `tests/e2e/tf-research-03-m03-m06-ai-panel-parity.spec.ts` (`4/4` PASS), and `10/10` single-tab Discover/Async/Connectivity/Settings/Review-Data E2E cases including `tests/e2e/uxp06-review-data.spec.ts` (`1/1` PASS in `18.4s` under clean Chromium session; `17/17` executed Chromium E2E PASS; multi-tab IDB spec `tf-ai-01-g03-integrated-review-and-idb` stalled headless Chromium in Studio sandbox and remains queued for native CI along with the full `123`-case E2E suite and `4/4` lock gate).
+- **Post-Extraction Studio Verification:** `npm run typecheck` (`0` errors), full unit suite (`138/138` files, `733/733` tests PASS with Cloud Run env vars unset and `--testTimeout=15000`), `tests/e2e/tf-research-03-q03-ai-panel.spec.ts` (`3/3` PASS), `tests/e2e/tf-research-03-m03-m06-ai-panel-parity.spec.ts` (`4/4` PASS), and `10/10` single-tab Discover/Async/Connectivity/Settings/Review-Data E2E cases including `tests/e2e/uxp06-review-data.spec.ts` (`1/1` PASS in `18.4s` under clean Chromium session; `17/17` executed Chromium E2E PASS; multi-tab IDB spec `tf-ai-01-g03-integrated-review-and-idb` stalled headless Chromium in Studio sandbox; these Studio limitations were subsequently resolved for the qualified product baseline by native run 48313854722 (123/123 E2E, 4/4 lock gate)).
 
 ---
 
@@ -131,3 +132,14 @@
 - **`G6` (Release readiness):** `NOT APPROVED`.
 - **R4 / New Features / Dependencies:** Not started; `package.json` 16 pinned direct dependencies unchanged.
 
+---
+
+## 5. Final Native Qualification and Independent Review (2026-12-09)
+
+Exact product baseline [`8992d9497c436b867465b6c8dbbdb337bc79a32a`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/8992d9497c436b867465b6c8dbbdb337bc79a32a); [native run 48313854722](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48313854722), workflow #134, job 148337874505, completed successfully on 2026-12-09. Logs confirm 138/138 unit files, 733/733 unit tests, 123/123 Chromium E2E (all four M03–M06 parity cases and the multi-tab G03 IndexedDB case), 4/4 dependency gates, 2/2 performance cases, typecheck, production build, audit (0 vulnerabilities), canonical lock and final tracked-source integrity. [Artifact 16291198932](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48313854722/artifacts/16291198932), SHA-256 `ce25a35e43a80fcd4c87ba681476b2d4cd0b2a19ebc6ae5fa43f02852fa6ab29` (metadata verified; ZIP contents not independently inspected).
+
+The Owner supplied Codex's read-only final independent review of the seven-commit range `4fad756f14d5707373eb25423456544c89708982..8992d9497c436b867465b6c8dbbdb337bc79a32a` and three-commit modularization range `a2d93ac1fd247455e9c9b44f119436f1ba497ea1..8992d9497c436b867465b6c8dbbdb337bc79a32a`. Codex reported a separate GPT-6 Luna Medium reviewer and six-cycle review, no release-blocking code regression, no required product-code fixes, and one Low/high-confidence documentation finding (stale publication and native qualification statuses). It traced canonical ownership, staging attribution, final digest authorization, restore CAS, single-owner view extraction and parity evidence. No independent concurrency stress test was claimed. The Architect reconciled this supplied report with prior source inspection, exact-head Actions logs and artifact metadata; the separate reviewer execution transcript was not independently retrieved.
+
+**Disposition:** Native engineering qualification and final independent code review complete for the reviewed product baseline. The stale status finding is addressed by this documentation-only reconciliation. No product code, test, dependency, lockfile, schema, provider, CI or gate change is authorized by this record. CodeScene comparative evidence and final Architect closure remain pending; Owner acceptance, live-provider verification, real-data readiness (G4 NOT READY), scientific qualification (G5 NOT ESTABLISHED), and release approval (G6 NOT APPROVED) remain distinct. PR #10 remains archival/unmerged; R4 is not authorized.
+
+The qualification claim applies to the exact tested product baseline above, not to an unobserved CI run on a later documentation-only commit. Local execution tables above retain their historical evidence and limitations.

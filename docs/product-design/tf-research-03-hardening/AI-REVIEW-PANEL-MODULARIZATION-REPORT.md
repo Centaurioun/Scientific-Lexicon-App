@@ -10,9 +10,10 @@
 ## 1. Separate Gate & Delivery Statuses
 
 - **STUDIO IMPLEMENTED & LOCALLY VERIFIED (`M01`–`M06`):** `YES`
-- **SOURCE PUBLISHED (`main`):** `PENDING OWNER SYNC` (Google AI Studio has no `.git` remote access; Owner syncs manually to `main`)
-- **NATIVE CI QUALIFIED:** `PENDING` (Requires exact-head `.github/workflows/termforge-native-qualification.yml` run after Owner sync, including authoritative `package-lock.json` `4/4` gate and the full `123`-case Playwright E2E suite)
-- **ARCHITECT ACCEPTANCE:** `PENDING`
+- **SOURCE PUBLISHED (`main`):** `YES` — Owner sync verified at [`8992d9497c436b867465b6c8dbbdb337bc79a32a`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/8992d9497c436b867465b6c8dbbdb337bc79a32a).
+- **NATIVE CI QUALIFIED:** `YES` — [native run 48313854722](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48313854722) passed on [`8992d9497c436b867465b6c8dbbdb337bc79a32a`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/8992d9497c436b867465b6c8dbbdb337bc79a32a) (733/733 unit, 123/123 Chromium E2E, 4/4 gate).
+- **FINAL INDEPENDENT CODE REVIEW:** `COMPLETE` — Owner-supplied Codex report identifies no release-blocking code regression.
+- **ARCHITECT ACCEPTANCE:** `PENDING FINAL CLOSURE` — CodeScene comparison and final decision remain.
 - **LIVE PROVIDER VERIFIED:** `NOT RUN / SEPARATE` (Mock/synthetic transports only; zero live API calls, paid usage, or model downloads)
 - **`G1` / `G4` / `G5` / `G6` STATUS:** `G1` preserved; `G4` `NOT READY` (`GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED = false`, `combinedCrossStoreDestructiveRestoreEnabled = false`); `G5` `NOT ESTABLISHED`; `G6` `NOT APPROVED`
 
@@ -102,4 +103,14 @@
   - `docs/product-design/tf-research-03-hardening/DELIVERY-REPORT.md`
   - `docs/product-design/tf-research-03-hardening/FINDINGS-VERIFICATION-LEDGER.md`
 
-**Readiness for Owner Sync:** Clean for Owner manual sync to `main` and subsequent automatic native CI verification (`.github/workflows/termforge-native-qualification.yml`).
+**Publication and native qualification:** Owner sync completed and native qualification passed on the exact reviewed product baseline. See Section 7 for subsequent evidence. Historical Studio limitations above are retained, not reclassified as local passes.
+
+---
+
+## 7. Post-Publication Native Evidence and Final Independent Review (2026-12-09)
+
+Exact product baseline [`8992d9497c436b867465b6c8dbbdb337bc79a32a`](https://github.com/Centaurioun/Scientific-Lexicon-App/commit/8992d9497c436b867465b6c8dbbdb337bc79a32a); [native run 48313854722](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48313854722), workflow #134, job 148337874505, completed successfully on 2026-12-09. Logs confirm 138/138 unit files, 733/733 unit tests, 123/123 Chromium E2E (all four M03–M06 parity cases and the multi-tab G03 IndexedDB case), 4/4 dependency gates, 2/2 performance cases, typecheck, production build, audit (0 vulnerabilities), canonical lock and final tracked-source integrity. [Artifact 16291198932](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48313854722/artifacts/16291198932), SHA-256 `ce25a35e43a80fcd4c87ba681476b2d4cd0b2a19ebc6ae5fa43f02852fa6ab29` (metadata verified; ZIP contents not independently inspected).
+
+The Owner supplied Codex's read-only final independent review of the seven-commit range `4fad756f14d5707373eb25423456544c89708982..8992d9497c436b867465b6c8dbbdb337bc79a32a` and three-commit modularization range `a2d93ac1fd247455e9c9b44f119436f1ba497ea1..8992d9497c436b867465b6c8dbbdb337bc79a32a`. Codex reported a separate GPT-6 Luna Medium reviewer and six-cycle review, no release-blocking code regression, no required product-code fixes, and one Low/high-confidence documentation finding (stale publication and native qualification statuses). It traced canonical ownership, staging attribution, final digest authorization, restore CAS, single-owner view extraction and parity evidence. No independent concurrency stress test was claimed. The Architect reconciled this supplied report with prior source inspection, exact-head Actions logs and artifact metadata; the separate reviewer execution transcript was not independently retrieved.
+
+The Architect's source comparison found the public interfaces unchanged, the 72,354-character pre-render function body identical, hook counts preserved, and no independent state/effect/storage/network authority in the seven views. M03 also moved the filter and bulk-action presentation into the controlled table (state and policies stayed in the parent); this is an accepted bounded presentation seam adjustment, not authorization for new behavior. The five fields in the actual M03 fixture are en-expression, tr-expression, abbreviation, subject-field and definition, not all seven domain field kinds. The ApplicationBar reads previewRows from the existing plan; no new plan computation. See [DELIVERY-REPORT.md](DELIVERY-REPORT.md) for current cross-package status. CodeScene measurement and final Architect/Owner acceptance remain separate.
