@@ -188,3 +188,30 @@ Physical family size is 13,850 to 14,450 lines (+600, 4.33%); the five original 
 - Scientific/real-data/live-provider/release/Owner acceptance remain distinct. G1/G4/G5/G6 and R4 restrictions unchanged.
 
 This addendum changes documentation only and makes no new product qualification claim for its own documentation commit.
+
+---
+
+## 9. Architect CodeScene comparison — 2026-12-10
+
+Reviewed eight Owner-opened tabs: before/after dashboards, latest system map, hotspot biomarkers, refactoring targets and three friction views (one selected features folder). Compare [job 8815675, Dec 9 20:48 GMT+3](https://codescene.io/projects/88667/jobs/8815675/results) against [job 8818635, Dec 10 01:29 GMT+3](https://codescene.io/projects/88667/jobs/8818635/results). Both dashboards show month scope; latest map uses the same displayed full-health/coverage ranges and zero minimum change threshold as the earlier recorded map. No analyzer settings changed by the Architect.
+
+| Metric | Pre-W1 | Post-W1 | Delta |
+|---|---:|---:|---:|
+| Rounded dashboard average health | 6.2 | 6.4 | +0.2 |
+| Hotspot health | 6.9 | 6.9 | 0 |
+| System map files | 480 | 495 | +15 |
+| Dashboard analyzed LoC | 183378 | 184996 | +1618 (+0.88%) |
+| Red code (%) | 22.9 | 20.3 | -2.6 pp |
+| Yellow code (%) | 56.6 | 59.3 | +2.7 pp |
+| Green code (%) | 20.4 | 20.4 | 0 |
+| Recommended targets / impacted files | 18 / 52 | 18 / 52 | unchanged |
+| Hotspots / development effort (%) | 1.3 / 10.3 | 1.2 / 10.2 | -0.1 / -0.1 pp |
+| File-level commit coupling entities | 47 | 49 | +2 |
+
+The old map's more precise 6.23 is historical; latest observed system map displays 6.4, without further precision. Compare rounded dashboard values as shown. Red-code share fell approximately 11.35% relative to its previous share; the green share stayed constant. This is an aggregate positive signal, not proof of the elimination of specific debt or a literal migration of individual lines from one category to another. Analyzed file count +15 is consistent with 14 new internal modules and one additive test, but the latest opened views do not expose the analyzed commit SHA; exact-job source identity and full analyzer-configuration equivalence are not independently established here.
+
+Latest biomarker cohort is unchanged from the prior recorded six-file cohort, including exact displayed scores and analyzed sizes: AiReviewPanel 4.036969521509208 / 2351 LoC / 24 commits; ExtractionWorkspace 4.232990468166825 / 2472 / 38; WritingQaWorkspace 5.001974926168563 / 1139 / 17; LibraryWorkspace 5.844700558297816 / 1240 / 28; locale-catalog 9.6882083290695 / 5721 / 36; localization E2E 10 / 339 / 17. Latest features folder health is 5.81; no matched prior value was retrieved for this folder. Local architectural opportunities remain unavailable because components are not configured. PR analysis remains pending. Neither the unchanged 18-target count nor the 49 coupling entities identifies a specific new runtime dependency or cycle.
+
+**Measurement limits:** the opened maps do not expose the individual post-W1 values for all five original files and fourteen new modules. No comparable family-level weighted health, duplication, complexity, or precise new staging-promotion score is established. Source-family physical lines and actual protected-body/deduplication evidence remain as in sections 5 and 8, not substitutes for missing analyzed metrics. Avoid repeated per-file manual navigation or numerical targets as implementation gates.
+
+**Decision:** retain the qualified W1 architecture; there is no score-based reason to reopen or roll it back. The comparative system measurement is recorded with limitations. W1-E1 remains an independent-oracle evidence requirement, W1-N1 an intermittent test observation. Resolve W1-E1 before W2 production edits (a test/evidence-only entry checkpoint in the next consolidated approved dispatch is preferable to another refactoring wave). W2 remains a separate source-grounded scientific reconciliation and QA scope under TF-CS-01-R2. No product/test/configuration change, fresh product test execution, new CodeScene job or full 19-file metric extraction was performed in this comparison. Native product qualification remains #146 attempt 2; prior documentation-only run 48416608335 has subsequently completed successfully. All existing scientific/release/provider gates remain unchanged.
