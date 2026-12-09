@@ -149,3 +149,42 @@ All 6 designated protected code regions inside the 5 facades were diffed directl
 4. **Scientific / Policy / Release Gates Unchanged:**
    - G1 DOCX/PDF unqualified; G4 real-data NOT READY; G5 science NOT ESTABLISHED; G6 release NOT APPROVED.
 5. **STOP:** W1 is complete within Studio's local verification envelope. **W2, W3, and W4 are not started.**
+
+---
+
+## 8. Architect Qualification Addendum — 2026-12-10 (Europe/Istanbul)
+
+**Qualified product SHA:** `d2e1f99760fc62092c521f52e3b6530bd4f90bd6`. The original Studio implementation report above is retained as contemporaneous evidence; its pending native-environment items are superseded by the following verified native results.
+
+### 8.1 Exact-source native evidence
+
+[Native workflow #146](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48410632383) was executed twice on the identical product commit. Attempt 1 (job 148684927642) completed with 741/741 unit tests, 4/4 dependency gates, 2/2 performance tests, typecheck/build/audit/lock/source PASS, and 122/123 E2E tests. The sole failure was `tests/e2e/library-ui.spec.ts:82`: after entering PD in substring lookup, the test expected two concept cards and observed three within its 5-second assertion window. The failed test and direct Lexicon lookup implementation were not changed by W1. A timing or asynchronous state-update race is a hypothesis, not an established cause. No test, timeout, CI configuration, or product source was changed to obtain a pass.
+
+[Attempt 2](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48410632383/attempts/2), job 148693851866, started 2026-12-09 21:47:41 UTC and completed 22:00:04 UTC (2026-12-10 01:00:04 Istanbul). Exact checkout was logged at 21:47:52 UTC. The job and workflow concluded SUCCESS: npm ci, dependency gates 4/4, 139/139 unit files, 741/741 unit tests (including W1's five new tests), TypeScript, production build, performance 2/2, Chromium E2E 123/123 (10.7m), all five real IndexedDB/Web Locks independent-review-closure cases, npm audit (zero vulnerabilities), final lock and tracked-source integrity. The previously failed Lexicon case passed in 4.5 seconds. The rerun is evidence of intermittent observed failure and successful exact-source requalification, not proof that the failure's root cause is resolved.
+
+| Attempt | Artifact | SHA-256 | Size (bytes) |
+|---|---|---|---:|
+| 1 — FAIL | [16339416231](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48410632383/artifacts/16339416231) | b1e9d6bc464872e6b9c4fe75b919d8ef5a00174311fad2fb0489969e875a43af | 29430309 |
+| 2 — PASS | [16338963072](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48410632383/artifacts/16338963072) | f5eef2dfae7934e6b50aecf230b5faa8036eb7de3278ef918f58d362a59c3f89 | 25177782 |
+
+Both artifact identities, sizes and published SHA-256 digests were checked against the workflow logs and artifact metadata. The archives themselves and failed Playwright trace have not been independently opened or hashed. Artifact retention expires December 23, 2026 (21:46:20 UTC for attempt 1, 21:59:58 UTC for attempt 2). Preserve both attempts in the record; do not erase the failed run.
+
+### 8.2 Source disposition and residual evidence requirement
+
+Relative to `c4596377257f7ee20bae2d302445a5619e1f941b`, the W1 product diff is confined to five original modules, fourteen internal modules, one additive unit test file and the W1 report. Architect source comparisons confirmed the protected execution/recovery/store/receipt/filter regions, six attribution proof/finalization function bodies, and the original `deriveExpectedCreateExprSpecs` body remain unchanged. The planner now calls that unchanged helper with the selected field values rather than duplicating its candidate loop. Receipt and pending-manifest ID validation reuse a bounded helper with distinct context labels. Observed direct imports among the 19 W1 modules introduce no detected cycle. Studio's full export/cycle checks and pre-edit baseline test execution remain reported evidence; this review is not an independently executed whole-repository AST equivalence proof.
+
+Physical family size is 13,850 to 14,450 lines (+600, 4.33%); the five original facades are 7,035 lines (-6,815, 49.21%). Count all moved modules in future comparisons. Actual CodeScene results remain unmeasured.
+
+**W1-E1 — residual characterization evidence:** The first new test in `tests/unit/tf-cs-01-w1-characterization.test.ts` asserts literal primary expression texts, counts and partial operation ordering, but its digest assertions at approximately lines 401–413 validate hash format and repeatability between two executions of the planner. It does not assert a pre-refactor independently frozen literal digest or the complete ordered expression specification (including secondary expressions, roles and language uses). The unchanged shared helper, protected proof bodies, source review, five new tests and native passes provide substantial supporting evidence; they do not satisfy the full stronger independent-oracle requirement of the reconciled dispatch. No product regression has been demonstrated. Do not fabricate expected digest values by treating the refactored implementation as its own oracle. Preserve the requirement and address it with narrowly scoped, baseline-derived characterization evidence or an explicitly documented Owner-approved exception before W2 implementation. No need to repeat the W1 structural refactoring. If baseline execution is unavailable in Studio, state that limitation and use the pinned pre-refactor source and independently specified literal semantic expectations; do not claim complete digest parity without evidence.
+
+**W1-N1 — intermittent Lexicon E2E:** Record attempt 1's failure as open diagnostic debt. Retain the existing test and timeout; if it recurs, inspect the preserved trace and exact search/update lifecycle under Systematic Debugging before any correction. Do not infer a W1 regression or a resolved root cause solely from these two runs.
+
+### 8.3 Gate status and next decision
+
+- W1 source publication: COMPLETE.
+- Native engineering qualification for the exact product SHA: PASS (attempt 2), with attempt 1 retained.
+- Architect bounded source review: acceptable for inspected scope; final W1 closure pending disposition of W1-E1. W1-N1 remains an observed intermittent failure, not a proven fix.
+- Next: one meaningful post-W1 CodeScene comparison on the complete original/new module families and the same analysis scope, followed by W1-E1 disposition and a separately approved W2 dispatch. No further W1 structural changes or automatic W2–W4 execution.
+- Scientific/real-data/live-provider/release/Owner acceptance remain distinct. G1/G4/G5/G6 and R4 restrictions unchanged.
+
+This addendum changes documentation only and makes no new product qualification claim for its own documentation commit.
