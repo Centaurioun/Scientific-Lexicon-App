@@ -1,0 +1,151 @@
+# CS-W1 Reconciled Implementation Report (TF-CS-01-R2)
+
+**Date:** 2026-12-09  
+**Decision / Dispatch:** `TF-CS-01-R2` — `docs/product-research/05-codescene-post-hardening/CS-W1-RECONCILED-IMPLEMENTATION-DISPATCH.md`  
+**Scope Executed:** **W1 ONLY** (`W1-00`, `W1-A`, `W1-B`, `W1-C`, `W1-D`, `W1-Q`). W2, W3, and W4 were **not** started.  
+**Product Source Identity:** Google AI Studio workspace aligned to pinned baseline (`c4596377257f7ee20bae2d302445a5619e1f941b` product tree, 13,850 physical baseline lines across F11/F09/F03/F02/F08, `138` baseline unit files / `736` baseline unit tests).
+
+---
+
+## 1. Executive Disposition & Checkpoint Summary
+
+| Checkpoint | Target / File | Disposition | Key Outcome & Evidence |
+|---|---|---|---|
+| **W1-00** | `tests/unit/tf-cs-01-w1-characterization.test.ts` + baseline audit | **COMPLETE** | Pinned all 5 W1 failure classes on unchanged baseline (`5/5` PASS before any production edit); baseline line counts, export inventories, and runtime import graph recorded. |
+| **W1-A (RF-001)** | `src/application/staging-promotion.ts` (F11) | **COMPLETE** | Separated into 6 cohesive internal modules (`contracts`, `row-selection`, `expression-spec`, `approval`, `attribution`, `planning`). Deleted 74-line duplicated expression-spec loop in `planning.ts` via existing `deriveExpectedCreateExprSpecs`. Extracted `buildWorkingConceptTrackers` and `partitionRowBundlesIntoBatches`. Protected execution/recovery/reconciliation suffix (`56,979` chars from `isExistingStagingReceiptFullyVerified` to EOF) preserved byte-for-byte identical. All 25 public exports preserved. |
+| **W1-B (RF-002)** | `src/application/shared-terminology-review.ts` (F09) | **COMPLETE** | Separated `planning-contracts.ts` and `canonical-planning.ts` with cohesive phases (`toLanguageUse`, `buildWorkingConceptPlanStates`, `planExistingConceptEnrichment`, `planNewConceptCreation`, `emitBoundedChangeBatches`). Protected `reconcileSharedReviewBatchAgainstSnapshot` suffix (`7,710` chars) and lines 1–1418 preserved byte-for-byte identical. All 21 public exports preserved. |
+| **W1-C (RF-003)** | `src/adapters/storage/staging-collections-store.ts` (F03) | **COMPLETE** | Extracted `staging-collections-store-result.ts` and `staging-collections-allowlist.ts`. Unified duplicate ID-list closures (`validateIdList` + `validateManifestIdList`) into `validateAllowlistedIdList(prefix, val, label, maxItems)` preserving exact `'Promotion receipt'` vs `'pendingPromotionManifest'` prefixes and error messages; hoisted `validateExpectedOpsList`; decomposed `validateAndBuildAllowlistedCollection` into source, row, receipt, and manifest allowlist helpers. Protected `verifyCollectionIntegrityAsync` through `DexieStagingCollectionsStore` / `InMemoryStagingCollectionsStore` (`64,106` chars) preserved byte-for-byte identical. All 17 public exports preserved. |
+| **W1-D (RF-02 & F08)** | `src/adapters/storage/review-inbox-store.ts` (F02), `src/application/review-inbox.ts` (F08) | **COMPLETE** | F02 split into `review-inbox-store-result.ts` and `review-inbox-validation.ts` preserving strict separation between write-side allowlist builders and read-side validators; `InMemoryReviewInboxStore` and `DexieReviewInboxStore` (`33,517` chars) preserved byte-for-byte identical; all 12 public exports preserved. F08 split into `review-inbox-projection-types.ts` and `review-inbox-projection.ts` decomposing `buildLatestReceiptMap` (exact `r.reviewObjective === activeObjective` / `r.updatedAtIso > existing.updatedAtIso` semantics), `projectSavedLexiconInboxItem`, `projectLiveEvaluationInboxItem`, `projectOrphanReceiptInboxItem`, and single-pass O(N) `computeSharedReviewInboxCounts`; protected receipt/reconciliation functions (`24,747` chars including JSDoc/section framing) and `filterSharedReviewInboxItems` (`2,554` chars) preserved byte-for-byte identical; all 13 public exports preserved. |
+| **W1-Q** | Integrated Qualification | **PARTIAL-SANDBOX** | Typecheck (`0` errors), full unit suite (`139/139` files, `741/741` tests PASS), export parity (`5/5` facades exact), cycle audit (`W1_CYCLES_COUNT=0`), protected-body parity (`6/6` segments byte-for-byte identical), and `bun install` / dev server (`http://127.0.0.1:3000` -> `200 OK`) all PASS. Production `next build` and Playwright Chromium E2E hit documented Google AI Studio container limits (`4096 MB` RAM / `0` swap OOM during `next build` TypeScript pass while `next-server` held RAM; Playwright `webServer` on port `3100` blocked by Next.js 16 single-dev-lock against active platform server on port `3000`). Native GitHub CI remains required. |
+
+---
+
+## 2. Source, Authority, and Dependency-Direction Map (DAG Verification)
+
+Static AST/import verification across all 19 W1 modules (5 facades + 14 internal modules) confirmed **zero circular dependencies (`W1_CYCLES_COUNT=0`)**, no runtime imports back into any owner facade, and strict separation of trust authorities.
+
+### Dependency Graph (Verified Edges)
+
+- **F11 — Staging Promotion (`src/application/staging-promotion.ts`)**
+  - `src/application/staging-promotion/contracts.ts` → `[]` *(leaf types & decision sets; type-only imports from domain/reconciliation)*
+  - `src/application/staging-promotion/row-selection.ts` → `contracts.ts` *(language, freshness, provenance & 5-layer inspector helpers)*
+  - `src/application/staging-promotion/expression-spec.ts` → `row-selection.ts` *(pure `deriveExpectedCreateExprSpecs` & provenance ref guard)*
+  - `src/application/staging-promotion/approval.ts` → `contracts.ts` *(plan signature digest, backup proof predicate, approval verification; never invokes executor)*
+  - `src/application/staging-promotion/attribution.ts` → `contracts.ts`, `expression-spec.ts`, `row-selection.ts` *(internal CS-A1a historical audit & immutable snapshot proof stages)*
+  - `src/application/staging-promotion/planning.ts` → `approval.ts`, `contracts.ts`, `expression-spec.ts`, `row-selection.ts` *(planner working state, row selection, bundle partitioning, digest computation)*
+  - `src/application/staging-promotion.ts` (facade) → `shared-terminology-review.ts`, `approval.ts`, `attribution.ts`, `contracts.ts`, `planning.ts`, `row-selection.ts` *(re-exports exact 25 public symbols; retains canonical executor, receipt reconciliation, recovery)*
+
+- **F09 — Shared Terminology Review (`src/application/shared-terminology-review.ts`)**
+  - `src/application/shared-terminology-review/planning-contracts.ts` → `[]` *(leaf contracts & internal planning state types; type-only imports)*
+  - `src/application/shared-terminology-review/canonical-planning.ts` → `planning-contracts.ts` *(cohesive working-concept setup, enrichment branch, new-concept branch, bounded batch emission)*
+  - `src/application/shared-terminology-review.ts` (facade) → `planning-contracts.ts`, `canonical-planning.ts` *(re-exports exact 21 public symbols; retains field evaluation, protected notation, snapshot reconciliation)*
+
+- **F03 — Staging Collections Store (`src/adapters/storage/staging-collections-store.ts`)**
+  - `src/adapters/storage/staging-collections-store-result.ts` → `[]` *(leaf `StagingStoreResult<T>` type)*
+  - `src/adapters/storage/staging-collections-allowlist.ts` → `staging-collections-store-result.ts` *(pure allowlist validators, forbidden key scan, receipt/manifest sub-validators)*
+  - `src/adapters/storage/staging-collections-store.ts` (facade) → `staging-collections-allowlist.ts`, `staging-collections-store-result.ts` *(re-exports exact 17 public symbols; retains Dexie & InMemory store classes, CAS, locks, quotas, export/recovery)*
+
+- **F02 — Review Inbox Store (`src/adapters/storage/review-inbox-store.ts`)**
+  - `src/adapters/storage/review-inbox-store-result.ts` → `[]` *(leaf `ReviewInboxStoreResult<T>` type)*
+  - `src/adapters/storage/review-inbox-validation.ts` → `review-inbox-store-result.ts` *(distinct write allowlist builders & read row validators)*
+  - `src/adapters/storage/review-inbox-store.ts` (facade) → `review-inbox-store-result.ts`, `review-inbox-validation.ts` *(re-exports exact 12 public symbols; retains Dexie & InMemory store classes, expiry, quotas, export)*
+
+- **F08 — Review Inbox Projection (`src/application/review-inbox.ts`)**
+  - `src/application/review-inbox-projection-types.ts` → `[]` *(leaf projection interface/union types)*
+  - `src/application/review-inbox-projection.ts` → `review-inbox-projection-types.ts` *(projection helpers & single O(N) count pass)*
+  - `src/application/review-inbox.ts` (facade) → `shared-terminology-review.ts`, `review-inbox-projection-types.ts`, `review-inbox-projection.ts` *(re-exports exact 13 public symbols; retains coverage receipts, snapshot reconciliation, filter function)*
+
+---
+
+## 3. Protected Bodies & Public Export Parity Verification
+
+All 6 designated protected code regions inside the 5 facades were diffed directly against the backed-up baseline files (`100%` character-for-character equality verified via Node script before `/tmp` cleared on container reboot, and confirmed unchanged via file lengths and timestamps):
+
+| Family | Protected Segment | Verified Char Length | Export Count Baseline → Post | Exact Symbol Match |
+|---|---|---:|---:|---|
+| **F11** | `isExistingStagingReceiptFullyVerified` .. EOF (`executeStagingPromotionPlan`, recovery, reconciliation) | `56,979` | `25` → `25` | `true` |
+| **F09** | `reconcileSharedReviewBatchAgainstSnapshot` .. EOF | `7,710` | `21` → `21` | `true` |
+| **F03** | `verifyCollectionIntegrityAsync` .. EOF (`DexieStagingCollectionsStore`, `InMemoryStagingCollectionsStore`, quotas, export/recovery) | `64,106` | `17` → `17` | `true` |
+| **F02** | `InMemoryReviewInboxStore` .. EOF (`DexieReviewInboxStore`, export receipt) | `33,517` | `12` → `12` | `true` |
+| **F08** | `uniqueStrings`..`buildCoverageIndexFromInbox` + `filterSharedReviewInboxItems` | `24,640` / `2,554` | `13` → `13` | `true` |
+
+---
+
+## 4. Genuine Duplication Removal vs. Structural Relocation Accounting
+
+| Category | Specific Location | Action Taken & Future Maintenance Impact |
+|---|---|---|
+| **REMOVED DUPLICATION** | `F11`: `src/application/staging-promotion/planning.ts` (lines 960–1033 in baseline) vs `deriveExpectedCreateExprSpecs` (lines 2118–2203) | Deleted the 74-line inline candidate-ordering / language-use / duplicate-within-concept expression-spec loop in `buildStagingPromotionPlan` and replaced it with a direct call to the single shared helper `deriveExpectedCreateExprSpecs` in `expression-spec.ts`. Future changes to EN-first vs TR-first primary expression precedence or duplicate-within-concept checks now edit **1** pure function rather than keeping two copies synchronized. |
+| **REMOVED DUPLICATION** | `F03`: `src/adapters/storage/staging-collections-allowlist.ts` (`validateIdList` at baseline lines 1247–1267 vs `validateManifestIdList` at baseline lines 1420–1444) | Unified the two identical ID-list validators into a single parameterized `validateAllowlistedIdList(prefix, val, label, maxItems)` while preserving the exact distinct error prefixes (`'Promotion receipt'` vs `'pendingPromotionManifest'`) and bounded lengths (`250` vs `STAGING_LIMITS.maxRowsPerCollection`). Future ID-list validation changes require editing **1** loop. |
+| **DECOMPOSED (SAME COMPLEXITY, CLEANER PHASES)** | `F11` (`buildWorkingConceptTrackers`, `partitionRowBundlesIntoBatches`), `F09` (`buildWorkingConceptPlanStates`, `planExistingConceptEnrichment`, `planNewConceptCreation`, `emitBoundedChangeBatches`), `F03` (`validateCollectionSourcesAllowlist`, `validateCollectionRowsAllowlist`, `validatePromotionReceiptsAllowlist`, `validatePendingPromotionManifestAllowlist`, hoisted `validateExpectedOpsList`), `F08` (`buildLatestReceiptMap`, `projectSavedLexiconInboxItem`, `projectLiveEvaluationInboxItem`, `projectOrphanReceiptInboxItem`, `computeSharedReviewInboxCounts`) | Extracted monolithic loops into coherent phase helpers without inventing generic abstractions or altering control flow, error precedence, or mutability order. |
+| **RELOCATED (NOT REDUCED)** | Internal type files (`contracts.ts`, `planning-contracts.ts`, `staging-collections-store-result.ts`, `review-inbox-store-result.ts`, `review-inbox-projection-types.ts`), `approval.ts`, `attribution.ts`, `review-inbox-validation.ts` | Cohesive domain/store concerns separated out of oversized facades to isolate edit surfaces and prevent unrelated edits in planning from touching approval, CS-A1a historical attribution, or storage allowlists. Complexity is **relocated**, not deleted; net imports and headers increased combined family physical lines. |
+
+---
+
+## 5. Exact Physical Line Counts (`\n` count) & Remaining Debt
+
+| Family | File Path | Baseline Lines | Post-W1 Lines | Family Delta | Remaining Debt / Intentionally Held Seams |
+|---|---|---:|---:|---:|---|
+| **F11** | `src/application/staging-promotion.ts` *(facade + executor)* | 4,974 | 1,662 | — | `executeStagingPromotionPlan`, receipt recovery, and reconciliation remain unified in facade (`~1,506` lines) to avoid splitting transaction/CAS boundaries; `attribution.ts` internal proof stages (`1,321` lines) intentionally kept distinct between trusted payload vs immutable snapshot paths (baseline-ref `2826–2997`). |
+| F11 internal | `src/application/staging-promotion/contracts.ts` | — | 229 | — | Leaf contracts & decision sets |
+| F11 internal | `src/application/staging-promotion/row-selection.ts` | — | 369 | — | Row language/freshness/selection & inspector |
+| F11 internal | `src/application/staging-promotion/expression-spec.ts` | — | 137 | — | Shared `deriveExpectedCreateExprSpecs` & provenance guard |
+| F11 internal | `src/application/staging-promotion/approval.ts` | — | 505 | — | Plan digest signature, approval & backup proof verification |
+| F11 internal | `src/application/staging-promotion/attribution.ts` | — | 1,321 | — | CS-A1a historical proof & op attribution |
+| F11 internal | `src/application/staging-promotion/planning.ts` | — | 921 | — | `buildStagingPromotionPlan` + phase helpers |
+| **F11 Subtotal** | **7 files** | **4,974** | **5,144** | **+170** | |
+| **F09** | `src/application/shared-terminology-review.ts` *(facade)* | 2,537 | 1,663 | — | `buildSharedReviewEvaluationsFromDiscoverReview`, `verifyProtectedScientificNotation`, and `reconcileSharedReviewBatchAgainstSnapshot` retained intact; `makeProposal` vs staging `addFieldProposal` kept separate due to distinct assessment-only semantics. |
+| F09 internal | `src/application/shared-terminology-review/planning-contracts.ts` | — | 70 | — | Planner & batch contract types |
+| F09 internal | `src/application/shared-terminology-review/canonical-planning.ts` | — | 1,005 | — | Canonical planning phases & bounded batch emitter |
+| **F09 Subtotal** | **3 files** | **2,537** | **2,738** | **+201** | |
+| **F03** | `src/adapters/storage/staging-collections-store.ts` *(facade)* | 3,429 | 1,913 | — | `DexieStagingCollectionsStore`, `InMemoryStagingCollectionsStore`, export/recovery, and integrity checks intentionally kept intact without altering transaction/lock/CAS logic. |
+| F03 internal | `src/adapters/storage/staging-collections-store-result.ts` | — | 9 | — | `StagingStoreResult<T>` leaf type |
+| F03 internal | `src/adapters/storage/staging-collections-allowlist.ts` | — | 1,586 | — | Strict allowlist validation & reconstruction |
+| **F03 Subtotal** | **3 files** | **3,429** | **3,508** | **+79** | |
+| **F02** | `src/adapters/storage/review-inbox-store.ts` *(facade)* | 1,790 | 1,067 | — | RAM vs Dexie store methods, TTL purge, quota checks, and mode transitions preserved untouched. |
+| F02 internal | `src/adapters/storage/review-inbox-store-result.ts` | — | 9 | — | `ReviewInboxStoreResult<T>` leaf type |
+| F02 internal | `src/adapters/storage/review-inbox-validation.ts` | — | 747 | — | Distinct write allowlist builders vs read validators |
+| **F02 Subtotal** | **3 files** | **1,790** | **1,823** | **+33** | |
+| **F08** | `src/application/review-inbox.ts` *(facade)* | 1,120 | 730 | — | Receipt builders, canonical reconciliation, and inbox filter preserved intact. |
+| F08 internal | `src/application/review-inbox-projection-types.ts` | — | 84 | — | Inbox projection types |
+| F08 internal | `src/application/review-inbox-projection.ts` | — | 423 | — | Inbox projection phases & O(N) count pass |
+| **F08 Subtotal** | **3 files** | **1,120** | **1,237** | **+117** | |
+| **W1 Grand Total** | **5 facades → 19 files** | **13,850** | **14,450** | **+600** | Facade sizes dropped by `-6,815` lines (`13,850` → `7,035`); total family expanded `+600` lines from imports, re-export shims, and helper boundaries despite deleting ~74 lines in F11 planning and ~25 lines in F03 ID-list closures. |
+
+---
+
+## 6. Independent Characterization Evidence & Actual Execution Log
+
+### New Independent Characterization Suite (`tests/unit/tf-cs-01-w1-characterization.test.ts` — 5/5 PASS baseline & post-W1)
+
+1. **`1. Staging promotion planning, expression derivation, batch boundaries, and approval verification`** — Fixes clock/fixture IDs across a 2-source collection (`p53`, `interleukin-6`, `macrophage polarization`, `cytokine storm`), exercises `retain-distinct-concept` homonym override + `prepare-new-concept`, verifies exact `batchPayload.ops` count (`13`), literal op ordering (`createConcept`, `recordCurationDecision`, `addExpression`, `addExpression`), expression texts, deterministic `planDigest` & `batchPayloadDigest` repeatability, backup proof generation, approval signature verification, and tampered-digest fail-closed rejection.
+2. **`2. Shared terminology review canonical planning: selective approvals, metadata coalescing, unattached skips, and revision sequencing`** — Verifies accepted `tr-expression` + rejected `concept-link` + metadata coalescing, skipped unattached metadata without primary expression, protected notation preservation (`CD4+`), revision sequencing, and exact op/proposal attribution.
+3. **`3. Staging collections allowlist: forbidden keys, exact prefix error strings, and omitted optional property semantics`** — Verifies forbidden recursive key rejection, invalid ID list error precedence with distinct exact prefixes (`'Promotion receipt ...'` vs `'pendingPromotionManifest ...'`), and clean round-trip preserving explicitly omitted optional fields.
+4. **`4. Review inbox store write-allowlist vs strict read validation separation and oversized fail-closed behavior`** — Verifies RAM store write sanitization/rejection without silent truncation (`OVERSIZED_VALUE`), receipts-only mode exclusion of pending proposals, forbidden key rejection, and strict read-validator separation.
+5. **`5. Shared review inbox projection: receipt tie-breaking, outdated/result-not-retained classification, and single-pass counts`** — Verifies active-objective vs `updatedAtIso` tie-breaking, outdated generation detection, `result-not-retained` classification, Discover/orphan ordering, and exact single-pass counts.
+
+### Exact Commands Executed After Final Code Changes
+
+| Check | Exact Command | Observed Result |
+|---|---|---|
+| **TypeScript Typecheck** | `npm run typecheck` | **PASS** (`tsc --noEmit`, `0` errors) |
+| **W1 Characterization Suite** | `npx vitest run tests/unit/tf-cs-01-w1-characterization.test.ts` | **PASS** (`1` file, `5/5` tests) |
+| **All Focused W1 Domain/Adapter Suites** | `npx vitest run tests/unit/staging-mapping.test.ts tests/unit/staging-review.test.ts tests/unit/tf-cs-01-w1-characterization.test.ts` plus checkpoint runs on closure, final-corrections, G01, G02, G02/G03, G04, G05 suites | **PASS** (`100%` passing across every checkpoint & final sweep) |
+| **Full Unit Suite** | `env -u K_SERVICE -u K_REVISION -u GAE_ENV -u VERCEL -u CLOUD_RUN_JOB -u CLOUD_RUN_EXECUTION npx vitest run tests/unit --testTimeout=15000` | **PASS** (`139/139` test files, `741/741` tests passing — exact `138`/`736` baseline + `1`/`5` new W1 characterization tests; Cloud Run env vars unset only per documented local-only SIWC convention) |
+| **Dependency Gate (`test:gate`)** | `npm run test:gate` | **1/4 PASS, 3/4 FAIL** (`authoritative package-lock.json is missing` — expected in Google AI Studio where `package-lock.json` is unmounted; direct dependency entrypoint resolution test passed; lockfile not regenerated) |
+| **Dependency Install & Dev Server Health** | `bun install` and `curl -s -o /dev/null -w "http_status=%{http_code}\n" http://127.0.0.1:3000` | **PASS** (`Checked 103 installs across 182 packages`; dev server serving `http_status=200`) |
+| **Generated `next-env.d.ts` Drift Check** | `sha256sum next-env.d.ts` | **UNCHANGED** (`0f70629890b72a0a82e91972cc032c04b658b26c265373cb711cf576bfbf8fcc` before and after) |
+| **Production Build (`npm run build`)** | `RAYON_NUM_THREADS=1 TOKIO_WORKER_THREADS=1 NODE_ENV=production NODE_OPTIONS="--max-old-space-size=1024" npm run build` | **BLOCKED BY SANDBOX OOM** — `next build` (Turbopack) compiled in `12.4s`, then cgroup container OOM/hang (`RPC::DEADLINE_EXCEEDED`) occurred at `Running TypeScript ...` because active `next-server` held ~1.2–1.85 GB inside the `4096 MB` / `0` swap container. Not passed locally; full native CI `npm run build` required. |
+| **Affected Chromium E2E Tests** | `timeout 120s env -u ... npx playwright test tests/e2e/uxp06-review-data.spec.ts --workers=1` | **BLOCKED BY SANDBOX DEV-LOCK** — `playwright.config.ts` requires launching `npm run dev -- --port 3100`, which Next.js 16 aborts (`⨯ Another next dev server is already running` on port `3000`, `.next/dev/lock`). All 8 W1-Q E2E specs (`tf-ai-01-g01-discover-journey.spec.ts`, `tf-ai-01-g03-integrated-review-and-idb.spec.ts`, `tf-ai-01-g04-staging-collections-idb.spec.ts`, `tf-ai-01-g05-staging-review-promotion-idb.spec.ts`, `tf-research-03-independent-review-closure-idb.spec.ts`, `tf-research-03-q03-ai-panel.spec.ts`, `tf-research-03-m03-m06-ai-panel-parity.spec.ts`, `uxp06-review-data.spec.ts`) were **not executed** in this container due to the active dev-lock / memory constraint and are **not** claimed as passed. |
+
+---
+
+## 7. Self-Review, Remaining Limitations & Gate Status
+
+1. **Scope Compliance Self-Review:** Verified that ONLY the 5 authorized baseline files, 14 authorized internal modules, `tests/unit/tf-cs-01-w1-characterization.test.ts`, and this report were modified/created. Zero edits were made to existing unit tests, E2E specs, `package.json`, `playwright.config.ts`, `next.config.ts`, schemas, CI workflows, UI components, or prior research reports.
+2. **No CodeScene Claim:** No predicted or post-refactor CodeScene Code Health score is claimed. Re-evaluation requires native Architect-controlled analysis on matched file families after Owner sync.
+3. **Unresolved Environment Gates Pending Native CI:**
+   - Native GitHub CI full run (`npm ci`, `4/4` `npm run test:gate` with `package-lock.json`, `npm run typecheck`, full `npm test`, `npm run build`, and full `123+` Chromium E2E suite including multi-tab/IDB/crash-recovery specs) is **required** before Owner acceptance or starting W2.
+4. **Scientific / Policy / Release Gates Unchanged:**
+   - G1 DOCX/PDF unqualified; G4 real-data NOT READY; G5 science NOT ESTABLISHED; G6 release NOT APPROVED.
+5. **STOP:** W1 is complete within Studio's local verification envelope. **W2, W3, and W4 are not started.**
