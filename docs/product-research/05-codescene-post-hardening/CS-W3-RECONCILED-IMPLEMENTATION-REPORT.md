@@ -184,3 +184,39 @@ All four new cases actually passed on locked Chromium. Source inspection neverth
 W3 source publication and exact-source native engineering qualification COMPLETE. Bounded Architect source and test review accepted with W3-E1 and W1-N1 retained explicitly. Next: one meaningful post-W3 CodeScene comparison against job 8819605, then assess the conditional W4 candidates against actual runtime evidence and already shared helpers. W4 is not an obligation to edit eight files; HOLD remains valid when evidence is insufficient. No automatic product changes, score-driven rollback, or release authorization. G1/G4/G5/G6, R4 and live-provider/Owner boundaries remain unchanged.
 
 This addendum is documentation only; it makes no qualification claim for its own subsequent commit.
+
+---
+
+## 9. Architect post-W3 CodeScene comparison — 2026-12-10
+
+Reviewed the Owner-opened prior/current dashboards, current system map, biomarkers, friction and target tabs. Compare [job 8819605, Dec 10 03:06 GMT+3](https://codescene.io/projects/88667/jobs/8819605/results) with [job 8829611, Dec 10 16:00 GMT+3](https://codescene.io/projects/88667/jobs/8829611/results), both month scope, same displayed full health/coverage ranges and zero minimum commit filter. No analysis setting changed by the Architect.
+
+| Metric | Pre-W1 | Post-W1 | Post-W2 | Post-W3 |
+|---|---:|---:|---:|---:|
+| Rounded average health | 6.2 | 6.4 | 6.5 | 6.7 |
+| Hotspot health | 6.9 | 6.9 | 6.9 | 6.5 |
+| System-map files | 480 | 495 | 522 | 544 |
+| Dashboard analyzed LoC | 183378 | 184996 | 187937 | 189289 |
+| Red code (%) | 22.9 | 20.3 | 16.7 | 12.5 |
+| Yellow code (%) | 56.6 | 59.3 | 62.4 | 65.9 |
+| Green code (%) | 20.4 | 20.4 | 20.9 | 21.7 |
+| Recommended targets / impacted | 18 / 52 | 18 / 52 | 6 / 49 | 6 / 49 |
+| Hotspots / development effort (%) | 1.3 / 10.3 | 1.2 / 10.2 | 1.1 / 10.0 | 1.5 / 11.7 |
+| By-commit coupling entities | 47 | 49 | 49 | 49 |
+
+Precise latest map 6.71 versus post-W2 6.53 (+0.18). Red share decreased 4.2 percentage points (25.15% relative) during W3, 10.4 points (45.41% relative) across W1–W3. Dashboard analyzed LoC +1352 since W2 (+0.72%), +5911 since pre-W1 (+3.22%); file count +22 is consistent with 21 new views and one spec. Percent shares are rounded and may sum to 100.1%. Do not interpret relative red-share decrease as a measured debt-cost reduction.
+
+| Biomarker owner | Post-W3 exact score | Analyzed LoC / commits |
+|---|---:|---:|
+| AiReviewPanel | 4.036969521509208 | 2351 / 24 |
+| ExtractionWorkspace | 4.232990468166825 | 2379 / 39 |
+| PhrasebankWorkspace (new cohort member) | 4.374852413615871 | 1347 / 15 |
+| EnrichmentWorkspace (new cohort member) | 4.609950498236027 | 1051 / 15 |
+| WritingQaWorkspace | 5.001974926168563 | 1139 / 17 |
+| LibraryWorkspace | 5.844700558297816 | 1240 / 28 |
+| locale-catalog | 9.6882083290695 | 5721 / 36 |
+| localization coverage E2E | 10 | 339 / 17 |
+
+The original six exact scores are unchanged. ExtractionWorkspace analyzed size fell 2472→2379, but exact health did not increase. The hotspot cohort expanded from six to eight with two low-scoring owners; development effort share increased 10.0→11.7%. The lower hotspot aggregate cannot be interpreted as a matched-cohort regression or dismissed as irrelevant. Presentation extraction does not resolve all orchestration complexity. No score-based further splitting or rollback is justified. Complete family scores, exact latest analyzed SHA, full analyzer configuration equivalence and identities of the six recommended targets are not exposed by the opened views. Local architectural opportunities are unavailable because components are not configured; PR analysis remains pending.
+
+**Disposition:** W3 comparative measurement recorded; retain the qualified implementation, HOLD decisions and W3-E1 evidence limitation. W4 runtime assessment and campaign decision are recorded in [CS-FINAL-CONSOLIDATED-ENGINEERING-REVIEW.md](CS-FINAL-CONSOLIDATED-ENGINEERING-REVIEW.md). No new product changes, test execution or analyzer configuration changes were performed.
