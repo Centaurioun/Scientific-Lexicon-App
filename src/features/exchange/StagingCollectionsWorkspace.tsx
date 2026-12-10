@@ -75,7 +75,6 @@ import {
   type StagingPersistenceMode,
   type StagingReimportDetection,
 } from '@/domain/staging-collections';
-import type { StagingTextTransform } from '@/domain/staging-mapping';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import {
   ALL_RECONCILIATION_CLASSIFICATIONS,
@@ -86,11 +85,14 @@ import {
   getDecisionKindLabel,
   getHumanDecisionLabel,
   getPromotionReadinessLabel,
-  getPromotionStatusLabel,
   getReviewFieldLabel,
   getSuitabilityDecisionLabel,
 } from './staging-collections-i18n';
 import { StagingPromotionAndAiPanel } from './StagingPromotionAndAiPanel';
+import { StagingCollectionReconciliationTableView } from './views/StagingCollectionReconciliationTableView';
+import { StagingIntakeView } from './views/StagingIntakeView';
+import { StagingReconciliationMetricsView } from './views/StagingReconciliationMetricsView';
+import { StagingRowEvidenceView } from './views/StagingRowEvidenceView';
 
 interface StagingCollectionsWorkspaceProps {
   readonly snapshot: LibrarySnapshot | null;
@@ -2247,354 +2249,26 @@ export function StagingCollectionsWorkspace({
       {activeCollection && (
         <>
           {/* Bounded Source Intake & Positional Column Mapper */}
-          <div className="panel stack-md" data-testid="staging-intake-panel">
-            <div className="panel-header" style={{ marginBottom: 0 }}>
-              <div>
-                <p className="status-label">
-                  {tr ? 'SINIRLI CSV/TSV KAYNAK ALIMI' : 'BOUNDED CSV/TSV SOURCE INTAKE'}
-                </p>
-                <h3>
-                  {tr
-                    ? `"${activeCollection.name}" Koleksiyonuna Kaynak Ekle`
-                    : `Import Bounded Sources Into "${activeCollection.name}"`}
-                </h3>
-                <p className="muted small" style={{ margin: 0 }}>
-                  {tr
-                    ? `WP03 sınırları korunur: dosya başına en fazla ${DELIMITED_INTAKE_LIMITS.maxDataRows.toLocaleString('en-US')} satır, 2 MiB, 32 sütun, hücre başına ${DELIMITED_INTAKE_LIMITS.maxCellUtf16CodeUnits.toLocaleString('en-US')} karakter. Koleksiyon sınırı: ${STAGING_LIMITS.maxRowsPerCollection.toLocaleString('en-US')} satır (çoklu dosya).`
-                    : `Preserves all WP03 parser bounds: max ${DELIMITED_INTAKE_LIMITS.maxDataRows.toLocaleString('en-US')} rows/file, 2 MiB/file, 32 columns, ${DELIMITED_INTAKE_LIMITS.maxCellUtf16CodeUnits.toLocaleString('en-US')} chars/cell. Collection cap: ${STAGING_LIMITS.maxRowsPerCollection.toLocaleString('en-US')} rows across multiple bounded files.`}
-                </p>
-              </div>
-              <span className="tag tag-amber" data-testid="staging-intake-policy-badge">
-                {GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED
-                  ? 'General CSV Open'
-                  : tr
-                    ? 'Genel Güvenilmeyen CSV Kapalı (G4 Hazır Değil)'
-                    : 'Untrusted General CSV Disabled (G4 Not Ready)'}
-              </span>
-            </div>
-
-            <div className="form-grid" style={{ alignItems: 'end' }}>
-              <div className="field">
-                <label htmlFor="staging-wp03-fixture-select">
-                  {tr ? 'Onaylı WP03 Sentetik Örneği' : 'Approved WP03 Synthetic Fixture'}
-                </label>
-                <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'nowrap' }}>
-                  <select
-                    id="staging-wp03-fixture-select"
-                    className="select"
-                    style={{ minWidth: 0, flex: '1 1 auto' }}
-                    value={selectedWp03FixtureId}
-                    onChange={(e) => setSelectedWp03FixtureId(e.target.value)}
-                    disabled={disabled || isImporting}
-                  >
-                    {APPROVED_SYNTHETIC_IMPORT_FIXTURES.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="staging-load-wp03-btn"
-                    disabled={disabled || isImporting}
-                    onClick={() => void handleStageWp03Fixture()}
-                    style={{ whiteSpace: 'nowrap', flex: '0 0 auto' }}
-                  >
-                    {tr ? 'Önizle' : 'Preview'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="field">
-                <label>
-                  {tr
-                    ? 'Kontrollü G04 Bilimsel Doğrulama Örnekleri'
-                    : 'Controlled G04 Synthetic Qualification Workloads'}
-                </label>
-                <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-primary"
-                    data-testid="staging-load-g04-cases-btn"
-                    disabled={disabled || isImporting}
-                    onClick={() => void handleStageG04ScientificCases()}
-                  >
-                    {tr ? 'G04 Vaka A–F Örneğini Önizle (16 satır)' : 'Preview G04 Cases A–F (16 rows)'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    data-testid="staging-load-2000-scale-btn"
-                    disabled={
-                      disabled ||
-                      isImporting ||
-                      activeCollection.rows.length + 2000 > STAGING_LIMITS.maxRowsPerCollection
-                    }
-                    onClick={() => void handleImport2000RowScaleWorkload()}
-                  >
-                    {tr
-                      ? '2.000 Satırlık Çoklu Dosya Yükle (700+700+600)'
-                      : 'Append 2,000-Row Scale Workload (3 files)'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="field">
-                <label htmlFor="staging-upload-delimiter">
-                  {tr
-                    ? 'Onaylı Yerel CSV/TSV Dosyası (SHA-256 Doğrulamalı)'
-                    : 'Allowlisted Local CSV/TSV File (SHA-256 Verified)'}
-                </label>
-                <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'nowrap' }}>
-                  <select
-                    id="staging-upload-delimiter"
-                    className="select"
-                    value={uploadDelimiter}
-                    onChange={(e) => setUploadDelimiter(e.target.value as DelimitedDelimiter)}
-                    style={{ width: '6.5rem', flex: '0 0 auto' }}
-                    disabled={disabled || isImporting}
-                  >
-                    <option value=",">CSV (,)</option>
-                    <option value={'\t'}>TSV (Tab)</option>
-                  </select>
-                  <label
-                    className="btn btn-sm"
-                    style={{ cursor: disabled ? 'not-allowed' : 'pointer', margin: 0, whiteSpace: 'nowrap' }}
-                  >
-                    <span>{tr ? 'Dosya Seç' : 'Choose File'}</span>
-                    <input
-                      type="file"
-                      accept=".csv,.tsv,text/csv,text/tab-separated-values"
-                      data-testid="staging-upload-file-input"
-                      disabled={disabled || isImporting}
-                      onChange={(e) => void handleUploadAllowlistedFile(e)}
-                      style={{ display: 'none' }}
-                    />
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            {/* Imported Sources History Strip */}
-            {activeCollection.sources.length > 0 && (
-              <div className="stack-sm">
-                <span className="small" style={{ fontWeight: 700 }}>
-                  {tr ? 'İçe Aktarılan Kaynaklar:' : 'Imported Sources in Collection:'}
-                </span>
-                <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-                  {activeCollection.sources.map((src) => (
-                    <span
-                      key={src.sourceId}
-                      className="tag tag-mono"
-                      style={{ whiteSpace: 'normal', wordBreak: 'break-word', maxWidth: '100%' }}
-                    >
-                      {src.sourceName} · {src.rowCount} {tr ? 'satır' : 'rows'} · SHA{' '}
-                      {src.rawByteSha256.slice(0, 8)}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Positional Column Mapper & Re-import Detection Preview */}
-            {importPreview && (
-              <div
-                className="panel stack-md"
-                data-testid="staging-column-mapper"
-                style={{ background: 'var(--surface-subtle)' }}
-              >
-                <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-                  <div>
-                    <h4 style={{ margin: 0 }}>
-                      {tr ? 'Konumsal Sütun Eşleme Önizlemesi:' : 'Positional Column Mapping Preview:'}{' '}
-                      <code>{importPreview.rawStage.sourceName}</code> ({importPreview.rawStage.rows.length}{' '}
-                      {tr ? 'satır' : 'rows'})
-                    </h4>
-                    <span className="muted small">
-                      SHA-256: <code>{importPreview.rawStage.rawByteSha256.slice(0, 16)}…</code> ·{' '}
-                      {tr ? 'Eşleme Özeti:' : 'Mapping Digest:'}{' '}
-                      <code>{importPreview.mappingDigest.slice(0, 12)}…</code>
-                    </span>
-                  </div>
-                  <div className="row-inline" style={{ gap: '0.4rem' }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      data-testid="staging-import-append-btn"
-                      disabled={disabled || isImporting}
-                      onClick={() => void handleAppendPreviewToCollection()}
-                    >
-                      {tr
-                        ? `${importPreview.rawStage.rows.length} Satırı Koleksiyona Ekle`
-                        : `Append ${importPreview.rawStage.rows.length} Rows to Collection`}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      onClick={() => setImportPreview(null)}
-                    >
-                      {tr ? 'İptal' : 'Cancel'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Re-import detection banner */}
-                {importPreview.reimportDetection.kind !== 'new-source' && (
-                  <div
-                    className="banner banner-warning"
-                    data-testid="staging-reimport-warning"
-                    style={{ marginBottom: 0 }}
-                  >
-                    <strong>
-                      {tr ? 'Yeniden İçe Aktarım Algılandı:' : 'Re-Import Detected:'}
-                    </strong>{' '}
-                    {importPreview.reimportDetection.message}
-                  </div>
-                )}
-
-                <div className="form-grid">
-                  <div className="field">
-                    <label htmlFor="map-layout">{tr ? 'Tablo Düzeni' : 'Table Layout'}</label>
-                    <select
-                      id="map-layout"
-                      className="select"
-                      value={importPreview.mapping.layout}
-                      onChange={(e) =>
-                        void handleUpdatePreviewMapping({
-                          layout: e.target.value as 'bilingual-wide' | 'expression-long',
-                        })
-                      }
-                    >
-                      <option value="bilingual-wide">
-                        {tr ? 'İki Dilli Geniş (EN / TR Sütunları)' : 'Bilingual Wide (EN / TR Columns)'}
-                      </option>
-                      <option value="expression-long">
-                        {tr ? 'Satır Başına İfade (Terim / Dil / Rol)' : 'Expression Long (Term / Lang / Role)'}
-                      </option>
-                    </select>
-                  </div>
-
-                  <div className="field">
-                    <label htmlFor="map-transform">{tr ? 'Metin Dönüşümü' : 'Text Transform'}</label>
-                    <select
-                      id="map-transform"
-                      className="select"
-                      value={importPreview.mapping.textTransform}
-                      onChange={(e) =>
-                        void handleUpdatePreviewMapping({
-                          textTransform: e.target.value as StagingTextTransform,
-                        })
-                      }
-                    >
-                      <option value="none">{tr ? 'Yok (Tam Koruma)' : 'None (Exact)'}</option>
-                      <option value="trim-exterior">
-                        {tr ? 'Dış Boşlukları Kırp' : 'Trim Exterior Spaces'}
-                      </option>
-                      <option value="trim-collapse-spaces">
-                        {tr ? 'Çoklu Boşlukları Teke İndir' : 'Trim & Collapse Spaces'}
-                      </option>
-                    </select>
-                  </div>
-
-                  {importPreview.mapping.layout === 'bilingual-wide' ? (
-                    <>
-                      <ColumnSelectField
-                        id="map-en-col"
-                        label={tr ? 'İngilizce (EN)' : 'English (EN)'}
-                        headers={importPreview.rawStage.headers}
-                        value={importPreview.mapping.enExpressionColumnIndex}
-                        onChange={(idx) =>
-                          void handleUpdatePreviewMapping({ enExpressionColumnIndex: idx })
-                        }
-                        unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                      />
-                      <ColumnSelectField
-                        id="map-tr-col"
-                        label={tr ? 'Türkçe (TR)' : 'Turkish (TR)'}
-                        headers={importPreview.rawStage.headers}
-                        value={importPreview.mapping.trExpressionColumnIndex}
-                        onChange={(idx) =>
-                          void handleUpdatePreviewMapping({ trExpressionColumnIndex: idx })
-                        }
-                        unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                      />
-                    </>
-                  ) : (
-                    <>
-                      <ColumnSelectField
-                        id="map-term-col"
-                        label={tr ? 'Terim Metni' : 'Term Text'}
-                        headers={importPreview.rawStage.headers}
-                        value={importPreview.mapping.termColumnIndex}
-                        onChange={(idx) => void handleUpdatePreviewMapping({ termColumnIndex: idx })}
-                        unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                      />
-                      <ColumnSelectField
-                        id="map-lang-col"
-                        label={tr ? 'Dil Etiketi' : 'Language Tag'}
-                        headers={importPreview.rawStage.headers}
-                        value={importPreview.mapping.languageColumnIndex}
-                        onChange={(idx) =>
-                          void handleUpdatePreviewMapping({ languageColumnIndex: idx })
-                        }
-                        unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                      />
-                      <ColumnSelectField
-                        id="map-role-col"
-                        label={tr ? 'İfade Rolü' : 'Expression Role'}
-                        headers={importPreview.rawStage.headers}
-                        value={importPreview.mapping.roleColumnIndex}
-                        onChange={(idx) => void handleUpdatePreviewMapping({ roleColumnIndex: idx })}
-                        unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                      />
-                    </>
-                  )}
-
-                  <ColumnSelectField
-                    id="map-abbr-col"
-                    label={tr ? 'Kısaltma' : 'Abbreviation'}
-                    headers={importPreview.rawStage.headers}
-                    value={importPreview.mapping.abbreviationColumnIndex}
-                    onChange={(idx) =>
-                      void handleUpdatePreviewMapping({ abbreviationColumnIndex: idx })
-                    }
-                    unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                  />
-                  <ColumnSelectField
-                    id="map-subj-col"
-                    label={tr ? 'Konu Alanı' : 'Subject Field'}
-                    headers={importPreview.rawStage.headers}
-                    value={importPreview.mapping.subjectFieldColumnIndex}
-                    onChange={(idx) =>
-                      void handleUpdatePreviewMapping({ subjectFieldColumnIndex: idx })
-                    }
-                    unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                  />
-                  <ColumnSelectField
-                    id="map-def-col"
-                    label={tr ? 'Tanım' : 'Definition'}
-                    headers={importPreview.rawStage.headers}
-                    value={importPreview.mapping.definitionColumnIndex}
-                    onChange={(idx) =>
-                      void handleUpdatePreviewMapping({ definitionColumnIndex: idx })
-                    }
-                    unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                  />
-                  <ColumnSelectField
-                    id="map-group-col"
-                    label={tr ? 'Kavram Grubu' : 'Concept Group'}
-                    headers={importPreview.rawStage.headers}
-                    value={importPreview.mapping.groupKeyColumnIndex}
-                    onChange={(idx) =>
-                      void handleUpdatePreviewMapping({ groupKeyColumnIndex: idx })
-                    }
-                    unmappedLabel={tr ? '— Eşlenmedi —' : '— Unmapped —'}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
+          <StagingIntakeView
+            locale={locale}
+            collectionName={activeCollection.name}
+            existingRowCount={activeCollection.rows.length}
+            sources={activeCollection.sources}
+            disabled={disabled}
+            isImporting={isImporting}
+            selectedWp03FixtureId={selectedWp03FixtureId}
+            onSelectedWp03FixtureIdChange={setSelectedWp03FixtureId}
+            onStageWp03Fixture={() => void handleStageWp03Fixture()}
+            onStageG04ScientificCases={() => void handleStageG04ScientificCases()}
+            onImport2000RowScaleWorkload={() => void handleImport2000RowScaleWorkload()}
+            uploadDelimiter={uploadDelimiter}
+            onUploadDelimiterChange={setUploadDelimiter}
+            onUploadAllowlistedFile={(e) => void handleUploadAllowlistedFile(e)}
+            importPreview={importPreview}
+            onUpdatePreviewMapping={(patch) => void handleUpdatePreviewMapping(patch)}
+            onAppendPreviewToCollection={() => void handleAppendPreviewToCollection()}
+            onCancelPreview={() => setImportPreview(null)}
+          />
 
           {/* Cross-Collection Comparison Selector */}
           {collections.length > 1 && (
@@ -2655,63 +2329,10 @@ export function StagingCollectionsWorkspace({
                 </span>
               </div>
 
-              <div className="metrics-strip" data-testid="staging-reconciliation-metrics" style={{ marginBottom: 0 }}>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.totalRows.toLocaleString('en-US')}</strong>
-                  <span>{tr ? 'Satır' : 'Rows'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.conceptGroupCount.toLocaleString('en-US')}</strong>
-                  <span>{tr ? 'Kavram Grubu' : 'Groups'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.exactOverlapCount}</strong>
-                  <span>{tr ? 'Tam Örtüşme' : 'Exact Overlap'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.lessCompleteCount}</strong>
-                  <span>{tr ? 'Daha Eksik' : 'Less Complete'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.moreCompleteCount}</strong>
-                  <span>{tr ? 'Tamamlayıcı' : 'More Complete'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.conflictingCount}</strong>
-                  <span>{tr ? 'Çakışma' : 'Conflicting'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>
-                    {reconciliationReport.counts.ambiguousCount +
-                      reconciliationReport.counts.homonymCount}
-                  </strong>
-                  <span>{tr ? 'Belirsiz / Eşadlı' : 'Ambiguous / Homonym'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.potentiallyNewCount}</strong>
-                  <span>{tr ? 'Potansiyel Yeni' : 'Potentially New'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.protectedNotationCount}</strong>
-                  <span>{tr ? 'Korumalı Gösterim' : 'Protected'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.unresolvedDecisionCount}</strong>
-                  <span>{tr ? 'Kararsız' : 'Unresolved'}</span>
-                </div>
-                <div className="metric-chip">
-                  <strong>{reconciliationReport.counts.decidedCount}</strong>
-                  <span>{tr ? 'Kararlı' : 'Decided'}</span>
-                </div>
-                {reconciliationReport.counts.staleDecisionCount > 0 && (
-                  <div className="metric-chip">
-                    <strong style={{ color: 'var(--amber)' }}>
-                      {reconciliationReport.counts.staleDecisionCount}
-                    </strong>
-                    <span>{tr ? 'Eski Karar' : 'Stale'}</span>
-                  </div>
-                )}
-              </div>
+              <StagingReconciliationMetricsView
+                locale={locale}
+                counts={reconciliationReport.counts}
+              />
 
               {/* Filter, Search, Sort & Cross-Page Selection Bar */}
               <div className="stack-sm">
@@ -2928,236 +2549,23 @@ export function StagingCollectionsWorkspace({
               <div className="workbench-grid">
                 {/* Left: Paginated Reconciled Table */}
                 <div className="stack-sm" style={{ minWidth: 0 }}>
-                  {pageRows.length === 0 ? (
-                    <div className="empty-state">
-                      <p style={{ margin: 0 }}>
-                        {activeCollection.rows.length === 0
-                          ? tr
-                            ? 'Bu koleksiyona henüz satır eklenmedi. Yukarıdan sınırlı bir CSV/TSV kaynağı önizleyip ekleyin.'
-                            : 'No rows in this collection yet. Preview and append a bounded CSV/TSV source above.'
-                          : tr
-                            ? 'Mevcut filtrelerle eşleşen satır bulunamadı.'
-                            : 'No staged rows match the active filters.'}
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="table-wrap">
-                        <table className="data-table" data-testid="staging-reconciliation-table">
-                          <thead>
-                            <tr>
-                              <th style={{ width: '2.2rem' }}>
-                                <span className="sr-only">{tr ? 'Seç' : 'Select'}</span>
-                              </th>
-                              <th>{tr ? 'Satır / Kaynak' : 'Row / Source'}</th>
-                              <th>{tr ? 'Çalışma Değerleri' : 'Working Values'}</th>
-                              <th>{tr ? 'Uzlaştırma Durumu' : 'Reconciliation'}</th>
-                              <th>{tr ? 'Hazırlık Kararı' : 'Staged Decision'}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {pageRows.map(({ row, result }) => {
-                              const isSelected = row.rowId === selectedRowId;
-                              const isChecked = checkedRowIds.has(row.rowId);
-                              const isEdited =
-                                JSON.stringify(row.originalValues) !==
-                                JSON.stringify(row.workingValues);
-                              return (
-                                <tr
-                                  key={row.rowId}
-                                  data-testid={`staging-row-${row.rowNumber}`}
-                                  className={isSelected ? 'row-selected' : undefined}
-                                >
-                                  <td>
-                                    <input
-                                      type="checkbox"
-                                      aria-label={
-                                        tr
-                                          ? `Satır #${row.rowNumber} seç`
-                                          : `Select row #${row.rowNumber}`
-                                      }
-                                      checked={isChecked}
-                                      onChange={() => toggleRowChecked(row.rowId)}
-                                    />
-                                  </td>
-                                  <td>
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm btn-subtle"
-                                      data-testid={`staging-inspect-row-${row.rowNumber}`}
-                                      onClick={() => setSelectedRowId(row.rowId)}
-                                    >
-                                      #{row.rowNumber}
-                                    </button>
-                                    {row.groupKey && (
-                                      <div className="muted small" style={{ marginTop: '0.2rem' }}>
-                                        <code>{row.groupKey}</code>
-                                      </div>
-                                    )}
-                                  </td>
-                                  <td>
-                                    <div style={{ fontWeight: 600 }}>
-                                      {row.workingValues.enExpression || (
-                                        <span className="muted">—</span>
-                                      )}
-                                    </div>
-                                    {row.workingValues.trExpression && (
-                                      <div className="small" style={{ color: 'var(--ink-secondary)' }}>
-                                        TR: {row.workingValues.trExpression}
-                                      </div>
-                                    )}
-                                    <div
-                                      className="row-inline"
-                                      style={{ flexWrap: 'wrap', gap: '0.25rem', marginTop: '0.25rem' }}
-                                    >
-                                      {row.workingValues.abbreviation && (
-                                        <span className="tag tag-mono">
-                                          {row.workingValues.abbreviation}
-                                        </span>
-                                      )}
-                                      {row.workingValues.subjectField && (
-                                        <span className="tag">{row.workingValues.subjectField}</span>
-                                      )}
-                                      {isEdited && (
-                                        <span className="tag tag-indigo">
-                                          {tr ? 'Düzenlendi' : 'Edited'}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <div className="stack-sm" style={{ gap: '0.25rem' }}>
-                                      <span
-                                        className={getClassificationTagClass(result.classification)}
-                                        data-testid={`staging-row-class-${row.rowNumber}`}
-                                      >
-                                        {getClassificationLabel(result.classification, locale)}
-                                      </span>
-                                      <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.25rem' }}>
-                                        {result.protectedNotation && (
-                                          <span className="tag tag-amber">
-                                            {tr ? 'Korumalı' : 'Protected'}
-                                          </span>
-                                        )}
-                                        {result.inactiveCanonicalTarget && (
-                                          <span className="tag tag-danger">
-                                            {tr ? 'Pasif Hedef' : 'Inactive Target'}
-                                          </span>
-                                        )}
-                                        {result.hasIntraCollectionDuplicate && (
-                                          <span className="tag tag-amber">
-                                            {tr ? 'İç Yineleme' : 'Intra-Dup'}
-                                          </span>
-                                        )}
-                                        {result.hasConflictingGroup && (
-                                          <span className="tag tag-danger">
-                                            {tr ? 'Çakışan Grup' : 'Conflicting Group'}
-                                          </span>
-                                        )}
-                                        {result.hasCrossCollectionOverlap && (
-                                          <span className="tag tag-indigo">
-                                            {tr ? 'Çapraz Örtüşme' : 'Cross-Col'}
-                                          </span>
-                                        )}
-                                        {result.hasFormulaWarning && (
-                                          <span className="tag tag-amber">
-                                            {tr ? 'Formül Uyarısı' : 'Formula Guard'}
-                                          </span>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td>
-                                    <span
-                                      className={
-                                        row.reconciliationDecision.kind === 'unresolved'
-                                          ? 'tag'
-                                          : result.isDecisionStale
-                                            ? 'tag tag-amber'
-                                            : 'tag tag-accent'
-                                      }
-                                      style={{ whiteSpace: 'normal', lineHeight: 1.25 }}
-                                    >
-                                      {getDecisionKindLabel(row.reconciliationDecision.kind, locale)}
-                                    </span>
-                                    {result.isDecisionStale && (
-                                      <div className="small" style={{ color: 'var(--amber)', marginTop: '0.2rem' }}>
-                                        {tr ? 'Eski karar — yeniden inceleyin' : 'Stale — re-verify'}
-                                      </div>
-                                    )}
-                                    {row.reconciliationDecision.promotionStatus &&
-                                      row.reconciliationDecision.promotionStatus !== 'not-promoted' && (() => {
-                                        const st = row.reconciliationDecision.promotionStatus!;
-                                        const isSkip = st === 'skipped-duplicate';
-                                        const isVerifiedPromoted =
-                                          !isSkip &&
-                                          Boolean(
-                                            recordedPromotionVerification?.verifiedPromotedRowIds.has(
-                                              row.rowId,
-                                            ),
-                                          );
-                                        return (
-                                          <div style={{ marginTop: '0.25rem' }}>
-                                            <span
-                                              className={
-                                                isSkip
-                                                  ? 'tag'
-                                                  : isVerifiedPromoted
-                                                    ? 'tag tag-accent'
-                                                    : 'tag tag-amber'
-                                              }
-                                              data-testid={`staging-row-promotion-badge-${row.rowNumber}`}
-                                            >
-                                              {isSkip || isVerifiedPromoted
-                                                ? getPromotionStatusLabel(st, locale)
-                                                : tr
-                                                  ? 'Doğrulanmamış aktarım iddiası (yalnızca geçmiş)'
-                                                  : 'Unverified promotion claim (history only)'}
-                                            </span>
-                                          </div>
-                                        );
-                                      })()}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                        </table>
-                      </div>
-
-                      {/* Pagination controls */}
-                      {totalPages > 1 && (
-                        <div
-                          className="row-inline"
-                          style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
-                        >
-                          <span className="muted small">
-                            {tr
-                              ? `Sayfa ${safePage} / ${totalPages} (${filteredRows.length.toLocaleString('en-US')} satır)`
-                              : `Page ${safePage} of ${totalPages} (${filteredRows.length.toLocaleString('en-US')} rows)`}
-                          </span>
-                          <div className="row-inline" style={{ gap: '0.4rem' }}>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={safePage <= 1}
-                              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                            >
-                              {tr ? 'Önceki' : 'Previous'}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              disabled={safePage >= totalPages}
-                              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                            >
-                              {tr ? 'Sonraki' : 'Next'}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </>
-                  )}
+                  <StagingCollectionReconciliationTableView
+                    locale={locale}
+                    hasCollectionRows={activeCollection.rows.length > 0}
+                    pageRows={pageRows}
+                    selectedRowId={selectedRowId}
+                    checkedRowIds={checkedRowIds}
+                    verifiedPromotedRowIds={
+                      recordedPromotionVerification?.verifiedPromotedRowIds ?? null
+                    }
+                    safePage={safePage}
+                    totalPages={totalPages}
+                    filteredRowCount={filteredRows.length}
+                    onToggleRowChecked={toggleRowChecked}
+                    onSelectRow={setSelectedRowId}
+                    onPrevPage={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    onNextPage={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  />
                 </div>
 
                 {/* Right: Side-by-Side Row Detail Inspector */}
@@ -3203,56 +2611,11 @@ export function StagingCollectionsWorkspace({
                         )}
                       </div>
 
-                      {/* Immutable Original Imported Values */}
-                      <div
-                        className="stack-sm"
-                        data-testid="staging-original-values-box"
-                        style={{
-                          padding: '0.7rem 0.8rem',
-                          borderRadius: 'var(--radius-sm)',
-                          background: 'var(--surface-subtle)',
-                          border: '1px solid var(--line)',
-                        }}
+                      <StagingRowEvidenceView
+                        locale={locale}
+                        originalValues={selectedEntry.row.originalValues}
+                        result={selectedEntry.result}
                       >
-                        <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                          <strong className="small">
-                            {tr ? 'Özgün İçe Aktarılan Değerler' : 'Original Imported Values'}
-                          </strong>
-                          <span className="tag tag-mono">
-                            {tr ? 'Değişmez' : 'Immutable'}
-                          </span>
-                        </div>
-                        <dl
-                          style={{
-                            margin: 0,
-                            display: 'grid',
-                            gridTemplateColumns: 'auto 1fr',
-                            gap: '0.2rem 0.6rem',
-                            fontSize: '0.82rem',
-                          }}
-                        >
-                          <dt className="muted">EN:</dt>
-                          <dd style={{ margin: 0 }} data-testid="staging-orig-en">
-                            {selectedEntry.row.originalValues.enExpression ?? '—'}
-                          </dd>
-                          <dt className="muted">TR:</dt>
-                          <dd style={{ margin: 0 }} data-testid="staging-orig-tr">
-                            {selectedEntry.row.originalValues.trExpression ?? '—'}
-                          </dd>
-                          <dt className="muted">{tr ? 'Kısaltma:' : 'Abbr:'}</dt>
-                          <dd style={{ margin: 0 }}>
-                            {selectedEntry.row.originalValues.abbreviation ?? '—'}
-                          </dd>
-                          <dt className="muted">{tr ? 'Alan:' : 'Subject:'}</dt>
-                          <dd style={{ margin: 0 }}>
-                            {selectedEntry.row.originalValues.subjectField ?? '—'}
-                          </dd>
-                          <dt className="muted">{tr ? 'Tanım:' : 'Def:'}</dt>
-                          <dd style={{ margin: 0 }}>
-                            {selectedEntry.row.originalValues.definition ?? '—'}
-                          </dd>
-                        </dl>
-                      </div>
 
                       {/* Editable Working Values (Separate from Immutable Original) */}
                       <div className="stack-sm" data-testid="staging-working-values-editor">
@@ -3359,128 +2722,7 @@ export function StagingCollectionsWorkspace({
                         </button>
                       </div>
 
-                      {/* Canonical Lexicon Matches & Field-by-Field Diffs */}
-                      <div className="stack-sm" data-testid="staging-canonical-matches-box">
-                        <strong className="small">
-                          {tr ? 'Kanonik Sözlük Eşleşmeleri' : 'Canonical Lexicon Matches'} (
-                          {selectedEntry.result.canonicalMatches.length})
-                        </strong>
-                        {selectedEntry.result.canonicalMatches.length === 0 ? (
-                          <p className="muted small" style={{ margin: 0 }}>
-                            {tr
-                              ? 'Kanonik Sözlükte doğrudan eşleşme bulunamadı.'
-                              : 'No grounded canonical Lexicon match found.'}
-                          </p>
-                        ) : (
-                          <div className="stack-sm">
-                            {selectedEntry.result.canonicalMatches.map((m) => (
-                              <div
-                                key={m.conceptId}
-                                className="concept-card"
-                                style={{ padding: '0.6rem 0.75rem' }}
-                              >
-                                <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-                                  <strong className="small">
-                                    {formatCanonicalSummaryLabel(m)}
-                                  </strong>
-                                  <span
-                                    className={
-                                      m.isInactiveTarget
-                                        ? 'tag tag-danger'
-                                        : m.matchStrength === 'advisory-semantic'
-                                          ? 'tag tag-amber'
-                                          : 'tag tag-indigo'
-                                    }
-                                  >
-                                    {m.matchStrength === 'advisory-semantic'
-                                      ? tr
-                                        ? 'Öneri (Anlamsal)'
-                                        : 'Advisory Semantic'
-                                      : m.conceptLifecycleStatus}
-                                  </span>
-                                </div>
-                                <p className="muted small" style={{ margin: '0.25rem 0 0' }}>
-                                  {m.rationale}
-                                </p>
-                              </div>
-                            ))}
-                          </div>
-                        )}
-
-                        {selectedEntry.result.fieldDiffs.length > 0 && (
-                          <div className="table-wrap">
-                            <table className="data-table" data-testid="staging-field-diffs-table">
-                              <thead>
-                                <tr>
-                                  <th>{tr ? 'Alan' : 'Field'}</th>
-                                  <th>{tr ? 'Sözlükte' : 'Canonical'}</th>
-                                  <th>{tr ? 'Hazırlıkta' : 'Staged'}</th>
-                                  <th>{tr ? 'Durum' : 'Status'}</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {selectedEntry.result.fieldDiffs.map((diff) => (
-                                  <tr key={diff.fieldKind}>
-                                    <td style={{ fontWeight: 600 }}>{diff.fieldLabel}</td>
-                                    <td>{diff.existingValue ?? '—'}</td>
-                                    <td>{diff.stagedValue ?? '—'}</td>
-                                    <td>
-                                      <span
-                                        className={
-                                          diff.status === 'conflict'
-                                            ? 'tag tag-danger'
-                                            : diff.status === 'complementary'
-                                              ? 'tag tag-accent'
-                                              : diff.status === 'missing-in-staged'
-                                                ? 'tag tag-amber'
-                                                : 'tag'
-                                        }
-                                      >
-                                        {diff.status}
-                                      </span>
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Intra-collection & Cross-collection Match Evidence */}
-                      {(selectedEntry.result.intraCollectionMatches.length > 0 ||
-                        selectedEntry.result.crossCollectionMatches.length > 0) && (
-                        <div className="stack-sm">
-                          <strong className="small">
-                            {tr
-                              ? 'Koleksiyon İçi ve Çapraz Koleksiyon Eşleşmeleri'
-                              : 'Intra-Collection & Cross-Collection Matches'}
-                          </strong>
-                          {selectedEntry.result.intraCollectionMatches.map((im) => (
-                            <div key={im.peerRowId} className="banner banner-warning" style={{ marginBottom: 0, padding: '0.45rem 0.65rem' }}>
-                              <span className="small">{im.detail}</span>
-                            </div>
-                          ))}
-                          {selectedEntry.result.crossCollectionMatches.map((cm) => (
-                            <div
-                              key={`${cm.collectionId}-${cm.rowId}`}
-                              className={cm.hasFieldConflict ? 'banner banner-error' : 'banner banner-info'}
-                              style={{ marginBottom: 0, padding: '0.45rem 0.65rem' }}
-                            >
-                              <span className="small">
-                                <strong>{cm.collectionName}</strong> #{cm.rowNumber}: {cm.displaySurface}{' '}
-                                {cm.hasFieldConflict
-                                  ? tr
-                                    ? '(çakışan alan değeri)'
-                                    : '(conflicting field value)'
-                                  : tr
-                                    ? '(örtüşme)'
-                                    : '(overlap)'}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                      </StagingRowEvidenceView>
 
                       {/* Preparatory Human Decision Controls (G04 staged-only) */}
                       <div
@@ -3983,39 +3225,4 @@ export function StagingCollectionsWorkspace({
   );
 }
 
-interface ColumnSelectFieldProps {
-  readonly id: string;
-  readonly label: string;
-  readonly headers: readonly { readonly columnIndex: number; readonly rawName: string }[];
-  readonly value: number | null;
-  readonly onChange: (idx: number | null) => void;
-  readonly unmappedLabel: string;
-}
 
-function ColumnSelectField({
-  id,
-  label,
-  headers,
-  value,
-  onChange,
-  unmappedLabel,
-}: ColumnSelectFieldProps) {
-  return (
-    <div className="field">
-      <label htmlFor={id}>{label}</label>
-      <select
-        id={id}
-        className="select"
-        value={value === null ? '' : String(value)}
-        onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
-      >
-        <option value="">{unmappedLabel}</option>
-        {headers.map((h) => (
-          <option key={h.columnIndex} value={String(h.columnIndex)}>
-            [{h.columnIndex}] {h.rawName || `(col ${h.columnIndex})`}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}

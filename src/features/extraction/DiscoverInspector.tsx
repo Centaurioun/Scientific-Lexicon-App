@@ -1,8 +1,8 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import { presentCandidateSignal } from './candidate-quality-copy';
-import { presentRetrievalExplanation, presentRetrievalRejection } from '@/features/ui-locale/retrieval-copy';
+import { DiscoverScientificQualityView } from './views/DiscoverScientificQualityView';
+import { DiscoverSemanticResultsView } from './views/DiscoverSemanticResultsView';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
@@ -659,46 +659,11 @@ export function DiscoverInspector({
         </div>
       )}
 
-      {qualityAssessment && (
-        <div
-          data-testid="inspector-scientific-quality"
-          style={{
-            padding: '0.65rem',
-            borderRadius: '6px',
-            backgroundColor: 'var(--d-bg)',
-            border: '1px solid var(--d-border)',
-          }}
-        >
-          <div
-            className="row-inline"
-            style={{
-              justifyContent: 'space-between',
-              gap: '0.4rem',
-              marginBottom: '0.35rem',
-            }}
-          >
-            <strong className="small" style={{ textTransform: 'uppercase' }}>
-              {t('inspector.why')}
-            </strong>
-            <span className="tag">
-              {t(`candidatePriority.${qualityAssessment.priorityTier}`)} &middot; {locale === 'en' ? qualityAssessment.category : t(`candidateCategory.${qualityAssessment.category}`)}
-            </span>
-          </div>
-          <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.78rem' }}>
-            {qualityAssessment.signals.map((sig) => {
-              const copy = presentCandidateSignal(locale, sig, qualityAssessment);
-              return (
-                <li key={sig.code} style={{ marginBottom: '0.2rem' }}>
-                  <strong>{copy.label}:</strong> {copy.explanation}
-                </li>
-              );
-            })}
-          </ul>
-          <p className="muted small" style={{ margin: '0.35rem 0 0 0', fontSize: '0.75rem' }}>
-            {t('inspector.notVerification')}
-          </p>
-        </div>
-      )}
+      <DiscoverScientificQualityView
+        locale={locale}
+        t={t}
+        qualityAssessment={qualityAssessment}
+      />
 
       {selectedGroup && (
         <div>
@@ -796,115 +761,19 @@ export function DiscoverInspector({
             </span>
           </label>
         )}
-        {hybridCoverage && (
-          <div
-            className="muted small"
-            data-testid="inspector-semantic-coverage"
-            style={{ marginTop: '0.25rem', fontSize: '0.74rem' }}
-          >
-            {hybridCoverage.mode === 'hybrid-rrf'
-              ? t('retrieval.hybridCoverage').replace('{indexed}', String(hybridCoverage.denseIndexedCount)).replace('{total}', String(hybridCoverage.totalEligibleCount)).replace('{missing}', String(hybridCoverage.denseMissingCount)).replace('{stale}', String(hybridCoverage.denseStaleCount > 0 ? ', ' + hybridCoverage.denseStaleCount + ' ' + t('retrieval.stale') : '')).replace('{incompatible}', String(hybridCoverage.denseIncompatibleCount > 0 ? ', ' + hybridCoverage.denseIncompatibleCount + ' ' + t('retrieval.incompatible') : ''))
-              : t('retrieval.lexicalCoverage').replace('{total}', String(hybridCoverage.totalEligibleCount)).replace('{query}', String(ephemeralQueryRecord ? t('retrieval.ready') : t('retrieval.notRun')))}
-            {hybridCoverage.denseRejectionReason && (
-              <div style={{ color: 'var(--d-warning)', marginTop: '0.15rem' }}>
-                {t('retrieval.fallback')} {presentRetrievalRejection(locale, hybridCoverage.denseRejectionReason)}
-              </div>
-            )}
-          </div>
-        )}
-        {queryError && (
-          <p className="small" style={{ color: 'var(--danger)', margin: '0.25rem 0 0 0' }}>
-            {t('retrieval.queryFailed')}
-          </p>
-        )}
-        {semanticSuggestions.length === 0 ? (
-          <p className="muted small" style={{ margin: '0.3rem 0 0 0' }}>
-            {t('inspector.noSimilar')}
-          </p>
-        ) : (
-          <div className="stack-sm" style={{ marginTop: '0.4rem' }}>
-            {semanticSuggestions.map((sug) => {
-              const isExactOrPrefix = sug.exactMatchTier !== 'none';
-              return (
-                <div
-                  key={sug.conceptId}
-                  data-testid={`inspector-lexicon-suggestion-${sug.conceptId}`}
-                  style={{
-                    padding: '0.45rem 0.55rem',
-                    borderRadius: '4px',
-                    backgroundColor: 'var(--d-surface)',
-                    border: '1px solid var(--d-border)',
-                    fontSize: '0.78rem',
-                  }}
-                >
-                  <div
-                    className="row-inline"
-                    style={{ justifyContent: 'space-between', gap: '0.35rem', flexWrap: 'wrap' }}
-                  >
-                    <strong>
-                      {sug.preferredLabel}{' '}
-                      <span className="muted" style={{ fontWeight: 400 }}>
-                        ({sug.domain})
-                      </span>
-                    </strong>
-                    <div className="row-inline" style={{ gap: '0.25rem', flexWrap: 'wrap' }}>
-                      <span
-                        className="tag"
-                        style={
-                          sug.exactCaseMatched
-                            ? { backgroundColor: '#dcfce7', color: '#166534', fontWeight: 600 }
-                            : isExactOrPrefix
-                              ? { backgroundColor: '#eff6ff', color: '#1e40af' }
-                              : undefined
-                        }
-                      >
-                        {sug.exactCaseMatched
-                          ? t('retrieval.exact')
-                          : isExactOrPrefix
-                            ? t('retrieval.surfaceTier') + ' ' + t(`retrieval.tier.${sug.exactMatchTier}`)
-                            : t('retrieval.advisoryNeighbor')}
-                      </span>
-                      <span className="tag">
-                        {sug.sourceKind === 'local-embeddinggemma2-hybrid-rrf'
-                          ? `RRF ${sug.rrfScore.toFixed(4)} · ${t('retrieval.localModelLabel')}`
-                          : sug.sourceKind === 'local-embeddinggemma2-sts'
-                            ? `${t('retrieval.cosineLabel')} ${sug.similarity.toFixed(3)} · ${t('retrieval.localModelLabel')} (STS)`
-                            : `${sug.exactCaseMatched ? t('retrieval.exactShort') : `${t('retrieval.lexical')} ${sug.similarity.toFixed(3)}`} · ${t('retrieval.lexicalAdvisory')}`}
-                      </span>
-                    </div>
-                  </div>
-                  {sug.definitionText && (
-                    <div className="small" style={{ marginTop: '0.2rem' }}>
-                      <strong>{t('lexicon.storedDefinition')}:</strong>{' '}
-                      {sug.definitionText.length > 160
-                        ? `${sug.definitionText.slice(0, 160)}…`
-                        : sug.definitionText}
-                    </div>
-                  )}
-                  {sug.aliases && sug.aliases.length > 0 && (
-                    <div className="muted small" style={{ marginTop: '0.15rem' }}>
-                      <strong>{t('lexicon.b03.expressions')}:</strong> {sug.aliases.slice(0, 5).join(', ')}
-                    </div>
-                  )}
-                  <div className="muted small" style={{ marginTop: '0.15rem' }}>
-                    {presentRetrievalExplanation(locale, sug)} &middot; <em>{t('inspector.unverified')}</em>
-                  </div>
-                  {activeOccurrence && (
-                    <div className="row-inline" style={{ gap: '0.35rem', marginTop: '0.3rem' }}>
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        onClick={() => onLinkToExistingConcept(activeOccurrence, sug.conceptId)}
-                      >
-                        {t('inspector.linkSynonymTarget')} {sug.preferredLabel}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
+        <DiscoverSemanticResultsView
+          locale={locale}
+          t={t}
+          hybridCoverage={hybridCoverage}
+          hasEphemeralQueryRecord={Boolean(ephemeralQueryRecord)}
+          queryError={queryError}
+          semanticSuggestions={semanticSuggestions}
+          onLinkConcept={
+            activeOccurrence
+              ? (conceptId) => onLinkToExistingConcept(activeOccurrence, conceptId)
+              : undefined
+          }
+        />
       </div>
 
       {selectedRanked && (

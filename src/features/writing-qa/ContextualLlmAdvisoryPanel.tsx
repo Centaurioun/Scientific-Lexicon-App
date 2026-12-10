@@ -3,8 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
-import { presentProviderBadge, presentProviderSetup, studioErrorKey, presentStudioDenseBlocked, presentStudioLocalMatch } from '@/features/ui-locale/ai-connection-copy';
-import { presentRetrievalAdvisoryLabel } from '@/features/ui-locale/retrieval-copy';
+import { presentProviderBadge, presentProviderSetup, studioErrorKey, presentStudioDenseBlocked } from '@/features/ui-locale/ai-connection-copy';
 import { ALLOWED_PROVIDER_MODELS } from '@/application/ai-providers';
 import { formatOptionalScopeKey } from '@/application/semantic-similarity';
 import {
@@ -14,12 +13,8 @@ import {
   type StudioSemanticRequestIdentity,
 } from '@/application/writing-qa-context-retrieval';
 import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
-import {
-  IMRAD_SECTION_LABELS,
-  RHETORICAL_FUNCTION_LABELS,
-  type PhraseEditorialWorkspaceSnapshot,
-} from '@/domain/phrasebank';
-import { formatLanguageUse, type LibrarySnapshot } from '@/domain/schema';
+import type { PhraseEditorialWorkspaceSnapshot } from '@/domain/phrasebank';
+import type { LibrarySnapshot } from '@/domain/schema';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 import type {
   QaFinding,
@@ -49,6 +44,8 @@ import {
   StudioAdvisoryExecutionController,
   type StudioAdvisoryLiveIdentity,
 } from './studio-advisory-controller';
+import { StudioLocalContextResultsView } from './views/StudioLocalContextResultsView';
+import { StudioAdvisoryResultsView } from './views/StudioAdvisoryResultsView';
 
 interface StudioProviderCatalogOption {
   readonly id: StudioAiProviderId;
@@ -849,146 +846,16 @@ export function ContextualLlmAdvisoryPanel({
               </div>
             )}
 
-            <div className="stack-xs" data-testid="studio-local-terminology-list">
-              <strong className="small">
-                {t('studio.localTerms')} ({localContextReport.terminologyMatches.length}) — {t('studio.priority')}
-              </strong>
-              {localContextReport.terminologyMatches.length === 0 ? (
-                <p className="small muted" style={{ margin: 0 }}>
-                  {t('studio.noTerminology')}
-                </p>
-              ) : (
-                localContextReport.terminologyMatches.map((item) => {
-                  const isSelectedExtra = selectedAdditionalConceptIds.includes(
-                    item.conceptId,
-                  );
-                  const includedInOutbound = scopedConcepts.some(
-                    (c) => c.conceptId === item.conceptId,
-                  );
-                  return (
-                    <div
-                      key={item.conceptId}
-                      className="panel panel-subtle stack-xs"
-                      data-testid={`studio-local-term-${item.conceptId}`}
-                      style={{ padding: '0.55rem 0.75rem' }}
-                    >
-                      <div
-                        className="row-inline"
-                        style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}
-                      >
-                        <div
-                          className="row-inline"
-                          style={{ flexWrap: 'wrap', gap: '0.35rem' }}
-                        >
-                          <strong>{item.preferredLabel}</strong>
-                          <span className="mono small muted">
-                            [{item.expressions.join(', ')}]
-                          </span>
-                          <span className="tag tag-indigo">{presentStudioLocalMatch(locale, item.advisoryStatusLabel)}</span>
-                          {item.protectedByAssertion && (
-                            <span className="tag tag-amber">{t('qa.findings.protected')}</span>
-                          )}
-                          {includedInOutbound && (
-                            <span
-                              className="tag tag-green"
-                              data-testid={`studio-term-outbound-badge-${item.conceptId}`}
-                            >
-                              {t('studio.outbound')}
-                            </span>
-                          )}
-                        </div>
-                        {item.eligibleForOutboundSelection && (
-                          <label className="checkbox-row small">
-                            <input
-                              type="checkbox"
-                              data-testid={`studio-select-extra-concept-${item.conceptId}`}
-                              checked={isSelectedExtra}
-                              onChange={(e) =>
-                                handleToggleAdditionalConcept(
-                                  item.conceptId,
-                                  e.target.checked,
-                                )
-                              }
-                            />
-                            <span>
-                              {t('studio.includeOutbound')}{' '}
-                              {MAX_STUDIO_ADVISORY_CONCEPT_CONTEXT})
-                            </span>
-                          </label>
-                        )}
-                      </div>
-                      {item.definitionText && (
-                        <p className="small muted" style={{ margin: 0 }}>
-                          {item.domain}: {item.definitionText}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            {policyWorkspace && (
-              <div className="stack-xs" data-testid="studio-local-phrasebank-list">
-                <strong className="small">
-                  {t('studio.localPolicy')} ({localContextReport.phrasebankMatches.length} {t('pb.secondary.phrasesCount')}, {' '}{localContextReport.editorialRuleMatches.length} {t('pb.secondary.rules')} · {t('studio.localOnly')})
-                </strong>
-                {localContextReport.phrasebankMatches.length === 0 &&
-                localContextReport.editorialRuleMatches.length === 0 ? (
-                  <p className="small muted" style={{ margin: 0 }}>
-                    {t('studio.noPolicy')}{' '}
-                    <code className="mono">{focusedQuerySpec.rawFocusSurface || '—'}</code>.
-                  </p>
-                ) : (
-                  <>
-                    {localContextReport.phrasebankMatches.map((pm) => (
-                      <div
-                        key={pm.phrase.id}
-                        className="panel panel-subtle stack-xs"
-                        data-testid={`studio-local-phrase-${pm.phrase.id}`}
-                        style={{ padding: '0.5rem 0.7rem' }}
-                      >
-                        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
-                          <span className="tag tag-indigo">
-                            {locale === 'en' ? IMRAD_SECTION_LABELS[pm.phrase.section] : t(`pb.section.${pm.phrase.section}`)}
-                          </span>
-                          <span className="tag">
-                            {locale === 'en' ? RHETORICAL_FUNCTION_LABELS[pm.phrase.rhetoricalFunction] : t(`studio.rhetorical.${pm.phrase.rhetoricalFunction}`)}
-                          </span>
-                          <strong>{pm.hit.primarySurface}</strong>
-                          <span className="tag">{presentRetrievalAdvisoryLabel(locale, pm.hit.advisoryStatusLabel)}</span>
-                        </div>
-                      </div>
-                    ))}
-                    {localContextReport.editorialRuleMatches.map((rm) => (
-                      <div
-                        key={rm.rule.id}
-                        className="panel panel-subtle stack-xs"
-                        data-testid={`studio-local-rule-${rm.rule.id}`}
-                        style={{ padding: '0.5rem 0.7rem' }}
-                      >
-                        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
-                          <span className="tag tag-amber">{t('studio.declarative')}</span>
-                          <strong className="mono">{rm.rule.literalTarget}</strong>
-                          {rm.rule.preferredReplacement && (
-                            <span className="tag tag-accent">
-                              &rarr; {rm.rule.preferredReplacement}
-                            </span>
-                          )}
-                          <span className="tag">{t('studio.ruleScope')} {t(`pb.section.${rm.rule.scopeSection}`)}</span>
-                          <span className="tag tag-mono">
-                            {formatLanguageUse(rm.rule.language)}
-                          </span>
-                        </div>
-                        <p className="small muted" style={{ margin: 0 }}>
-                          {rm.rule.rationale}
-                        </p>
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-            )}
+            <StudioLocalContextResultsView
+              locale={locale}
+              t={t}
+              localContextReport={localContextReport}
+              hasPolicyWorkspace={Boolean(policyWorkspace)}
+              rawFocusSurface={focusedQuerySpec.rawFocusSurface}
+              selectedAdditionalConceptIds={selectedAdditionalConceptIds}
+              outboundConceptIds={new Set(scopedConcepts.map((c) => c.conceptId))}
+              onToggleAdditionalConcept={handleToggleAdditionalConcept}
+            />
           </div>
         )}
       </div>
@@ -1256,47 +1123,7 @@ export function ContextualLlmAdvisoryPanel({
             </div>
           )}
 
-          {response && (
-            <div className="stack-xs" data-testid="studio-llm-advisory-results">
-              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                <strong className="small">
-                  {t('studio.notes')} ({response.items.length}) · {response.modelId}
-                </strong>
-                <span className="tag tag-amber">{t('studio.readOnly')}</span>
-              </div>
-              {response.items.length === 0 ? (
-                <p className="small muted" style={{ margin: 0 }}>
-                  {t('studio.noNotes')}
-                </p>
-              ) : (
-                response.items.map((item) => (
-                  <div key={item.advisoryId} className="concept-card stack-xs">
-                    <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                      <div className="row-inline">
-                        <span className="tag tag-indigo">{t(`studio.itemStatus.${item.status}`)}</span>
-                        <strong className="mono small">{item.focusSurface}</strong>
-                        {item.groundedConceptId && (
-                          <span className="tag tag-mono">
-                            {t('studio.conceptLabel')} {item.groundedConceptId.slice(0, 8)}
-                          </span>
-                        )}
-                      </div>
-                      {item.optionalSuggestedPhrasing ? (
-                        <span className="tag tag-accent">
-                          {t('studio.phrasing')} {item.optionalSuggestedPhrasing}
-                        </span>
-                      ) : (
-                        <span className="small muted">{t('studio.noReplacement')}</span>
-                      )}
-                    </div>
-                    <p className="small" style={{ margin: 0 }}>
-                      {item.explanation}
-                    </p>
-                  </div>
-                ))
-              )}
-            </div>
-          )}
+          <StudioAdvisoryResultsView t={t} response={response} />
         </div>
       )}
     </div>

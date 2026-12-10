@@ -93,6 +93,8 @@ import { DiscoverDocumentSetup, DiscoverSessionStrip, DiscoverRunMetrics, Discov
 import { AiReviewPanel, type CanonicalCommitReceiptNotification } from './AiReviewPanel';
 import { reconcileSharedReviewBatchAgainstSnapshot } from '@/application/shared-terminology-review';
 import { DiscoverInspector } from './DiscoverInspector';
+import { DiscoverCandidateReviewHeaderView } from './views/DiscoverCandidateReviewHeaderView';
+import { DiscoverScientificControlsView } from './views/DiscoverScientificControlsView';
 import {
   clearSessionDictionaryPack,
   getSessionDictionaryPack,
@@ -2130,96 +2132,40 @@ export function ExtractionWorkspace() {
               queuedBatchCount={queuedBatchDrafts.length} />
 
             {/* PR10 & PR11 Controls Bar */}
-            <div className="collapsible-drawer stack-sm" data-testid="scientific-quality-and-embedding-bar">
-              <div className="collapsible-drawer-header">
-                <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
-                  <label htmlFor="scientific-quality-filter-select" className="small">
-                    <strong>{t('discover.qualityFilter')}</strong>
-                  </label>
-                  <select
-                    id="scientific-quality-filter-select"
-                    className="select"
-                    data-testid="scientific-quality-filter-select"
-                    style={{ width: 'auto', padding: '0.28rem 0.55rem', fontSize: '0.8rem' }}
-                    value={qualityFilter}
-                    onChange={(e) =>
-                      setQualityFilter(e.target.value as ScientificQualityFilterMode)
-                    }
-                  >
-                    <option value="all">{t('discover.allCandidates')}</option>
-                    <option value="hide-low-priority-noise">
-                      {t('discover.hideNoise')}
-                    </option>
-                    <option value="scientific-and-symbols-only">
-                      {t('discover.scientificOnly')}
-                    </option>
-                    <option value="academic-phrases-only">
-                      {t('discover.phrasesOnly')}
-                    </option>
-                    <option value="low-priority-noise-only">
-                      {t('discover.noiseOnly')}
-                    </option>
-                  </select>
-
-                  <label className="checkbox-row small">
-                    <input
-                      type="checkbox"
-                      data-testid="prioritize-scientific-quality-checkbox"
-                      checked={prioritizeScientificQuality}
-                      onChange={(e) => setPrioritizeScientificQuality(e.target.checked)}
-                    />
-                    <span>{t('discover.priority')}</span>
-                  </label>
-                </div>
-
-                <div
-                  className="row-inline"
-                  style={{ gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}
-                >
-                  <span className="small muted" data-testid="discover-semantic-status">
-                    {semanticIdx
-                      ? `Local retrieval: Lexicon ${semanticIdx.state.collections.lexiconConcepts.indexed}/${semanticIdx.state.collections.lexiconConcepts.eligible} concepts · Discover (RAM) ${semanticIdx.state.collections.discoverGroups.indexed}/${allRunReviewGroups.length} groups`
-                      : t('discover.lexicalOnly')}
-                  </span>
-                  {semanticIdx && (
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      data-testid="discover-index-run-btn"
-                      disabled={!localRuntimeReady || allRunReviewGroups.length === 0}
-                      onClick={() =>
-                        void semanticIdx.indexDiscoverGroups(allRunReviewGroups, {
-                          sessionRunId: run.id,
-                          sessionEpoch: Math.max(
-                            documentContext.source?.epoch ?? 0,
-                            documentContext.discoverSession.epoch,
-                          ),
-                          sessionDocumentId:
-                            documentContext.source?.documentId ?? run.id,
-                          sessionPolicyIdentity:
-                            documentContext.discoverSession.policyIdentity ||
-                            documentContext.source?.policyIdentity ||
-                            sourceLanguage,
-                          language:
-                            sourceLanguage === 'en' ||
-                            sourceLanguage === 'tr' ||
-                            sourceLanguage === 'mixed'
-                              ? sourceLanguage
-                              : 'undetermined',
-                        })
-                      }
-                      title={
-                        localRuntimeReady
-                          ? t('discover.indexRunHelp')
-                          : t('retrieval.loadHelp')
-                      }
-                    >
-                      {t('discover.indexRun')}
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
+            <DiscoverScientificControlsView
+              qualityFilter={qualityFilter}
+              onQualityFilterChange={setQualityFilter}
+              prioritizeScientificQuality={prioritizeScientificQuality}
+              onPrioritizeScientificQualityChange={setPrioritizeScientificQuality}
+              hasSemanticIndex={Boolean(semanticIdx)}
+              lexiconConceptsIndexed={semanticIdx?.state.collections.lexiconConcepts.indexed ?? 0}
+              lexiconConceptsEligible={semanticIdx?.state.collections.lexiconConcepts.eligible ?? 0}
+              discoverGroupsIndexed={semanticIdx?.state.collections.discoverGroups.indexed ?? 0}
+              allRunReviewGroupsCount={allRunReviewGroups.length}
+              localRuntimeReady={localRuntimeReady}
+              onIndexRun={() => {
+                if (!semanticIdx) return;
+                void semanticIdx.indexDiscoverGroups(allRunReviewGroups, {
+                  sessionRunId: run.id,
+                  sessionEpoch: Math.max(
+                    documentContext.source?.epoch ?? 0,
+                    documentContext.discoverSession.epoch,
+                  ),
+                  sessionDocumentId: documentContext.source?.documentId ?? run.id,
+                  sessionPolicyIdentity:
+                    documentContext.discoverSession.policyIdentity ||
+                    documentContext.source?.policyIdentity ||
+                    sourceLanguage,
+                  language:
+                    sourceLanguage === 'en' ||
+                    sourceLanguage === 'tr' ||
+                    sourceLanguage === 'mixed'
+                      ? sourceLanguage
+                      : 'undetermined',
+                });
+              }}
+              t={t}
+            />
 
             <div className="discover-three-pane-grid" data-layout={primaryLayout} data-testid="discover-review-workbench">
               <SourceContext
@@ -2238,78 +2184,36 @@ export function ExtractionWorkspace() {
                 aria-labelledby="candidate-review-heading"
                 style={aiAssistanceOpen ? { gridColumn: '1 / -1', order: -1 } : undefined}
               >
-                <div className="panel-header" style={{ marginBottom: 0 }}>
-                  <div>
-                    <p className="status-label">
-                      {primaryLayout === 'reading'
-                        ? t('discover.readingShortlist')
-                        : t('discover.reviewWorkspace')}
-                    </p>
-                    <h2 id="candidate-review-heading">
-                      {groupedView
-                        ? t('discover.compactGroups')
-                        : t('discover.matchedOccurrences')}
-                    </h2>
-                  </div>
-                  <div className="row-inline">
-                    <div className="tabs" role="group" aria-label={t('discover.centerMode')}>
-                      <button
-                        type="button"
-                        className="tab-btn"
-                        data-testid="discover-mode-candidates-btn"
-                        aria-pressed={!aiAssistanceOpen}
-                        onClick={() => setCenterViewMode('candidates')}
-                      >
-                        {t('discover.manualBulk')}
-                      </button>
-                      <button
-                        type="button"
-                        className="tab-btn"
-                        data-testid="discover-mode-ai-review-btn"
-                        aria-pressed={aiAssistanceOpen}
-                        onClick={() => setCenterViewMode(aiAssistanceOpen ? 'candidates' : 'ai-review')}
-                      >
-                        {t('discover.aiReview')}
-                      </button>
-                    </div>
-                    <details className="small"><summary>{t('shell.details')}</summary><span className="mono">{run.algorithmVersion}</span></details>
-                  </div>
-                </div>
-
-                {run.parsedDocument && !runIsStale && (
-                  <div className="row-inline">
-                    <button
-                      type="button"
-                      className="button button-secondary"
-                      onClick={() =>
-                        documentContext.share(
-                          run.parsedDocument!,
-                          'source',
-                          snapshot,
-                          run.algorithmVersion,
-                          sourceLanguage === 'tr' ? 'tr' : 'en',
-                        )
-                      }
-                    >
-                      {t('discover.shareSource')}
-                    </button>
-                    <button
-                      type="button"
-                      className="button button-secondary"
-                      onClick={() =>
-                        documentContext.share(
-                          run.parsedDocument!,
-                          'target',
-                          snapshot,
-                          run.algorithmVersion,
-                          sourceLanguage === 'tr' ? 'tr' : 'en',
-                        )
-                      }
-                    >
-                      {t('discover.shareTarget')}
-                    </button>
-                  </div>
-                )}
+                <DiscoverCandidateReviewHeaderView
+                  primaryLayout={primaryLayout}
+                  groupedView={groupedView}
+                  aiAssistanceOpen={aiAssistanceOpen}
+                  algorithmVersion={run.algorithmVersion}
+                  showShareButtons={Boolean(run.parsedDocument && !runIsStale)}
+                  onSelectCandidatesMode={() => setCenterViewMode('candidates')}
+                  onToggleAiReviewMode={() =>
+                    setCenterViewMode(aiAssistanceOpen ? 'candidates' : 'ai-review')
+                  }
+                  onShareSource={() =>
+                    documentContext.share(
+                      run.parsedDocument!,
+                      'source',
+                      snapshot,
+                      run.algorithmVersion,
+                      sourceLanguage === 'tr' ? 'tr' : 'en',
+                    )
+                  }
+                  onShareTarget={() =>
+                    documentContext.share(
+                      run.parsedDocument!,
+                      'target',
+                      snapshot,
+                      run.algorithmVersion,
+                      sourceLanguage === 'tr' ? 'tr' : 'en',
+                    )
+                  }
+                  t={t}
+                />
 
                 <div
                   className="collapsible-drawer stack-sm"

@@ -67,10 +67,9 @@ import {
   type AiReviewLiveIdentity,
 } from '@/features/extraction/ai-review-controller';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import {
-  getPromotionStatusLabel,
-  getReviewFieldLabel,
-} from './staging-collections-i18n';
+import { StagingAiScopeView } from './views/StagingAiScopeView';
+import { StagingPromotionPreviewView } from './views/StagingPromotionPreviewView';
+import { StagingPromotionReceiptListView } from './views/StagingPromotionReceiptListView';
 
 export interface StagingPromotionAndAiPanelProps {
   readonly collection: StagingCollectionRecord;
@@ -120,8 +119,6 @@ export interface StagingPromotionAndAiPanelProps {
   readonly onCanonicalSnapshotChanged?: (providedSnapshot?: LibrarySnapshot) => Promise<void>;
   readonly onNavigateToRow?: (rowId: string) => void;
 }
-
-const COUNT_PRESETS = [25, 50, 100, 200, 500] as const;
 
 function downloadPacketJson(filename: string, payload: unknown): void {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
@@ -1505,182 +1502,30 @@ export function StagingPromotionAndAiPanel({
         )}
 
         {/* Scope, count, objective & field selection */}
-        <div className="collapsible-drawer stack-sm">
-          <div className="form-grid" style={{ alignItems: 'end' }}>
-            <div className="field">
-              <label htmlFor="staging-ai-scope-select">
-                {tr ? 'Hedef Kapsamı' : 'Row Scope'}
-              </label>
-              <select
-                id="staging-ai-scope-select"
-                data-testid="staging-ai-scope-select"
-                className="select"
-                value={scopeMode}
-                onChange={(e) => setScopeMode(e.target.value as StagingAiReviewScopeMode)}
-              >
-                <option value="unresolved-or-partial">
-                  {tr
-                    ? 'Kararsız / Eksik veya Tutarsız Satırlar'
-                    : 'Unresolved / Incomplete / Conflicted Rows'}
-                </option>
-                <option value="selected-rows">
-                  {tr
-                    ? `İşaretlenen Satırlar (${checkedRowIds.size})`
-                    : `Checked Rows (${checkedRowIds.size})`}
-                </option>
-                <option value="current-page">
-                  {tr
-                    ? `Geçerli Sayfa (${currentPageRowIds.size})`
-                    : `Current Page (${currentPageRowIds.size})`}
-                </option>
-                <option value="filtered-rows">
-                  {tr
-                    ? `Filtrelenen Satırlar (${filteredRowIds.size})`
-                    : `Filtered Rows (${filteredRowIds.size})`}
-                </option>
-                <option value="all-valid">
-                  {tr
-                    ? `Tüm Geçerli Satırlar (${reconciliationReport.counts.totalRows})`
-                    : `All Valid Staged Rows (${reconciliationReport.counts.totalRows})`}
-                </option>
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="staging-ai-objective-select">
-                {tr ? 'İnceleme Hedefi' : 'Review Objective'}
-              </label>
-              <select
-                id="staging-ai-objective-select"
-                data-testid="staging-ai-objective-select"
-                className="select"
-                value={objective}
-                onChange={(e) => setObjective(e.target.value as ReviewObjective)}
-              >
-                <option value="fill-missing">
-                  {tr ? 'Eksik Alanları Doldur (Uyumluları Atla)' : 'Fill Missing Fields (Omit Compatible)'}
-                </option>
-                <option value="audit-existing">
-                  {tr ? 'Mevcut Değerleri Denetle' : 'Audit Existing Fields'}
-                </option>
-                <option value="comprehensive">
-                  {tr ? 'Kapsamlı İnceleme' : 'Comprehensive Review'}
-                </option>
-                <option value="assessment-only">
-                  {tr ? 'Yalnızca Uygunluk Değerlendirmesi' : 'Assessment Only'}
-                </option>
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="staging-ai-count-input">
-                {tr ? 'Adet Limiti' : 'Exact Count Limit'}
-              </label>
-              <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
-                <input
-                  id="staging-ai-count-input"
-                  data-testid="staging-ai-count-input"
-                  type="number"
-                  min={1}
-                  max={Math.max(1, scopeSnapshot.validRowCount)}
-                  className="input"
-                  style={{ width: '5.5rem' }}
-                  disabled={useAllCount}
-                  value={useAllCount ? scopeSnapshot.validRowCount : countLimit}
-                  onChange={(e) => {
-                    setUseAllCount(false);
-                    setCountLimit(Math.max(1, Number(e.target.value) || 1));
-                  }}
-                />
-                {COUNT_PRESETS.slice(0, 3).map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    className="btn btn-sm"
-                    aria-pressed={!useAllCount && countLimit === preset}
-                    onClick={() => {
-                      setUseAllCount(false);
-                      setCountLimit(preset);
-                    }}
-                  >
-                    {preset}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  aria-pressed={useAllCount}
-                  onClick={() => setUseAllCount(true)}
-                >
-                  {tr ? 'Tümü' : 'All'}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
-            {objective !== 'assessment-only' && (
-              <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
-                <span className="small muted">{tr ? 'Alanlar:' : 'Fields:'}</span>
-                {STANDARD_ENRICHMENT_FIELD_KINDS.map((fk) => (
-                  <label key={fk} className="checkbox-row small">
-                    <input
-                      type="checkbox"
-                      checked={requestedFields.includes(fk)}
-                      onChange={() => toggleRequestedField(fk)}
-                    />
-                    <span>{getReviewFieldLabel(fk, locale)}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-
-            <label className="checkbox-row small">
-              <input
-                type="checkbox"
-                data-testid="staging-ai-exclude-covered-checkbox"
-                checked={excludeAlreadyCovered}
-                onChange={(e) => setExcludeAlreadyCovered(e.target.checked)}
-              />
-              <span>
-                {tr
-                  ? 'Değişmemiş ve zaten kapsanan satırları atla'
-                  : 'Exclude unchanged already-covered rows'}
-              </span>
-            </label>
-
-            <label className="checkbox-row small">
-              <input
-                type="checkbox"
-                checked={deepReview}
-                onChange={(e) => setDeepReview(e.target.checked)}
-              />
-              <span>{tr ? 'Derin İnceleme' : 'Deep Review'}</span>
-            </label>
-          </div>
-
-          <div className="field">
-            <label htmlFor="staging-ai-instruction-input" className="small">
-              {tr
-                ? 'İsteğe bağlı alan yönergesi (gönderim özetine bağlanır)'
-                : 'Optional domain instruction (bound into outbound packet digest & consent)'}
-            </label>
-            <input
-              id="staging-ai-instruction-input"
-              data-testid="staging-ai-instruction-input"
-              type="text"
-              className="input"
-              maxLength={320}
-              value={refinementInstruction}
-              onChange={(e) => setRefinementInstruction(e.target.value)}
-              placeholder={
-                tr
-                  ? 'Örn: Korumalı bilimsel sembolleri değiştirme; emin değilsen çekimser kal.'
-                  : 'e.g., Preserve protected scientific symbols exactly; abstain when uncertain.'
-              }
-            />
-          </div>
-        </div>
+        <StagingAiScopeView
+          locale={locale}
+          scopeMode={scopeMode}
+          objective={objective}
+          countLimit={countLimit}
+          useAllCount={useAllCount}
+          requestedFields={requestedFields}
+          excludeAlreadyCovered={excludeAlreadyCovered}
+          deepReview={deepReview}
+          refinementInstruction={refinementInstruction}
+          checkedRowCount={checkedRowIds.size}
+          currentPageRowCount={currentPageRowIds.size}
+          filteredRowCount={filteredRowIds.size}
+          totalRowsCount={reconciliationReport.counts.totalRows}
+          validRowCount={scopeSnapshot.validRowCount}
+          onScopeModeChange={setScopeMode}
+          onObjectiveChange={setObjective}
+          onCountLimitChange={setCountLimit}
+          onUseAllCountChange={setUseAllCount}
+          onToggleRequestedField={toggleRequestedField}
+          onExcludeAlreadyCoveredChange={setExcludeAlreadyCovered}
+          onDeepReviewChange={setDeepReview}
+          onRefinementInstructionChange={setRefinementInstruction}
+        />
 
         {/* Local deterministic run + Provider selector */}
         <div
@@ -2231,127 +2076,15 @@ export function StagingPromotionAndAiPanel({
           </div>
         )}
 
-        {/* Before / After Diff Preview Table */}
-        {promotionPlan.previewRows.length > 0 ? (
-          <div className="stack-sm">
-            <strong className="small">
-              {tr
-                ? `Önizlenen Kanonik Değişiklikler (${promotionPlan.previewRows.length})`
-                : `Previewed Canonical Operations (${promotionPlan.previewRows.length})`}
-            </strong>
-            <div className="table-wrap" style={{ maxHeight: '22rem', overflowY: 'auto' }}>
-              <table className="data-table" data-testid="staging-promotion-diff-table">
-                <thead>
-                  <tr>
-                    <th>{tr ? 'Satır' : 'Row'}</th>
-                    <th>{tr ? 'İfade' : 'Surface'}</th>
-                    <th>{tr ? 'İşlem' : 'Action'}</th>
-                    <th>{tr ? 'Alan' : 'Field'}</th>
-                    <th>{tr ? 'Önce (Sözlük)' : 'Before (Lexicon)'}</th>
-                    <th>{tr ? 'Sonra (Onaylı Seçim)' : 'After (Human Final)'}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {promotionPlan.previewRows.slice(0, 120).map((pr, idx) => (
-                    <tr key={`${pr.rowId}-${pr.fieldKind}-${idx}`}>
-                      <td>
-                        {onNavigateToRow ? (
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-subtle"
-                            onClick={() => onNavigateToRow(pr.rowId)}
-                          >
-                            #{pr.rowNumber}
-                          </button>
-                        ) : (
-                          `#${pr.rowNumber}`
-                        )}
-                      </td>
-                      <td style={{ fontWeight: 600 }}>{pr.displaySurface}</td>
-                      <td>
-                        <span
-                          className={
-                            pr.actionKind === 'create-new-concept'
-                              ? 'tag tag-accent'
-                              : pr.actionKind === 'enrich-existing-concept'
-                                ? 'tag tag-indigo'
-                                : 'tag'
-                          }
-                        >
-                          {pr.actionKind === 'create-new-concept'
-                            ? tr
-                              ? 'Yeni Kavram'
-                              : 'Create Concept'
-                            : pr.actionKind === 'enrich-existing-concept'
-                              ? tr
-                                ? 'Zenginleştir'
-                                : 'Enrich'
-                              : tr
-                                ? 'Atla'
-                                : 'Skip'}
-                        </span>
-                      </td>
-                      <td>{getReviewFieldLabel(pr.fieldKind, locale)}</td>
-                      <td className="muted">{pr.beforeValue ?? '—'}</td>
-                      <td style={{ fontWeight: 600 }}>{pr.afterValue ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {promotionPlan.previewRows.length > 120 && (
-              <p className="muted small" style={{ margin: 0 }}>
-                {tr
-                  ? `İlk 120 önizleme satırı gösteriliyor (toplam ${promotionPlan.previewRows.length} operasyon).`
-                  : `Showing first 120 preview rows of ${promotionPlan.previewRows.length} total planned field operations.`}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className="empty-state" style={{ padding: '1rem' }}>
-            <p style={{ margin: 0 }}>
-              {tr
-                ? 'Aktarıma hazır kanonik değişiklik yok. Yukarıdaki uzlaştırma tablosunda satırları inceleyip "Potansiyel Yeni Kavram" veya "Tamamlayıcı Alanları G05 için Hazırla" kararlarını kaydedin.'
-                : 'No canonical changes ready for promotion yet. Review staged rows above and record human decisions such as "Stage as potentially new concept" or "Stage complementary fields".'}
-            </p>
-          </div>
-        )}
-
-        {/* Excluded rows inspection */}
-        {promotionPlan.excludedRows.length > 0 && (
-          <div className="stack-xs">
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="staging-promotion-toggle-excluded-btn"
-              onClick={() => setShowExcludedDetails((v) => !v)}
-            >
-              {showExcludedDetails
-                ? tr
-                  ? `Hariç Tutulan Satırları Gizle (${promotionPlan.excludedRows.length})`
-                  : `Hide Excluded Rows (${promotionPlan.excludedRows.length})`
-                : tr
-                  ? `Hariç Tutulan Satırları Göster (${promotionPlan.excludedRows.length})`
-                  : `Show Excluded Rows (${promotionPlan.excludedRows.length})`}
-            </button>
-            {showExcludedDetails && (
-              <ul
-                className="small stack-xs"
-                data-testid="staging-promotion-excluded-list"
-                style={{ margin: 0, paddingLeft: '1.2rem' }}
-              >
-                {promotionPlan.excludedRows.slice(0, 50).map((ex) => (
-                  <li key={ex.rowId}>
-                    <strong>
-                      #{ex.rowNumber} {ex.displaySurface}
-                    </strong>
-                    : <span className="muted">{ex.reason}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
+        {/* Before / After Diff Preview Table & Excluded rows inspection */}
+        <StagingPromotionPreviewView
+          locale={locale}
+          previewRows={promotionPlan.previewRows}
+          excludedRows={promotionPlan.excludedRows}
+          showExcludedDetails={showExcludedDetails}
+          onToggleExcludedDetails={() => setShowExcludedDetails((v) => !v)}
+          onNavigateToRow={onNavigateToRow}
+        />
 
         {/* Explicit Human Promotion Approval & Execution Trigger */}
         <div
@@ -2405,82 +2138,11 @@ export function StagingPromotionAndAiPanel({
         </div>
 
         {/* Recorded Promotion Receipts */}
-        {existingReceipts.length > 0 && (
-          <div className="stack-xs" data-testid="staging-promotion-receipts-list">
-            <strong className="small">
-              {tr
-                ? `Kayıtlı Kanonik Aktarım Makbuzları (${existingReceipts.length})`
-                : `Recorded Canonical Promotion Receipts (${existingReceipts.length})`}
-            </strong>
-            {effectiveRecordedVerification.unverifiedBatchIds.size > 0 && (
-              <div
-                className="notice-banner"
-                data-testid="staging-promotion-unverified-receipts-banner"
-                style={{
-                  borderColor: 'var(--amber)',
-                  background: 'color-mix(in srgb, var(--amber) 12%, transparent)',
-                }}
-              >
-                {tr
-                  ? `${effectiveRecordedVerification.unverifiedBatchIds.size} aktarım makbuzu etkin kanonik Sözlük geçmişiyle veya oturum dışı RAM seçimleriyle bağımsız olarak doğrulanamadı (tarihsel iddia olarak tutuluyor; kanonik Sözlüğe dokunulmadı).`
-                  : `${effectiveRecordedVerification.unverifiedBatchIds.size} recorded promotion receipt(s) could not be independently verified against active canonical Lexicon history or persisted row inputs (shown as unverified historical claims; canonical Lexicon unchanged).`}
-              </div>
-            )}
-            <div className="stack-xs">
-              {existingReceipts.map((r) => {
-                const isVerified = effectiveRecordedVerification.verifiedBatchIds.has(r.batchId);
-                const statusLabel = isVerified
-                  ? r.createdConceptIds.length > 0 && r.updatedConceptIds.length === 0
-                    ? getPromotionStatusLabel('promoted-new', locale)
-                    : r.createdConceptIds.length === 0 && r.updatedConceptIds.length > 0
-                      ? getPromotionStatusLabel('promoted-enriched', locale)
-                      : tr
-                        ? 'Aktarıldı (Karma Grup)'
-                        : 'Promoted (Mixed)'
-                  : effectiveRecordedVerification.unverifiedReasonByBatchId[r.batchId] ===
-                      'no-canonical-batch'
-                    ? tr
-                      ? 'Doğrulanmamış İddia (Kanonik Kanıt Yok)'
-                      : 'Unverified Receipt Claim (No Canonical Backing)'
-                    : tr
-                      ? 'Doğrulanmamış / RAM Dışı Aktarım Makbuzu'
-                      : 'Unverified Attribution Receipt';
-                return (
-                  <div
-                    key={r.batchId}
-                    className="concept-card row-inline"
-                    style={{
-                      justifyContent: 'space-between',
-                      flexWrap: 'wrap',
-                      padding: '0.5rem 0.7rem',
-                    }}
-                  >
-                    <span className="small">
-                      <strong>Batch #{r.batchIndex}</strong> · Rev{' '}
-                      <code>{r.committedLibraryRevision}</code> ·{' '}
-                      {r.promotedRowIds.length} {tr ? 'satır' : 'rows'} ·{' '}
-                      {r.createdConceptIds.length} {tr ? 'yeni' : 'new'} ·{' '}
-                      {r.updatedConceptIds.length} {tr ? 'güncellenen' : 'updated'}
-                    </span>
-                    <div className="row-inline" style={{ gap: '0.35rem' }}>
-                      {r.recoveredFromCanonicalAudit && (
-                        <span className="tag tag-amber">
-                          {tr ? 'Denetimden Kurtarıldı' : 'Recovered'}
-                        </span>
-                      )}
-                      <span
-                        className={isVerified ? 'tag tag-accent' : 'tag tag-amber'}
-                        data-testid={`staging-promotion-receipt-status-${r.batchIndex}`}
-                      >
-                        {statusLabel.replace(/\(.*\)/, '').trim()} ({r.opIds.length} ops)
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        <StagingPromotionReceiptListView
+          locale={locale}
+          receipts={existingReceipts}
+          verification={effectiveRecordedVerification}
+        />
 
         {lastExecutionResult && lastExecutionResult.status === 'partial-failed' && (
           <p className="small muted" style={{ margin: 0 }}>

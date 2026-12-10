@@ -2,11 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
-import {
-  discoverMissingFieldTasks,
-  type EnrichmentTaskFilterKind,
-  type EnrichmentTaskKind,
-} from '@/application/enrichment-tasks';
+import { discoverMissingFieldTasks } from '@/application/enrichment-tasks';
 import { listLibrary } from '@/application/library';
 import {
   REVIEW_RESPONSE_WORKFLOW_DISCLOSURE,
@@ -44,6 +40,9 @@ import {
   EnrichmentSessionController,
   type EnrichmentViewState,
 } from './enrichment-controller';
+import { EnrichmentComparisonView } from './views/EnrichmentComparisonView';
+import { EnrichmentEvidenceExchangeView } from './views/EnrichmentEvidenceExchangeView';
+import { EnrichmentTargetSelectionView } from './views/EnrichmentTargetSelectionView';
 
 function downloadBlobFile(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
@@ -609,213 +608,24 @@ export function EnrichmentWorkspace() {
         </nav>
         {/* Step 1: F2 Missing-field Task Discovery & Explicit Selection */}
         <section className="panel stack-md" aria-labelledby="f2-discovery-heading">
-          <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-            <div>
-              <p className="status-label">{t('review.b03.step1ChooseAReviewTask')}</p>
-              <h2 id="f2-discovery-heading">{t('review.b03.selectIncompleteConceptsMax50Targets')}</h2>
-            </div>
-            <div className="row-inline">
-              <span className="tag" data-testid="selected-targets-count">
-                {viewState.selectedTargets.length} {t('discover.b03.selected')}
-              </span>
-            </div>
-          </div>
-
-          <div className="task-filter-strip" role="group" aria-label={t('review.b03.findMissingInformation')}>
-            {([
-              ['all',t('review.b03.allEligibleTasks')], ['missing-tr',t('review.b03.missingTurkish')], ['missing-en',t('review.b03.missingEnglish')],
-              ['unspecified-role',t('review.b03.unspecifiedRole')], ['undetermined-language',t('review.b03.undeterminedLanguage')], ['candidate-review',t('review.b03.candidateReviewUnasserted')],
-            ] as const).map(([kind,label]) => <button type="button" key={kind} className="btn btn-sm" aria-pressed={viewState.taskKindFilter === kind} onClick={() => controller.setTaskKindFilter(kind)}>{label}</button>)}
-          </div>
-          <p className="small muted">{t('review.b03.noRecordsAreSelectedAutomaticallyChoosing')}</p>
-          <p className="small" data-testid="review-current-objective">
-            {t('review.b03.reviewObjective')} {({
-              'missing-tr': t('review.b03.missingTurkish'),
-              'missing-en': t('review.b03.missingEnglish'),
-              'unspecified-role': t('review.b03.unspecifiedRole'),
-              'undetermined-language': t('review.b03.undeterminedLanguage'),
-              'candidate-review': t('review.b03.candidateReviewUnasserted'),
-            } as const)[viewState.activeTaskKind]}
-          </p>
-          <details data-testid="review-advanced-selection">
-            <summary>{t('review.b03.advancedReviewSelection')}</summary>
-            <div className="form-grid" style={{marginTop:'0.75rem'}}>
-            <div className="field">
-              <label htmlFor="f2-task-filter">{t('review.b03.discoveryFilter')}</label>
-              <select
-                id="f2-task-filter"
-                className="select"
-                data-testid="f2-task-filter-select"
-                value={viewState.taskKindFilter}
-                onChange={(e) =>
-                  controller.setTaskKindFilter(e.target.value as EnrichmentTaskFilterKind)
-                }
-              >
-                <option value="all">{t('review.b03.allEligibleTasks')}</option>
-                <option value="missing-tr">{t('review.b03.missingTurkish')}</option>
-                <option value="missing-en">{t('review.b03.missingEnglish')}</option>
-                <option value="unspecified-role">{t('review.b03.unspecifiedRole')}</option>
-                <option value="undetermined-language">{t('review.b03.undeterminedLanguage')}</option>
-                <option value="candidate-review">{t('review.b03.candidateReviewUnasserted')}</option>
-              </select>
-            </div>
-
-            <div className="field">
-              <label htmlFor="f2-active-task-kind">{t('review.b03.reviewObjective2')}</label>
-              <select
-                id="f2-active-task-kind"
-                className="select"
-                data-testid="f2-active-kind-select"
-                value={viewState.activeTaskKind}
-                onChange={(e) =>
-                  controller.setActiveTaskKind(e.target.value as EnrichmentTaskKind)
-                }
-              >
-                <option value="missing-tr">{t('review.b03.missingTurkish')}</option>
-                <option value="missing-en">{t('review.b03.missingEnglish')}</option>
-                <option value="unspecified-role">{t('review.b03.unspecifiedRole')}</option>
-                <option value="undetermined-language">{t('review.b03.undeterminedLanguage')}</option>
-                <option value="candidate-review">{t('review.b03.candidateReviewUnasserted')}</option>
-              </select>
-            </div>
-
-            </div>
-          </details>
-          <p className="small muted">{t('review.b03.inspectDefinitionsAndPossibleDuplicatesIn')}</p>
-          <div className="field">
-              <label htmlFor="f2-search-query">{t('review.b03.searchConceptIdOrForm')}</label>
-              <input
-                id="f2-search-query"
-                className="input"
-                type="search"
-                value={viewState.searchQuery}
-                placeholder={t('review.caseFilter')}
-                onChange={(e) => controller.setSearchQuery(e.target.value)}
-              />
-          </div>
-
-          {!discoveryPage || discoveryPage.items.length === 0 ? (
-            <div className="empty-state" data-testid="f2-empty-state">
-              <h3>{t('review.b03.noEligibleMissingFieldConceptsFound')}</h3>
-              <p>
-                {t('review.b03.addTestConceptsInLexiconOr')}
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{t('review.select')}</th>
-                      <th>{t('review.recordDetails')}</th>
-                      <th>{t('review.currentExpressions')}</th>
-                      <th>{t('review.eligibleNeeds')}</th>
-                      <th>{t('review.status')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {discoveryPage.items.map((item) => {
-                      const isSelected = viewState.selectedTargets.some(
-                        (t) => t.conceptId === item.conceptId,
-                      );
-                      return (
-                        <tr
-                          key={item.conceptId}
-                          className={isSelected ? 'row-selected' : undefined}
-                        >
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={`${t('review.selectConcept')} ${item.conceptId}`}
-                              data-testid={`select-target-${item.conceptId}`}
-                              checked={isSelected}
-                              disabled={storageUnavailable}
-                              onChange={() =>
-                                controller.toggleTargetSelection(
-                                  item.conceptId,
-                                  item.conceptRevision,
-                                )
-                              }
-                            />
-                          </td>
-                          <td><details><summary className="small">Rev {item.conceptRevision}</summary><span className="mono small">{item.conceptId}</span></details></td>
-                          <td>
-                            <div className="stack-sm">
-                              {item.expressions.map((expr) => (
-                                <div key={expr.id}>
-                                  <strong>{expr.text}</strong>{' '}
-                                  <span className="tag">{formatLanguageUse(expr.language)}</span>{' '}
-                                  <span className="tag">{t(`termRole.${expr.role}`)}</span>
-                                  {expr.protected && (
-                                    <span className="tag tag-amber">{t('review.protected')}</span>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </td>
-                          <td>
-                            <div className="row-inline">
-                              {item.eligibleKinds.map((kind) => (
-                                <span key={kind} className="tag tag-indigo">
-                                  {({ 'missing-tr': t('review.b03.missingTurkish'), 'missing-en': t('review.b03.missingEnglish'), 'unspecified-role': t('review.b03.unspecifiedRole'), 'undetermined-language': t('review.b03.undeterminedLanguage'), 'candidate-review': t('review.b03.candidateReviewUnasserted') } as const)[kind]}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="small muted">
-                            {item.homonymSiblingCount > 0 && (
-                              <span className="tag tag-amber">
-                                {item.homonymSiblingCount} {t('review.homonymCount')}
-                              </span>
-                            )}
-                            <div>{t('review.missingNotError')}</div>
-                            <div style={{ marginTop: '0.25rem' }}>
-                              <button
-                                type="button"
-                                className="btn btn-sm btn-subtle"
-                                data-testid={`enrichment-inspect-related-${item.conceptId}`}
-                                onClick={() => setRelatedFocusConceptId(item.conceptId)}
-                              >
-                                {effectiveRelatedConcept?.id === item.conceptId
-                                  ? t('review.inspectingRelated')
-                                  : t('review.inspectRelated')}
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                <span className="muted small">
-                  {t('lexicon.b03.page')} {discoveryPage.page} {t('lexicon.b03.of')} {discoveryPage.totalPages} ({discoveryPage.totalItems}{' '}
-                  {t('lexicon.b03.concepts')})
-                </span>
-                <div className="row-inline">
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={discoveryPage.page <= 1}
-                    onClick={() => controller.setPage(discoveryPage.page - 1)}
-                  >
-                    {t('review.previousPage')}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={discoveryPage.page >= discoveryPage.totalPages}
-                    onClick={() => controller.setPage(discoveryPage.page + 1)}
-                  >
-                    {t('review.nextPage')}
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
+          <EnrichmentTargetSelectionView
+            t={t}
+            taskKindFilter={viewState.taskKindFilter}
+            activeTaskKind={viewState.activeTaskKind}
+            searchQuery={viewState.searchQuery}
+            selectedTargets={viewState.selectedTargets}
+            discoveryPage={discoveryPage}
+            storageUnavailable={storageUnavailable}
+            effectiveRelatedConceptId={effectiveRelatedConcept?.id ?? null}
+            onTaskKindFilterChange={(kind) => controller.setTaskKindFilter(kind)}
+            onActiveTaskKindChange={(kind) => controller.setActiveTaskKind(kind)}
+            onSearchQueryChange={(query) => controller.setSearchQuery(query)}
+            onToggleTargetSelection={(conceptId, expectedConceptRevision) =>
+              controller.toggleTargetSelection(conceptId, expectedConceptRevision)
+            }
+            onSetRelatedFocusConceptId={setRelatedFocusConceptId}
+            onPageChange={(page) => controller.setPage(page)}
+          />
 
           {effectiveRelatedConcept && (
             <div
@@ -1038,181 +848,32 @@ export function EnrichmentWorkspace() {
           )}
         </section>
 
-        <div className="workbench-grid-equal">
-          {/* Step 2: F3 Typed Source Registry & Offline Synthetic Lookup */}
-          <section className="panel stack-md" aria-labelledby="f3-source-heading">
-            <div>
-              <p className="status-label">{t('review.sourceStep')}</p>
-              <h2 id="f3-source-heading">{t('review.b03.exampleEvidenceLookupOffline')}</h2>
-            </div>
-
-            <div className="field">
-              <label htmlFor="f3-source-select">{t('review.sourceRegistry')}</label>
-              <select
-                id="f3-source-select"
-                className="select"
-                data-testid="f3-source-select"
-                value={selectedSourceId}
-                onChange={(e) => setSelectedSourceId(e.target.value)}
-              >
-                {sourceRegistry.map((entry) => (
-                  <option key={entry.sourceId} value={entry.sourceId}>
-                    {entry.displayName} —{' '}
-                    {entry.enabled ? t('review.sourceEnabled') : t('review.sourceDisabled')}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="banner banner-info small" data-testid="f3-source-policy-card">
-              <div>
-                <strong>{t('review.sourceRelease')}</strong> {selectedRegistryEntry.sourceRelease} ·{' '}
-                <strong>{t('review.rightsVerified')}</strong>{' '}
-                {selectedRegistryEntry.rightsVerified ? t('review.rightsYes') : t('review.rightsNo')}
-              </div>
-              <div>
-                <strong>{t('review.licenseLabel')}</strong> {selectedRegistryEntry.licenseLabel}
-              </div>
-              {!selectedRegistryEntry.enabled && (
-                <div className="tag tag-danger" style={{ marginTop: '0.35rem' }}>
-                  {selectedRegistryEntry.disabledReason}
-                </div>
-              )}
-            </div>
-
-            <button
-              type="button"
-              className="btn"
-              data-testid="lookup-source-btn"
-              disabled={storageUnavailable || viewState.selectedTargets.length === 0}
-              onClick={() => void controller.lookupSyntheticEvidence(selectedSourceId)}
-            >
-              {t('review.lookupEvidence')}
-            </button>
-
-            {viewState.sourceLookup && (
-              <div className="stack-sm" data-testid="f3-source-results">
-                <p className="small muted">
-                  Fixture SHA-256: <span className="mono">{viewState.sourceLookup.fixtureDigest.slice(0, 16)}…</span>
-                  {viewState.sourceLookup.ambiguousTargetConceptIds.length > 0 && (
-                    <span className="tag tag-amber" style={{ marginLeft: '0.5rem' }}>
-                      {t('review.ambiguousEvidence')}
-                    </span>
-                  )}
-                </p>
-                {viewState.sourceLookup.candidates.length === 0 ? (
-                  <p className="muted small">{t('review.sourceNoMatch')}</p>
-                ) : (
-                  viewState.sourceLookup.candidates.map((cand) => (
-                    <div key={cand.evidenceId} className="concept-card small">
-                      <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                        <strong>
-                          {cand.targetConceptId} → &quot;{cand.candidateText}&quot; (
-                          {formatLanguageUse(cand.candidateLanguage)}, {cand.candidateRole})
-                        </strong>
-                        <span className="tag tag-amber">{cand.verificationStatus}</span>
-                      </div>
-                      <div className="muted">{cand.evidenceSnippet}</div>
-                      <div className="mono small muted">
-                        Ref URI (unfetched): {cand.sourceUri} · {cand.limitations}
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-          </section>
-
-          {/* Step 3: F4 External-Review Task Packet Export */}
-          <section className="panel stack-md" aria-labelledby="f4-packet-heading">
-            <div>
-              <p className="status-label">{t('review.packetStep')}</p>
-              <h2 id="f4-packet-heading">{t('review.b03.prepareScopedExternalReviewPacket')}</h2>
-            </div>
-
-            <div className="field">
-              <label htmlFor="f4-context-mode">{t('review.contextMode')}</label>
-              <select
-                id="f4-context-mode"
-                className="select"
-                value={viewState.contextMode}
-                onChange={(e) =>
-                  controller.setContextMode(e.target.value as 'none' | 'explicit-scoped-note')
-                }
-              >
-                <option value="none">{t('review.noContext')}</option>
-                <option value="explicit-scoped-note">
-                  {t('review.contextScoped')}
-                </option>
-              </select>
-            </div>
-
-            {viewState.contextMode === 'explicit-scoped-note' && (
-              <div className="field">
-                <label htmlFor="f4-context-note">{t('review.contextNote')}</label>
-                <textarea
-                  id="f4-context-note"
-                  className="textarea"
-                  maxLength={4096}
-                  value={viewState.explicitContextNote}
-                  onChange={(e) => controller.setExplicitContextNote(e.target.value)}
-                />
-              </div>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-primary"
-              data-testid="build-packet-btn"
-              disabled={storageUnavailable || viewState.selectedTargets.length === 0}
-              onClick={() => void controller.buildPacket(3)}
-            >
-              {t('review.buildPacket')}
-            </button>
-
-            {viewState.packet && (
-              <div className="stack-sm" data-testid="f4-packet-preview">
-                <div className="banner banner-info small">
-                  <div>
-                    <strong>{t('closure.review.taskId')}</strong> <span className="mono">{viewState.packet.taskId}</span> ·{' '}
-                    <strong>{t('closure.review.digest')}</strong>{' '}
-                    <span className="mono">{viewState.packet.taskDigest.slice(0, 16)}…</span> ·{' '}
-                    {t('closure.review.size').replace('{count}', () => String(viewState.packetByteLength))}
-                  </div>
-                  <div style={{ marginTop: '0.25rem' }}>
-                    {viewState.packet.externalUsageInstructions}
-                  </div>
-                </div>
-
-                <label className="checkbox-row">
-                  <input
-                    type="checkbox"
-                    data-testid="packet-consent-checkbox"
-                    checked={viewState.packetConsentChecked}
-                    onChange={(e) => controller.setPacketConsentChecked(e.target.checked)}
-                  />
-                  <span>
-                    {t('review.packetConsent')}
-                  </span>
-                </label>
-
-                <button
-                  type="button"
-                  className="btn"
-                  data-testid="download-packet-btn"
-                  disabled={!viewState.packetConsentChecked}
-                  onClick={() => controller.downloadPacket()}
-                >
-                  {t('review.downloadPacket')}
-                </button>
-
-                <pre className="code-preview" style={{ maxHeight: '12rem' }}>
-                  {viewState.packetJsonText}
-                </pre>
-              </div>
-            )}
-          </section>
-        </div>
+        <EnrichmentEvidenceExchangeView
+          t={t}
+          sourceRegistry={sourceRegistry}
+          selectedSourceId={selectedSourceId}
+          selectedRegistryEntry={selectedRegistryEntry}
+          onSelectedSourceIdChange={setSelectedSourceId}
+          sourceLookupDisabled={storageUnavailable || viewState.selectedTargets.length === 0}
+          onLookupSyntheticEvidence={() =>
+            void controller.lookupSyntheticEvidence(selectedSourceId)
+          }
+          sourceLookup={viewState.sourceLookup}
+          contextMode={viewState.contextMode}
+          explicitContextNote={viewState.explicitContextNote}
+          onContextModeChange={(mode) => controller.setContextMode(mode)}
+          onExplicitContextNoteChange={(note) => controller.setExplicitContextNote(note)}
+          buildPacketDisabled={storageUnavailable || viewState.selectedTargets.length === 0}
+          onBuildPacket={() => void controller.buildPacket(3)}
+          packet={viewState.packet}
+          packetByteLength={viewState.packetByteLength}
+          packetConsentChecked={viewState.packetConsentChecked}
+          packetJsonText={viewState.packetJsonText}
+          onPacketConsentCheckedChange={(checked) =>
+            controller.setPacketConsentChecked(checked)
+          }
+          onDownloadPacket={() => controller.downloadPacket()}
+        />
 
         {/* Step 4 & 5: F5 Response Staging & F6 Comparison */}
         <section className="panel stack-md" aria-labelledby="f5-f6-heading">
@@ -1283,149 +944,19 @@ export function EnrichmentWorkspace() {
           </div>
 
           {viewState.comparisonSummary && (
-            <div className="stack-md" data-testid="f6-comparison-panel">
-              <div className="banner banner-info small">
-                {viewState.comparisonSummary.blindReviewLimitationDisclosure}
-              </div>
-
-              <div className="row-inline">
-                <span className="tag" data-testid="f6-responded-count">
-                  Responded: {viewState.comparisonSummary.respondedSlotCount} /{' '}
-                  {viewState.comparisonSummary.eligibleSlotCount}
-                </span>
-                <span className="tag" data-testid="f6-abstain-count">
-                  Abstentions: {viewState.comparisonSummary.abstainSlotCount}
-                </span>
-                <span className="tag" data-testid="f6-missing-count">
-                  Missing slots: {viewState.comparisonSummary.missingSlotCount}
-                </span>
-                <span className="tag tag-danger" data-testid="f6-invalid-count">
-                  Invalid/rejected: {viewState.comparisonSummary.invalidResponseCount}
-                </span>
-              </div>
-
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{t('review.selectProposal')}</th>
-                      <th>{t('review.targetConcept')}</th>
-                      <th>{t('review.proposedExpression')}</th>
-                      <th>{t('review.slotVotes')}</th>
-                      <th>{t('review.evidenceValidity')}</th>
-                      <th>{t('review.claimedDetails')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {pagedComparisonGroups.map((group, idx) => {
-                      const absoluteIdx = (safeComparisonPage - 1) * COMPARISON_PAGE_SIZE + idx;
-                      const isAddable = group.operation === 'proposeExpression';
-                      const checked = viewState.selectedGroupKeys.includes(group.groupKey);
-                      return (
-                        <tr key={group.groupKey} className={checked ? 'row-selected' : undefined}>
-                          <td>
-                            <input
-                              type="checkbox"
-                              aria-label={`Select proposal group ${absoluteIdx + 1} for ${group.targetConceptId}`}
-                              data-testid={`select-comparison-group-${absoluteIdx}`}
-                              disabled={!isAddable}
-                              checked={checked}
-                              onChange={() =>
-                                controller.toggleComparisonGroupSelection(group.groupKey)
-                              }
-                            />
-                          </td>
-                          <td className="mono">
-                            {group.targetConceptId}
-                            <div className="muted small">rev {group.expectedConceptRevision}</div>
-                          </td>
-                          <td>
-                            {group.text ? (
-                              <>
-                                <strong>{group.text}</strong>{' '}
-                                <span className="tag">
-                                  {group.language ? formatLanguageUse(group.language) : '—'}
-                                </span>{' '}
-                                <span className="tag">{group.role}</span>
-                              </>
-                            ) : (
-                              <span className="tag tag-amber">{group.operation}</span>
-                            )}
-                          </td>
-                          <td>
-                            <span
-                              className={
-                                group.disagreementDetected ? 'tag tag-amber' : 'tag tag-accent'
-                              }
-                            >
-                              {group.voteSummaryLabel}
-                            </span>
-                            {group.disagreementDetected && (
-                              <div className="small muted">{t('review.disagreement')}</div>
-                            )}
-                            <div className="small muted">{t('review.noAutoAccept')}</div>
-                          </td>
-                          <td>
-                            <span
-                              className={
-                                group.evidenceValidity === 'supported-by-allowlisted-source'
-                                  ? 'tag tag-accent'
-                                  : group.evidenceValidity === 'mixed-supported-and-unverified'
-                                    ? 'tag tag-amber'
-                                    : group.evidenceValidity === 'unverified-claim'
-                                      ? 'tag tag-danger'
-                                      : 'tag'
-                              }
-                            >
-                              {group.evidenceValidity}
-                            </span>
-                            {group.unverifiedEvidenceCount > 0 && (
-                              <div className="small muted">
-                                Unverified claim(s): {group.unverifiedEvidenceCount}
-                              </div>
-                            )}
-                          </td>
-                          <td className="small">
-                            {group.slotDetails.map((d) => (
-                              <div key={d.responseId} className="muted">
-                                [{d.slotId}] ({d.claimedModel}, unauthenticated): {d.rationale}
-                              </div>
-                            ))}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-
-              {comparisonTotalPages > 1 && (
-                <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                  <span className="muted small">
-                    Comparison page {safeComparisonPage} of {comparisonTotalPages} (
-                    {comparisonGroups.length} group(s), {COMPARISON_PAGE_SIZE} per page)
-                  </span>
-                  <div className="row-inline">
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={safeComparisonPage <= 1}
-                      onClick={() => setComparisonPage(safeComparisonPage - 1)}
-                    >
-                      {t('closure.review.prev')}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={safeComparisonPage >= comparisonTotalPages}
-                      onClick={() => setComparisonPage(safeComparisonPage + 1)}
-                    >
-                      {t('closure.review.next')}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <EnrichmentComparisonView
+              t={t}
+              comparisonSummary={viewState.comparisonSummary}
+              pagedComparisonGroups={pagedComparisonGroups}
+              safeComparisonPage={safeComparisonPage}
+              comparisonTotalPages={comparisonTotalPages}
+              comparisonPageSize={COMPARISON_PAGE_SIZE}
+              selectedGroupKeys={viewState.selectedGroupKeys}
+              onToggleComparisonGroupSelection={(groupKey) =>
+                controller.toggleComparisonGroupSelection(groupKey)
+              }
+              onPageChange={setComparisonPage}
+            />
           )}
         </section>
 

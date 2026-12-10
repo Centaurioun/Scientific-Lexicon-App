@@ -2,7 +2,6 @@
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentPhrasebankNotice, presentPhrasebankError, presentPhrasebankContext, presentPhrasebankDenseBlock, presentPhrasebankFocusDetail, type PhrasebankFocusDetail } from './phrasebank-copy';
-import { presentRetrievalAdvisoryLabel } from '@/features/ui-locale/retrieval-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -60,6 +59,9 @@ import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 import { PhrasebankCanonicalLookup, PhrasebankMetricsPanel, PhrasebankPersistencePanel, PhrasebankProposalPreview } from './PhrasebankWorkspacePanels';
+import { PhrasebankContextResultsView } from './views/PhrasebankContextResultsView';
+import { PhrasebankFilterView } from './views/PhrasebankFilterView';
+import { PhrasebankRegisterView } from './views/PhrasebankRegisterView';
 
 type WorkspaceTab = 'phrases' | 'editorial' | 'ngram' | 'portable';
 
@@ -941,233 +943,58 @@ export function PhrasebankWorkspace() {
         {activeTab === 'phrases' && (
           <div className="workbench-grid">
             <section className="panel stack-md" aria-labelledby="phrase-list-heading">
-              <div className="panel-header" style={{ marginBottom: 0 }}>
-                <div>
-                  <p className="status-label">{t('pb.audit.discovery')}</p>
-                  <h2 id="phrase-list-heading">
-                    {t('pb.audit.entries')} ({searchResult.totalMatches})
-                  </h2>
-                  <p className="small muted">{t('pb.audit.inspectBody')}</p>
-                </div>
-                <span className="tag">
-                  {t('pb.audit.mode')} {searchResult.matchMode === 'exact' ? t('pb.audit.exactMode') : t('pb.audit.foldedMode')}
-                </span>
-              </div>
-
-              {/* Unified Design D Frame 13: Quick manuscript section filter buttons */}
-              <div
-                className="row-inline"
-                role="group"
-                aria-label={t('pb.audit.sectionFilter')}
-                data-testid="phrasebank-section-quick-filters"
-                style={{ flexWrap: 'wrap', gap: '0.4rem' }}
-              >
-                <button
-                  type="button"
-                  className={sectionFilter === 'all' ? 'btn btn-sm btn-primary' : 'btn btn-sm'}
-                  onClick={() => {
-                    setSectionFilter('all');
-                    setPageIndex(0);
-                  }}
-                >
-                  {t('pb.secondary.allSections')}
-                </button>
-                {(Object.keys(IMRAD_SECTION_LABELS) as ImradSection[]).map(
-                  secKey => (
-                    <button
-                      key={secKey}
-                      type="button"
-                      className={
-                        sectionFilter === secKey ? 'btn btn-sm btn-primary' : 'btn btn-sm'
-                      }
-                      onClick={() => {
-                        setSectionFilter(secKey);
-                        setPageIndex(0);
-                      }}
-                    >
-                      {t(`pb.section.${secKey}`)}
-                    </button>
-                  ),
-                )}
-              </div>
-
-              <div
-                className="form-grid"
-                style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(9.5rem, 1fr))', gap: '0.55rem' }}
-              >
-                <div className="field" style={{ gridColumn: '1 / -1' }}>
-                  <label htmlFor="phrase-search-input">
-                    {t('pb.audit.searchLabel')}
-                  </label>
-                  <input
-                    id="phrase-search-input"
-                    data-testid="phrase-search-input"
-                    type="text"
-                    className="input"
-                    placeholder={t('pb.audit.searchPlaceholder')}
-                    value={searchQuery}
-                    onChange={(event) => {
-                      setSearchQuery(event.target.value);
-                      setPageIndex(0);
-                    }}
-                  />
-                </div>
-
-                <div className="field">
-                  <label htmlFor="filter-language">{t('pb.language')}</label>
-                  <select
-                    id="filter-language"
-                    className="select"
-                    value={languageFilter}
-                    onChange={(event) => {
-                      setLanguageFilter(event.target.value as PhraseSearchLanguageFilter);
-                      setPageIndex(0);
-                    }}
-                  >
-                    <option value="all">{t('pb.audit.allLanguages')}</option>
-                    <option value="en">{t('pb.audit.en')}</option>
-                    <option value="tr">{t('pb.audit.tr')}</option>
-                    <option value="shared">{t('pb.audit.shared')}</option>
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="filter-section">{t('pb.section')}</label>
-                  <select
-                    id="filter-section"
-                    className="select"
-                    value={sectionFilter}
-                    onChange={(event) => {
-                      setSectionFilter(event.target.value as 'all' | ImradSection);
-                      setPageIndex(0);
-                    }}
-                  >
-                    <option value="all">{t('pb.secondary.allSections')}</option>
-                    {(Object.keys(IMRAD_SECTION_LABELS) as ImradSection[]).map(k => (
-                      <option key={k} value={k}>
-                        {t(`pb.section.${k}`)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="filter-function">{t('pb.function')}</label>
-                  <select
-                    id="filter-function"
-                    className="select"
-                    value={functionFilter}
-                    onChange={(event) => {
-                      setFunctionFilter(event.target.value as 'all' | RhetoricalFunction);
-                      setPageIndex(0);
-                    }}
-                  >
-                    <option value="all">{t('pb.audit.allFunctions')}</option>
-                    {(Object.keys(RHETORICAL_FUNCTION_LABELS) as RhetoricalFunction[]).map(k => (
-                      <option key={k} value={k}>
-                        {t(`studio.rhetorical.${k}`)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="filter-register">{t('pb.register')}</label>
-                  <select
-                    id="filter-register"
-                    className="select"
-                    value={registerFilter}
-                    onChange={(event) => {
-                      setRegisterFilter(event.target.value as 'all' | AcademicRegister);
-                      setPageIndex(0);
-                    }}
-                  >
-                    <option value="all">{t('pb.audit.allRegisters')}</option>
-                    {(Object.keys(ACADEMIC_REGISTER_LABELS) as AcademicRegister[]).map(k => (
-                      <option key={k} value={k}>
-                        {t(`pb.registerLabel.${k}`)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="filter-kind">{t('pb.kind')}</label>
-                  <select
-                    id="filter-kind"
-                    className="select"
-                    value={kindFilter}
-                    onChange={(event) => {
-                      setKindFilter(event.target.value as 'all' | PhraseKind);
-                      setPageIndex(0);
-                    }}
-                  >
-                    <option value="all">{t('pb.audit.allKinds')}</option>
-                    <option value="phrase">{t('pb.phrase')}</option>
-                    <option value="collocation">{t('pb.collocation')}</option>
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="filter-role">{t('pb.variantRole')}</label>
-                  <select
-                    id="filter-role"
-                    className="select"
-                    value={roleFilter}
-                    onChange={(event) => {
-                      setRoleFilter(event.target.value as 'all' | VariantRole);
-                      setPageIndex(0);
-                    }}
-                  >
-                    <option value="all">{t('pb.audit.allRoles')}</option>
-                    <option value="preferred">{t('pb.audit.preferred')}</option>
-                    <option value="alternative">{t('pb.audit.alternative')}</option>
-                    <option value="unspecified">{t('pb.audit.unspecified')}</option>
-                  </select>
-                </div>
-
-                <div className="field">
-                  <label htmlFor="filter-sort">{t('pb.sort')}</label>
-                  <select
-                    id="filter-sort"
-                    className="select"
-                    value={sortMode}
-                    onChange={(event) => setSortMode(event.target.value as PhraseSearchSortMode)}
-                  >
-                    <option value="alphabetical">{t('pb.audit.alphabetical')}</option>
-                    <option value="section">{t('pb.audit.bySection')}</option>
-                    <option value="function">{t('pb.audit.byFunction')}</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                <label className="checkbox-row small">
-                  <input
-                    type="checkbox"
-                    data-testid="advisory-folded-search-toggle"
-                    checked={advisoryFoldedSearch}
-                    onChange={(event) => {
-                      setAdvisoryFoldedSearch(event.target.checked);
-                      setPageIndex(0);
-                    }}
-                  />
-                  <span>
-                    {t('pb.audit.folded')}
-                  </span>
-                </label>
-                <label className="checkbox-row small">
-                  <input
-                    type="checkbox"
-                    checked={includeArchived}
-                    onChange={(event) => {
-                      setIncludeArchived(event.target.checked);
-                      setPageIndex(0);
-                    }}
-                  />
-                  <span>{t('pb.audit.includeArchived')}</span>
-                </label>
-              </div>
+              <PhrasebankFilterView
+                t={t}
+                totalMatches={searchResult.totalMatches}
+                isExactMatchMode={searchResult.matchMode === 'exact'}
+                searchQuery={searchQuery}
+                languageFilter={languageFilter}
+                sectionFilter={sectionFilter}
+                functionFilter={functionFilter}
+                registerFilter={registerFilter}
+                kindFilter={kindFilter}
+                roleFilter={roleFilter}
+                sortMode={sortMode}
+                advisoryFoldedSearch={advisoryFoldedSearch}
+                includeArchived={includeArchived}
+                onSearchQueryChange={(query) => {
+                  setSearchQuery(query);
+                  setPageIndex(0);
+                }}
+                onLanguageFilterChange={(filter) => {
+                  setLanguageFilter(filter);
+                  setPageIndex(0);
+                }}
+                onSectionFilterChange={(filter) => {
+                  setSectionFilter(filter);
+                  setPageIndex(0);
+                }}
+                onFunctionFilterChange={(filter) => {
+                  setFunctionFilter(filter);
+                  setPageIndex(0);
+                }}
+                onRegisterFilterChange={(filter) => {
+                  setRegisterFilter(filter);
+                  setPageIndex(0);
+                }}
+                onKindFilterChange={(filter) => {
+                  setKindFilter(filter);
+                  setPageIndex(0);
+                }}
+                onRoleFilterChange={(filter) => {
+                  setRoleFilter(filter);
+                  setPageIndex(0);
+                }}
+                onSortModeChange={setSortMode}
+                onAdvisoryFoldedSearchChange={(folded) => {
+                  setAdvisoryFoldedSearch(folded);
+                  setPageIndex(0);
+                }}
+                onIncludeArchivedChange={(include) => {
+                  setIncludeArchived(include);
+                  setPageIndex(0);
+                }}
+              />
 
               {/* FC-B08B: Contextual & Related Phrasebank / Editorial Rule Retrieval Panel */}
               {focusedPhrasebankQuery.rawQuery.length > 0 && contextualReport && (
@@ -1281,326 +1108,67 @@ export function PhrasebankWorkspace() {
                     </div>
                   )}
 
-                  {contextualReport.phraseMatches.length > 0 && (
-                    <div className="stack-xs" data-testid="phrasebank-contextual-phrases-list">
-                      <strong className="small">
-                        {t('closure26.context.matches').replace('{count}', String(contextualReport.phraseMatches.length))}
-                      </strong>
-                      {contextualReport.phraseMatches.slice(0, 8).map((item) => (
-                        <div
-                          key={item.phrase.id}
-                          className="concept-card stack-xs"
-                          data-testid={`phrasebank-contextual-phrase-${item.phrase.id}`}
-                        >
-                          <div
-                            className="row-inline"
-                            style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
-                          >
-                            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
-                              <span className="tag tag-mono">#{item.hit.fusedRank}</span>
-                              <strong>{item.hit.primarySurface}</strong>
-                              <span className="tag tag-indigo">
-                                {t(`pb.section.${item.phrase.section}`)}
-                              </span>
-                              <span className="tag">
-                                {t(`studio.rhetorical.${item.phrase.rhetoricalFunction}`)}
-                              </span>
-                              <span className="tag">{presentRetrievalAdvisoryLabel(locale, item.hit.advisoryStatusLabel)}</span>
-                              {item.hit.matchedField && item.hit.matchedField !== 'surface' && (
-                                <span className="tag tag-amber">
-                                  {t('closure26.context.via').replace(/\{(field|surface)\}/g, (_, name) => name === 'field' ? item.hit.matchedField ?? '' : item.hit.matchedSurface ?? '')}
-                                </span>
-                              )}
-                              {item.denseOmittedByFacetProjection && (
-                                <span className="tag">
-                                  {t('closure26.context.lexicalOnly')}
-                                </span>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() =>
-                                setFocusedGlobalTarget({
-                                  kind: 'phrase',
-                                  id: item.phrase.id,
-                                  label: item.hit.primarySurface,
-                                  detail: { kind: 'phrase', section: item.phrase.section, rhetoricalFunction: item.phrase.rhetoricalFunction, advisoryLabel: item.hit.advisoryStatusLabel },
-                                })
-                              }
-                            >
-                              {t('closure26.context.focus')}
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {contextualReport.ruleMatches.length > 0 && (
-                    <div className="stack-xs" data-testid="phrasebank-contextual-rules-list">
-                      <strong className="small">
-                        {t('closure26.context.rules').replace('{count}', String(contextualReport.ruleMatches.length))}
-                      </strong>
-                      {contextualReport.ruleMatches.slice(0, 6).map((item) => (
-                        <div
-                          key={item.rule.id}
-                          className="concept-card stack-xs"
-                          data-testid={`phrasebank-contextual-rule-${item.rule.id}`}
-                        >
-                          <div
-                            className="row-inline"
-                            style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}
-                          >
-                            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
-                              <span className="tag tag-amber">{t('studio.declarative')}</span>
-                              <strong className="mono">{item.rule.literalTarget}</strong>
-                              {item.rule.preferredReplacement && (
-                                <span className="tag tag-accent">
-                                  &rarr; {item.rule.preferredReplacement}
-                                </span>
-                              )}
-                              <span className="tag">{t('closure26.context.ruleScope').replace('{scope}', () => item.rule.scopeSection)}</span>
-                              <span className="tag tag-mono">
-                                {formatLanguageUse(item.rule.language)}
-                              </span>
-                              {item.attachedToActiveProfile && (
-                                <span className="tag tag-indigo">{t('pb.audit.activeProfile')}</span>
-                              )}
-                            </div>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => {
-                                setActiveTab('editorial');
-                                setFocusedGlobalTarget({
-                                  kind: 'rule',
-                                  id: item.rule.id,
-                                  label: item.rule.literalTarget,
-                                  detail: { kind: 'rule', ruleKind: item.rule.kind, scope: item.rule.scopeSection },
-                                });
-                              }}
-                            >
-                              {t('pb.audit.inspectRule')}
-                            </button>
-                          </div>
-                          <p className="small muted" style={{ margin: 0 }}>
-                            {item.rule.rationale}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
+                  <PhrasebankContextResultsView
+                    t={t}
+                    locale={locale}
+                    phraseMatches={contextualReport.phraseMatches}
+                    ruleMatches={contextualReport.ruleMatches}
+                    onFocusPhrase={(item) =>
+                      setFocusedGlobalTarget({
+                        kind: 'phrase',
+                        id: item.phrase.id,
+                        label: item.hit.primarySurface,
+                        detail: { kind: 'phrase', section: item.phrase.section, rhetoricalFunction: item.phrase.rhetoricalFunction, advisoryLabel: item.hit.advisoryStatusLabel },
+                      })
+                    }
+                    onInspectRule={(item) => {
+                      setActiveTab('editorial');
+                      setFocusedGlobalTarget({
+                        kind: 'rule',
+                        id: item.rule.id,
+                        label: item.rule.literalTarget,
+                        detail: { kind: 'rule', ruleKind: item.rule.kind, scope: item.rule.scopeSection },
+                      });
+                    }}
+                  />
                 </div>
               )}
 
-              {pageItems.length === 0 ? (
-                <div className="empty-state" data-testid="phrasebank-empty-state">
-                  <h3>
-                    {workspace.phrases.length === 0
-                      ? t('pb.audit.empty')
-                      : t('pb.audit.noMatches')}
-                  </h3>
-                  <p>
-                    {workspace.phrases.length === 0
-                      ? t('pb.audit.emptyBody')
-                      : t('pb.audit.filterBody')}
-                  </p>
-                </div>
-              ) : (
-                <div className="concept-list phrasebank-register" data-testid="phrase-list">
-                  {pageItems.map((entry) => (
-                    <article
-                      key={entry.phrase.id}
-                      className="concept-card stack-sm phrasebank-register-row"
-                      data-selected={inspectedPhraseId === entry.phrase.id}
-                      data-testid={`phrase-card-${entry.phrase.id}`}
-                    >
-                      <div className="concept-card-header" style={{ marginBottom: 0 }}>
-                        <div className="row-inline">
-                          <span className="tag tag-accent">{entry.phrase.kind === 'phrase' ? t('pb.phrase') : t('pb.collocation')}</span>
-                          <span className="tag tag-indigo">
-                            {t(`pb.section.${entry.phrase.section}`)}
-                          </span>
-                          <span className="tag">
-                            {t(`studio.rhetorical.${entry.phrase.rhetoricalFunction}`)}
-                          </span>
-                          <span className="tag">{t(`pb.equivalenceLabel.${entry.phrase.equivalenceKind}`)}</span>
-                          {entry.phrase.sourceMarker === 'synthetic-sample' && (
-                            <span className="tag tag-amber">{t('pb.audit.sample')}</span>
-                          )}
-                          {entry.phrase.archived && (
-                            <span className="tag tag-danger">{t('pb.audit.archived')}</span>
-                          )}
-                        </div>
-                        <div className="actions-nowrap">
-                          <button type="button" className="btn btn-sm btn-subtle" aria-pressed={inspectedPhraseId === entry.phrase.id}
-                            aria-label={t('pb.audit.inspectAria').replace('{surface}', () => entry.primaryText)} onClick={() => setInspectedPhraseId(entry.phrase.id)}>{t('pb.audit.inspect')}</button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() =>
-                              setAddVariantTargetId(
-                                addVariantTargetId === entry.phrase.id ? null : entry.phrase.id,
-                              )
-                            }
-                          >
-                            + Variant
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() =>
-                              void controllerRef.current!.proposeArchivePhrase(
-                                entry.phrase.id,
-                                !entry.phrase.archived,
-                              )
-                            }
-                          >
-                            {entry.phrase.archived ? 'Restore' : 'Archive'}
-                          </button>
-                        </div>
-                      </div>
-
-                      {entry.phrase.relatedCanonicalConceptIds.length > 0 && (
-                        <p className="muted small" data-testid={`unresolved-canonical-refs-${entry.phrase.id}`}>
-                          {t('pb.audit.unresolvedRefs')}{' '}
-                          <span className="mono">{entry.phrase.relatedCanonicalConceptIds.join(', ')}</span>
-                        </p>
-                      )}
-
-                      <div className="stack-sm">
-                        {entry.variants.map((variant) => (
-                          <div
-                            key={variant.id}
-                            className="row-inline"
-                            style={{ justifyContent: 'space-between' }}
-                          >
-                            <div>
-                              <span className="tag tag-mono">
-                                {formatLanguageUse(variant.language)}
-                              </span>{' '}
-                              <span className="tag">{t(`termRole.${variant.role}`)}</span>{' '}
-                              <strong>{variant.text}</strong>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {(entry.phrase.grammaticalPattern ||
-                        entry.phrase.usageRestrictions ||
-                        entry.phrase.equivalenceNote) && (
-                        <div className="small muted">
-                          {entry.phrase.grammaticalPattern && (
-                            <div>
-                              <strong>{t('pb.audit.pattern')}</strong> {entry.phrase.grammaticalPattern}
-                            </div>
-                          )}
-                          {entry.phrase.usageRestrictions && (
-                            <div>
-                              <strong>{t('pb.audit.usage')}</strong> {entry.phrase.usageRestrictions}
-                            </div>
-                          )}
-                          {entry.phrase.equivalenceNote && (
-                            <div>
-                              <strong>{t('pb.audit.equivalence')}</strong> {entry.phrase.equivalenceNote}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {addVariantTargetId === entry.phrase.id && (
-                        <form
-                          className="panel stack-sm"
-                          style={{ background: 'var(--surface-subtle)', padding: '0.75rem' }}
-                          onSubmit={(event) => void handleAddVariantSubmit(event, entry.phrase.id)}
-                        >
-                          <div className="form-grid">
-                            <div className="field" style={{ gridColumn: '1 / -1' }}>
-                              <label htmlFor={`extra-var-text-${entry.phrase.id}`}>
-                                {t('pb.audit.newVariant')}
-                              </label>
-                              <input
-                                id={`extra-var-text-${entry.phrase.id}`}
-                                className="input"
-                                required
-                                value={extraVariantText}
-                                onChange={(event) => setExtraVariantText(event.target.value)}
-                              />
-                            </div>
-                            <div className="field">
-                              <label htmlFor={`extra-var-lang-${entry.phrase.id}`}>{t('pb.language')}</label>
-                              <select
-                                id={`extra-var-lang-${entry.phrase.id}`}
-                                className="select"
-                                value={extraVariantLang}
-                                onChange={(event) => setExtraVariantLang(event.target.value)}
-                              >
-                                <option value="en">en</option>
-                                <option value="tr">tr</option>
-                                <option value="en-US">en-US</option>
-                                <option value="en-GB">en-GB</option>
-                                <option value="shared">shared</option>
-                              </select>
-                            </div>
-                            <div className="field">
-                              <label htmlFor={`extra-var-role-${entry.phrase.id}`}>{t('pb.role')}</label>
-                              <select
-                                id={`extra-var-role-${entry.phrase.id}`}
-                                className="select"
-                                value={extraVariantRole}
-                                onChange={(event) =>
-                                  setExtraVariantRole(event.target.value as VariantRole)
-                                }
-                              >
-                                <option value="preferred">preferred</option>
-                                <option value="alternative">alternative</option>
-                                <option value="unspecified">unspecified</option>
-                              </select>
-                            </div>
-                          </div>
-                          <div className="row-inline">
-                            <button type="submit" className="btn btn-primary btn-sm">
-                              {t('pb.audit.previewVariant')}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => setAddVariantTargetId(null)}
-                            >
-                              Close
-                            </button>
-                          </div>
-                        </form>
-                      )}
-                    </article>
-                  ))}
-                </div>
-              )}
-
-              {searchResult.items.length > PAGE_SIZE && (
-                <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={safePageIndex === 0}
-                    onClick={() => setPageIndex((p) => Math.max(0, p - 1))}
-                  >
-                    {t('review.previousPage')}
-                  </button>
-                  <span className="small muted">
-                    {t('audit28.pb.page').replace('{page}', String(safePageIndex + 1)).replace('{total}', String(totalPages)).replace('{count}', String(searchResult.items.length))}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    disabled={safePageIndex >= totalPages - 1}
-                    onClick={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
-                  >
-                    {t('review.nextPage')}
-                  </button>
-                </div>
-              )}
+              <PhrasebankRegisterView
+                t={t}
+                hasAnyPhrases={workspace.phrases.length > 0}
+                pageItems={pageItems}
+                inspectedPhraseId={inspectedPhraseId}
+                addVariantTargetId={addVariantTargetId}
+                extraVariantText={extraVariantText}
+                extraVariantLang={extraVariantLang}
+                extraVariantRole={extraVariantRole}
+                safePageIndex={safePageIndex}
+                totalPages={totalPages}
+                totalMatchedItems={searchResult.items.length}
+                pageSize={PAGE_SIZE}
+                onInspectPhrase={setInspectedPhraseId}
+                onToggleAddVariantTarget={(phraseId) =>
+                  setAddVariantTargetId(
+                    addVariantTargetId === phraseId ? null : phraseId,
+                  )
+                }
+                onProposeArchivePhrase={(phraseId, archive) =>
+                  void controllerRef.current!.proposeArchivePhrase(
+                    phraseId,
+                    archive,
+                  )
+                }
+                onExtraVariantTextChange={setExtraVariantText}
+                onExtraVariantLangChange={setExtraVariantLang}
+                onExtraVariantRoleChange={setExtraVariantRole}
+                onAddVariantSubmit={(event, phraseId) =>
+                  void handleAddVariantSubmit(event, phraseId)
+                }
+                onCloseAddVariant={() => setAddVariantTargetId(null)}
+                onPrevPage={() => setPageIndex((p) => Math.max(0, p - 1))}
+                onNextPage={() => setPageIndex((p) => Math.min(totalPages - 1, p + 1))}
+              />
             </section>
 
             {/* Right Sidebar: Create Phrase + Read-only Canonical Concept Lookup */}

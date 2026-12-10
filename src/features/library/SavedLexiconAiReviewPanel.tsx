@@ -65,6 +65,8 @@ import {
 } from '@/features/extraction/ai-review-controller';
 import { useOptionalReviewInbox } from '@/features/review-inbox/ReviewInboxProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { SavedReviewScopeView } from './views/SavedReviewScopeView';
+import { SavedReviewInboxFiltersView } from './views/SavedReviewInboxFiltersView';
 
 export interface SavedLexiconAiReviewPanelProps {
   readonly snapshot: LibrarySnapshot;
@@ -80,8 +82,6 @@ export interface SavedLexiconAiReviewPanelProps {
     batchGroups: readonly SharedReviewBatchGroup[],
   ) => Promise<void>;
 }
-
-const COUNT_PRESETS = [25, 50, 100, 200, 500] as const;
 
 const FIELD_LABELS: Record<ReviewFieldKind, { en: string; tr: string }> = {
   'en-expression': { en: 'English (EN)', tr: 'İngilizce (EN)' },
@@ -1271,213 +1271,31 @@ export function SavedLexiconAiReviewPanel({
       )}
 
       {/* Section A: Scope, Count & Objective Controls */}
-      <section className="collapsible-drawer stack-sm" aria-label="Review Scope and Objective">
-        <div className="toolbar" style={{ alignItems: 'flex-end', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <div className="field">
-            <label htmlFor="saved-review-scope-mode">
-              {locale === 'tr' ? 'Kapsam' : 'Selection Scope'}
-            </label>
-            <select
-              id="saved-review-scope-mode"
-              data-testid="saved-review-scope-select"
-              className="select"
-              value={selectionMode}
-              onChange={(e) =>
-                setSelectionMode(e.target.value as SavedLexiconSelectionMode)
-              }
-            >
-              <option value="selected-ids">
-                {locale === 'tr'
-                  ? `Çoklu Seçim (${selectedConceptIds.size})`
-                  : `Selected Concepts (${selectedConceptIds.size})`}
-              </option>
-              <option value="current-page">
-                {locale === 'tr'
-                  ? `Geçerli Sayfa (${currentPageConceptIds.length})`
-                  : `Current Page (${currentPageConceptIds.length})`}
-              </option>
-              <option value="current-filter">
-                {locale === 'tr'
-                  ? `Geçerli Filtre (${filteredConceptIds.size})`
-                  : `Current Filter (${filteredConceptIds.size})`}
-              </option>
-              <option value="explicit-all">
-                {locale === 'tr'
-                  ? `Tüm Uygun Sözlük (${savedTargets.length})`
-                  : `Entire Eligible Lexicon (${savedTargets.length})`}
-              </option>
-              <option value="single" disabled={!focusedConceptId}>
-                {locale === 'tr'
-                  ? 'Odaklanan Tek Kavram'
-                  : 'Single Focused Concept'}
-              </option>
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="saved-review-objective">
-              {locale === 'tr' ? 'İnceleme Hedefi' : 'Review Objective'}
-            </label>
-            <select
-              id="saved-review-objective"
-              data-testid="saved-review-objective-select"
-              className="select"
-              value={objective}
-              onChange={(e) => setObjective(e.target.value as ReviewObjective)}
-            >
-              <option value="fill-missing">
-                {locale === 'tr'
-                  ? 'Eksik Alanları Doldur (Varsayılan)'
-                  : 'Fill Missing Fields (Default)'}
-              </option>
-              <option value="audit-existing">
-                {locale === 'tr'
-                  ? 'Mevcut Alanları Denetle'
-                  : 'Audit Existing Fields'}
-              </option>
-              <option value="comprehensive">
-                {locale === 'tr'
-                  ? 'Kapsamlı İnceleme'
-                  : 'Comprehensive Review'}
-              </option>
-              <option value="assessment-only">
-                {locale === 'tr'
-                  ? 'Yalnızca Uygunluk Değerlendirmesi'
-                  : 'Assessment Only'}
-              </option>
-            </select>
-          </div>
-
-          <div className="field" style={{ minWidth: '180px' }}>
-            <label htmlFor="saved-review-count-input">
-              {locale === 'tr' ? 'Adet Limiti' : 'Exact Count Limit'}
-            </label>
-            <div className="row-inline" style={{ gap: '0.35rem' }}>
-              <input
-                id="saved-review-count-input"
-                data-testid="saved-review-count-input"
-                type="number"
-                min={1}
-                max={Math.max(1, scopeSnapshot.totalEligibleCount)}
-                className="input"
-                style={{ width: '90px' }}
-                disabled={useAllCount}
-                value={useAllCount ? scopeSnapshot.totalEligibleCount : countLimit}
-                onChange={(e) => {
-                  setUseAllCount(false);
-                  setCountLimit(Math.max(1, Number(e.target.value) || 1));
-                }}
-              />
-              <input
-                type="range"
-                aria-label={locale === 'tr' ? 'Adet kaydırıcısı' : 'Count slider'}
-                min={1}
-                max={Math.max(1, scopeSnapshot.totalEligibleCount)}
-                disabled={useAllCount || scopeSnapshot.totalEligibleCount <= 1}
-                value={
-                  useAllCount
-                    ? scopeSnapshot.totalEligibleCount
-                    : Math.min(countLimit, Math.max(1, scopeSnapshot.totalEligibleCount))
-                }
-                onChange={(e) => {
-                  setUseAllCount(false);
-                  setCountLimit(Math.max(1, Number(e.target.value) || 1));
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="row-inline" style={{ gap: '0.25rem', flexWrap: 'wrap' }}>
-            {COUNT_PRESETS.map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className="btn btn-sm"
-                data-testid={`saved-review-preset-${preset}`}
-                aria-pressed={!useAllCount && countLimit === preset}
-                onClick={() => {
-                  setUseAllCount(false);
-                  setCountLimit(preset);
-                }}
-              >
-                {preset}
-              </button>
-            ))}
-            <button
-              type="button"
-              className="btn btn-sm"
-              data-testid="saved-review-preset-all"
-              aria-pressed={useAllCount}
-              onClick={() => setUseAllCount(true)}
-            >
-              {locale === 'tr' ? 'Tümü' : 'All'}
-            </button>
-          </div>
-        </div>
-
-        {/* Requested fields + Exclude already covered + Deep Review */}
-        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
-          {objective !== 'assessment-only' && (
-            <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
-              <span className="small muted">
-                {locale === 'tr' ? 'Alanlar:' : 'Fields:'}
-              </span>
-              {STANDARD_ENRICHMENT_FIELD_KINDS.map((fk) => (
-                <label key={fk} className="row-inline small" style={{ gap: '0.25rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={requestedFields.includes(fk)}
-                    onChange={() => toggleRequestedField(fk)}
-                  />
-                  {FIELD_LABELS[fk][locale]}
-                </label>
-              ))}
-            </div>
-          )}
-
-          <label className="row-inline small" style={{ gap: '0.3rem' }}>
-            <input
-              type="checkbox"
-              data-testid="saved-review-exclude-covered-checkbox"
-              checked={excludeAlreadyCovered}
-              onChange={(e) => setExcludeAlreadyCovered(e.target.checked)}
-            />
-            {locale === 'tr'
-              ? 'Bu hedef için zaten kapsananları hariç tut'
-              : 'Exclude already covered for this objective'}
-          </label>
-
-          <label className="row-inline small" style={{ gap: '0.3rem' }}>
-            <input
-              type="checkbox"
-              checked={deepReview}
-              onChange={(e) => setDeepReview(e.target.checked)}
-            />
-            {locale === 'tr' ? 'Derin İnceleme' : 'Deep Review'}
-          </label>
-        </div>
-
-        <div className="field">
-          <label htmlFor="saved-review-instruction" className="small">
-            {locale === 'tr'
-              ? 'İsteğe bağlı alan/kapsam yönergesi (isteğe dahil edilir)'
-              : 'Optional domain instruction (included in outbound request)'}
-          </label>
-          <input
-            id="saved-review-instruction"
-            type="text"
-            className="input"
-            maxLength={320}
-            value={refinementInstruction}
-            onChange={(e) => setRefinementInstruction(e.target.value)}
-            placeholder={
-              locale === 'tr'
-                ? 'Örn: Periodontoloji ve oral immünoloji terim standartlarını kullan.'
-                : 'e.g., Prefer standard clinical periodontology terminology; abstain when uncertain.'
-            }
-          />
-        </div>
-      </section>
+      <SavedReviewScopeView
+        locale={locale}
+        selectionMode={selectionMode}
+        objective={objective}
+        countLimit={countLimit}
+        useAllCount={useAllCount}
+        requestedFields={requestedFields}
+        excludeAlreadyCovered={excludeAlreadyCovered}
+        deepReview={deepReview}
+        refinementInstruction={refinementInstruction}
+        selectedConceptCount={selectedConceptIds.size}
+        currentPageConceptCount={currentPageConceptIds.length}
+        filteredConceptCount={filteredConceptIds.size}
+        savedTargetsCount={savedTargets.length}
+        focusedConceptId={focusedConceptId}
+        totalEligibleCount={scopeSnapshot.totalEligibleCount}
+        onSelectionModeChange={setSelectionMode}
+        onObjectiveChange={setObjective}
+        onCountLimitChange={setCountLimit}
+        onUseAllCountChange={setUseAllCount}
+        onToggleRequestedField={toggleRequestedField}
+        onExcludeAlreadyCoveredChange={setExcludeAlreadyCovered}
+        onDeepReviewChange={setDeepReview}
+        onRefinementInstructionChange={setRefinementInstruction}
+      />
 
       {/* Section B: Local Deterministic Pre-Analysis & Bounded Provider Queue */}
       <section className="collapsible-drawer stack-sm" aria-label="Execution Controls">
@@ -1793,186 +1611,15 @@ export function SavedLexiconAiReviewPanel({
 
       {/* Section C: Shared AI Review Inbox (Unified Saved Lexicon + Discover) */}
       <section className="stack-sm" data-testid="shared-review-inbox-section">
-        <div className="metrics-strip" data-testid="shared-review-inbox-counts">
-          <div className="metric-chip">
-            <span>{locale === 'tr' ? 'Hazır' : 'Ready'}</span>
-            <strong>{inboxProjection.counts.ready}</strong>
-          </div>
-          <div className="metric-chip">
-            <span>{locale === 'tr' ? 'Sırada/İşleniyor' : 'Queued/Running'}</span>
-            <strong>{inboxProjection.counts.queuedOrRunning}</strong>
-          </div>
-          <div className="metric-chip">
-            <span>{locale === 'tr' ? 'İnsan Onayı Bekliyor' : 'Awaiting Human'}</span>
-            <strong>{inboxProjection.counts.awaitingHuman}</strong>
-          </div>
-          <div className="metric-chip">
-            <span>{locale === 'tr' ? 'AI Tamamlandı' : 'AI Completed'}</span>
-            <strong>{inboxProjection.counts.completed}</strong>
-          </div>
-          <div className="metric-chip">
-            <span>{locale === 'tr' ? 'Başarısız/Kısmi' : 'Failed/Partial'}</span>
-            <strong>{inboxProjection.counts.failedOrPartial}</strong>
-          </div>
-          <div className="metric-chip">
-            <span>{locale === 'tr' ? 'Belirsiz/İptal' : 'Unknown/Cancelled'}</span>
-            <strong>{inboxProjection.counts.unknownOrCancelled}</strong>
-          </div>
-          <div className="metric-chip">
-            <span>{locale === 'tr' ? 'Eski/Güncel Değil' : 'Outdated'}</span>
-            <strong>{inboxProjection.counts.outdated}</strong>
-          </div>
-          <div className="metric-chip">
-            <span>{locale === 'tr' ? 'Kanonik Kaydedildi' : 'Committed'}</span>
-            <strong>{inboxProjection.counts.committed}</strong>
-          </div>
-        </div>
-
-        {/* Orthogonal Inbox Filters */}
-        <div className="toolbar" style={{ flexWrap: 'wrap', gap: '0.5rem', alignItems: 'flex-end' }}>
-          <div className="field">
-            <label htmlFor="inbox-source-filter">{locale === 'tr' ? 'Kaynak' : 'Source'}</label>
-            <select
-              id="inbox-source-filter"
-              data-testid="inbox-source-filter"
-              className="select"
-              value={inboxFilter.sourceKind ?? 'all'}
-              onChange={(e) => {
-                setInboxPage(0);
-                setInboxFilter((f) => ({
-                  ...f,
-                  sourceKind: e.target.value as SharedReviewInboxFilter['sourceKind'],
-                }));
-              }}
-            >
-              <option value="all">{locale === 'tr' ? 'Tümü (Sözlük + Keşfet)' : 'All Sources (Lexicon + Discover)'}</option>
-              <option value="saved-lexicon">{locale === 'tr' ? 'Kayıtlı Sözlük' : 'Saved Lexicon'}</option>
-              <option value="discover-run">{locale === 'tr' ? 'Keşfet (Discover)' : 'Discover Run'}</option>
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="inbox-bucket-filter">{locale === 'tr' ? 'Durum' : 'Queue / Status'}</label>
-            <select
-              id="inbox-bucket-filter"
-              data-testid="inbox-bucket-filter"
-              className="select"
-              value={inboxFilter.queueBucket ?? 'all'}
-              onChange={(e) => {
-                setInboxPage(0);
-                setInboxFilter((f) => ({
-                  ...f,
-                  queueBucket: e.target.value as SharedReviewInboxFilter['queueBucket'],
-                }));
-              }}
-            >
-              <option value="all">{locale === 'tr' ? 'Tüm Durumlar' : 'All Statuses'}</option>
-              <option value="ready">{locale === 'tr' ? 'AI İçin Hazır' : 'Ready for AI'}</option>
-              <option value="queued-running">{locale === 'tr' ? 'Sırada / İşleniyor' : 'Queued / Running'}</option>
-              <option value="awaiting-human">{locale === 'tr' ? 'İnsan İncelemesi Bekliyor' : 'Awaiting Human'}</option>
-              <option value="completed">{locale === 'tr' ? 'AI Tamamlandı' : 'Completed'}</option>
-              <option value="failed-partial">{locale === 'tr' ? 'Başarısız / Kısmi' : 'Failed / Partial'}</option>
-              <option value="unknown-cancelled">{locale === 'tr' ? 'Belirsiz / İptal' : 'Unknown / Cancelled'}</option>
-              <option value="outdated">{locale === 'tr' ? 'Güncel Değil (Outdated)' : 'Outdated'}</option>
-              <option value="result-not-retained">
-                {locale === 'tr' ? 'Sonuç Saklanmadı (Yalnızca Makbuz)' : 'Result Not Retained (Receipt Only)'}
-              </option>
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="inbox-missing-filter">{locale === 'tr' ? 'Eksik Alan' : 'Missing Field'}</label>
-            <select
-              id="inbox-missing-filter"
-              data-testid="inbox-missing-filter"
-              className="select"
-              value={inboxFilter.missingField ?? 'all'}
-              onChange={(e) => {
-                setInboxPage(0);
-                setInboxFilter((f) => ({
-                  ...f,
-                  missingField: e.target.value as SharedReviewInboxFilter['missingField'],
-                }));
-              }}
-            >
-              <option value="all">{locale === 'tr' ? 'Tümü' : 'Any'}</option>
-              <option value="any-missing">{locale === 'tr' ? 'Herhangi bir eksik alan' : 'Any missing field'}</option>
-              {STANDARD_ENRICHMENT_FIELD_KINDS.map((fk) => (
-                <option key={fk} value={fk}>
-                  {FIELD_LABELS[fk][locale]}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="field">
-            <label htmlFor="inbox-flag-filter">{locale === 'tr' ? 'Uygunluk Uyarısı' : 'Suitability Flags'}</label>
-            <select
-              id="inbox-flag-filter"
-              className="select"
-              value={inboxFilter.flagFilter ?? 'all'}
-              onChange={(e) => {
-                setInboxPage(0);
-                setInboxFilter((f) => ({
-                  ...f,
-                  flagFilter: e.target.value as SharedReviewInboxFilter['flagFilter'],
-                }));
-              }}
-            >
-              <option value="all">{locale === 'tr' ? 'Tümü' : 'All'}</option>
-              <option value="flagged-only">{locale === 'tr' ? 'Yalnızca Uyarı İşaretliler' : 'Flagged Only'}</option>
-              <option value="unresolved-flags">{locale === 'tr' ? 'Çözülmemiş Uyarılar' : 'Unresolved Flags'}</option>
-            </select>
-          </div>
-
-          <div className="field field-grow">
-            <label htmlFor="inbox-search-query">{locale === 'tr' ? 'Gelen Kutusunda Ara' : 'Filter Inbox'}</label>
-            <input
-              id="inbox-search-query"
-              type="search"
-              className="input"
-              value={inboxFilter.query ?? ''}
-              onChange={(e) => {
-                setInboxPage(0);
-                setInboxFilter((f) => ({ ...f, query: e.target.value }));
-              }}
-              placeholder={locale === 'tr' ? 'Terim veya kimlik...' : 'Term surface or ID...'}
-            />
-          </div>
-        </div>
-
-        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.6rem' }}>
-          <label className="row-inline small" style={{ gap: '0.25rem' }}>
-            <input
-              type="checkbox"
-              checked={Boolean(inboxFilter.onlyConflicts)}
-              onChange={(e) =>
-                setInboxFilter((f) => ({ ...f, onlyConflicts: e.target.checked }))
-              }
-            />
-            {locale === 'tr' ? `Çakışma/Korunan (${inboxProjection.counts.conflicts})` : `Conflicts/Protected (${inboxProjection.counts.conflicts})`}
-          </label>
-          <label className="row-inline small" style={{ gap: '0.25rem' }}>
-            <input
-              type="checkbox"
-              checked={Boolean(inboxFilter.onlyPartialCoverage)}
-              onChange={(e) =>
-                setInboxFilter((f) => ({ ...f, onlyPartialCoverage: e.target.checked }))
-              }
-            />
-            {locale === 'tr' ? `Eksik Kapsam (${inboxProjection.counts.partialCoverage})` : `Partial Coverage (${inboxProjection.counts.partialCoverage})`}
-          </label>
-          <label className="row-inline small" style={{ gap: '0.25rem' }}>
-            <input
-              type="checkbox"
-              checked={Boolean(inboxFilter.onlyUnappliedApproved)}
-              onChange={(e) =>
-                setInboxFilter((f) => ({ ...f, onlyUnappliedApproved: e.target.checked }))
-              }
-            />
-            {locale === 'tr' ? `Onaylı Uygulanmamış (${inboxProjection.counts.unappliedApproved})` : `Approved Unapplied (${inboxProjection.counts.unappliedApproved})`}
-          </label>
-        </div>
+        <SavedReviewInboxFiltersView
+          locale={locale}
+          counts={inboxProjection.counts}
+          inboxFilter={inboxFilter}
+          onUpdateFilter={(patch, resetPage) => {
+            if (resetPage) setInboxPage(0);
+            setInboxFilter((f) => ({ ...f, ...patch }));
+          }}
+        />
 
         {/* Risk-aware bulk field actions + Canonical Apply CTA */}
         <div
