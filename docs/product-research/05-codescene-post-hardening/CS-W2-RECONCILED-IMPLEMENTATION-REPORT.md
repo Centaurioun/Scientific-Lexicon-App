@@ -228,3 +228,29 @@ The Architect inspected the added E1a/E1b source. E1a contains independently lit
 W1-E1 evidence requirement is satisfied. W2 source publication and exact-source native engineering qualification are complete; targeted Architect source review supports retaining the implementation, with the limited scope and uncompleted independent DAG audit explicitly disclosed. No product correction is indicated by the inspected evidence. Complete one meaningful post-W2 CodeScene comparison against job 8818635, then prepare W3's separately bounded controlled-presentation dispatch using the joint research and actual qualified source. Do not re-run the W2 implementation, change every low-scoring file, or authorize W4 by implication. No product/test changes or fresh local test execution by the Architect in this addendum. G1 zero unconsented egress and DOCX/PDF unqualified, G4 real-data NOT READY, G5 scientific NOT ESTABLISHED, G6 release NOT APPROVED, live provider/Owner acceptance and R4 constraints remain separate and unchanged.
 
 This is a documentation-only qualification record, not a claim that its own subsequent documentation commit has already passed CI.
+
+---
+
+## 9. Architect post-W2 CodeScene comparison — 2026-12-10
+
+Reviewed the Owner-opened dashboard, system health, biomarkers, friction and refactoring-target tabs for [job 8819605](https://codescene.io/projects/88667/jobs/8819605/results), Dec 10 03:06 GMT+3, against the previously recorded post-W1 [job 8818635](https://codescene.io/projects/88667/jobs/8818635/results), Dec 10 01:29. Both dashboards use month scope; the current map shows the same full health/coverage range and zero minimum change filter as the prior map. No analyzer settings changed by the Architect.
+
+| Metric | Pre-W1 (8815675) | Post-W1 (8818635) | Post-W2 (8819605) |
+|---|---:|---:|---:|
+| Rounded average Code Health | 6.2 | 6.4 | 6.5 |
+| Hotspot Code Health | 6.9 | 6.9 | 6.9 |
+| System-map files | 480 | 495 | 522 |
+| Dashboard analyzed LoC | 183378 | 184996 | 187937 |
+| Red code (%) | 22.9 | 20.3 | 16.7 |
+| Yellow code (%) | 56.6 | 59.3 | 62.4 |
+| Green code (%) | 20.4 | 20.4 | 20.9 |
+| Recommended targets | 18 | 18 | 6 |
+| Impacted files | 52 | 52 | 49 |
+| Hotspots / development effort (%) | 1.3 / 10.3 | 1.2 / 10.2 | 1.1 / 10.0 |
+| By-commit file coupling entities | 47 | 49 | 49 |
+
+Latest map precise System Code Health = 6.53. The earlier recorded map displayed 6.4 without more precision; compare the rounded dashboard values consistently. W2 red share fell 3.6 percentage points (17.73% relative), cumulative 6.2 points (27.07% relative); recommended targets decreased 12 (66.67%). Analyzed LoC increased 2941 (1.59%) from post-W1. File count +27 is consistent with 26 new internals and one new unit test. These aggregate changes are not proof of exact cost reductions, causal effects or movement of specific lines between health categories. Exact analyzed source SHA and full analyzer settings are not exposed by the opened tabs; complete per-family module scores and the six recommended target identities are not established. No per-file manual navigation is required for proceeding.
+
+The six biomarker files are unchanged in exact score/size/commits: AiReviewPanel 4.036969521509208 / 2351 / 24; ExtractionWorkspace 4.232990468166825 / 2472 / 38; WritingQaWorkspace 5.001974926168563 / 1139 / 17; LibraryWorkspace 5.844700558297816 / 1240 / 28; locale-catalog 9.6882083290695 / 5721 / 36; localization coverage E2E 10 / 339 / 17. Local opportunities unavailable because architectural components are not configured; PR integration pending first analysis. No inferred runtime cycle from coupling counts.
+
+**Disposition:** retain W1/W2, accept W1-E1 and the exact-source native W2 qualification. No score-based rollback or additional W2 structural work. The remaining observed UI hotspots support the already planned W3 controlled presentation scope, not an expansion to all low-scoring files. Retain the M01–M06 AiReviewPanel boundary and hold GlobalSearchProvider's navigation/debounce/async state ownership. W3 dispatch is separately bounded. CodeScene is decision support, not an engineering or release gate. No fresh tests, product changes, full import-graph proof or CodeScene configuration changes were performed by the Architect in this comparison.
