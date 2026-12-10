@@ -138,3 +138,49 @@ Created one additive Playwright spec (`234` physical lines, `4` mounted test cas
 
 - **Scientific, Privacy & Release Gates Unchanged:** G1 zero unconsented egress preserved and DOCX/PDF unqualified; G4 real-data NOT READY; G5 scientific NOT ESTABLISHED; G6 release NOT APPROVED.
 - **Next Gate:** Owner sync to `main`, exact-head native GitHub CI qualification (`npm ci`, `4/4` dependency gate, `140` unit suites / `752` unit tests, `npm run build`, `2/2` performance benchmarks, `123` existing + `1` new W3 mounted Chromium E2E specs, `0` audit vulnerabilities), and Architect post-W3 CodeScene comparison. **STOP before W4.**
+
+---
+
+## 8. Architect native qualification and bounded source disposition — 2026-12-10
+
+**Qualified product:** `48fb539ef0794e21f2721571f52dc2f10bd620b7`, tree `65e330e983c4dd5cad92a2d72e60c8d70133bab3`. Original Studio delivery report above is preserved as contemporaneous evidence.
+
+### 8.1 Native verification
+
+[Workflow #154](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48548429280), attempt 1, job 149158650911, started 2026-12-10 12:42:46 UTC and completed 12:54:24 UTC (15:54:24 Istanbul). Exact checkout confirmed at 12:42:56 UTC; workflow and job SUCCESS.
+
+| Native check | Verified result |
+|---|---|
+| Canonical lock / npm ci / dependency gate | PASS / PASS / 4 of 4 |
+| TypeScript / production build | PASS |
+| Unit suite | 140/140 files, 752/752 cases |
+| W1 / W2 characterization | 7/7 and 9/9 |
+| Browser performance | 2/2 (9.0 seconds) |
+| Full locked Chromium E2E | 127/127 (9.6 minutes) |
+| New W3 mounted parity | 4/4 (3.4, 2.1, 5.4, 3.5 seconds) |
+| Real Chromium IDB/Web Locks closure | 5/5 |
+| npm audit / final lock and source integrity | 0 vulnerabilities / PASS |
+
+W1-N1 Lexicon PD substring case passed in 4.0 seconds; stale/denied-storage case in 4.2 seconds. No root-cause resolution is claimed for the earlier intermittent failure. Native success supersedes the pending locked-browser and dependency-gate items in the Studio report for this exact product.
+
+[Evidence artifact 16408128708](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48548429280/artifacts/16408128708), 25,147,176 bytes, SHA-256 `6d5757ea0ef2882ebc88e5811b3999067f993f9ca55520933ebb08d23569293a`, expires 2026-12-24 12:54:17 UTC. Published artifact metadata and upload log agree; ZIP bytes not independently downloaded or hashed.
+
+### 8.2 Source review
+
+Compared dispatch `89a003fa387cc80ce97a5e934312118f513a7262` to exact qualified product. 31 changed paths: eight original parent files, 21 authorized internal controlled views, one additive E2E spec, and this report. No out-of-scope production/test/dependency/config/lock/generated file changes. W1/W2 production, M01–M06, LibraryWorkspace, GlobalSearchProvider, AiReviewPanel and other HOLD owners unchanged in the published diff. The Studio local frozen-file counters (58/60/62 at different reporting points) are not a consistent single inventory count; the actual pinned Git diff is the source-preservation evidence, not an independently rerun SHA-256 script.
+
+Architect text comparisons of all eight exported parent function prefixes through their top-level render return confirm identical text after the two documented COUNT_PRESETS relocations (imports outside compared prefixes). All 21 new view source texts were retrieved and screened for direct hook calls, parent imports and common direct network/storage/timer/browser side-effect call patterns. None detected. This supports the stated controlled-view boundary; it is not an exhaustive AST/transitive side-effect proof. Physical accounting independently matches 18,660 → 15,875 parent lines (nine candidates including held LibraryWorkspace), 4,025 new view lines, 19,900 total family lines (+1,240, +6.65%). Predominantly decomposition and relocation, not verified cross-owner deduplication. HOLD dispositions retained.
+
+### 8.3 Mounted coverage precision and residual evidence
+
+The new spec contains four test **cases**, not one case. Native count is 123 previous cases + 4 new = 127. The Studio report's references to 123 or 124 spec files are not accurate case accounting. Local HTTP check lists seven routes, not all nine; native browser suite is the authoritative mounted qualification.
+
+All four new cases actually passed on locked Chromium. Source inspection nevertheless identifies assertions narrower than some descriptive test names/report prose: Discover preserves occurrence count/layout and checks off-origin requests after navigation, but does not independently count re-analysis calls or assert stable run ID or selected-candidate identity; staging verifies immutable original after an explicit working save and disabled promotion controls, but does not fully assert pre-save isolation, pagination/cross-page selection or receipt/diff visibility; enrichment and Saved Review exercise selection, consent, comparison count and filter/apply gates but not every comparison action; Phrasebank/Studio checks search/folded count, tab/locale stability, result panel visibility and disabled advisory request, not every contextual result, outbound selection or completed advisory result. No pre-refactor locked-browser execution was performed. Existing 123 regression cases include the relevant prior scientific, consent, mounted and IDB guards.
+
+**W3-E1 — residual test-evidence precision:** accept the bounded W3 source/observed native evidence and preserve these limitations rather than claiming universal presentation equivalence. The added cases do not completely discharge every broader assertion named in the dispatch. No product defect is established by these gaps. Under the delegated engineering decision, retain this as targeted test debt (not a new structural refactoring wave or a reason to rerun the same suite); require independently pinned missing assertions before later changes that depend on those specific behaviors. No existing test was weakened. The Architect did not execute a fresh local build/test or independently open a live mounted application in this review.
+
+### 8.4 Decision
+
+W3 source publication and exact-source native engineering qualification COMPLETE. Bounded Architect source and test review accepted with W3-E1 and W1-N1 retained explicitly. Next: one meaningful post-W3 CodeScene comparison against job 8819605, then assess the conditional W4 candidates against actual runtime evidence and already shared helpers. W4 is not an obligation to edit eight files; HOLD remains valid when evidence is insufficient. No automatic product changes, score-driven rollback, or release authorization. G1/G4/G5/G6, R4 and live-provider/Owner boundaries remain unchanged.
+
+This addendum is documentation only; it makes no qualification claim for its own subsequent commit.
