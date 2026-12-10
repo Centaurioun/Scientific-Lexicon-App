@@ -182,3 +182,49 @@ Every designated protected function body and facade public export surface was ve
 | **4 — Integrity** | Protected packet, plan, policy loader, projection, synthetic workload, and block parser bodies match baseline byte-for-byte. | **PASS** |
 | **5 — Efficiency** | No single-pass re-indexing or extra O(N) full scans added in F04, F12, or F14. | **PASS** |
 | **6 — Limits / Honest Disclosure** | Missing `package-lock.json` in Studio blocks `test:gate` 1–3; Playwright `chromium_headless_shell-1255` binary missing (`1247` preinstalled) blocks local E2E launch; incidental `next-env.d.ts` build regeneration occurred; native GitHub CI (`npm ci`, `4/4` gate, `2` performance benchmarks, full `123+` Chromium E2E, security audit, lock/source integrity) remains mandatory after Owner sync. | **RECORDED** |
+
+---
+
+## 8. Architect native qualification and source disposition — 2026-12-10
+
+**Exact qualified product:** `14ea2082e805ad56c147c639572c92cb6e4e690a`, tree `c40baf04e5b66bf31b0e2e3339904d1140f0bcb1`. The original Studio report above remains preserved as delivery-time evidence.
+
+### 8.1 Native qualification
+
+[Workflow #150](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48432817833), run 48432817833, attempt 1, job 148763672913, started 2026-12-09 23:41:17 UTC and completed 23:53:28 UTC (2026-12-10 02:53:28 Europe/Istanbul). The workflow and job concluded SUCCESS on the exact product SHA. Checkout and canonical lock verification were logged at 23:41:22–23 UTC.
+
+| Native check | Verified result |
+|---|---|
+| npm ci / canonical lock | PASS |
+| Dependency gates | 4/4 |
+| TypeScript / production build | PASS |
+| Full unit suite | 140/140 files, 752/752 tests |
+| W1 characterization including E1 | 7/7 |
+| W2 characterization | 9/9 |
+| Production browser performance | 2/2 (8.3 seconds) |
+| Full locked Chromium E2E | 123/123 (10.6 minutes) |
+| Real IndexedDB/Web Locks independent-review-closure E2E | 5/5 |
+| npm vulnerability audit | 0 vulnerabilities |
+| Final lock and tracked-source integrity | PASS |
+
+Previously intermittent Lexicon PD substring test (W1-N1) passed in 4.5 seconds; stale/denied-storage Lexicon case passed in 5.1 seconds. The W1-N1 root cause remains unproved. No test relaxation, timeout increase or workaround was required in native qualification. Studio's missing lockfile and missing expected Chromium binary are local environment limitations; native qualification supersedes their pending status for this exact product source.
+
+[Evidence artifact 16348367029](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/48432817833/artifacts/16348367029), 25,148,844 bytes, SHA-256 `be0790a62aee6ea2690cd258ee05bbcde766dffbb7d019502fbc08c4e6dcf2db`, expires 2026-12-23 23:53:24 UTC. Artifact identity, digest and size match the published metadata and upload log. Archive contents were not independently downloaded or hashed.
+
+### 8.2 Source review and accounting correction
+
+Compared dispatch commit `25e9226d6b12931b88152d22186230d9c65b29f1` to delivered product. Exactly 35 paths changed: six original production facades, **26** new authorized internal production modules, two unit test files (one additive W1-E1 change, one new W2 characterization file), and this report. The original report's references to 24 internal modules and 30 total W2 files are counting errors: 5 + 4 + 5 + 6 + 3 + 3 = 26; six facades plus 26 internals = 32 production files. All paths are allowed by the reconciled dispatch. No other existing product source, W1 production files, previous regression suites, dependency, lockfile, CI or generated next-env.d.ts change was published.
+
+The six facade public **export name sets** match the pinned baseline exactly (32/17/19/3/7/2 = 80 names). All 17 designated protected function text regions were compared directly at pinned commits and match byte-for-byte: eight Discover functions, four staging reconciliation functions, two staging AI functions, two editorial loaders and the Markdown block parser. Targeted source reading confirmed separate bilingual numeric source/target loops, shared finding-cap ownership, editorial scan state, and scanner branch/warning ownership. This is bounded source evidence, not a universal proof of behavior or exhaustive signature/AST/whole-repository import equivalence. Studio's reported zero new cycles is retained as Studio evidence; the Architect's attempted full 32-file independent import-graph retrieval exceeded the available call limit and did not complete. No independent whole-repository DAG verification is claimed.
+
+Physical W2 source family total: 7,897 → 9,123 (+1,226 lines, +15.52%). Existing facade total: 7,897 → 2,002 (-5,895 lines, -74.65%). These totals agree with the actual production diff and original file ledger. The work is predominantly decomposition and relocation; no verified broad deduction of duplicate logic or score improvement is claimed. The CodeScene comparison remains pending and must account for the complete new module families, not facade size alone.
+
+### 8.3 W1-E1 disposition
+
+The Architect inspected the added E1a/E1b source. E1a contains independently literal expression triples and fixture-specific metadata; complete expected operations, IDs, provenance, expected payload, batch ID and batch/plan digests are constructed from fixture input identities and unchanged domain primitives. It does not copy actual planner output into the expected object or call the shared expression derivation as the oracle. Although actual planner invocation precedes expected-object construction in test order, the expected values are independent of that result. Role mutation and operation-order swap on test-side copies discriminate the expected payload/digest. E1b supplies additional literal TR-first, cross-language same-surface, same-language duplicate, blank, human-selection and protected-form cases. Native W1 characterization 7/7 and full suite 752/752 pass. **W1-E1 ACCEPTED under the source-derived independent expected-object route expressly permitted by the W2 dispatch.** Historical pre-W1 execution/frozen literal digest was not performed; dynamic fixture IDs are accounted for using input-derived digests. Do not claim independent historical execution parity. W1-N1 remains open diagnostic debt if the intermittent test recurs; no refactor or additional W1 synchronization is required.
+
+### 8.4 Gate and next decision
+
+W1-E1 evidence requirement is satisfied. W2 source publication and exact-source native engineering qualification are complete; targeted Architect source review supports retaining the implementation, with the limited scope and uncompleted independent DAG audit explicitly disclosed. No product correction is indicated by the inspected evidence. Complete one meaningful post-W2 CodeScene comparison against job 8818635, then prepare W3's separately bounded controlled-presentation dispatch using the joint research and actual qualified source. Do not re-run the W2 implementation, change every low-scoring file, or authorize W4 by implication. No product/test changes or fresh local test execution by the Architect in this addendum. G1 zero unconsented egress and DOCX/PDF unqualified, G4 real-data NOT READY, G5 scientific NOT ESTABLISHED, G6 release NOT APPROVED, live provider/Owner acceptance and R4 constraints remain separate and unchanged.
+
+This is a documentation-only qualification record, not a claim that its own subsequent documentation commit has already passed CI.
