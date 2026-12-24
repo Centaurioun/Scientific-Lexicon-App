@@ -4,7 +4,7 @@
 
 - [G2 bounded acceptance](qualification/G2-ACCEPTANCE.md) — current S0 decision and limits.
 - [Application starter qualification](qualification/APP-STARTER-QUALIFICATION.md) — added packages, lock graph and verification.
-- [Strict `'en'` tag matching baseline & curation guidance](decisions/STRICT-EN-TAG-MATCHING-QA-ENRICHMENT.md) — documented trade-offs, `'en'`-only tagging workaround, library audit procedure, and Option 1 re-trigger thresholds for Writing QA, bilingual QA, and enrichment planning.
+- [Strict `'en'` tag matching baseline evidence](decisions/STRICT-EN-TAG-MATCHING-QA-ENRICHMENT.md) — baseline evidence only (no owner sign-off; do not merge as final behavior alongside `#37`/`#49`) documenting strict-`'en'` behavior in Writing QA, bilingual QA, and enrichment planning.
 - [WP01 — Complete Core Application](WP01_COMPLETE_CORE_APPLICATION.md) — consolidated S1a/S1b/S1c package with all 15 tasks.
 - [Approved context index](approved/README.md) — authoritative specifications copied from Scientific-Lexicon-Lab commit `438da22aedcaa0eb51a8f5b49d249a0dd1d65c3a`.
 - [Master Design owner approval record](decisions/MASTER-DESIGN-APPROVAL.md), [S1 plan index](superpowers/plans/README.md), and [S1 writing-plan review](evaluation/S1-WRITING-PLANS-REVIEW.md) provide planning provenance. The current WP01 authorization clarification supersedes their historical “pending approval” statements for this bounded work package.
