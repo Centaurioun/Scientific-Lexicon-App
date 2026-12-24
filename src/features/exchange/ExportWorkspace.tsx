@@ -58,6 +58,7 @@ export function ExportWorkspace() {
   const [sort, setSort] = useState<ExportSort>('alphabetical');
   const [language, setLanguage] = useState<ExportLanguageFilter>('all');
   const [includeKnown, setIncludeKnown] = useState(true);
+  const [includeInactive, setIncludeInactive] = useState(false);
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
 
   const mountedRef = useRef(true);
@@ -157,8 +158,9 @@ export function ExportWorkspace() {
       sort,
       language,
       includeKnown,
+      includeInactive,
     });
-  }, [snapshot, sessionRun, scope, sort, language, includeKnown]);
+  }, [snapshot, sessionRun, scope, sort, language, includeKnown, includeInactive]);
 
   const formattedPreview = useMemo(() => formatExport(rows, format), [rows, format]);
 
@@ -346,6 +348,25 @@ export function ExportWorkspace() {
                 </select>
               </div>
             </div>
+
+            {scope !== 'current-run' && (
+              <label className="checkbox-row">
+                <input
+                  id="export-include-inactive"
+                  data-testid="export-include-inactive"
+                  type="checkbox"
+                  checked={includeInactive}
+                  onChange={(event) => setIncludeInactive(event.target.checked)}
+                />
+                <span>{t('data.includeInactive')}</span>
+              </label>
+            )}
+
+            {scope !== 'current-run' && includeInactive && (
+              <div className="banner banner-warning" role="status" data-testid="export-inactive-warning">
+                {t('data.inactiveWarning')}
+              </div>
+            )}
 
             {scope === 'current-run' && (
               <label className="checkbox-row">
