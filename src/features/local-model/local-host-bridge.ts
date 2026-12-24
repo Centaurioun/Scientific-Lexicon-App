@@ -7,6 +7,8 @@ import type {
   LocalDiskInstallSourceKind,
   LocalHostAssetFetchResult,
   LocalHostBridgeStatus,
+  LocalHostManagedInstallProgress,
+  LocalHostProgressStreamOptions,
 } from './local-model-types';
 
 export type LocalBridgeFetchFn = (
@@ -25,6 +27,134 @@ function isValidDiskSourceKind(value: unknown): value is LocalDiskInstallSourceK
     value === 'portable-home-local-dir' ||
     value === 'managed-local-dir'
   );
+}
+
+const VALID_MANAGED_INSTALL_STATUSES = new Set<
+  LocalHostManagedInstallProgress['status']
+>([
+  'idle',
+  'downloading',
+  'validating',
+  'installed',
+  'repair-required',
+  'cancelled',
+  'error',
+]);
+
+const MAX_SSE_FRAME_BUFFER_CHARS = 262_144 as const;
+
+function parseNonNegativeSafeInt(value: unknown): number | null {
+  if (
+    typeof value !== 'number' ||
+    !Number.isFinite(value) ||
+    !Number.isSafeInteger(value) ||
+    value < 0
+  ) {
+    return null;
+  }
+  return value;
+}
+
+function parseOptionalNullableString(
+  value: unknown,
+): { readonly ok: true; readonly value: string | null } | { readonly ok: false } {
+  if (value === undefined || value === null) {
+    return { ok: true, value: null };
+  }
+  if (typeof value === 'string') {
+    return { ok: true, value };
+  }
+  return { ok: false };
+}
+
+function parseStringArray(value: unknown): readonly string[] | null {
+  if (!Array.isArray(value)) return null;
+  const result: string[] = [];
+  for (const item of value) {
+    if (typeof item !== 'string') return null;
+    result.push(item);
+  }
+  return result;
+}
+
+export function parseManagedInstallProgress(
+  raw: unknown,
+): LocalHostManagedInstallProgress | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const rawStatus = obj.status;
+  if (
+    typeof rawStatus !== 'string' ||
+    !VALID_MANAGED_INSTALL_STATUSES.has(
+      rawStatus as LocalHostManagedInstallProgress['status'],
+    )
+  ) {
+    return null;
+  }
+
+  const downloadedBytes = parseNonNegativeSafeInt(obj.downloadedBytes);
+  const verifiedBytes = parseNonNegativeSafeInt(obj.verifiedBytes);
+  if (downloadedBytes === null || verifiedBytes === null) {
+    return null;
+  }
+
+  if (obj.totalBytesRequired !== undefined) {
+    const totalBytesRequired = parseNonNegativeSafeInt(obj.totalBytesRequired);
+    if (totalBytesRequired === null || verifiedBytes > totalBytesRequired) {
+      return null;
+    }
+  }
+
+  const verifiedFiles = parseStringArray(obj.verifiedFiles);
+  const missingOrInvalidFiles = parseStringArray(obj.missingOrInvalidFiles);
+  if (verifiedFiles === null || missingOrInvalidFiles === null) {
+    return null;
+  }
+
+  const currentFilePath = parseOptionalNullableString(obj.currentFilePath);
+  const errorCode = parseOptionalNullableString(obj.errorCode);
+  const errorMessage = parseOptionalNullableString(obj.errorMessage);
+  if (!currentFilePath.ok || !errorCode.ok || !errorMessage.ok) {
+    return null;
+  }
+
+  return {
+    status: rawStatus as LocalHostManagedInstallProgress['status'],
+    currentFilePath: currentFilePath.value,
+    downloadedBytes,
+    verifiedBytes,
+    verifiedFiles,
+    missingOrInvalidFiles,
+    errorCode: errorCode.value,
+    errorMessage: errorMessage.value,
+  };
+}
+
+type SseFrameParseResult =
+  | { readonly kind: 'ignore' }
+  | {
+      readonly kind: 'progress';
+      readonly progress: LocalHostManagedInstallProgress;
+    }
+  | { readonly kind: 'malformed' };
+
+function parseSseDataFrame(rawFrame: string): SseFrameParseResult {
+  const dataLines: string[] = [];
+  for (const line of rawFrame.split('\n')) {
+    if (!line || line.startsWith(':')) continue;
+    if (line.startsWith('data:')) {
+      const value = line.slice(5);
+      dataLines.push(value.startsWith(' ') ? value.slice(1) : value);
+    }
+  }
+  if (dataLines.length === 0) return { kind: 'ignore' };
+  try {
+    const parsed = JSON.parse(dataLines.join('\n')) as unknown;
+    const progress = parseManagedInstallProgress(parsed);
+    return progress ? { kind: 'progress', progress } : { kind: 'malformed' };
+  } catch {
+    return { kind: 'malformed' };
+  }
 }
 
 function parseHostStatusPayload(raw: unknown): LocalHostBridgeStatus | null {
@@ -49,17 +179,35 @@ function parseHostStatusPayload(raw: unknown): LocalHostBridgeStatus | null {
       ? (report.activeSource as Record<string, unknown>)
       : null;
 
-  const activeSource =
+  const activeVerifiedBytes =
     rawActive && isValidDiskSourceKind(rawActive.kind)
+      ? parseNonNegativeSafeInt(rawActive.verifiedBytes)
+      : null;
+  const activeTotalBytes =
+    rawActive && isValidDiskSourceKind(rawActive.kind)
+      ? parseNonNegativeSafeInt(rawActive.totalBytesRequired)
+      : null;
+  const activeVerifiedFiles =
+    rawActive && isValidDiskSourceKind(rawActive.kind)
+      ? parseStringArray(rawActive.verifiedFiles)
+      : null;
+
+  const activeSource =
+    rawActive &&
+    isValidDiskSourceKind(rawActive.kind) &&
+    activeVerifiedBytes !== null &&
+    activeTotalBytes !== null &&
+    activeVerifiedFiles !== null
       ? {
           kind: rawActive.kind,
-          label: String(rawActive.label ?? 'Existing local model'),
+          label:
+            typeof rawActive.label === 'string'
+              ? rawActive.label
+              : 'Existing local model',
           readOnly: Boolean(rawActive.readOnly),
-          verifiedFiles: Array.isArray(rawActive.verifiedFiles)
-            ? rawActive.verifiedFiles.map(String)
-            : [],
-          verifiedBytes: Number(rawActive.verifiedBytes ?? 0),
-          totalBytesRequired: Number(rawActive.totalBytesRequired ?? 0),
+          verifiedFiles: activeVerifiedFiles,
+          verifiedBytes: activeVerifiedBytes,
+          totalBytesRequired: activeTotalBytes,
         }
       : null;
 
@@ -68,58 +216,39 @@ function parseHostStatusPayload(raw: unknown): LocalHostBridgeStatus | null {
       ? (report.managedSource as Record<string, unknown>)
       : null;
 
-  const managedSource = rawManaged
-    ? {
-        exists: Boolean(rawManaged.exists),
-        complete: Boolean(rawManaged.complete),
-        verifiedFiles: Array.isArray(rawManaged.verifiedFiles)
-          ? rawManaged.verifiedFiles.map(String)
-          : [],
-        missingOrInvalidFiles: Array.isArray(rawManaged.missingOrInvalidFiles)
-          ? rawManaged.missingOrInvalidFiles.map(String)
-          : [],
-        verifiedBytes: Number(rawManaged.verifiedBytes ?? 0),
-        errorCode:
-          typeof rawManaged.errorCode === 'string' ? rawManaged.errorCode : null,
-        errorMessage:
-          typeof rawManaged.errorMessage === 'string'
-            ? rawManaged.errorMessage
-            : null,
-      }
+  const managedVerifiedBytes = rawManaged
+    ? parseNonNegativeSafeInt(rawManaged.verifiedBytes)
+    : null;
+  const managedVerifiedFiles = rawManaged
+    ? parseStringArray(rawManaged.verifiedFiles)
+    : null;
+  const managedMissingFiles = rawManaged
+    ? parseStringArray(rawManaged.missingOrInvalidFiles)
     : null;
 
-  const rawManagedInstall =
-    obj.managedInstall && typeof obj.managedInstall === 'object'
-      ? (obj.managedInstall as Record<string, unknown>)
+  const managedSource =
+    rawManaged &&
+    managedVerifiedBytes !== null &&
+    managedVerifiedFiles !== null &&
+    managedMissingFiles !== null
+      ? {
+          exists: Boolean(rawManaged.exists),
+          complete: Boolean(rawManaged.complete),
+          verifiedFiles: managedVerifiedFiles,
+          missingOrInvalidFiles: managedMissingFiles,
+          verifiedBytes: managedVerifiedBytes,
+          errorCode:
+            typeof rawManaged.errorCode === 'string'
+              ? rawManaged.errorCode
+              : null,
+          errorMessage:
+            typeof rawManaged.errorMessage === 'string'
+              ? rawManaged.errorMessage
+              : null,
+        }
       : null;
 
-  const managedInstall = rawManagedInstall
-    ? {
-        status: (rawManagedInstall.status ?? 'idle') as NonNullable<
-          LocalHostBridgeStatus['managedInstall']
-        >['status'],
-        currentFilePath:
-          typeof rawManagedInstall.currentFilePath === 'string'
-            ? rawManagedInstall.currentFilePath
-            : null,
-        downloadedBytes: Number(rawManagedInstall.downloadedBytes ?? 0),
-        verifiedBytes: Number(rawManagedInstall.verifiedBytes ?? 0),
-        verifiedFiles: Array.isArray(rawManagedInstall.verifiedFiles)
-          ? rawManagedInstall.verifiedFiles.map(String)
-          : [],
-        missingOrInvalidFiles: Array.isArray(rawManagedInstall.missingOrInvalidFiles)
-          ? rawManagedInstall.missingOrInvalidFiles.map(String)
-          : [],
-        errorCode:
-          typeof rawManagedInstall.errorCode === 'string'
-            ? rawManagedInstall.errorCode
-            : null,
-        errorMessage:
-          typeof rawManagedInstall.errorMessage === 'string'
-            ? rawManagedInstall.errorMessage
-            : null,
-      }
-    : null;
+  const managedInstall = parseManagedInstallProgress(obj.managedInstall);
 
   return {
     loopbackHostEnabled: true,
@@ -264,6 +393,137 @@ export function createFetchLocalHostBridge(options?: {
       } catch {
         return null;
       }
+    },
+
+    subscribeManagedProgress(
+      streamOptions: LocalHostProgressStreamOptions,
+    ): () => void {
+      if (!isLoopback()) {
+        return () => {};
+      }
+
+      const controller = new AbortController();
+      const externalSignal = streamOptions.signal;
+      const onExternalAbort = () => {
+        controller.abort(externalSignal?.reason ?? 'ABORTED');
+      };
+
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort(externalSignal.reason ?? 'ABORTED');
+          return () => {};
+        }
+        externalSignal.addEventListener('abort', onExternalAbort, {
+          once: true,
+        });
+      }
+
+      const cleanupExternalSignal = () => {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+      };
+
+      void (async () => {
+        let reportedError = false;
+        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+        try {
+          const res = await getFetch()('/api/local-model/progress', {
+            method: 'GET',
+            credentials: 'same-origin',
+            redirect: 'error',
+            cache: 'no-store',
+            signal: controller.signal,
+            headers: {
+              accept: 'text/event-stream',
+              [LOCAL_MODEL_CUSTOM_HEADER]: LOCAL_MODEL_CUSTOM_HEADER_VALUE,
+            },
+          });
+
+          if (!res.ok) {
+            throw new Error(
+              `Local model progress stream rejected (HTTP ${res.status}).`,
+            );
+          }
+
+          if (!res.body || typeof res.body.getReader !== 'function') {
+            throw new Error(
+              'Local model progress stream response does not expose a readable stream.',
+            );
+          }
+
+          reader = res.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+
+          const flushFrames = (finalFlush: boolean) => {
+            const normalized = buffer.replace(/\r\n/g, '\n');
+            const parts = normalized.split('\n\n');
+            buffer = finalFlush ? '' : (parts.pop() ?? '');
+            if (!finalFlush && buffer.length > MAX_SSE_FRAME_BUFFER_CHARS) {
+              throw new Error(
+                'Local model progress SSE frame exceeded maximum buffer size.',
+              );
+            }
+            for (const frame of parts) {
+              if (controller.signal.aborted) return;
+              const parsedFrame = parseSseDataFrame(frame);
+              if (parsedFrame.kind === 'malformed') {
+                throw new Error(
+                  'Malformed local model progress SSE payload.',
+                );
+              }
+              if (parsedFrame.kind === 'progress') {
+                streamOptions.onProgress(parsedFrame.progress);
+              }
+            }
+          };
+
+          while (!controller.signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done) {
+              buffer += decoder.decode();
+              flushFrames(true);
+              break;
+            }
+            if (!value || value.byteLength === 0) continue;
+            buffer += decoder.decode(value, { stream: true });
+            flushFrames(false);
+          }
+        } catch (err) {
+          if (!controller.signal.aborted) {
+            reportedError = true;
+            streamOptions.onError?.(
+              err instanceof Error
+                ? err
+                : new Error('Local model progress stream disconnected.'),
+            );
+          }
+        } finally {
+          if (reader) {
+            try {
+              if (controller.signal.aborted || reportedError) {
+                await reader
+                  .cancel(
+                    controller.signal.aborted ? 'UNSUBSCRIBED' : 'STREAM_ERROR',
+                  )
+                  .catch(() => {});
+              }
+            } finally {
+              reader.releaseLock();
+            }
+          }
+          cleanupExternalSignal();
+          if (!controller.signal.aborted && !reportedError) {
+            streamOptions.onClose?.();
+          }
+        }
+      })();
+
+      return () => {
+        if (!controller.signal.aborted) {
+          controller.abort('UNSUBSCRIBED');
+        }
+        cleanupExternalSignal();
+      };
     },
   };
 }
