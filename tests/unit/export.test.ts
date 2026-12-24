@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { formatExport, selectExportRows, type ExportSelection } from '@/application/exchange';
+import {
+  formatExport,
+  selectExportRows,
+  summarizeInactiveExportRecords,
+  type ExportSelection,
+} from '@/application/exchange';
 import type { ExtractionRun } from '@/domain/extraction';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
@@ -151,5 +156,248 @@ describe('deterministic presentation exports (C1)', () => {
       includeKnown: false,
     });
     expect(unknownOnly.map((r) => r.text)).toEqual(['PD', 'newterm']);
+    expect(unknownOnly.every((r) => r.language === 'undetermined')).toBe(true);
+  });
+
+  it('resolves unknown and multi-expression current-run occurrences to undetermined instead of fabricating en', () => {
+    const bilingualSnapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 4,
+      concepts: [
+        conceptFixture('c-tr', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-en', { createdAt: TS, updatedAt: TS }),
+      ],
+      expressions: [
+        expressionFixture('e-tr', 'c-tr', 'periodontal bağ', {
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-en', 'c-en', 'periodontal ligament', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      provenance: [
+        provenanceFixture('p-tr', 'e-tr', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-en', 'e-en', { kind: 'manual', createdAt: TS }),
+      ],
+    };
+
+    const run: ExtractionRun = {
+      id: 'run-tr-unknown',
+      text: 'periodontal bağ, yeni terim ve çapraz aday',
+      algorithmVersion: 's1-grammar-1+s1-boundary-v1',
+      libraryRevision: 4,
+      occurrences: [
+        {
+          id: 'occ:0:15',
+          start: 0,
+          end: 15,
+          surface: 'periodontal bağ',
+          expressionIds: ['e-tr'],
+          conceptIds: ['c-tr'],
+          state: 'known-form',
+          resolvedConceptId: 'c-tr',
+        },
+        {
+          id: 'occ:17:27',
+          start: 17,
+          end: 27,
+          surface: 'yeni terim',
+          expressionIds: [],
+          conceptIds: [],
+          state: 'new-candidate',
+          resolvedConceptId: null,
+        },
+        {
+          id: 'occ:31:42',
+          start: 31,
+          end: 42,
+          surface: 'çapraz aday',
+          expressionIds: ['e-tr', 'e-en'],
+          conceptIds: ['c-tr', 'c-en'],
+          state: 'ambiguous',
+          resolvedConceptId: null,
+        },
+      ],
+    };
+
+    const allRows = selectExportRows(bilingualSnapshot, run, {
+      scope: 'current-run',
+      sort: 'alphabetical',
+      language: 'all',
+      includeKnown: true,
+    });
+    expect(allRows).toHaveLength(3);
+    expect(allRows.find((r) => r.text === 'periodontal bağ')?.language).toBe('tr');
+    expect(allRows.find((r) => r.text === 'yeni terim')?.language).toBe('undetermined');
+    expect(allRows.find((r) => r.text === 'çapraz aday')?.language).toBe('undetermined');
+
+    // Unknown and multi-expression occurrences must not be mislabeled or included under language='en'
+    const enRows = selectExportRows(bilingualSnapshot, run, {
+      scope: 'current-run',
+      sort: 'alphabetical',
+      language: 'en',
+      includeKnown: true,
+    });
+    expect(enRows).toEqual([]);
+
+    const trRows = selectExportRows(bilingualSnapshot, run, {
+      scope: 'current-run',
+      sort: 'alphabetical',
+      language: 'tr',
+      includeKnown: true,
+    });
+    expect(trRows.map((r) => r.text)).toEqual(['periodontal bağ']);
+  });
+
+  it('summarizes archived, merged, and deprecated records included in the current export preview', () => {
+    const activeOnlySummary = summarizeInactiveExportRecords(snapshot, null, {
+      scope: 'library-expressions',
+      sort: 'alphabetical',
+      language: 'all',
+      includeKnown: true,
+    });
+    expect(activeOnlySummary).toEqual({
+      inactiveRowCount: 0,
+      inactiveConceptCount: 0,
+      inactiveExpressionCount: 0,
+    });
+
+    const mixedSnapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 5,
+      concepts: [
+        conceptFixture('c-active', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-archived', { lifecycleStatus: 'archived', createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-merged', {
+          lifecycleStatus: 'merged',
+          mergedIntoConceptId: 'c-active',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      expressions: [
+        expressionFixture('e-active-en', 'c-active', 'osteoblast', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-deprecated-tr', 'c-active', 'eski terim', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'historical',
+          lifecycleStatus: 'deprecated',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-archived-en', 'c-archived', 'retired term', {
+          language: { kind: 'language', tag: 'en' },
+          lifecycleStatus: 'archived',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-merged-en', 'c-merged', 'merged synonym', {
+          language: { kind: 'language', tag: 'en' },
+          lifecycleStatus: 'archived',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      provenance: [
+        provenanceFixture('p1', 'e-active-en', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p2', 'e-deprecated-tr', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p3', 'e-archived-en', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p4', 'e-merged-en', { kind: 'manual', createdAt: TS }),
+      ],
+    };
+
+    expect(
+      summarizeInactiveExportRecords(mixedSnapshot, null, {
+        scope: 'library-expressions',
+        sort: 'alphabetical',
+        language: 'all',
+        includeKnown: true,
+      }),
+    ).toEqual({
+      inactiveRowCount: 3,
+      inactiveConceptCount: 2,
+      inactiveExpressionCount: 3,
+    });
+
+    // Filtering to Turkish only includes the deprecated Turkish expression
+    expect(
+      summarizeInactiveExportRecords(mixedSnapshot, null, {
+        scope: 'library-expressions',
+        sort: 'alphabetical',
+        language: 'tr',
+        includeKnown: true,
+      }),
+    ).toEqual({
+      inactiveRowCount: 1,
+      inactiveConceptCount: 0,
+      inactiveExpressionCount: 1,
+    });
+
+    // Concept scope includes archived and merged concepts
+    expect(
+      summarizeInactiveExportRecords(mixedSnapshot, null, {
+        scope: 'library-concepts',
+        sort: 'alphabetical',
+        language: 'all',
+        includeKnown: true,
+      }),
+    ).toEqual({
+      inactiveRowCount: 2,
+      inactiveConceptCount: 2,
+      inactiveExpressionCount: 2,
+    });
+
+    // Current-run scope respects includeKnown filter
+    const runWithInactive: ExtractionRun = {
+      id: 'run-inactive',
+      text: 'retired term',
+      algorithmVersion: 's1-grammar-1+s1-boundary-v1',
+      libraryRevision: 5,
+      occurrences: [
+        {
+          id: 'occ:0:12',
+          start: 0,
+          end: 12,
+          surface: 'retired term',
+          expressionIds: ['e-archived-en'],
+          conceptIds: ['c-archived'],
+          state: 'known-form',
+          resolvedConceptId: 'c-archived',
+        },
+      ],
+    };
+
+    expect(
+      summarizeInactiveExportRecords(mixedSnapshot, runWithInactive, {
+        scope: 'current-run',
+        sort: 'alphabetical',
+        language: 'all',
+        includeKnown: true,
+      }),
+    ).toEqual({
+      inactiveRowCount: 1,
+      inactiveConceptCount: 1,
+      inactiveExpressionCount: 1,
+    });
+
+    expect(
+      summarizeInactiveExportRecords(mixedSnapshot, runWithInactive, {
+        scope: 'current-run',
+        sort: 'alphabetical',
+        language: 'all',
+        includeKnown: false,
+      }),
+    ).toEqual({
+      inactiveRowCount: 0,
+      inactiveConceptCount: 0,
+      inactiveExpressionCount: 0,
+    });
   });
 });
