@@ -146,8 +146,8 @@ export function discoverMissingFieldTasks(
     const expressions = [...(exprsByConcept.get(concept.id) ?? [])].sort((a, b) =>
       compareCodeUnits(a.id, b.id),
     );
-    const hasEn = expressions.some((e) => e.language.kind === 'language' && e.language.tag === 'en');
-    const hasTr = expressions.some((e) => e.language.kind === 'language' && e.language.tag === 'tr');
+    const hasEn = expressions.some((e) => languageMatchesFilter(e.language, 'en'));
+    const hasTr = expressions.some((e) => languageMatchesFilter(e.language, 'tr'));
     const hasShared = expressions.some((e) => e.language.kind === 'shared');
     const hasUnspecifiedRole = expressions.some((e) => e.role === 'unspecified');
     const hasUndeterminedLang = expressions.some((e) => e.language.kind === 'undetermined');

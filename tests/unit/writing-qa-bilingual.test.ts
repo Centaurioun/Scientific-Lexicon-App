@@ -634,4 +634,190 @@ describe('WP06 Q4 — Paired EN/TR translation consistency QA', () => {
     expect(surfaceCov?.summary).toContain('1 localized EN/TR');
     expect(engineAmbRes.findings[0]?.observedSurface).toBe('1,000 ↔ 1,000');
   });
+
+  it('recognizes en-US and en-GB expressions in TR-to-EN and EN-to-TR bilingual QA and keeps dual preferred forms unambiguous', async () => {
+    const { getUnambiguousPreferredForLanguage } = await import(
+      '@/application/writing-qa-bilingual/terminology-stages'
+    );
+
+    const snapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 6,
+      concepts: [
+        { id: 'c-oedema-gb', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-tumor-us', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-dual-hb', revision: 0, createdAt: TS, updatedAt: TS },
+      ],
+      expressions: [
+        {
+          id: 'e-oedema-tr',
+          conceptId: 'c-oedema-gb',
+          revision: 0,
+          text: 'ödem',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-oedema-gb',
+          conceptId: 'c-oedema-gb',
+          revision: 0,
+          text: 'oedema',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-tumor-tr',
+          conceptId: 'c-tumor-us',
+          revision: 0,
+          text: 'tümör',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-tumor-us',
+          conceptId: 'c-tumor-us',
+          revision: 0,
+          text: 'tumor',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-hb-tr',
+          conceptId: 'c-dual-hb',
+          revision: 0,
+          text: 'hemoglobin düzeyi',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-hb-us',
+          conceptId: 'c-dual-hb',
+          revision: 0,
+          text: 'hemoglobin',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-hb-gb',
+          conceptId: 'c-dual-hb',
+          revision: 0,
+          text: 'haemoglobin',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    // Direct helper checks for single regional EN vs dual distinct en-US/en-GB preferred forms
+    expect(
+      getUnambiguousPreferredForLanguage(
+        snapshot.expressions.filter((e) => e.conceptId === 'c-oedema-gb'),
+        'en',
+      ),
+    ).toBe('oedema');
+    expect(
+      getUnambiguousPreferredForLanguage(
+        snapshot.expressions.filter((e) => e.conceptId === 'c-tumor-us'),
+        'en',
+      ),
+    ).toBe('tumor');
+    expect(
+      getUnambiguousPreferredForLanguage(
+        snapshot.expressions.filter((e) => e.conceptId === 'c-dual-hb'),
+        'en',
+      ),
+    ).toBeNull();
+
+    // TR -> EN: concepts with only en-GB, en-US, or dual en-US/en-GB emit bilingual-missing-target-term (never bilingual-cannot-assess)
+    const trToEnOut = await runBilingualConsistencyQaCheck({
+      snapshot,
+      format: 'txt',
+      sourceLanguage: 'tr',
+      targetLanguage: 'en',
+      segments: [
+        {
+          id: 'seg-tr-en',
+          section: 'results',
+          sourceText: 'Hastalarda ödem, tümör ve hemoglobin düzeyi değerlendirildi.',
+          targetText: 'Patients were evaluated at baseline.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 5000,
+    });
+
+    expect(
+      trToEnOut.findings.some((f) => f.kind === 'bilingual-cannot-assess'),
+    ).toBe(false);
+
+    const missingOedema = trToEnOut.findings.find(
+      (f) => f.kind === 'bilingual-missing-target-term' && f.observedSurface === 'ödem',
+    );
+    expect(missingOedema).toBeDefined();
+    expect(missingOedema?.suggestedForm).toBe('oedema');
+
+    const missingTumor = trToEnOut.findings.find(
+      (f) => f.kind === 'bilingual-missing-target-term' && f.observedSurface === 'tümör',
+    );
+    expect(missingTumor).toBeDefined();
+    expect(missingTumor?.suggestedForm).toBe('tumor');
+
+    const missingDualHb = trToEnOut.findings.find(
+      (f) =>
+        f.kind === 'bilingual-missing-target-term' && f.observedSurface === 'hemoglobin düzeyi',
+    );
+    expect(missingDualHb).toBeDefined();
+    expect(missingDualHb?.suggestedForm).toBeNull();
+
+    // EN -> TR: target-only checks run when the source concept uses en-GB or en-US
+    const enToTrOut = await runBilingualConsistencyQaCheck({
+      snapshot,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments: [
+        {
+          id: 'seg-en-tr',
+          section: 'results',
+          sourceText: 'Patients were evaluated at baseline.',
+          targetText: 'Hastalarda ödem ve tümör değerlendirildi.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 5000,
+    });
+
+    expect(
+      enToTrOut.findings.some(
+        (f) => f.kind === 'bilingual-target-only-term' && f.observedSurface === 'ödem',
+      ),
+    ).toBe(true);
+    expect(
+      enToTrOut.findings.some(
+        (f) => f.kind === 'bilingual-target-only-term' && f.observedSurface === 'tümör',
+      ),
+    ).toBe(true);
+  });
 });

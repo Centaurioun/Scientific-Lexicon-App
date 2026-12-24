@@ -6,6 +6,7 @@ import {
 import {
   compareCodeUnits,
   formatLanguageUse,
+  languageMatchesFilter,
   type Expression,
 } from '../../domain/schema';
 import {
@@ -32,9 +33,7 @@ export function getExpressionsForLanguage(
   language: QaLanguage,
 ): Expression[] {
   if (language === 'undetermined') return [];
-  return conceptExprs.filter(
-    (e) => e.language.kind === 'language' && e.language.tag === language,
-  );
+  return conceptExprs.filter((e) => languageMatchesFilter(e.language, language));
 }
 
 export function getUnambiguousPreferredForLanguage(

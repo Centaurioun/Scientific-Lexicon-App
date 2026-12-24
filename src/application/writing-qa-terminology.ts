@@ -17,6 +17,7 @@ import {
   compareCodeUnits,
   formatLanguageUse,
   isExpressionProtected,
+  languageMatchesFilter,
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
@@ -171,13 +172,13 @@ export function overlapsProtectedSpan(
 function expressionMatchesLanguage(expr: Expression, language: QaLanguage): boolean {
   if (expr.language.kind === 'shared') return true;
   if (language === 'undetermined') return false;
-  return expr.language.kind === 'language' && expr.language.tag === language;
+  return languageMatchesFilter(expr.language, language);
 }
 
 function protectedExpressionRelevantToLanguage(expr: Expression, language: QaLanguage): boolean {
   if (expr.language.kind === 'shared') return true;
   if (language === 'undetermined') return true;
-  return expr.language.kind === 'language' && expr.language.tag === language;
+  return languageMatchesFilter(expr.language, language);
 }
 
 /**
@@ -294,12 +295,14 @@ function findUnambiguousPreferredForm(
   declaredLanguage: QaLanguage,
   observedSurface: string,
 ): string | null {
-  // Determine target language from the matched expression(s) if single-language, else declared language
-  const matchedLangTags = new Set<string>();
+  // Determine target language family from the matched expression(s) if single-language, else declared language
+  const matchedLangFamilies = new Set<'en' | 'tr'>();
   let hasShared = false;
   for (const expr of matchedExprs) {
-    if (expr.language.kind === 'language') {
-      matchedLangTags.add(expr.language.tag);
+    if (languageMatchesFilter(expr.language, 'en')) {
+      matchedLangFamilies.add('en');
+    } else if (languageMatchesFilter(expr.language, 'tr')) {
+      matchedLangFamilies.add('tr');
     } else if (expr.language.kind === 'shared') {
       hasShared = true;
     }
@@ -307,11 +310,11 @@ function findUnambiguousPreferredForm(
 
   const candidatePreferred = allConceptExprs.filter((expr) => {
     if (expr.role !== 'preferred') return false;
-    if (matchedLangTags.size === 1) {
-      const onlyTag = [...matchedLangTags][0];
-      return expr.language.kind === 'language' && expr.language.tag === onlyTag;
+    if (matchedLangFamilies.size === 1) {
+      const onlyFamily = [...matchedLangFamilies][0];
+      return languageMatchesFilter(expr.language, onlyFamily);
     }
-    if (hasShared && matchedLangTags.size === 0) {
+    if (hasShared && matchedLangFamilies.size === 0) {
       return expr.language.kind === 'shared';
     }
     return expressionMatchesLanguage(expr, declaredLanguage);
