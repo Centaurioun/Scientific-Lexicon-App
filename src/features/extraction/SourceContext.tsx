@@ -19,6 +19,7 @@ import {
 import {
   buildDisplaySegments,
   classForOccurrenceState as classForState,
+  labelKeyForOccurrenceState,
 } from './source-segments';
 
 interface SourceContextProps {
@@ -124,14 +125,17 @@ export const SourceContext = memo(function SourceContext({
           </h2>
         </div>
         <div className="row-inline small">
-          <span className="tag tag-indigo" title={t('source.knownHelp')}>
+          <span className="tag tag-indigo occ-known" title={t('source.knownHelp')}>
             {t('source.known')}
+            <span className="sr-only">: {t('source.knownHelp')}</span>
           </span>
-          <span className="tag tag-accent" title={t('source.newHelp')}>
+          <span className="tag tag-accent occ-new" title={t('source.newHelp')}>
             {t('source.new')}
+            <span className="sr-only">: {t('source.newHelp')}</span>
           </span>
-          <span className="tag tag-amber" title={t('source.ambiguousHelp')}>
+          <span className="tag tag-amber occ-ambiguous" title={t('source.ambiguousHelp')}>
             {t('source.ambiguous')}
+            <span className="sr-only">: {t('source.ambiguousHelp')}</span>
           </span>
         </div>
       </div>
@@ -283,6 +287,8 @@ export const SourceContext = memo(function SourceContext({
                 seg.occurrence.state,
                 seg.occurrence.id === selectedOccurrenceId,
               )}
+              aria-pressed={seg.occurrence.id === selectedOccurrenceId}
+              aria-label={`${seg.text}, ${t(labelKeyForOccurrenceState(seg.occurrence.state))}`}
               onClick={() => onSelectOccurrence(seg.occurrence!.id)}
               title={`${seg.occurrence.state} [${seg.occurrence.start}, ${seg.occurrence.end})`}
             >

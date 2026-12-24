@@ -883,19 +883,25 @@ h3 {
   color: inherit;
 }
 
-.occ-known {
+.occ-known,
+.tag.occ-known {
   background: var(--indigo-soft);
-  border-color: #acc3e0;
+  border: 1px solid var(--indigo);
+  border-bottom-width: 2px;
 }
 
-.occ-new {
+.occ-new,
+.tag.occ-new {
   background: var(--accent-soft);
-  border-color: #a4d2bc;
+  border: 1px dashed var(--d-primary);
+  border-bottom-width: 2px;
 }
 
-.occ-ambiguous {
+.occ-ambiguous,
+.tag.occ-ambiguous {
   background: var(--amber-soft);
-  border-color: #dfc18a;
+  border: 1px dotted var(--d-warning);
+  border-bottom-width: 2px;
 }
 
 .occ-active {
