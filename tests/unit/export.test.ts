@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatExport,
+  selectExportProjection,
   selectExportRows,
   summarizeInactiveExportRecords,
   type ExportSelection,
@@ -159,16 +160,27 @@ describe('deterministic presentation exports (C1)', () => {
     expect(unknownOnly.every((r) => r.language === 'undetermined')).toBe(true);
   });
 
-  it('resolves unknown and multi-expression current-run occurrences to undetermined instead of fabricating en', () => {
+  it('resolves unknown, mixed-language, and unresolved current-run occurrences to undetermined while preserving common language for same-language matches', () => {
     const bilingualSnapshot: LibrarySnapshot = {
       ...createEmptySnapshot(),
       libraryRevision: 4,
       concepts: [
         conceptFixture('c-tr', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-tr-2', { createdAt: TS, updatedAt: TS }),
         conceptFixture('c-en', { createdAt: TS, updatedAt: TS }),
       ],
       expressions: [
         expressionFixture('e-tr', 'c-tr', 'periodontal bağ', {
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tr-homonym-1', 'c-tr', 'kök', {
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tr-homonym-2', 'c-tr-2', 'kök', {
           language: { kind: 'language', tag: 'tr' },
           createdAt: TS,
           updatedAt: TS,
@@ -181,13 +193,15 @@ describe('deterministic presentation exports (C1)', () => {
       ],
       provenance: [
         provenanceFixture('p-tr', 'e-tr', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-tr-h1', 'e-tr-homonym-1', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-tr-h2', 'e-tr-homonym-2', { kind: 'manual', createdAt: TS }),
         provenanceFixture('p-en', 'e-en', { kind: 'manual', createdAt: TS }),
       ],
     };
 
     const run: ExtractionRun = {
       id: 'run-tr-unknown',
-      text: 'periodontal bağ, yeni terim ve çapraz aday',
+      text: 'periodontal bağ, kök, yeni terim, çapraz aday ve eksik',
       algorithmVersion: 's1-grammar-1+s1-boundary-v1',
       libraryRevision: 4,
       occurrences: [
@@ -202,9 +216,19 @@ describe('deterministic presentation exports (C1)', () => {
           resolvedConceptId: 'c-tr',
         },
         {
-          id: 'occ:17:27',
+          id: 'occ:17:20',
           start: 17,
-          end: 27,
+          end: 20,
+          surface: 'kök',
+          expressionIds: ['e-tr-homonym-1', 'e-tr-homonym-2'],
+          conceptIds: ['c-tr', 'c-tr-2'],
+          state: 'ambiguous',
+          resolvedConceptId: null,
+        },
+        {
+          id: 'occ:22:32',
+          start: 22,
+          end: 32,
           surface: 'yeni terim',
           expressionIds: [],
           conceptIds: [],
@@ -212,12 +236,22 @@ describe('deterministic presentation exports (C1)', () => {
           resolvedConceptId: null,
         },
         {
-          id: 'occ:31:42',
-          start: 31,
-          end: 42,
+          id: 'occ:34:45',
+          start: 34,
+          end: 45,
           surface: 'çapraz aday',
           expressionIds: ['e-tr', 'e-en'],
           conceptIds: ['c-tr', 'c-en'],
+          state: 'ambiguous',
+          resolvedConceptId: null,
+        },
+        {
+          id: 'occ:49:54',
+          start: 49,
+          end: 54,
+          surface: 'eksik',
+          expressionIds: ['e-tr', 'e-missing'],
+          conceptIds: ['c-tr'],
           state: 'ambiguous',
           resolvedConceptId: null,
         },
@@ -230,12 +264,14 @@ describe('deterministic presentation exports (C1)', () => {
       language: 'all',
       includeKnown: true,
     });
-    expect(allRows).toHaveLength(3);
+    expect(allRows).toHaveLength(5);
     expect(allRows.find((r) => r.text === 'periodontal bağ')?.language).toBe('tr');
+    expect(allRows.find((r) => r.text === 'kök')?.language).toBe('tr');
     expect(allRows.find((r) => r.text === 'yeni terim')?.language).toBe('undetermined');
     expect(allRows.find((r) => r.text === 'çapraz aday')?.language).toBe('undetermined');
+    expect(allRows.find((r) => r.text === 'eksik')?.language).toBe('undetermined');
 
-    // Unknown and multi-expression occurrences must not be mislabeled or included under language='en'
+    // Unknown, mixed-language, and unresolved occurrences must not be mislabeled or included under language='en'
     const enRows = selectExportRows(bilingualSnapshot, run, {
       scope: 'current-run',
       sort: 'alphabetical',
@@ -244,13 +280,14 @@ describe('deterministic presentation exports (C1)', () => {
     });
     expect(enRows).toEqual([]);
 
+    // Multiple same-language Turkish matches are preserved under language='tr'
     const trRows = selectExportRows(bilingualSnapshot, run, {
       scope: 'current-run',
       sort: 'alphabetical',
       language: 'tr',
       includeKnown: true,
     });
-    expect(trRows.map((r) => r.text)).toEqual(['periodontal bağ']);
+    expect(trRows.map((r) => r.text)).toEqual(['kök', 'periodontal bağ']);
   });
 
   it('summarizes archived, merged, and deprecated records included in the current export preview', () => {
@@ -374,18 +411,28 @@ describe('deterministic presentation exports (C1)', () => {
       ],
     };
 
-    expect(
-      summarizeInactiveExportRecords(mixedSnapshot, runWithInactive, {
-        scope: 'current-run',
-        sort: 'alphabetical',
-        language: 'all',
-        includeKnown: true,
-      }),
-    ).toEqual({
+    const currentRunSelection: ExportSelection = {
+      scope: 'current-run',
+      sort: 'alphabetical',
+      language: 'all',
+      includeKnown: true,
+    };
+    const currentRunProjection = selectExportProjection(
+      mixedSnapshot,
+      runWithInactive,
+      currentRunSelection,
+    );
+    expect(currentRunProjection.rows).toEqual(
+      selectExportRows(mixedSnapshot, runWithInactive, currentRunSelection),
+    );
+    expect(currentRunProjection.inactiveSummary).toEqual({
       inactiveRowCount: 1,
       inactiveConceptCount: 1,
       inactiveExpressionCount: 1,
     });
+    expect(
+      summarizeInactiveExportRecords(mixedSnapshot, runWithInactive, currentRunSelection),
+    ).toEqual(currentRunProjection.inactiveSummary);
 
     expect(
       summarizeInactiveExportRecords(mixedSnapshot, runWithInactive, {

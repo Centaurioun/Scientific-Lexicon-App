@@ -5,10 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   formatExport,
-  selectExportRows,
-  summarizeInactiveExportRecords,
+  selectExportProjection,
   type ExportFormat,
   type ExportLanguageFilter,
+  type ExportRow,
   type ExportScope,
   type ExportSort,
 } from '@/application/exchange';
@@ -151,19 +151,14 @@ export function ExportWorkspace() {
     };
   }, [loadSnapshot]);
 
-  const rows = useMemo(() => {
-    if (!snapshot) return [];
-    return selectExportRows(snapshot, sessionRun, {
-      scope,
-      sort,
-      language,
-      includeKnown,
-    });
-  }, [snapshot, sessionRun, scope, sort, language, includeKnown]);
-
-  const inactivePreviewSummary = useMemo(() => {
-    if (!snapshot) return null;
-    return summarizeInactiveExportRecords(snapshot, sessionRun, {
+  const { rows, inactiveSummary: inactivePreviewSummary } = useMemo(() => {
+    if (!snapshot) {
+      return {
+        rows: [] as ExportRow[],
+        inactiveSummary: null,
+      };
+    }
+    return selectExportProjection(snapshot, sessionRun, {
       scope,
       sort,
       language,
