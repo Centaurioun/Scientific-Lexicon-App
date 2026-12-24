@@ -50,7 +50,7 @@ export function ConceptGraphPanel({
   stsScope = null,
   aiProposedRelations,
 }: ConceptGraphPanelProps) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   const [domainFilter, setDomainFilter] = useState<string>('all');
   const [relationKindFilter, setRelationKindFilter] = useState<'all' | ConceptRelationKind>('all');
   const [neighborhoodDepth, setNeighborhoodDepth] = useState<'all' | 1 | 2>('all');
@@ -382,6 +382,8 @@ export function ConceptGraphPanel({
 
         <svg
           data-testid="concept-graph-svg"
+          role="group"
+          aria-label={t('graph.label')}
           viewBox="0 0 840 520"
           style={{
             width: '100%',
@@ -389,6 +391,7 @@ export function ConceptGraphPanel({
             display: 'block',
           }}
         >
+          <title>{t('graph.label')}</title>
           <defs>
             <marker
               id="arrow-approved"
@@ -410,7 +413,7 @@ export function ConceptGraphPanel({
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309" />
             </marker>
           </defs>
 
@@ -424,9 +427,9 @@ export function ConceptGraphPanel({
                 edge.origin === 'proposed-semantic' || edge.origin === 'proposed-ai-review';
               const isArchived = edge.origin === 'archived-lexicon';
               const strokeColor = isProposed
-                ? '#d97706'
+                ? '#b45309'
                 : isArchived
-                  ? '#94a3b8'
+                  ? '#64748b'
                   : edge.relationKind === 'broader'
                     ? '#1e40af'
                     : '#047857';
@@ -472,16 +475,37 @@ export function ConceptGraphPanel({
               const fill = isSelected
                 ? '#1d4ed8'
                 : isInactive
-                  ? '#94a3b8'
+                  ? '#64748b'
                   : node.isUserConfirmed
                     ? '#047857'
                     : '#0f172a';
+              const nodeStatusQualifier = isInactive
+                ? locale === 'tr'
+                  ? 'arşivlendi'
+                  : node.lifecycleStatus
+                : node.isUserConfirmed
+                  ? t('graph.confirmedNode')
+                  : null;
+              const nodeAriaLabel = nodeStatusQualifier
+                ? `${node.preferredLabel} (${nodeStatusQualifier})`
+                : node.preferredLabel;
 
               return (
                 <g
                   key={node.conceptId}
+                  className="concept-graph-node"
                   data-testid={`graph-node-${node.conceptId}`}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={isSelected}
+                  aria-label={nodeAriaLabel}
                   onClick={() => onSelectConcept(node.conceptId)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectConcept(node.conceptId);
+                    }
+                  }}
                   style={{ cursor: 'pointer' }}
                 >
                   <circle
@@ -529,7 +553,7 @@ export function ConceptGraphPanel({
             <code>{t('relation.related')}</code>
           </span>
           <span>
-            <strong style={{ color: '#d97706' }}>{t('graph.amber')}</strong> {t('graph.uncommitted')}
+            <strong style={{ color: '#b45309' }}>{t('graph.amber')}</strong> {t('graph.uncommitted')}
           </span>
           <span>
             <strong style={{ color: '#047857' }}>{t('graph.greenNode')}</strong> {t('graph.confirmedNode')}

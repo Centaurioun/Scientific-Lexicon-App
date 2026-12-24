@@ -166,6 +166,7 @@ export function WritingQaFindingsPanel({
                       key={f.key}
                       role="button"
                       tabIndex={0}
+                      aria-pressed={isSelected}
                       data-testid={`qa-finding-row-${f.kind}`}
                       onClick={() => onSelectFinding(f.key)}
                       onKeyDown={(e) => {
@@ -250,7 +251,12 @@ export function WritingQaFindingsPanel({
                     className={isSelected ? 'row-selected' : undefined}
                     style={{ cursor: 'pointer' }}
                     data-testid={`qa-finding-row-${f.kind}`}
-                    onClick={() => onSelectFinding(f.key)}
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) {
+                        return;
+                      }
+                      onSelectFinding(f.key);
+                    }}
                   >
                     <td>
                       <div
@@ -260,7 +266,17 @@ export function WritingQaFindingsPanel({
                         <span className={severityTagClass(f.severity)}>
                           {t(`qa.severity.${f.severity}`)}
                         </span>
-                        <span className="mono">{t(`qa.kind.${f.kind}`)}</span>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-subtle mono"
+                          aria-pressed={isSelected}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectFinding(f.key);
+                          }}
+                        >
+                          {t(`qa.kind.${f.kind}`)}
+                        </button>
                         <span className="small muted">{t(`qa.category.${f.category}`)}</span>
                       </div>
                     </td>

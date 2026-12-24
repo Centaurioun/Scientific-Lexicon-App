@@ -468,11 +468,34 @@ export function ReviewGroupCard({
         )}
         <div
           className="review-group-main"
-          onClick={onSelectGroup}
+          onClick={
+            onSelectGroup
+              ? (e) => {
+                  if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) {
+                    return;
+                  }
+                  onSelectGroup();
+                }
+              : undefined
+          }
           style={onSelectGroup ? { cursor: 'pointer' } : undefined}
         >
           <div className="row-inline" style={{ gap: '0.4rem' }}>
-            <strong className="review-group-title">{group.displaySurface}</strong>
+            {onSelectGroup ? (
+              <button
+                type="button"
+                className="review-group-title review-group-title-btn"
+                aria-pressed={containsSelected}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectGroup();
+                }}
+              >
+                {group.displaySurface}
+              </button>
+            ) : (
+              <strong className="review-group-title">{group.displaySurface}</strong>
+            )}
             <span className="tag tag-mono" data-testid="review-group-occurrence-count">
               {group.occurrenceCount.toLocaleString('en-US')}{' '}
               {group.occurrenceCount === 1 ? 'occurrence' : 'occurrences'}
