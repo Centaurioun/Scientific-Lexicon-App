@@ -13,7 +13,9 @@ import type { ReviewGroup } from '@/application/review-groups';
 import {
   applyBulkFieldDecisionsByKind,
   areFieldProposalsDecisionCompatible,
+  buildCanonicalTargetApplicationReceipts,
   buildSharedReviewEvaluationsFromDiscoverReview,
+  computeSharedReviewResponseDigest,
   computeTargetCoverageSignature,
   detectPromptInjectionAttempt,
   markEvaluationsApplicationStatus,
@@ -1387,6 +1389,145 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
           evalRes.nextSnapshot.libraryRevision,
         );
       }
+    }
+  });
+
+  it('records non-canonical shared-ai-review attribution in CanonicalTargetApplicationReceipt while keeping canonical Provenance unchanged', async () => {
+    const baseSnapshot = makeEmptySnapshot();
+    const now = '2026-12-24T12:00:00.000Z';
+    const { run, groups } = makeSyntheticGroups(1);
+    const packetPlan = await buildDiscoverAiReviewPacketPlan({
+      run,
+      groups,
+      qualityByGroupKey: new Map(),
+      snapshot: baseSnapshot,
+      providerId: 'gemini',
+      reviewObjective: 'comprehensive',
+    });
+    const packet = packetPlan.packets[0]!.packet;
+    const rawResponse: DiscoverAiReviewResponseV1 = {
+      schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+      packetDigest: packet.packetDigest,
+      providerId: 'gemini',
+      modelId: 'gemini-2.5-pro',
+      generatedAtIso: now,
+      groupRecommendations: [
+        {
+          groupKey: 'grp-1',
+          recommendedAction: 'approve-create-concept',
+          suggestedSurface: 'gingival biomarker 1',
+          suggestedTrExpression: 'dişeti biyobelirteci 1',
+          suggestedAbbreviation: 'GB',
+          suggestedSubjectField: 'Periodontology',
+          rationale: 'RAW_PROMPT_SENTINEL_DO_NOT_LOG_IN_RECEIPT',
+        },
+      ],
+      missingTerms: [],
+      relationProposals: [],
+    };
+    const grounded = validateAndGroundDiscoverAiReviewResponse({
+      rawJsonText: JSON.stringify(rawResponse),
+      expectedPacket: packet,
+      run,
+      groups,
+      snapshot: baseSnapshot,
+    });
+    expect(grounded.ok).toBe(true);
+    if (!grounded.ok) return;
+
+    let evaluations = await buildSharedReviewEvaluationsFromDiscoverReview({
+      groundedGroups: grounded.evaluated.groundedGroups,
+      packetGroupsByKey: new Map(),
+      run,
+      snapshot: baseSnapshot,
+      objective: 'comprehensive',
+      deepReview: true,
+      providerId: 'gemini',
+      modelId: 'gemini-2.5-pro',
+    });
+
+    // Accept EN + TR as proposed by AI, edit Abbreviation manually
+    evaluations = evaluations.map((ev) => {
+      let next = ev;
+      for (const fp of next.fieldProposals) {
+        if (fp.fieldKind === 'en-expression' || fp.fieldKind === 'tr-expression') {
+          next = setFieldProposalDecision(next, fp.proposalId, 'accept');
+        } else if (fp.fieldKind === 'abbreviation') {
+          next = setFieldProposalDecision(next, fp.proposalId, 'edit', 'GBM');
+        }
+      }
+      return next;
+    });
+
+    const appPlan = planSharedReviewCanonicalApplication({
+      evaluations,
+      run,
+      snapshot: baseSnapshot,
+    });
+
+    expect(appPlan.targetApplicationReceipts).toHaveLength(1);
+    const plannedReceipt = appPlan.targetApplicationReceipts![0]!;
+    expect(plannedReceipt.nonCanonicalSessionRecord).toBe(true);
+    expect(plannedReceipt.attributionKind).toBe('shared-ai-review');
+    expect(plannedReceipt.providerId).toBe('gemini');
+    expect(plannedReceipt.modelId).toBe('gemini-2.5-pro');
+    expect(plannedReceipt.batchId).toBe(appPlan.changeBatches[0]!.batchId);
+    expect(plannedReceipt.responseDigest).toBe(
+      computeSharedReviewResponseDigest(evaluations[0]!),
+    );
+    expect(plannedReceipt.responseDigest).toMatch(/^[0-9a-f]{64}$/);
+    expect(plannedReceipt.fieldOrigins).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          fieldKind: 'en-expression',
+          fieldOrigin: 'shared-ai-review',
+        }),
+        expect.objectContaining({
+          fieldKind: 'tr-expression',
+          fieldOrigin: 'shared-ai-review',
+        }),
+        expect.objectContaining({
+          fieldKind: 'abbreviation',
+          fieldOrigin: 'human-edited',
+        }),
+      ]),
+    );
+    // Raw prompt / rationale text must never be stored in the non-canonical receipt
+    expect(JSON.stringify(plannedReceipt)).not.toContain(
+      'RAW_PROMPT_SENTINEL_DO_NOT_LOG_IN_RECEIPT',
+    );
+
+    // Commit canonical batch and verify canonical Provenance remains unchanged (source: null, externalRef: null)
+    const batch = appPlan.changeBatches[0]!;
+    const evalRes = evaluateChangeOnSnapshot(
+      baseSnapshot,
+      batch,
+      await makeTestApproval(batch),
+    );
+    expect(evalRes.kind).toBe('apply');
+    if (evalRes.kind === 'apply') {
+      for (const prov of evalRes.nextSnapshot.provenance) {
+        expect(prov.kind).toBe('reviewed-candidate');
+        expect(prov.source).toBeNull();
+        expect(prov.externalRef).toBeNull();
+      }
+      const committedReceipts = buildCanonicalTargetApplicationReceipts({
+        evaluations,
+        batchGroups: appPlan.batchGroups,
+        status: 'committed',
+        appliedLibraryRevision: evalRes.nextRevision,
+      });
+      expect(committedReceipts).toHaveLength(1);
+      expect(committedReceipts[0]).toMatchObject({
+        targetId: 'grp-1',
+        status: 'committed',
+        batchId: batch.batchId,
+        appliedLibraryRevision: evalRes.nextRevision,
+        nonCanonicalSessionRecord: true,
+        attributionKind: 'shared-ai-review',
+        providerId: 'gemini',
+        modelId: 'gemini-2.5-pro',
+      });
     }
   });
 });

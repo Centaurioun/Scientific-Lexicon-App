@@ -27,6 +27,8 @@ import {
   type StagingPendingPromotionRowOutcomeSpec,
   type StagingPersistenceMode,
   type StagingPromotionBatchReceipt,
+  type StagingPromotionFieldAttributionEntry,
+  type StagingPromotionFieldOrigin,
   type StagingRowPromotionStatus,
   type StagingSourceReceipt,
   type StagingStoreErrorCode,
@@ -1236,6 +1238,99 @@ function validatePromotionReceiptsAllowlist(
           errorMessage: 'recoveredFromCanonicalAudit must be a boolean.',
         };
       }
+      if (
+        rObj.nonCanonicalSessionRecord !== undefined &&
+        rObj.nonCanonicalSessionRecord !== true
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'nonCanonicalSessionRecord must be true when present.',
+        };
+      }
+      let fieldAttributions: StagingPromotionFieldAttributionEntry[] | undefined;
+      if (rObj.fieldAttributions !== undefined) {
+        if (!Array.isArray(rObj.fieldAttributions) || rObj.fieldAttributions.length > 1250) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: 'Promotion receipt fieldAttributions must be a bounded array of at most 1250 entries.',
+          };
+        }
+        const parsedAttributions: StagingPromotionFieldAttributionEntry[] = [];
+        for (const rawAttr of rObj.fieldAttributions) {
+          if (!rawAttr || typeof rawAttr !== 'object' || Array.isArray(rawAttr)) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions entry must be an object.',
+            };
+          }
+          const aObj = rawAttr as Record<string, unknown>;
+          const fieldOrigin = aObj.fieldOrigin;
+          if (
+            !isNonEmptyString(aObj.rowId, 160) ||
+            !isNonEmptyString(aObj.targetConceptId, 160) ||
+            typeof aObj.fieldKind !== 'string' ||
+            !VALID_FIELD_KINDS.has(aObj.fieldKind as ReviewFieldKind) ||
+            (fieldOrigin !== 'raw-import' &&
+              fieldOrigin !== 'staging-ai-accepted' &&
+              fieldOrigin !== 'human-edited')
+          ) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions entry has invalid rowId, targetConceptId, fieldKind, or fieldOrigin.',
+            };
+          }
+          if (
+            aObj.attributionKind !== undefined &&
+            aObj.attributionKind !== 'staging-ai-accepted'
+          ) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions attributionKind must be "staging-ai-accepted" when present.',
+            };
+          }
+          if (aObj.providerId !== undefined && !isNonEmptyString(aObj.providerId, 80)) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions providerId must be a bounded non-empty string.',
+            };
+          }
+          if (aObj.modelId !== undefined && !isNonEmptyString(aObj.modelId, 160)) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions modelId must be a bounded non-empty string.',
+            };
+          }
+          if (aObj.proposalId !== undefined && !isNonEmptyString(aObj.proposalId, 200)) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions proposalId must be a bounded non-empty string.',
+            };
+          }
+          parsedAttributions.push({
+            rowId: aObj.rowId,
+            targetConceptId: aObj.targetConceptId,
+            fieldKind: aObj.fieldKind as ReviewFieldKind,
+            fieldOrigin: fieldOrigin as StagingPromotionFieldOrigin,
+            ...(aObj.attributionKind !== undefined
+              ? { attributionKind: aObj.attributionKind as 'staging-ai-accepted' }
+              : {}),
+            ...(aObj.providerId !== undefined ? { providerId: aObj.providerId } : {}),
+            ...(aObj.modelId !== undefined ? { modelId: aObj.modelId } : {}),
+            ...(aObj.proposalId !== undefined ? { proposalId: aObj.proposalId } : {}),
+          });
+        }
+        if (parsedAttributions.length > 0) {
+          fieldAttributions = parsedAttributions;
+        }
+      }
       parsedReceipts.push({
         promotionRunId: rObj.promotionRunId,
         batchId: rObj.batchId,
@@ -1254,6 +1349,10 @@ function validatePromotionReceiptsAllowlist(
         ...(rObj.recoveredFromCanonicalAudit !== undefined
           ? { recoveredFromCanonicalAudit: rObj.recoveredFromCanonicalAudit }
           : {}),
+        ...(rObj.nonCanonicalSessionRecord === true
+          ? { nonCanonicalSessionRecord: true }
+          : {}),
+        ...(fieldAttributions ? { fieldAttributions } : {}),
       });
     }
     if (parsedReceipts.length > 0) {

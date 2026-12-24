@@ -1566,5 +1566,218 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
       'unverified source receipt provenance',
     );
   });
+
+  it('9. Logs non-canonical staging-ai-accepted field-origin attribution in StagingPromotionBatchReceipt while keeping canonical staged-import Provenance unchanged', async () => {
+    const snapshot = buildSeededSnapshot();
+    const repo = new InMemoryLibraryRepo(snapshot);
+    const store = new InMemoryStagingCollectionsStore();
+
+    const csv = [
+      'en_term,tr_term,abbr,subject_field,definition',
+      'Osteoclastogenesis,,,,',
+    ].join('\n');
+    const col = await createCollectionFromCsv('AI Attribution Receipt Collection', csv);
+    const row = col.rows[0]!;
+
+    const decidedCol = await updateStagedRowReconciliationDecision({
+      collection: col,
+      rowIds: [row.rowId],
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: 'Promote with AI-accepted TR and human-edited AI definition',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(row),
+      },
+      nowIso: NOW,
+    });
+
+    const report = reconcileStagingCollection({ collection: decidedCol, snapshot });
+    const scope = selectStagingAiReviewScope({
+      collection: decidedCol,
+      reconciliationReport: report,
+      snapshot,
+      scopeMode: 'all-valid',
+      objective: 'comprehensive',
+      providerId: 'claude',
+      modelId: 'claude-sonnet-4-20250514',
+    });
+    const baseEval = runLocalDeterministicStagingReview({
+      collection: decidedCol,
+      targets: scope.selectedTargets,
+      snapshot,
+      objective: 'comprehensive',
+    })[0]!;
+
+    let aiEval: SharedReviewTargetEvaluation = {
+      ...baseEval,
+      providerId: 'claude',
+      modelId: 'claude-sonnet-4-20250514',
+      fieldProposals: baseEval.fieldProposals.map((fp) => {
+        if (fp.fieldKind === 'tr-expression') {
+          return {
+            ...fp,
+            status: 'proposed',
+            proposedValue: 'osteoklastogenez',
+            rationale: 'RAW_AI_RATIONALE_SENTINEL_DO_NOT_STORE',
+          };
+        }
+        if (fp.fieldKind === 'definition') {
+          return {
+            ...fp,
+            status: 'proposed',
+            proposedValue: 'AI draft definition for osteoclast formation.',
+          };
+        }
+        return fp;
+      }),
+    };
+
+    const trProp = aiEval.fieldProposals.find((fp) => fp.fieldKind === 'tr-expression')!;
+    const defProp = aiEval.fieldProposals.find((fp) => fp.fieldKind === 'definition')!;
+    aiEval = setFieldProposalDecision(aiEval, trProp.proposalId, 'accept');
+    aiEval = setFieldProposalDecision(
+      aiEval,
+      defProp.proposalId,
+      'edit',
+      'Curated definition of osteoclast differentiation.',
+    );
+
+    const evalMap = new Map<string, SharedReviewTargetEvaluation>([[row.rowId, aiEval]]);
+    const plan = buildStagingPromotionPlan({
+      collection: decidedCol,
+      snapshot,
+      reconciliationReport: report,
+      evaluationsByRowIdRAM: evalMap,
+      nowIso: NOW,
+    });
+
+    expect(plan.batches).toHaveLength(1);
+    const backupOffer = await createStagingPromotionBackupOffer({
+      snapshot,
+      plan,
+      nowIso: NOW,
+    });
+    const planApproval = approveStagingPromotionPlan({
+      plan,
+      collection: decidedCol,
+      snapshot,
+      backupProof: backupOffer.proof,
+      preCommitBackupAcknowledged: true,
+      nowIso: NOW,
+    });
+
+    // Save collection in store to verify allowlist validation round-trip for receipt fieldAttributions
+    const initRead = await store.readAll();
+    expect(initRead.ok).toBe(true);
+    if (!initRead.ok) throw new Error(initRead.errorMessage);
+    const savedMode = await store.enableSavedModeWithCollections({
+      collections: [decidedCol],
+      expectedStoreEpoch: initRead.data.meta.storeEpoch,
+      expectedPersistenceMode: 'ram-only',
+    });
+    expect(savedMode.ok).toBe(true);
+    if (!savedMode.ok) throw new Error(savedMode.errorMessage);
+    let currentStoreEpoch = savedMode.data.meta.storeEpoch;
+
+    const execRes = await executeStagingPromotionPlan({
+      repo,
+      plan,
+      collection: decidedCol,
+      planApproval,
+      evaluationsByRowIdRAM: evalMap,
+      persistCollectionUpdate: async (nextCol, expectedRev) => {
+        const res = await store.saveCollection({
+          expectedStoreEpoch: currentStoreEpoch,
+          expectedCollectionRevision: expectedRev,
+          expectedCollectionGeneration: nextCol.collectionGeneration,
+          writeMode: 'update-existing',
+          collection: nextCol,
+        });
+        if (!res.ok) return { ok: false, errorMessage: res.errorMessage };
+        currentStoreEpoch = res.data.storeEpoch;
+        return {
+          ok: true,
+          collection: {
+            ...nextCol,
+            collectionRevision: res.data.collectionRevision,
+          },
+          storeEpoch: res.data.storeEpoch,
+        };
+      },
+    });
+
+    expect(execRes.status).toBe('completed');
+    expect(execRes.committedReceipts).toHaveLength(1);
+
+    const receipt = execRes.committedReceipts[0]!;
+    expect(receipt.nonCanonicalSessionRecord).toBe(true);
+    expect(receipt.fieldAttributions).toBeDefined();
+    expect(receipt.fieldAttributions).toEqual(
+      expect.arrayContaining([
+        // Raw CSV import cell has raw-import origin and no AI attributionKind
+        {
+          rowId: row.rowId,
+          targetConceptId: receipt.createdConceptIds[0]!,
+          fieldKind: 'en-expression',
+          fieldOrigin: 'raw-import',
+        },
+        // Accepted AI proposal has staging-ai-accepted origin + provider/model metadata
+        {
+          rowId: row.rowId,
+          targetConceptId: receipt.createdConceptIds[0]!,
+          fieldKind: 'tr-expression',
+          fieldOrigin: 'staging-ai-accepted',
+          attributionKind: 'staging-ai-accepted',
+          providerId: 'claude',
+          modelId: 'claude-sonnet-4-20250514',
+          proposalId: trProp.proposalId,
+        },
+        // Human-edited AI proposal records human-edited origin + staging-ai-accepted attribution
+        {
+          rowId: row.rowId,
+          targetConceptId: receipt.createdConceptIds[0]!,
+          fieldKind: 'definition',
+          fieldOrigin: 'human-edited',
+          attributionKind: 'staging-ai-accepted',
+          providerId: 'claude',
+          modelId: 'claude-sonnet-4-20250514',
+          proposalId: defProp.proposalId,
+        },
+      ]),
+    );
+
+    // Receipt must never leak raw AI rationale or prompt text
+    expect(JSON.stringify(receipt)).not.toContain('RAW_AI_RATIONALE_SENTINEL_DO_NOT_STORE');
+
+    // Verify receipt survived storage allowlist round-trip intact
+    const persistedAfter = await store.readAll();
+    expect(persistedAfter.ok).toBe(true);
+    if (persistedAfter.ok) {
+      const persistedReceipt = persistedAfter.data.collections[0]!.promotionReceipts?.[0];
+      expect(persistedReceipt?.nonCanonicalSessionRecord).toBe(true);
+      expect(persistedReceipt?.fieldAttributions).toEqual(receipt.fieldAttributions);
+    }
+
+    // Verify canonical Provenance records remain strict Schema v2 staged-import refs
+    const finalSnap = await repo.snapshot();
+    const createdConceptId = receipt.createdConceptIds[0]!;
+    const createdExprIds = new Set(
+      finalSnap.expressions
+        .filter((e) => e.conceptId === createdConceptId)
+        .map((e) => e.id),
+    );
+    const createdProvs = finalSnap.provenance.filter((p) =>
+      createdExprIds.has(p.expressionId),
+    );
+    expect(createdProvs.length).toBeGreaterThanOrEqual(2);
+    for (const prov of createdProvs) {
+      expect(prov.kind).toBe('staged-import');
+      expect(prov.externalRef?.origin).toBe('staged-import');
+    }
+  });
 });
 

@@ -184,6 +184,22 @@ export interface StagingExpectedCanonicalOpSpec {
   readonly fieldKind?: ReviewFieldKind;
 }
 
+export type StagingPromotionFieldOrigin =
+  | 'raw-import'
+  | 'staging-ai-accepted'
+  | 'human-edited';
+
+export interface StagingPromotionFieldAttributionEntry {
+  readonly rowId: string;
+  readonly targetConceptId: string;
+  readonly fieldKind: ReviewFieldKind;
+  readonly fieldOrigin: StagingPromotionFieldOrigin;
+  readonly attributionKind?: 'staging-ai-accepted';
+  readonly providerId?: string;
+  readonly modelId?: string;
+  readonly proposalId?: string;
+}
+
 export interface StagingPromotionBatchReceipt {
   readonly promotionRunId: string;
   readonly batchId: string;
@@ -198,6 +214,9 @@ export interface StagingPromotionBatchReceipt {
   readonly committedLibraryRevision: number;
   readonly committedAtIso: string;
   readonly recoveredFromCanonicalAudit?: boolean;
+  /** Non-canonical session-only attribution metadata (never travels in Schema v2 backups). */
+  readonly nonCanonicalSessionRecord?: true;
+  readonly fieldAttributions?: readonly StagingPromotionFieldAttributionEntry[];
 }
 
 export interface StagingPendingPromotionRowOutcomeSpec {

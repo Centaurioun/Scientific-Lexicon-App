@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   MAX_CHANGE_OPS_PER_BATCH,
   type ChangeOp,
   type ChangePayload,
@@ -17,10 +18,14 @@ import {
   type LibrarySnapshot,
 } from '../../domain/schema';
 import type {
+  CanonicalApplicationReceiptStatus,
+  CanonicalTargetApplicationFieldAttribution,
+  CanonicalTargetApplicationReceipt,
   FieldProposal,
   SharedReviewFieldPreviewRow,
   SharedReviewTargetEvaluation,
 } from '../../domain/shared-terminology-review';
+import { sha256Utf8Sync } from '../../domain/staging-collections';
 import type { CurationCartItemDraft } from '../curation-cart';
 import type {
   PlannedOpRecord,
@@ -831,6 +836,100 @@ function emitBoundedChangeBatches(
   return { changeBatches, batchGroups, totalOperationsCount };
 }
 
+export function computeSharedReviewResponseDigest(
+  evaluation: SharedReviewTargetEvaluation,
+): string {
+  return sha256Utf8Sync(
+    canonicalJson({
+      targetId: evaluation.identity.targetId,
+      contentDigest: evaluation.identity.contentDigest,
+      providerId: evaluation.providerId,
+      modelId: evaluation.modelId,
+      objective: evaluation.objective,
+      deepReview: evaluation.deepReview,
+      suitabilityClassification: evaluation.suitability.classification,
+      fieldProposals: evaluation.fieldProposals.map((fp) => ({
+        proposalId: fp.proposalId,
+        fieldKind: fp.fieldKind,
+        status: fp.status,
+        proposedValue: fp.proposedValue,
+      })),
+    }),
+  );
+}
+
+/**
+ * Builds non-canonical session commit receipts (`CanonicalTargetApplicationReceipt[]`)
+ * capturing AI review attribution (`attributionKind: 'shared-ai-review'`, `providerId`,
+ * `modelId`, `responseDigest`, and per-proposal `fieldOrigins`) linked to canonical
+ * `batchId` and `targetId` without modifying Canonical Schema v2 `Provenance` records
+ * or storing raw prompts, raw AI responses, or PII.
+ */
+export function buildCanonicalTargetApplicationReceipts(params: {
+  readonly evaluations: readonly SharedReviewTargetEvaluation[];
+  readonly batchGroups: readonly SharedReviewBatchGroup[];
+  readonly status?: CanonicalApplicationReceiptStatus;
+  readonly appliedLibraryRevision?: number;
+  readonly responseDigestsByTargetId?: ReadonlyMap<string, string>;
+}): readonly CanonicalTargetApplicationReceipt[] {
+  const evalByTargetId = new Map<string, SharedReviewTargetEvaluation>();
+  for (const ev of params.evaluations) {
+    evalByTargetId.set(ev.identity.targetId, ev);
+  }
+
+  const status: CanonicalApplicationReceiptStatus = params.status ?? 'approved-pending-commit';
+  const receipts: CanonicalTargetApplicationReceipt[] = [];
+
+  for (const group of params.batchGroups) {
+    const batchId = group.batchPayload.batchId;
+    for (const targetId of group.targetIds) {
+      const evaluation = evalByTargetId.get(targetId);
+      const spec = group.targetOpSpecs?.[targetId];
+      const appliedProposalIds = spec?.proposalIds ?? [];
+      const proposalById = new Map(
+        (evaluation?.fieldProposals ?? []).map((fp) => [fp.proposalId, fp]),
+      );
+
+      const fieldOrigins: CanonicalTargetApplicationFieldAttribution[] = [];
+      for (const proposalId of appliedProposalIds) {
+        const fp = proposalById.get(proposalId);
+        if (!fp) continue;
+        fieldOrigins.push({
+          proposalId,
+          fieldKind: fp.fieldKind,
+          fieldOrigin: fp.humanDecision === 'edit' ? 'human-edited' : 'shared-ai-review',
+        });
+      }
+
+      const responseDigest =
+        params.responseDigestsByTargetId?.get(targetId) ??
+        (evaluation ? computeSharedReviewResponseDigest(evaluation) : undefined);
+
+      receipts.push({
+        targetId,
+        status,
+        batchId,
+        ...(params.appliedLibraryRevision !== undefined
+          ? { appliedLibraryRevision: params.appliedLibraryRevision }
+          : {}),
+        appliedProposalIds: [...appliedProposalIds],
+        nonCanonicalSessionRecord: true,
+        ...(evaluation
+          ? {
+              attributionKind: 'shared-ai-review' as const,
+              providerId: evaluation.providerId,
+              modelId: evaluation.modelId,
+              ...(responseDigest ? { responseDigest } : {}),
+              ...(fieldOrigins.length > 0 ? { fieldOrigins } : {}),
+            }
+          : {}),
+      });
+    }
+  }
+
+  return receipts;
+}
+
 /**
  * Translates accepted/edited field proposals on SharedReviewTargetEvaluations into:
  * 1) CurationCartItemDraft[] for Discover's staged cart
@@ -991,6 +1090,12 @@ export function planSharedReviewCanonicalApplication(params: {
     params.snapshot,
   );
 
+  const targetApplicationReceipts = buildCanonicalTargetApplicationReceipts({
+    evaluations: params.evaluations,
+    batchGroups,
+    status: 'approved-pending-commit',
+  });
+
   return {
     drafts,
     changeBatches,
@@ -1001,5 +1106,6 @@ export function planSharedReviewCanonicalApplication(params: {
     previewRows,
     affectedTargetIds: Array.from(affectedTargetIdSet),
     totalOperationsCount,
+    targetApplicationReceipts,
   };
 }

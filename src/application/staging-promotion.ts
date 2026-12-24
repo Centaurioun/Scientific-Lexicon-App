@@ -612,6 +612,7 @@ export async function recoverPendingPromotionManifestFromSnapshot(params: {
       committedLibraryRevision: verification.committedRevision,
       committedAtIso: verification.committedAtIso,
       recoveredFromCanonicalAudit: true,
+      nonCanonicalSessionRecord: true,
     };
 
     const rowOutcomesMap = new Map(Object.entries(attribution.verifiedRowOutcomes));
@@ -1495,6 +1496,10 @@ export async function executeStagingPromotionPlan(params: {
         committedLibraryGeneration: latestSnapshot.libraryGeneration,
         committedLibraryRevision: applyResult.revision,
         committedAtIso: nowIso,
+        nonCanonicalSessionRecord: true,
+        ...(batchPlan.fieldAttributions && batchPlan.fieldAttributions.length > 0
+          ? { fieldAttributions: batchPlan.fieldAttributions }
+          : {}),
       };
 
       committedBatchSpecsById.set(batchPlan.batchId, {
