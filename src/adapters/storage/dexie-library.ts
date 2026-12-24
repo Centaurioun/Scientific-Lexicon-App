@@ -257,6 +257,12 @@ export class DexieLibraryRepository implements RecoveryRepository {
     this.dbName = dbName;
     this.options = options;
     this.db = new TermForgeDatabase(dbName);
+    this.db.on('versionchange', () => {
+      this.v2StorageReady = false;
+    });
+    this.db.on('close', () => {
+      this.v2StorageReady = false;
+    });
     if (options.onRevisionCommitted) {
       this.revisionListeners.add(options.onRevisionCommitted);
     }
@@ -415,9 +421,9 @@ export class DexieLibraryRepository implements RecoveryRepository {
     snapshot: LibrarySnapshot;
     hasMeta: boolean;
   }> {
-    const [meta, concepts, expressions, assertions, provenance, evidence, relations, domainProfiles, decisions, documents, runs, batches, audit, recoveryHistory] =
+    const [metaRows, concepts, expressions, assertions, provenance, evidence, relations, domainProfiles, decisions, documents, runs, batches, audit, recoveryHistory] =
       await Promise.all([
-        this.db.meta.get('library'),
+        this.db.meta.toArray(),
         this.db.concepts.toArray(),
         this.db.expressions.toArray(),
         this.db.assertions.toArray(),
@@ -443,6 +449,11 @@ export class DexieLibraryRepository implements RecoveryRepository {
       runs.length +
       batches.length +
       audit.length + recoveryHistory.length;
+
+    if (metaRows.length > 1 || (metaRows.length === 1 && metaRows[0].key !== 'library')) {
+      throw new Error('Malformed v2 library metadata.');
+    }
+    const meta = metaRows[0];
 
     if (!meta) {
       if (totalRecords === 0) {
@@ -543,6 +554,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
 
   async migrateV1ToV2(consent: MigrationConsent): Promise<ApplyResult> {
     this.v2StorageReady = false;
+    this.db.close();
     const state = await this.inspectStorageState();
     if (state.status !== 'migration-required-v1' || !state.canSafelyMigrate) {
       return { status: 'invalid', reason: state.status === 'migration-required-v1' ? state.blockReason ?? 'Migration is not safe.' : `Migration requires a populated v1 library; current state is ${state.status}.` };
@@ -557,7 +569,8 @@ export class DexieLibraryRepository implements RecoveryRepository {
   }
 
   private async assertStorageReady(): Promise<void> {
-    if (this.v2StorageReady) return;
+    if (this.v2StorageReady && this.db.isOpen()) return;
+    this.v2StorageReady = false;
     const idbProbe = probeIndexedDbAccess();
     if (!idbProbe.available) {
       throw new Error(`Library storage is unavailable: ${idbProbe.reason ?? 'IndexedDB is unavailable.'}`);
@@ -618,7 +631,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
         if (current.hasMeta) return current.snapshot;
         const libraryGeneration = crypto.randomUUID();
         await this.db.meta.add({ key: 'library', schemaVersion: 2, libraryGeneration, libraryRevision: 0 });
-        return createEmptySnapshot(libraryGeneration);
+        return parseLibrarySnapshot(createEmptySnapshot(libraryGeneration));
       });
     } catch (error) {
       this.v2StorageReady = false;
@@ -936,6 +949,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
               record.libraryRevision < 0,
           );
         if (metadataIsCorrupted) {
+          this.v2StorageReady = false;
           return {
             status: 'invalid' as const,
             reason: 'Target library metadata is malformed or corrupted; restore refuses to overwrite it.',
@@ -1078,6 +1092,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
           !Number.isSafeInteger(metadataRows[0].libraryRevision) ||
           metadataRows[0].libraryRevision < 0
         ) {
+          this.v2StorageReady = false;
           return { status: 'invalid' as const, reason: 'Current library metadata is missing or invalid; recovery refused.' };
         }
 

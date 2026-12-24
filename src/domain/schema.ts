@@ -1004,16 +1004,34 @@ export function parseOccurrence(input: unknown): Occurrence {
   return OccurrenceSchema.parse(input);
 }
 
+function deepFreezeSnapshot<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    if (!Object.isFrozen(value)) {
+      Object.freeze(value);
+    }
+    const entries = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
+    for (const item of entries) {
+      deepFreezeSnapshot(item);
+    }
+  }
+  return value;
+}
+
 const validatedLibrarySnapshots = new WeakSet<LibrarySnapshot>();
 
 export function isValidatedLibrarySnapshot(snapshot: unknown): snapshot is LibrarySnapshot {
-  return typeof snapshot === 'object' && snapshot !== null && validatedLibrarySnapshots.has(snapshot as LibrarySnapshot);
+  return (
+    typeof snapshot === 'object' &&
+    snapshot !== null &&
+    Object.isFrozen(snapshot) &&
+    validatedLibrarySnapshots.has(snapshot as LibrarySnapshot)
+  );
 }
 
 export function parseLibrarySnapshot(input: unknown): LibrarySnapshot {
   const parsed = LibrarySnapshotBaseSchema.parse(input);
   validateLibrarySnapshotIntegrity(parsed);
-  const sorted = sortSnapshotCollections(parsed);
+  const sorted = deepFreezeSnapshot(sortSnapshotCollections(parsed));
   validatedLibrarySnapshots.add(sorted);
   return sorted;
 }
