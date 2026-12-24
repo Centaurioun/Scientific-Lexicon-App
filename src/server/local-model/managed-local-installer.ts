@@ -15,6 +15,7 @@ import {
   isForbiddenVipDirectory,
   resolveDefaultAppOwnedModelDir,
   type LocalDiskSourceDescriptor,
+  type SanitizedLocalSourceSummary,
 } from './local-model-filesystem';
 
 export const MAX_MANAGED_REDIRECT_HOPS = 5 as const;
@@ -261,17 +262,12 @@ export class ManagedLocalDiskInstaller {
     };
   }
 
-  async refreshStateFromDisk(): Promise<ManagedDiskInstallState> {
+  syncStateFromSummary(
+    summary: SanitizedLocalSourceSummary,
+  ): ManagedDiskInstallState {
     if (this.activePromise) {
       return this.state;
     }
-    const descriptor = this.getManagedDescriptor();
-    const summary = await inspectSingleLocalSourceDirectory(descriptor, {
-      manifest: this.manifest,
-      env: this.env,
-      homedir: this.homedir,
-      platform: this.platform,
-    });
 
     const nextStatus: ManagedDiskInstallStatus = summary.complete
       ? 'installed'
@@ -284,13 +280,28 @@ export class ManagedLocalDiskInstaller {
       currentFilePath: null,
       downloadedBytes: summary.verifiedBytes,
       verifiedBytes: summary.verifiedBytes,
-      totalBytesRequired: this.manifest.totalRequiredBytes,
+      totalBytesRequired: summary.totalBytesRequired,
       verifiedFiles: summary.verifiedFiles,
       missingOrInvalidFiles: summary.missingOrInvalidFiles,
       errorCode: summary.errorCode,
       errorMessage: summary.errorMessage,
     };
     return this.state;
+  }
+
+  async refreshStateFromDisk(): Promise<ManagedDiskInstallState> {
+    if (this.activePromise) {
+      return this.state;
+    }
+    const descriptor = this.getManagedDescriptor();
+    const summary = await inspectSingleLocalSourceDirectory(descriptor, {
+      manifest: this.manifest,
+      env: this.env,
+      homedir: this.homedir,
+      platform: this.platform,
+    });
+
+    return this.syncStateFromSummary(summary);
   }
 
   startInstallOrRepair(): Promise<ManagedDiskInstallState> {
