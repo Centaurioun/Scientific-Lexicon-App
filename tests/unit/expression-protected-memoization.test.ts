@@ -5,6 +5,7 @@ import { projectLexiconDuplicateReview } from '@/domain/duplicate-policy';
 import {
   createEmptySnapshot,
   isExpressionProtected,
+  parseLibrarySnapshot,
   type Concept,
   type Expression,
   type LibrarySnapshot,
@@ -17,6 +18,10 @@ import {
 } from '../fixtures/canonical-v2';
 
 const TS = '2026-12-24T12:00:00.000Z';
+
+function freezeAssertions(assertions: VerificationAssertion[]): readonly VerificationAssertion[] {
+  return Object.freeze(assertions.map((assertion) => Object.freeze({ ...assertion })));
+}
 
 function referenceLinearIsExpressionProtected(
   expression: Pick<Expression, 'id' | 'text'>,
@@ -122,7 +127,7 @@ describe('isExpressionProtected WeakMap memoization', () => {
       expect(isExpressionProtected(expr, [])).toBe(false);
     }
 
-    // Below threshold (8 items), at threshold (32 items), and above threshold (64 items, frozen)
+    // Below threshold (8 items), at threshold (32 items), and above threshold (64 items, deeply frozen)
     const sizes = [baseAssertions.length, 32, 64];
     for (const targetSize of sizes) {
       const padded = [...baseAssertions];
@@ -130,7 +135,7 @@ describe('isExpressionProtected WeakMap memoization', () => {
         const idx = padded.length;
         padded.push(assertionFixture(`a-pad-${idx}`, `e-pad-${idx}`, `Pad ${idx}`, 0, TS));
       }
-      const assertions = targetSize === 64 ? Object.freeze(padded) : padded;
+      const assertions = targetSize >= 32 ? freezeAssertions(padded) : padded;
 
       for (const expr of expressions) {
         const expected = referenceLinearIsExpressionProtected(expr, assertions);
@@ -144,7 +149,7 @@ describe('isExpressionProtected WeakMap memoization', () => {
     }
   });
 
-  it('memoizes active text assertions per array reference at or above threshold (cache hits)', () => {
+  it('memoizes active text assertions per deeply frozen array reference at or above threshold (cache hits)', () => {
     let statusReads = 0;
     const base = assertionFixture('a-probe', 'e-probe', 'cytokine', 0, TS);
     const probeAssertion: VerificationAssertion = { ...base };
@@ -155,16 +160,18 @@ describe('isExpressionProtected WeakMap memoization', () => {
         return 'active';
       },
     });
+    Object.freeze(probeAssertion);
 
     const assertions: VerificationAssertion[] = [probeAssertion];
     for (let i = 1; i < 40; i += 1) {
-      assertions.push(assertionFixture(`a-fill-${i}`, `e-fill-${i}`, `Term ${i}`, 0, TS));
+      assertions.push(Object.freeze(assertionFixture(`a-fill-${i}`, `e-fill-${i}`, `Term ${i}`, 0, TS)));
     }
+    Object.freeze(assertions);
 
     expect(isExpressionProtected({ id: 'e-probe', text: 'cytokine' }, assertions)).toBe(true);
     expect(statusReads).toBe(1);
 
-    // Subsequent calls with the same array reference must hit the WeakMap cache
+    // Subsequent calls with the same deeply frozen array reference must hit the WeakMap cache
     expect(isExpressionProtected({ id: 'e-probe', text: 'cytokine' }, assertions)).toBe(true);
     expect(isExpressionProtected({ id: 'e-probe', text: 'wrong-text' }, assertions)).toBe(false);
     expect(isExpressionProtected({ id: 'e-fill-39', text: 'Term 39' }, assertions)).toBe(true);
@@ -172,20 +179,20 @@ describe('isExpressionProtected WeakMap memoization', () => {
     expect(statusReads).toBe(1);
   });
 
-  it('isolates cached indexes across distinct array references', () => {
+  it('isolates cached indexes across distinct deeply frozen array references', () => {
     const sharedFiller: VerificationAssertion[] = [];
     for (let i = 0; i < 35; i += 1) {
       sharedFiller.push(assertionFixture(`a-shared-${i}`, `e-shared-${i}`, `Shared ${i}`, 0, TS));
     }
 
-    const assertionsA: VerificationAssertion[] = [
+    const assertionsA = freezeAssertions([
       ...sharedFiller,
       assertionFixture('a-only-a', 'e-target', 'Alpha', 0, TS),
-    ];
-    const assertionsB: VerificationAssertion[] = [
+    ]);
+    const assertionsB = freezeAssertions([
       ...sharedFiller,
       assertionFixture('a-only-b', 'e-target', 'Beta', 0, TS),
-    ];
+    ]);
 
     expect(isExpressionProtected({ id: 'e-target', text: 'Alpha' }, assertionsA)).toBe(true);
     expect(isExpressionProtected({ id: 'e-target', text: 'Beta' }, assertionsA)).toBe(false);
@@ -197,7 +204,7 @@ describe('isExpressionProtected WeakMap memoization', () => {
     expect(isExpressionProtected({ id: 'e-target', text: 'Alpha' }, assertionsA)).toBe(true);
   });
 
-  it('bypasses WeakMap allocation for small arrays below the threshold', () => {
+  it('bypasses WeakMap allocation for small deeply frozen arrays below the threshold', () => {
     let statusReads = 0;
     const base = assertionFixture('a-small-probe', 'e-small', 'small-term', 0, TS);
     const probeAssertion: VerificationAssertion = { ...base };
@@ -208,13 +215,15 @@ describe('isExpressionProtected WeakMap memoization', () => {
         return 'active';
       },
     });
+    Object.freeze(probeAssertion);
 
     // 31 assertions: just below threshold 32
     const smallAssertions: VerificationAssertion[] = [];
     for (let i = 0; i < 30; i += 1) {
-      smallAssertions.push(assertionFixture(`a-s-${i}`, `e-s-${i}`, `Small ${i}`, 0, TS));
+      smallAssertions.push(Object.freeze(assertionFixture(`a-s-${i}`, `e-s-${i}`, `Small ${i}`, 0, TS)));
     }
     smallAssertions.push(probeAssertion);
+    Object.freeze(smallAssertions);
 
     expect(isExpressionProtected({ id: 'e-small', text: 'small-term' }, smallAssertions)).toBe(true);
     expect(statusReads).toBe(1);
@@ -222,6 +231,100 @@ describe('isExpressionProtected WeakMap memoization', () => {
     // Second call must scan directly rather than reading from a WeakMap index
     expect(isExpressionProtected({ id: 'e-small', text: 'small-term' }, smallAssertions)).toBe(true);
     expect(statusReads).toBe(2);
+  });
+
+  it.each([32, 64])(
+    'never returns stale results when unfrozen arrays or records are mutated in place (length = %i)',
+    (size) => {
+      const targetExpr = { id: 'e-target', text: 'cytokine' };
+      const targetAssertion = assertionFixture('a-target', 'e-target', 'cytokine', 0, TS);
+      const assertions: VerificationAssertion[] = [targetAssertion];
+      for (let i = 1; i < size; i += 1) {
+        assertions.push(assertionFixture(`a-mut-${i}`, `e-mut-${i}`, `Term ${i}`, 0, TS));
+      }
+
+      // Initial active assertion
+      expect(isExpressionProtected(targetExpr, assertions)).toBe(true);
+
+      // 1. In-place record revocation on unfrozen array must immediately reflect false
+      targetAssertion.status = 'revoked';
+      targetAssertion.revokedAt = TS;
+      targetAssertion.revocationReason = 'revoked in place';
+      expect(isExpressionProtected(targetExpr, assertions)).toBe(false);
+
+      // 2. Re-activating and changing value in place must reflect value mismatch
+      targetAssertion.status = 'active';
+      targetAssertion.revokedAt = null;
+      targetAssertion.revocationReason = null;
+      expect(isExpressionProtected(targetExpr, assertions)).toBe(true);
+      targetAssertion.value = 'different-text';
+      expect(isExpressionProtected(targetExpr, assertions)).toBe(false);
+      expect(isExpressionProtected({ id: 'e-target', text: 'different-text' }, assertions)).toBe(true);
+
+      // 3. In-place array push of a new active assertion must immediately reflect true
+      const addedExpr = { id: 'e-added', text: 'interleukin' };
+      expect(isExpressionProtected(addedExpr, assertions)).toBe(false);
+      assertions.push(assertionFixture('a-added', 'e-added', 'interleukin', 0, TS));
+      expect(isExpressionProtected(addedExpr, assertions)).toBe(true);
+
+      // 4. In-place array pop removing the assertion must immediately reflect false
+      assertions.pop();
+      expect(isExpressionProtected(addedExpr, assertions)).toBe(false);
+    },
+  );
+
+  it.each([32, 64])(
+    'never returns stale results for shallowly frozen arrays whose assertion records are mutated in place (length = %i)',
+    (size) => {
+      const targetExpr = { id: 'e-shallow', text: 'TNF-α' };
+      const mutableRecord = assertionFixture('a-shallow', 'e-shallow', 'TNF-α', 0, TS);
+      const assertions: VerificationAssertion[] = [mutableRecord];
+      for (let i = 1; i < size; i += 1) {
+        assertions.push(Object.freeze(assertionFixture(`a-sh-${i}`, `e-sh-${i}`, `Term ${i}`, 0, TS)));
+      }
+      // Freeze the outer array only, leaving mutableRecord unfrozen
+      Object.freeze(assertions);
+
+      expect(isExpressionProtected(targetExpr, assertions)).toBe(true);
+
+      mutableRecord.status = 'revoked';
+      mutableRecord.revokedAt = TS;
+      mutableRecord.revocationReason = 'revoked in place';
+      expect(isExpressionProtected(targetExpr, assertions)).toBe(false);
+
+      mutableRecord.status = 'active';
+      mutableRecord.revokedAt = null;
+      mutableRecord.revocationReason = null;
+      mutableRecord.value = 'TNF-beta';
+      expect(isExpressionProtected(targetExpr, assertions)).toBe(false);
+      expect(isExpressionProtected({ id: 'e-shallow', text: 'TNF-beta' }, assertions)).toBe(true);
+    },
+  );
+
+  it('deeply freezes snapshot.assertions in parseLibrarySnapshot and reflects revocation across snapshots', () => {
+    const base = buildSyntheticScalingSnapshot(40);
+    const parsedBefore = parseLibrarySnapshot(base);
+
+    expect(Object.isFrozen(parsedBefore.assertions)).toBe(true);
+    expect(parsedBefore.assertions.every((a) => Object.isFrozen(a))).toBe(true);
+
+    const targetExpr = parsedBefore.expressions[0];
+    expect(isExpressionProtected(targetExpr, parsedBefore.assertions)).toBe(true);
+
+    const parsedAfterRevocation = parseLibrarySnapshot({
+      ...parsedBefore,
+      libraryRevision: parsedBefore.libraryRevision + 1,
+      assertions: parsedBefore.assertions.map((a) =>
+        a.expressionId === targetExpr.id
+          ? { ...a, status: 'revoked' as const, revokedAt: TS, revocationReason: 'superseded' }
+          : a,
+      ),
+    });
+
+    expect(Object.isFrozen(parsedAfterRevocation.assertions)).toBe(true);
+    expect(isExpressionProtected(targetExpr, parsedAfterRevocation.assertions)).toBe(false);
+    // Earlier immutable snapshot remains unaffected
+    expect(isExpressionProtected(targetExpr, parsedBefore.assertions)).toBe(true);
   });
 
   it('scales linearly across 1,000, 5,000, and 10,000 records for direct, retrieval, and duplicate review workflows', () => {
@@ -240,8 +343,8 @@ describe('isExpressionProtected WeakMap memoization', () => {
       const snapshot = buildSyntheticScalingSnapshot(size);
       const expectedProtected = size / 2;
 
-      // Fresh array reference per measurement so each workflow includes its own index build cost
-      const directAssertions = [...snapshot.assertions];
+      // Fresh deeply frozen array reference per measurement so each workflow includes its own index build cost
+      const directAssertions = freezeAssertions(snapshot.assertions);
       const t0 = performance.now();
       let protectedCount = 0;
       for (const expr of snapshot.expressions) {
@@ -252,7 +355,10 @@ describe('isExpressionProtected WeakMap memoization', () => {
       const directMs = performance.now() - t0;
       expect(protectedCount).toBe(expectedProtected);
 
-      const exprSnapshot: LibrarySnapshot = { ...snapshot, assertions: [...snapshot.assertions] };
+      const exprSnapshot: LibrarySnapshot = {
+        ...snapshot,
+        assertions: freezeAssertions(snapshot.assertions) as VerificationAssertion[],
+      };
       const t1 = performance.now();
       const exprCandidates = buildRetrievalCandidatesFromLibrarySnapshot(exprSnapshot, {
         mode: 'expression',
@@ -261,7 +367,10 @@ describe('isExpressionProtected WeakMap memoization', () => {
       expect(exprCandidates).toHaveLength(size);
       expect(exprCandidates.filter((c) => c.protectedForm)).toHaveLength(expectedProtected);
 
-      const conceptSnapshot: LibrarySnapshot = { ...snapshot, assertions: [...snapshot.assertions] };
+      const conceptSnapshot: LibrarySnapshot = {
+        ...snapshot,
+        assertions: freezeAssertions(snapshot.assertions) as VerificationAssertion[],
+      };
       const t2 = performance.now();
       const conceptCandidates = buildRetrievalCandidatesFromLibrarySnapshot(conceptSnapshot, {
         mode: 'concept',
@@ -270,7 +379,10 @@ describe('isExpressionProtected WeakMap memoization', () => {
       expect(conceptCandidates).toHaveLength(size);
       expect(conceptCandidates.filter((c) => c.protectedForm)).toHaveLength(expectedProtected);
 
-      const dupSnapshot: LibrarySnapshot = { ...snapshot, assertions: [...snapshot.assertions] };
+      const dupSnapshot: LibrarySnapshot = {
+        ...snapshot,
+        assertions: freezeAssertions(snapshot.assertions) as VerificationAssertion[],
+      };
       const t3 = performance.now();
       const dupReview = projectLexiconDuplicateReview(dupSnapshot);
       const duplicateReviewMs = performance.now() - t3;
