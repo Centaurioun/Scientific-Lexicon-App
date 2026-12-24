@@ -8,6 +8,11 @@ import {
   SYNTHETIC_SINGLE_MARKDOWN_FIXTURE,
 } from '@/domain/synthetic-writing-qa-fixtures';
 import { WRITING_QA_LIMITS, WRITING_QA_SCHEMA_VERSION } from '@/domain/writing-qa';
+import {
+  assertionFixture,
+  conceptFixture,
+  expressionFixture,
+} from '../fixtures/canonical-v2';
 
 const FIXED_NOW = '2026-11-30T15:00:00.000Z';
 
@@ -123,5 +128,60 @@ describe('WP06 Q5 — Integrated bounded Scientific Writing QA engine', () => {
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('suppresses editorial suggestedForm with protectedOverlap: true for user-confirmed en-GB protected terms', async () => {
+    const baseSnap = buildSyntheticWritingQaCanonicalSnapshot();
+    const snapshot = {
+      ...baseSnap,
+      concepts: [
+        ...baseSnap.concepts,
+        conceptFixture('syn-c-utilise-gb', { createdAt: FIXED_NOW }),
+      ],
+      expressions: [
+        ...baseSnap.expressions,
+        expressionFixture('syn-e-utilise-gb', 'syn-c-utilise-gb', 'utilise', {
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: FIXED_NOW,
+        }),
+      ],
+      assertions: [
+        ...baseSnap.assertions,
+        assertionFixture('syn-a-utilise-gb', 'syn-e-utilise-gb', 'utilise', 0, FIXED_NOW),
+      ],
+    };
+    const workspace = buildSyntheticPhraseEditorialSample();
+    const policy = await loadWp06PolicyFromWorkspace(workspace, 'syn-prof-en-us');
+
+    const result = await runScientificWritingQaAudit({
+      request: {
+        schemaVersion: WRITING_QA_SCHEMA_VERSION,
+        mode: 'single-document',
+        format: 'txt',
+        sourceLanguage: 'en',
+        targetLanguage: null,
+        declaredSection: 'methods',
+        singleText: 'In this assay we utilise standard synthetic controls.',
+        pairedSegments: [],
+        enabledChecks: ['terminology-occurrences', 'editorial-policy'],
+        libraryRevision: snapshot.libraryRevision,
+        selectedExpressionIds: null,
+        policyProfileId: policy.profileId,
+        policyWorkspaceRevision: policy.workspaceRevision,
+        policyDigest: policy.policyDigest,
+        maxFindings: WRITING_QA_LIMITS.defaultMaxFindings,
+      },
+      snapshot,
+      policy,
+      auditedAt: FIXED_NOW,
+    });
+
+    const editorialFinding = result.findings.find(
+      (f) => f.kind === 'editorial-preferred-form' && f.observedSurface === 'utilise',
+    );
+    expect(editorialFinding).toBeDefined();
+    expect(editorialFinding?.protectedOverlap).toBe(true);
+    expect(editorialFinding?.suggestedForm).toBeNull();
   });
 });

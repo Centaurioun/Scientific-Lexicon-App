@@ -1,5 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { createBackup, serializeBackupFile } from '../../src/domain/backup';
+import { createEmptySnapshot, type LibrarySnapshot } from '../../src/domain/schema';
+import {
+  assertionFixture,
+  conceptFixture,
+  expressionFixture,
+  provenanceFixture,
+} from '../fixtures/canonical-v2';
 
 const SENTINEL = 'SENTINEL_WP06_E2E_904';
 
@@ -164,5 +172,61 @@ test.describe('WP06 Scientific Writing QA — End-to-End Session & Privacy Verif
     expect(externalRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
+  });
+
+  test('displays protected-overlap suppression for a seeded en-GB protected term under an editorial rule', async ({
+    page,
+  }) => {
+    const TS = '2026-12-01T12:00:00.000Z';
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 1,
+      concepts: [conceptFixture('c-gb-utilise', { createdAt: TS })],
+      expressions: [
+        expressionFixture('e-gb-utilise', 'c-gb-utilise', 'utilise', {
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+        }),
+      ],
+      assertions: [assertionFixture('a-gb-utilise', 'e-gb-utilise', 'utilise', 0, TS)],
+      provenance: [provenanceFixture('p-gb-utilise', 'e-gb-utilise', { createdAt: TS })],
+    };
+    const backupJson = serializeBackupFile(await createBackup(snapshot));
+
+    // 1. Seed canonical IndexedDB library via portable backup restore on /exchange
+    await page.goto('/exchange');
+    await page.getByTestId('data-task-restore').click();
+    await expect(page.getByLabel(/Select portable backup file/i)).toBeEnabled();
+    await page.getByLabel(/Select portable backup file/i).setInputFiles({
+      name: 'en-gb-protected-seed.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(backupJson, 'utf8'),
+    });
+    await expect(page.getByTestId('restore-preview')).toBeVisible();
+    await page.getByTestId('confirm-empty-restore').click();
+    await expect(page.getByText(/Restored validated backup atomically/i)).toBeVisible();
+
+    // 2. Navigate to /writing-qa, load WP05 synthetic editorial profile (utilise -> utilize), and audit English text
+    await page.goto('/writing-qa');
+    await page.getByTestId('qa-single-textarea').fill('In this synthetic assay we utilise calibrated controls.');
+    await page.getByTestId('qa-advanced-options').locator('summary').click();
+    await page.getByTestId('load-wp05-sample-btn').click();
+    await expect(page.getByTestId('policy-status-notice')).toBeVisible();
+
+    await page.getByTestId('run-qa-btn').click();
+    await expect(page.getByTestId('qa-results-section')).toBeVisible();
+
+    const protRow = page.getByTestId('qa-finding-row-protected-expression-review').first();
+    await expect(protRow).toBeVisible();
+    await expect(protRow).toContainText('utilise');
+    await expect(protRow).toContainText('PROTECTED');
+
+    const edPrefRow = page.getByTestId('qa-finding-row-editorial-preferred-form').first();
+    await expect(edPrefRow).toBeVisible();
+    await expect(edPrefRow).toContainText('utilise');
+    await expect(edPrefRow).toContainText('PROTECTED');
+    await expect(edPrefRow).toContainText('None');
+    await expect(edPrefRow).not.toContainText('utilize');
   });
 });
