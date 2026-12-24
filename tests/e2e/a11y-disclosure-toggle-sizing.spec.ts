@@ -1,16 +1,82 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+async function assertMinTargetSize(locator: Locator, label: string) {
+  await expect(locator).toBeVisible();
+  await locator.scrollIntoViewIfNeeded();
+  const result = await locator.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    // Sample 5 points spanning a centered 22x22 box inside the >=24x24 target
+    // to verify the actual hit area is unobstructed and belongs to this button.
+    const halfSpan = 10;
+    const samplePoints: Array<[number, number]> = [
+      [cx, cy],
+      [cx - halfSpan, cy - halfSpan],
+      [cx + halfSpan, cy - halfSpan],
+      [cx - halfSpan, cy + halfSpan],
+      [cx + halfSpan, cy + halfSpan],
+    ];
+    const hitMatches = samplePoints.every(([x, y]) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit !== null && (hit === el || el.contains(hit));
+    });
+    return { width: r.width, height: r.height, hitMatches };
+  });
+  expect(result.width, `${label} width`).toBeGreaterThanOrEqual(24);
+  expect(result.height, `${label} height`).toBeGreaterThanOrEqual(24);
+  expect(result.hitMatches, `${label} unobstructed 24x24px actual hit area`).toBe(true);
+}
+
+async function getAccessibleName(locator: Locator): Promise<string> {
+  return locator.evaluate((el) => {
+    const ariaLabel = el.getAttribute('aria-label');
+    if (ariaLabel && ariaLabel.trim()) return ariaLabel.trim();
+    return (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+  });
+}
+
+async function assertStableToggleClick(
+  button: Locator,
+  label: string,
+  expectedPressedAfter: 'true' | 'false',
+) {
+  await assertMinTargetSize(button, label);
+  const nameBefore = await getAccessibleName(button);
+  expect(nameBefore.length, `${label} non-empty accessible name`).toBeGreaterThan(0);
+
+  await button.click();
+  await expect(button).toHaveAttribute('aria-pressed', expectedPressedAfter);
+  if (expectedPressedAfter === 'true') {
+    await expect(button).toHaveClass(/\bbtn-primary\b/);
+  } else {
+    await expect(button).not.toHaveClass(/\bbtn-primary\b/);
+  }
+
+  const nameAfter = await getAccessibleName(button);
+  expect(nameAfter, `${label} accessible name must remain stable across toggle`).toBe(nameBefore);
+}
+
+async function assertUniqueTargetExists(page: Page, expectedControlsId: string) {
+  const count = await page.evaluate(
+    (id) => document.querySelectorAll(`#${CSS.escape(id)}`).length,
+    expectedControlsId,
+  );
+  expect(count, `unique DOM target #${expectedControlsId}`).toBe(1);
+  await expect(page.locator(`#${expectedControlsId}`)).toBeVisible();
+}
+
 async function assertDisclosureToggle(
   page: Page,
   button: Locator,
   expectedControlsId: string,
   initiallyExpanded = false,
 ) {
-  await expect(button).toBeVisible();
+  await assertMinTargetSize(button, `disclosure-${expectedControlsId}`);
   if (initiallyExpanded) {
     await expect(button).toHaveAttribute('aria-expanded', 'true');
     await expect(button).toHaveAttribute('aria-controls', expectedControlsId);
-    await expect(page.locator(`#${expectedControlsId}`)).toBeVisible();
+    await assertUniqueTargetExists(page, expectedControlsId);
 
     await button.click();
     await expect(button).toHaveAttribute('aria-expanded', 'false');
@@ -20,7 +86,7 @@ async function assertDisclosureToggle(
     await button.click();
     await expect(button).toHaveAttribute('aria-expanded', 'true');
     await expect(button).toHaveAttribute('aria-controls', expectedControlsId);
-    await expect(page.locator(`#${expectedControlsId}`)).toBeVisible();
+    await assertUniqueTargetExists(page, expectedControlsId);
     return;
   }
 
@@ -30,22 +96,12 @@ async function assertDisclosureToggle(
   await button.click();
   await expect(button).toHaveAttribute('aria-expanded', 'true');
   await expect(button).toHaveAttribute('aria-controls', expectedControlsId);
-  await expect(page.locator(`#${expectedControlsId}`)).toBeVisible();
+  await assertUniqueTargetExists(page, expectedControlsId);
 
   await button.click();
   await expect(button).toHaveAttribute('aria-expanded', 'false');
   await expect(button).not.toHaveAttribute('aria-controls', /.+/);
   await expect(page.locator(`#${expectedControlsId}`)).toHaveCount(0);
-}
-
-async function assertMinTargetSize(locator: Locator, label: string) {
-  await expect(locator).toBeVisible();
-  const rect = await locator.evaluate((el) => {
-    const r = el.getBoundingClientRect();
-    return { width: r.width, height: r.height };
-  });
-  expect(rect.width, `${label} width`).toBeGreaterThanOrEqual(24);
-  expect(rect.height, `${label} height`).toBeGreaterThanOrEqual(24);
 }
 
 test('WCAG 2.2 SC 4.1.2 & 2.5.8: Discover AI review disclosures, toggles, and >=24px compact buttons', async ({
@@ -86,11 +142,12 @@ test('WCAG 2.2 SC 4.1.2 & 2.5.8: Discover AI review disclosures, toggles, and >=
 
   const preset1 = page.getByTestId('ai-review-count-preset-1');
   const preset5 = page.getByTestId('ai-review-count-preset-5');
-  await preset5.click();
-  await expect(preset5).toHaveAttribute('aria-pressed', 'true');
-  await expect(preset5).toHaveClass(/\bbtn-primary\b/);
+  await assertStableToggleClick(preset5, 'count-preset-5', 'true');
   await expect(preset1).toHaveAttribute('aria-pressed', 'false');
   await expect(preset1).not.toHaveClass(/\bbtn-primary\b/);
+  await assertStableToggleClick(preset1, 'count-preset-1', 'true');
+  await expect(preset5).toHaveAttribute('aria-pressed', 'false');
+  await assertStableToggleClick(preset5, 'count-preset-5-reselect', 'true');
 
   // Run local deterministic review to expose SharedReviewTargetTable and SharedReviewApplicationBar
   await page.getByTestId('run-local-ai-review-btn').click();
@@ -113,17 +170,37 @@ test('WCAG 2.2 SC 4.1.2 & 2.5.8: Discover AI review disclosures, toggles, and >=
   await assertMinTargetSize(rejectBtn, 'field-reject');
   await assertMinTargetSize(deferBtn, 'field-defer');
 
-  await rejectBtn.click();
-  await expect(rejectBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(rejectBtn).toHaveClass(/\bbtn-primary\b/);
+  await assertStableToggleClick(rejectBtn, 'field-reject', 'true');
   await expect(acceptBtn).toHaveAttribute('aria-pressed', 'false');
   await expect(acceptBtn).not.toHaveClass(/\bbtn-primary\b/);
+
+  await assertStableToggleClick(deferBtn, 'field-defer', 'true');
+  await expect(rejectBtn).toHaveAttribute('aria-pressed', 'false');
+
+  await assertStableToggleClick(acceptBtn, 'field-accept', 'true');
+  await expect(deferBtn).toHaveAttribute('aria-pressed', 'false');
 
   await editBtn.click();
   const saveBtn = firstRow.locator('[data-testid^="shared-review-field-edit-save-"]').first();
   const cancelBtn = firstRow.getByRole('button', { name: /^Cancel$|^İptal$/ }).first();
   await assertMinTargetSize(saveBtn, 'field-edit-save');
   await assertMinTargetSize(cancelBtn, 'field-edit-cancel');
+
+  // Verify 24x24px actual hit areas hold at 1024px narrow desktop viewport (#66 parity)
+  await page.setViewportSize({ width: 1024, height: 800 });
+  for (const preset of ['1', '5', 'all'] as const) {
+    await assertMinTargetSize(
+      page.getByTestId(`ai-review-count-preset-${preset}`),
+      `1024px-count-preset-${preset}`,
+    );
+  }
+  await assertMinTargetSize(acceptBtn, '1024px-field-accept');
+  await assertMinTargetSize(editBtn, '1024px-field-edit');
+  await assertMinTargetSize(rejectBtn, '1024px-field-reject');
+  await assertMinTargetSize(deferBtn, '1024px-field-defer');
+  await assertMinTargetSize(saveBtn, '1024px-field-edit-save');
+  await assertMinTargetSize(cancelBtn, '1024px-field-edit-cancel');
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   if (process.env.CAPTURE_A11Y_SCREENSHOTS === '1') {
     await page.screenshot({ path: '/tmp/discover-ai-review-sizing.png', fullPage: true });
@@ -149,13 +226,12 @@ test('WCAG 2.2 SC 4.1.2: Phrasebank section toggle group and + Variant disclosur
   await expect(secondSectionBtn).toHaveAttribute('aria-pressed', 'false');
   await expect(secondSectionBtn).not.toHaveClass(/\bbtn-primary\b/);
 
-  await secondSectionBtn.click();
-  await expect(secondSectionBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(secondSectionBtn).toHaveClass(/\bbtn-primary\b/);
+  await assertStableToggleClick(secondSectionBtn, 'phrasebank-section-2', 'true');
   await expect(allBtn).toHaveAttribute('aria-pressed', 'false');
   await expect(allBtn).not.toHaveClass(/\bbtn-primary\b/);
 
-  await allBtn.click();
+  await assertStableToggleClick(allBtn, 'phrasebank-section-all', 'true');
+  await expect(secondSectionBtn).toHaveAttribute('aria-pressed', 'false');
 
   const firstCard = page.locator('[data-testid^="phrase-card-"]').first();
   const cardTestId = await firstCard.getAttribute('data-testid');
@@ -182,18 +258,42 @@ test('WCAG 2.2 SC 4.1.2: Library AI review toggle & SavedLexiconAiReviewPanel di
   await page.goto('/library');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 15000 });
 
+  // Seed one concept so SavedLexiconAiReviewPanel packet inspector is enabled
+  const emptyCreateBtn = page.getByRole('button', {
+    name: /Create first concept|İlk kavramı oluştur/i,
+  });
+  const newConceptBtn = page.getByRole('button', { name: /New concept|Yeni kavram/i });
+  if (await emptyCreateBtn.isVisible().catch(() => false)) {
+    await emptyCreateBtn.click();
+  } else {
+    await newConceptBtn.click();
+  }
+  await page
+    .getByLabel(/Initial expression text|İlk ifade metni|Expression text|İfade metni/i)
+    .fill('p53');
+  await page.getByRole('button', { name: /Preview change|Değişikliği önizle/i }).click();
+  await page.getByRole('button', { name: /Approve and save|Onayla ve kaydet/i }).click();
+  await expect(
+    page
+      .getByRole('region', { name: /Library records|Kütüphane kayıtları/i })
+      .getByText('p53', { exact: true })
+      .first(),
+  ).toBeVisible({ timeout: 10000 });
+
   const openAiBtn = page.getByTestId('lexicon-open-ai-review-btn');
   await expect(openAiBtn).toHaveAttribute('aria-pressed', 'false');
   await expect(openAiBtn).not.toHaveClass(/\bbtn-primary\b/);
 
-  await openAiBtn.click();
-  await expect(openAiBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(openAiBtn).toHaveClass(/\bbtn-primary\b/);
+  await assertStableToggleClick(openAiBtn, 'lexicon-open-ai-review-btn', 'true');
 
   const manualExchangeBtn = page.getByRole('button', {
     name: /Manual Packet Exchange|Manuel Paket Dışa\/İçe Aktar/i,
   });
   await assertDisclosureToggle(page, manualExchangeBtn, 'saved-review-manual-exchange');
+
+  const packetInspectorBtn = page.getByTestId('saved-review-toggle-packet-inspector-btn');
+  await expect(packetInspectorBtn).toBeEnabled({ timeout: 10000 });
+  await assertDisclosureToggle(page, packetInspectorBtn, 'saved-review-packet-inspector');
 });
 
 test('WCAG 2.2 SC 4.1.2: Academic Studio disclosures in ContextualLlmAdvisoryPanel', async ({
