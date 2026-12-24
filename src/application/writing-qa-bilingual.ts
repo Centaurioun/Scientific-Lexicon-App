@@ -7,7 +7,8 @@ import {
 } from '@/application/writing-qa-terminology';
 import {
   activeCanonicalExpressions,
-  isExpressionProtected,
+  buildActiveTextAssertionsByExpressionId,
+  isExpressionProtectedByIndex,
   type Expression,
 } from '@/domain/schema';
 import {
@@ -51,11 +52,12 @@ export async function runBilingualConsistencyQaCheck(
 
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedExprIds = new Set<string>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(input.snapshot.assertions);
   for (const expr of activeCanonicalExpressions(input.snapshot)) {
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push(expr);
     exprsByConcept.set(expr.conceptId, list);
-    if (isExpressionProtected(expr, input.snapshot.assertions)) {
+    if (isExpressionProtectedByIndex(expr, activeTextAssertions)) {
       protectedExprIds.add(expr.id);
     }
   }

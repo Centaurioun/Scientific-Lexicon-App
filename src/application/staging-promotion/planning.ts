@@ -19,11 +19,12 @@ import {
 } from '@/domain/duplicate-policy';
 import type { PreCommitBackupProof } from '@/domain/review-guard';
 import {
+  buildActiveTextAssertionsByExpressionId,
   createConceptRecord,
   createExpressionRecord,
   createProvenanceRecord,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type ConceptDefinition,
   type ConceptLabel,
   type ExpressionRole,
@@ -107,6 +108,7 @@ function buildWorkingConceptTrackers(
     string,
     Array<{ id: string; text: string; language: LanguageUse; protectedFlag: boolean }>
   >();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
   for (const e of snapshot.expressions) {
     if (e.lifecycleStatus !== 'active') continue;
     const list = exprsByConcept.get(e.conceptId) ?? [];
@@ -114,7 +116,7 @@ function buildWorkingConceptTrackers(
       id: e.id,
       text: e.text,
       language: e.language,
-      protectedFlag: isExpressionProtected(e, snapshot.assertions),
+      protectedFlag: isExpressionProtectedByIndex(e, activeTextAssertions),
     });
     exprsByConcept.set(e.conceptId, list);
   }

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildActiveTextAssertionsByExpressionId,
+  buildProtectedExpressionIdSet,
   createEmptySnapshot,
+  isExpressionProtected,
+  isExpressionProtectedByIndex,
   parseConcept,
   parseExpression,
   parseLibrarySnapshot,
@@ -8,6 +12,7 @@ import {
   parseVerificationAssertion,
   type Expression,
   type LibrarySnapshot,
+  type VerificationAssertion,
 } from '@/domain/schema';
 import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
@@ -142,5 +147,75 @@ describe('canonical record schemas (A2)', () => {
         ],
       }),
     ).toThrow(/document|source/i);
+  });
+
+  it('matches isExpressionProtected exactly across active, revoked, non-text, mismatched, and multi-assertion cases', () => {
+    const expressions: Expression[] = [
+      expressionFixture('e-active', 'c1', 'TNF-α', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-revoked', 'c1', 'IL-6', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-non-text', 'c1', 'CRP', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-mismatch', 'c1', 'IFN-γ', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-multi', 'c1', 'TGF-β', { createdAt: TS, updatedAt: TS }),
+      expressionFixture('e-unasserted', 'c1', 'VEGF', { createdAt: TS, updatedAt: TS }),
+    ];
+
+    const assertions: VerificationAssertion[] = [
+      // Active matching text assertion
+      assertionFixture('a-active', 'e-active', 'TNF-α', 0, TS),
+      // Revoked assertion with matching text
+      {
+        ...assertionFixture('a-revoked', 'e-revoked', 'IL-6', 0, TS),
+        status: 'revoked',
+        revokedAt: TS,
+        revocationReason: 'superseded',
+      },
+      // Active assertion with non-text field
+      {
+        ...assertionFixture('a-non-text', 'e-non-text', 'CRP', 0, TS),
+        field: 'role' as unknown as 'text',
+      },
+      // Active text assertion with stale/mismatched value
+      assertionFixture('a-mismatch', 'e-mismatch', 'IFN-gamma', 0, TS),
+      // Active text assertion for a different expressionId with same text as e-unasserted
+      assertionFixture('a-other-id', 'e-other', 'VEGF', 0, TS),
+      // Multiple assertions on e-multi: revoked + stale + non-text + active matching
+      {
+        ...assertionFixture('a-multi-revoked', 'e-multi', 'TGF-β', 0, TS),
+        status: 'revoked',
+        revokedAt: TS,
+        revocationReason: 'old',
+      },
+      assertionFixture('a-multi-stale', 'e-multi', 'TGF-beta', 0, TS),
+      {
+        ...assertionFixture('a-multi-non-text', 'e-multi', 'TGF-β', 0, TS),
+        field: 'language' as unknown as 'text',
+      },
+      assertionFixture('a-multi-active', 'e-multi', 'TGF-β', 1, TS),
+    ];
+
+    const index = buildActiveTextAssertionsByExpressionId(assertions);
+    const protectedIdSet = buildProtectedExpressionIdSet(expressions, assertions);
+
+    for (const expr of expressions) {
+      const expected = isExpressionProtected(expr, assertions);
+      expect(isExpressionProtectedByIndex(expr, index)).toBe(expected);
+      expect(protectedIdSet.has(expr.id)).toBe(expected);
+    }
+
+    expect(isExpressionProtectedByIndex(expressions[0], index)).toBe(true);
+    expect(isExpressionProtectedByIndex(expressions[1], index)).toBe(false);
+    expect(isExpressionProtectedByIndex(expressions[2], index)).toBe(false);
+    expect(isExpressionProtectedByIndex(expressions[3], index)).toBe(false);
+    expect(isExpressionProtectedByIndex(expressions[4], index)).toBe(true);
+    expect(isExpressionProtectedByIndex(expressions[5], index)).toBe(false);
+
+    // Empty assertions array
+    const emptyIndex = buildActiveTextAssertionsByExpressionId([]);
+    expect(emptyIndex.size).toBe(0);
+    for (const expr of expressions) {
+      expect(isExpressionProtectedByIndex(expr, emptyIndex)).toBe(false);
+      expect(isExpressionProtected(expr, [])).toBe(false);
+    }
+    expect(buildProtectedExpressionIdSet(expressions, []).size).toBe(0);
   });
 });

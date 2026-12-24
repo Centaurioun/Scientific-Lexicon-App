@@ -4,9 +4,10 @@ import {
 } from '@/application/review-groups';
 import { deepFreeze, type ChangeOp, type ChangePayload } from './changes';
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type Concept,
   type ConceptDefinition,
   type ConceptLabel,
@@ -214,6 +215,7 @@ export function evaluateCandidateDuplicatePreflight(params: {
 
   const excludeExpressionId = mode.kind === 'edit-expression' ? mode.expressionId : null;
   const matchingByConcept = new Map<string, DuplicateExpressionMatch[]>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
 
   for (const expr of snapshot.expressions) {
     if (excludeExpressionId && expr.id === excludeExpressionId) continue;
@@ -249,7 +251,7 @@ export function evaluateCandidateDuplicatePreflight(params: {
       lifecycleStatus: expr.lifecycleStatus,
       revision: expr.revision,
       matchKind,
-      isProtected: isExpressionProtected(expr, snapshot.assertions),
+      isProtected: isExpressionProtectedByIndex(expr, activeTextAssertions),
     };
 
     const existingList = matchingByConcept.get(expr.conceptId);
@@ -843,6 +845,7 @@ export function projectLexiconDuplicateReview(
     }
   }
 
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
   const clusters: LexiconDuplicateCluster[] = [];
   let sameConceptDuplicateClusters = 0;
   let crossConceptExactClusters = 0;
@@ -940,7 +943,7 @@ export function projectLexiconDuplicateReview(
       const matchingExpressions: DuplicateExpressionMatch[] = [...cExprs]
         .sort((a, b) => compareCodeUnits(a.id, b.id))
         .map((e) => {
-          const isProtected = isExpressionProtected(e, snapshot.assertions);
+          const isProtected = isExpressionProtectedByIndex(e, activeTextAssertions);
           if (isProtected) clusterProtected = true;
           const isActive = concept.lifecycleStatus === 'active' && e.lifecycleStatus === 'active';
           const matchKind: DuplicateMatchKind = !isActive

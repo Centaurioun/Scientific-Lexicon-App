@@ -1,8 +1,9 @@
 import type { ExtractionRun } from '@/domain/extraction';
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   languageMatchesFilter,
   type Expression,
   type LanguageUse,
@@ -102,6 +103,7 @@ export function selectExportRows(
   const rows: ExportRow[] = [];
 
   if (selection.scope === 'library-concepts') {
+    const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
     for (const concept of snapshot.concepts) {
       const matchingForms = snapshot.expressions
         .filter(
@@ -123,10 +125,13 @@ export function selectExportRows(
         text: display.text,
         language: formatLanguageUse(display.language),
         frequency: retainedConceptFrequency(snapshot, concept.id),
-        state: isExpressionProtected(display, snapshot.assertions) ? 'user-confirmed' : 'unasserted',
+        state: isExpressionProtectedByIndex(display, activeTextAssertions)
+          ? 'user-confirmed'
+          : 'unasserted',
       });
     }
   } else if (selection.scope === 'library-expressions') {
+    const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
     for (const expr of snapshot.expressions) {
       if (!languageMatchesFilter(expr.language, selection.language)) {
         continue;
@@ -137,7 +142,9 @@ export function selectExportRows(
         text: expr.text,
         language: formatLanguageUse(expr.language),
         frequency: retainedExpressionFrequency(snapshot, expr),
-        state: isExpressionProtected(expr, snapshot.assertions) ? 'user-confirmed' : 'unasserted',
+        state: isExpressionProtectedByIndex(expr, activeTextAssertions)
+          ? 'user-confirmed'
+          : 'unasserted',
       });
     }
   } else if (selection.scope === 'current-run') {

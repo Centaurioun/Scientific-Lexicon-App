@@ -5,10 +5,11 @@ import {
 } from '../../domain/changes';
 import type { ExtractionRun } from '../../domain/extraction';
 import {
+  buildActiveTextAssertionsByExpressionId,
   createConceptRecord,
   createExpressionRecord,
   createProvenanceRecord,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   languageUseEquals,
   type ConceptDefinition,
   type ExpressionRole,
@@ -41,6 +42,7 @@ function buildWorkingConceptPlanStates(
     string,
     WorkingConceptPlanState & { readonly initialRevision: number }
   >();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
   for (const concept of snapshot.concepts) {
     if (concept.lifecycleStatus !== 'active') continue;
     const conceptExprs = snapshot.expressions
@@ -50,7 +52,7 @@ function buildWorkingConceptPlanStates(
         text: e.text,
         language: e.language,
         role: e.role,
-        isProtected: isExpressionProtected(e, snapshot.assertions),
+        isProtected: isExpressionProtectedByIndex(e, activeTextAssertions),
       }));
     workingConcepts.set(concept.id, {
       conceptId: concept.id,

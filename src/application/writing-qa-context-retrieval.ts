@@ -3,8 +3,9 @@ import type {
   PhraseEditorialWorkspaceSnapshot,
 } from '@/domain/phrasebank';
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type LibrarySnapshot,
 } from '@/domain/schema';
 import type {
@@ -370,6 +371,9 @@ export function retrieveStudioFocusedLocalContext(params: {
   const snapshotProtectedByConcept = new Map<string, boolean>();
 
   if (params.canonicalSnapshot) {
+    const activeTextAssertions = buildActiveTextAssertionsByExpressionId(
+      params.canonicalSnapshot.assertions,
+    );
     for (const expr of params.canonicalSnapshot.expressions) {
       if (expr.lifecycleStatus !== 'active') continue;
       const list = snapshotExprsByConcept.get(expr.conceptId) ?? [];
@@ -384,9 +388,7 @@ export function retrieveStudioFocusedLocalContext(params: {
       ) {
         snapshotPreferredByConcept.set(expr.conceptId, trimmed);
       }
-      if (
-        isExpressionProtected(expr, params.canonicalSnapshot.assertions)
-      ) {
+      if (isExpressionProtectedByIndex(expr, activeTextAssertions)) {
         snapshotProtectedByConcept.set(expr.conceptId, true);
       }
     }

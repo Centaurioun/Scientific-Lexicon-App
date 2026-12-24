@@ -17,8 +17,9 @@ import {
   type EnrichmentSelectedProposalItem,
 } from '@/domain/review-guard';
 import {
+  buildActiveTextAssertionsByExpressionId,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   parseLibrarySnapshot,
   createExpressionRecord,
   createProvenanceRecord,
@@ -169,6 +170,7 @@ export async function buildEnrichmentProposalPlan(params: {
   const normalizedSelected: EnrichmentSelectedProposalItem[] = [];
   const beforeAfterPreviews: EnrichmentBeforeAfterPreview[] = [];
   const batchSeenConceptSurface = new Set<string>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(validSnapshot.assertions);
 
   for (const item of selectedItems) {
     assertNoExternalCanonicalIds(item);
@@ -202,7 +204,7 @@ export async function buildEnrichmentProposalPlan(params: {
     const existingConceptExprs = exprsByConcept.get(concept.id) ?? [];
     for (const existing of existingConceptExprs) {
       if (existing.text === item.text) {
-        if (isExpressionProtected(existing, validSnapshot.assertions)) {
+        if (isExpressionProtectedByIndex(existing, activeTextAssertions)) {
           throw new EnrichmentPlanningError(
             `Protected duplicate blocked on concept ${concept.id}: expression "${existing.text}" already exists with an active user-confirmed assertion.`,
           );
@@ -293,7 +295,7 @@ export async function buildEnrichmentProposalPlan(params: {
         text: e.text,
         language: formatLanguageUse(e.language),
         role: e.role,
-        protected: isExpressionProtected(e, validSnapshot.assertions),
+        protected: isExpressionProtectedByIndex(e, activeTextAssertions),
       })),
       afterExpression: {
         text: item.text,

@@ -7,7 +7,8 @@ import {
 import { overlapsProtectedSpan, type ProtectedSpanRange } from '../writing-qa-terminology';
 import type { ParsedDocument } from '../../domain/document-input';
 import {
-  isExpressionProtected,
+  buildActiveTextAssertionsByExpressionId,
+  isExpressionProtectedByIndex,
   type Expression,
   type LibrarySnapshot,
 } from '../../domain/schema';
@@ -33,6 +34,8 @@ export function findTurkishCaseInsensitiveLexicalMatches(input: {
 
   if (trExprs.length === 0 || input.tokens.length === 0) return results;
 
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(input.assertions);
+
   for (const expr of trExprs) {
     const partsLower = expr.text
       .trim()
@@ -40,7 +43,7 @@ export function findTurkishCaseInsensitiveLexicalMatches(input: {
       .filter(Boolean)
       .map((p) => turkishComparisonKey(p));
     const len = partsLower.length;
-    const isProtected = isExpressionProtected(expr, input.assertions);
+    const isProtected = isExpressionProtectedByIndex(expr, activeTextAssertions);
 
     for (let i = 0; i <= input.tokens.length - len; i += 1) {
       const firstTok = input.tokens[i];
