@@ -335,205 +335,271 @@ export function ConceptGraphPanel({
         </div>
       </div>
 
-      <div
-        style={{
-          position: 'relative',
-          border: '1px solid #cbd5e1',
-          borderRadius: '8px',
-          backgroundColor: '#f8fafc',
-          overflow: 'hidden',
-        }}
-      >
+      <div className="concept-graph-layout">
         <div
           style={{
-            position: 'absolute',
-            top: '0.5rem',
-            right: '0.5rem',
-            display: 'flex',
-            gap: '0.35rem',
-            zIndex: 2,
+            position: 'relative',
+            border: '1px solid #cbd5e1',
+            borderRadius: '8px',
+            backgroundColor: '#f8fafc',
+            overflow: 'hidden',
           }}
         >
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-label={t('graph.zoomIn')}
-            onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+          <div
+            style={{
+              position: 'absolute',
+              top: '0.5rem',
+              right: '0.5rem',
+              display: 'flex',
+              gap: '0.35rem',
+              zIndex: 2,
+            }}
           >
-            +
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-label={t('graph.zoomReset')}
-            onClick={() => setZoom(1)}
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={t('graph.zoomIn')}
+              onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))))}
+            >
+              +
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={t('graph.zoomReset')}
+              onClick={() => setZoom(1)}
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              aria-label={t('graph.zoomOut')}
+              onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+            >
+              &minus;
+            </button>
+          </div>
+
+          <svg
+            data-testid="concept-graph-svg"
+            role="img"
+            aria-label={t('graph.svgAriaLabel')
+              .replace('{nodes}', String(projection.nodes.length))
+              .replace('{edges}', String(projection.edges.length))}
+            viewBox="0 0 840 520"
+            style={{
+              width: '100%',
+              height: '420px',
+              display: 'block',
+            }}
           >
-            {Math.round(zoom * 100)}%
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            aria-label={t('graph.zoomOut')}
-            onClick={() => setZoom((z) => Math.max(0.6, Number((z - 0.15).toFixed(2))))}
+            <title>
+              {t('graph.svgTitle')
+                .replace('{nodes}', String(projection.nodes.length))
+                .replace('{edges}', String(projection.edges.length))}
+            </title>
+            <defs>
+              <marker
+                id="arrow-approved"
+                viewBox="0 0 10 10"
+                refX="22"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e40af" />
+              </marker>
+              <marker
+                id="arrow-proposed"
+                viewBox="0 0 10 10"
+                refX="22"
+                refY="5"
+                markerWidth="6"
+                markerHeight="6"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#b45309" />
+              </marker>
+            </defs>
+
+            <g transform={`translate(420, 260) scale(${zoom}) translate(-420, -260)`}>
+              {projection.edges.map((edge: ConceptGraphEdge) => {
+                const fromNode = nodesById.get(edge.fromConceptId);
+                const toNode = nodesById.get(edge.toConceptId);
+                if (!fromNode || !toNode) return null;
+
+                const isProposed =
+                  edge.origin === 'proposed-semantic' || edge.origin === 'proposed-ai-review';
+                const isArchived = edge.origin === 'archived-lexicon';
+                const strokeColor = isProposed
+                  ? '#b45309'
+                  : isArchived
+                    ? '#64748b'
+                    : edge.relationKind === 'broader'
+                      ? '#1e40af'
+                      : '#047857';
+
+                const midX = (fromNode.x + toNode.x) / 2;
+                const midY = (fromNode.y + toNode.y) / 2;
+
+                return (
+                  <g key={edge.edgeId}>
+                    <line
+                      x1={fromNode.x}
+                      y1={fromNode.y}
+                      x2={toNode.x}
+                      y2={toNode.y}
+                      stroke={strokeColor}
+                      strokeWidth={isProposed ? 1.8 : 2.2}
+                      strokeDasharray={isProposed ? '5,4' : isArchived ? '2,3' : undefined}
+                      markerEnd={
+                        edge.relationKind === 'broader'
+                          ? isProposed
+                            ? 'url(#arrow-proposed)'
+                            : 'url(#arrow-approved)'
+                          : undefined
+                      }
+                    />
+                    <text
+                      x={midX}
+                      y={midY - 4}
+                      textAnchor="middle"
+                      fill={strokeColor}
+                      fontSize="10"
+                      fontWeight="600"
+                    >
+                      {isProposed ? t('graph.proposed') + ' ' : ''}{t(`relation.${edge.relationKind}`)}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {projection.nodes.map((node: ConceptGraphNode) => {
+                const isSelected = node.conceptId === selectedConceptId;
+                const isInactive = node.lifecycleStatus !== 'active';
+                const fill = isSelected
+                  ? '#1d4ed8'
+                  : isInactive
+                    ? '#64748b'
+                    : node.isUserConfirmed
+                      ? '#047857'
+                      : '#0f172a';
+
+                return (
+                  <g
+                    key={node.conceptId}
+                    data-testid={`graph-node-${node.conceptId}`}
+                    onClick={() => onSelectConcept(node.conceptId)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <circle
+                      cx={node.x}
+                      cy={node.y}
+                      r={isSelected ? 18 : 14}
+                      fill={fill}
+                      stroke={isSelected ? '#93c5fd' : '#ffffff'}
+                      strokeWidth={isSelected ? 4 : 2}
+                    />
+                    <text
+                      x={node.x}
+                      y={node.y + 28}
+                      textAnchor="middle"
+                      fill="#0f172a"
+                      fontSize="11"
+                      fontWeight={isSelected ? '700' : '600'}
+                    >
+                      {node.preferredLabel.length > 24
+                        ? `${node.preferredLabel.slice(0, 22)}…`
+                        : node.preferredLabel}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          </svg>
+
+          <div
+            className="row-inline small muted"
+            style={{
+              flexWrap: 'wrap',
+              gap: '1rem',
+              padding: '0.5rem 0.75rem',
+              backgroundColor: '#ffffff',
+              borderTop: '1px solid #e2e8f0',
+            }}
           >
-            &minus;
-          </button>
+            <span>
+              <strong style={{ color: '#1e40af' }}>{t('graph.blue')}</strong> {t('graph.approved')}{' '}
+              <code>{t('relation.broader')}</code>
+            </span>
+            <span>
+              <strong style={{ color: '#047857' }}>{t('graph.green')}</strong> {t('graph.approved')}{' '}
+              <code>{t('relation.related')}</code>
+            </span>
+            <span>
+              <strong style={{ color: '#b45309' }}>{t('graph.amber')}</strong> {t('graph.uncommitted')}
+            </span>
+            <span>
+              <strong style={{ color: '#047857' }}>{t('graph.greenNode')}</strong> {t('graph.confirmedNode')}
+            </span>
+          </div>
         </div>
 
-        <svg
-          data-testid="concept-graph-svg"
-          viewBox="0 0 840 520"
-          style={{
-            width: '100%',
-            height: '420px',
-            display: 'block',
-          }}
-        >
-          <defs>
-            <marker
-              id="arrow-approved"
-              viewBox="0 0 10 10"
-              refX="22"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#1e40af" />
-            </marker>
-            <marker
-              id="arrow-proposed"
-              viewBox="0 0 10 10"
-              refX="22"
-              refY="5"
-              markerWidth="6"
-              markerHeight="6"
-              orient="auto-start-reverse"
-            >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
-            </marker>
-          </defs>
-
-          <g transform={`translate(420, 260) scale(${zoom}) translate(-420, -260)`}>
-            {projection.edges.map((edge: ConceptGraphEdge) => {
-              const fromNode = nodesById.get(edge.fromConceptId);
-              const toNode = nodesById.get(edge.toConceptId);
-              if (!fromNode || !toNode) return null;
-
-              const isProposed =
-                edge.origin === 'proposed-semantic' || edge.origin === 'proposed-ai-review';
-              const isArchived = edge.origin === 'archived-lexicon';
-              const strokeColor = isProposed
-                ? '#d97706'
-                : isArchived
-                  ? '#94a3b8'
-                  : edge.relationKind === 'broader'
-                    ? '#1e40af'
-                    : '#047857';
-
-              const midX = (fromNode.x + toNode.x) / 2;
-              const midY = (fromNode.y + toNode.y) / 2;
-
-              return (
-                <g key={edge.edgeId}>
-                  <line
-                    x1={fromNode.x}
-                    y1={fromNode.y}
-                    x2={toNode.x}
-                    y2={toNode.y}
-                    stroke={strokeColor}
-                    strokeWidth={isProposed ? 1.8 : 2.2}
-                    strokeDasharray={isProposed ? '5,4' : isArchived ? '2,3' : undefined}
-                    markerEnd={
-                      edge.relationKind === 'broader'
-                        ? isProposed
-                          ? 'url(#arrow-proposed)'
-                          : 'url(#arrow-approved)'
-                        : undefined
-                    }
-                  />
-                  <text
-                    x={midX}
-                    y={midY - 4}
-                    textAnchor="middle"
-                    fill={strokeColor}
-                    fontSize="10"
-                    fontWeight="600"
-                  >
-                    {isProposed ? t('graph.proposed') + ' ' : ''}{t(`relation.${edge.relationKind}`)}
-                  </text>
-                </g>
-              );
-            })}
-
-            {projection.nodes.map((node: ConceptGraphNode) => {
-              const isSelected = node.conceptId === selectedConceptId;
-              const isInactive = node.lifecycleStatus !== 'active';
-              const fill = isSelected
-                ? '#1d4ed8'
-                : isInactive
-                  ? '#94a3b8'
-                  : node.isUserConfirmed
-                    ? '#047857'
-                    : '#0f172a';
-
-              return (
-                <g
-                  key={node.conceptId}
-                  data-testid={`graph-node-${node.conceptId}`}
-                  onClick={() => onSelectConcept(node.conceptId)}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <circle
-                    cx={node.x}
-                    cy={node.y}
-                    r={isSelected ? 18 : 14}
-                    fill={fill}
-                    stroke={isSelected ? '#93c5fd' : '#ffffff'}
-                    strokeWidth={isSelected ? 4 : 2}
-                  />
-                  <text
-                    x={node.x}
-                    y={node.y + 28}
-                    textAnchor="middle"
-                    fill="#0f172a"
-                    fontSize="11"
-                    fontWeight={isSelected ? '700' : '600'}
-                  >
-                    {node.preferredLabel.length > 24
-                      ? `${node.preferredLabel.slice(0, 22)}…`
-                      : node.preferredLabel}
-                  </text>
-                </g>
-              );
-            })}
-          </g>
-        </svg>
-
         <div
-          className="row-inline small muted"
-          style={{
-            flexWrap: 'wrap',
-            gap: '1rem',
-            padding: '0.5rem 0.75rem',
-            backgroundColor: '#ffffff',
-            borderTop: '1px solid #e2e8f0',
-          }}
+          className="concept-graph-node-list-panel"
+          role="region"
+          aria-label={t('graph.nodeListLabel')}
         >
-          <span>
-            <strong style={{ color: '#1e40af' }}>{t('graph.blue')}</strong> {t('graph.approved')}{' '}
-            <code>{t('relation.broader')}</code>
-          </span>
-          <span>
-            <strong style={{ color: '#047857' }}>{t('graph.green')}</strong> {t('graph.approved')}{' '}
-            <code>{t('relation.related')}</code>
-          </span>
-          <span>
-            <strong style={{ color: '#d97706' }}>{t('graph.amber')}</strong> {t('graph.uncommitted')}
-          </span>
-          <span>
-            <strong style={{ color: '#047857' }}>{t('graph.greenNode')}</strong> {t('graph.confirmedNode')}
-          </span>
+          <div className="concept-graph-node-list-header">
+            <h3 style={{ margin: 0, fontSize: '0.88rem' }}>{t('graph.nodeListHeading')}</h3>
+            <span className="tag tag-mono">{projection.nodes.length}</span>
+          </div>
+          {projection.nodes.length === 0 ? (
+            <p className="muted small" style={{ margin: '0.75rem' }}>
+              {t('graph.nodeListEmpty')}
+            </p>
+          ) : (
+            <ul
+              className="concept-graph-node-list"
+              data-testid="concept-graph-node-list"
+            >
+              {projection.nodes.map((node: ConceptGraphNode) => {
+                const isSelected = node.conceptId === selectedConceptId;
+                const lifecycleLabel = t(
+                  `graph.nodeLifecycle.${node.lifecycleStatus}` as Parameters<typeof t>[0],
+                );
+                const relationCountLabel =
+                  node.degree === 1
+                    ? t('graph.nodeRelationsOne')
+                    : t('graph.nodeRelationsMany').replace('{count}', String(node.degree));
+                return (
+                  <li key={node.conceptId}>
+                    <button
+                      type="button"
+                      className="concept-graph-node-btn"
+                      data-testid={`graph-node-list-item-${node.conceptId}`}
+                      aria-pressed={isSelected}
+                      onClick={() => onSelectConcept(node.conceptId)}
+                    >
+                      <strong className="small">{node.preferredLabel}</strong>
+                      <span className="concept-graph-node-meta">
+                        <span
+                          className={
+                            node.lifecycleStatus === 'active' ? 'tag tag-accent' : 'tag'
+                          }
+                        >
+                          {lifecycleLabel}
+                        </span>
+                        <span className="mono">{relationCountLabel}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
       </div>
 

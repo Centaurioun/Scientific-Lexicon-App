@@ -1,5 +1,6 @@
 'use client';
 
+import { InteractiveCardHeader } from '@/components/InteractiveCardHeader';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 
@@ -466,10 +467,10 @@ export function ReviewGroupCard({
             style={{ marginTop: '0.2rem', flexShrink: 0 }}
           />
         )}
-        <div
+        <InteractiveCardHeader
           className="review-group-main"
-          onClick={onSelectGroup}
-          style={onSelectGroup ? { cursor: 'pointer' } : undefined}
+          selected={containsSelected}
+          onSelect={onSelectGroup}
         >
           <div className="row-inline" style={{ gap: '0.4rem' }}>
             <strong className="review-group-title">{group.displaySurface}</strong>
@@ -554,7 +555,7 @@ export function ReviewGroupCard({
               <span className="mono">{firstHypothesis.acronym}</span>) — not auto-linked
             </div>
           )}
-        </div>
+        </InteractiveCardHeader>
 
         <button
           type="button"
