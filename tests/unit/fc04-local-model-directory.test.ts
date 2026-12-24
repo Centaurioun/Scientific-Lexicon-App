@@ -5,8 +5,9 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { NextRequest } from 'next/server';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  PINNED_EMBEDDING_GEMMA2_MANIFEST,
   computeGitBlobSha1Hex,
   computeSha256Hex,
   type LocalModelManifest,
@@ -24,7 +25,12 @@ import {
   LOCAL_MODEL_CUSTOM_HEADER_VALUE,
   verifyTrustedLoopbackRequest,
 } from '@/server/local-model/loopback-guard';
-import { ManagedLocalDiskInstaller } from '@/server/local-model/managed-local-installer';
+import {
+  getSharedManagedLocalInstaller,
+  ManagedLocalDiskInstaller,
+  type ManagedDiskInstallState,
+  type ManagedDiskInstallStatus,
+} from '@/server/local-model/managed-local-installer';
 import { GET as getStatusRoute } from '@/app/api/local-model/status/route';
 import { GET as getAssetRoute } from '@/app/api/local-model/asset/route';
 import { POST as postManageRoute } from '@/app/api/local-model/manage/route';
@@ -34,7 +40,10 @@ import {
   type CacheStorageLike,
 } from '@/features/local-model/browser-model-cache';
 import { createFetchLocalHostBridge } from '@/features/local-model/local-host-bridge';
-import { LocalModelInstallationController } from '@/features/local-model/local-model-installer';
+import {
+  LocalModelInstallationController,
+  MANAGED_INSTALL_POLL_BASE_MS,
+} from '@/features/local-model/local-model-installer';
 import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
 import { AiSessionProvider } from '@/features/ai-session/AiSessionProvider';
 import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
@@ -851,6 +860,410 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
     expect(staleOutcome.ok).toBe(false);
     if (!staleOutcome.ok) {
       expect(staleOutcome.errorCode).toBe('SOURCE_STALE_OR_CHANGED');
+    }
+  });
+
+  it('memoizes verified files individually on partial directories, invalidates modified files, and bypasses memo on forceRehash or test clear', async () => {
+    const { manifest, payloadsByPath } = await createSyntheticLocalFixture();
+    const fakeHome = await makeTempDir('tf-memo-home-');
+    const appCacheRoot = await makeTempDir('tf-memo-appcache-');
+    const managedDir = resolveDefaultAppOwnedModelDir(manifest, {
+      homedir: fakeHome,
+      env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+    });
+
+    // Write 3 of 4 files (partial directory: onnx/model_q4.onnx_data is missing)
+    await writeFixtureFilesToDir(managedDir, payloadsByPath, ['onnx/model_q4.onnx_data']);
+
+    const openSpy = vi.spyOn(fsPromises, 'open');
+    try {
+      const firstReport = await inspectAllLocalModelSources({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      });
+      expect(firstReport.managedSource.complete).toBe(false);
+      expect(firstReport.managedSource.verifiedFiles).toEqual([
+        'config.json',
+        'onnx/model_q4.onnx',
+        'README.md',
+      ]);
+      expect(firstReport.managedSource.missingOrInvalidFiles).toEqual([
+        'onnx/model_q4.onnx_data',
+      ]);
+      expect(openSpy).toHaveBeenCalledTimes(3);
+
+      // Warm poll on unchanged partial directory must NOT re-open or re-hash unchanged files
+      openSpy.mockClear();
+      const secondReport = await inspectAllLocalModelSources({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      });
+      expect(secondReport.managedSource.verifiedFiles).toEqual([
+        'config.json',
+        'onnx/model_q4.onnx',
+        'README.md',
+      ]);
+      expect(openSpy).toHaveBeenCalledTimes(0);
+
+      // Modify config.json on disk (same size, altered byte + bumped mtime) -> only config.json is re-verified and evicted
+      const configPath = path.join(managedDir, 'config.json');
+      const corruptedConfig = payloadsByPath.get('config.json')!.slice();
+      corruptedConfig[0] = corruptedConfig[0] === 0x7b ? 0x20 : 0x7b;
+      await fsPromises.writeFile(configPath, corruptedConfig);
+      const futureTime = new Date(Date.now() + 5_000);
+      await fsPromises.utimes(configPath, futureTime, futureTime);
+
+      openSpy.mockClear();
+      const afterCorrupt = await inspectAllLocalModelSources({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      });
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(afterCorrupt.managedSource.verifiedFiles).toEqual([
+        'onnx/model_q4.onnx',
+        'README.md',
+      ]);
+      expect(afterCorrupt.managedSource.missingOrInvalidFiles).toEqual([
+        'config.json',
+        'onnx/model_q4.onnx_data',
+      ]);
+      expect(afterCorrupt.managedSource.errorCode).toBe('SHA256_MISMATCH');
+
+      // Restore valid config.json -> only config.json is re-verified
+      await fsPromises.writeFile(configPath, payloadsByPath.get('config.json')!);
+      const restoreTime = new Date(Date.now() + 10_000);
+      await fsPromises.utimes(configPath, restoreTime, restoreTime);
+
+      openSpy.mockClear();
+      const afterRestore = await inspectAllLocalModelSources({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      });
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(afterRestore.managedSource.verifiedFiles).toEqual([
+        'config.json',
+        'onnx/model_q4.onnx',
+        'README.md',
+      ]);
+
+      // Explicit forceRehash=true bypasses per-file memo and re-hashes all present files
+      openSpy.mockClear();
+      const forcedReport = await inspectAllLocalModelSources({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+        forceRehash: true,
+      });
+      expect(openSpy).toHaveBeenCalledTimes(3);
+      expect(forcedReport.managedSource.verifiedFiles).toHaveLength(3);
+
+      // clearLocalModelFsMemoForTests clears per-file memo as well
+      clearLocalModelFsMemoForTests();
+      openSpy.mockClear();
+      await inspectAllLocalModelSources({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      });
+      expect(openSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('inspects managed-local-dir only once on GET /api/local-model/status when managedInstall is idle, repair-required, cancelled, or error', async () => {
+    const appCacheRoot = await makeTempDir('tf-status-route-cache-');
+    const prevEnv = {
+      TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE: process.env.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE,
+      TERMFORGE_LOCAL_MODEL_BIND_HOST: process.env.TERMFORGE_LOCAL_MODEL_BIND_HOST,
+      TERMFORGE_LOCAL_MODEL_BIND_PORT: process.env.TERMFORGE_LOCAL_MODEL_BIND_PORT,
+      TERMFORGE_APP_MODEL_CACHE_ROOT: process.env.TERMFORGE_APP_MODEL_CACHE_ROOT,
+      TERMFORGE_LOCAL_MODEL_DIR: process.env.TERMFORGE_LOCAL_MODEL_DIR,
+    };
+
+    process.env.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE = 'true';
+    process.env.TERMFORGE_LOCAL_MODEL_BIND_HOST = '127.0.0.1';
+    process.env.TERMFORGE_LOCAL_MODEL_BIND_PORT = '3000';
+    process.env.TERMFORGE_APP_MODEL_CACHE_ROOT = appCacheRoot;
+    delete process.env.TERMFORGE_LOCAL_MODEL_DIR;
+
+    const managedDir = resolveDefaultAppOwnedModelDir(PINNED_EMBEDDING_GEMMA2_MANIFEST, {
+      env: process.env,
+    });
+    await fsPromises.mkdir(managedDir, { recursive: true });
+
+    const refreshSpy = vi.spyOn(
+      ManagedLocalDiskInstaller.prototype,
+      'refreshStateFromDisk',
+    );
+    const lstatSpy = vi.spyOn(fsPromises, 'lstat');
+    const sharedInstaller = getSharedManagedLocalInstaller() as unknown as {
+      state: ManagedDiskInstallState;
+    };
+    const originalState = sharedInstaller.state;
+
+    try {
+      const headers = new Headers({
+        host: '127.0.0.1:3000',
+        'sec-fetch-site': 'same-origin',
+        [LOCAL_MODEL_CUSTOM_HEADER]: LOCAL_MODEL_CUSTOM_HEADER_VALUE,
+      });
+
+      const nonActiveStatuses: ManagedDiskInstallStatus[] = [
+        'idle',
+        'repair-required',
+        'cancelled',
+        'error',
+      ];
+
+      for (const status of nonActiveStatuses) {
+        sharedInstaller.state = {
+          ...originalState,
+          status,
+        };
+        refreshSpy.mockClear();
+        lstatSpy.mockClear();
+
+        const res = await getStatusRoute(
+          new NextRequest('http://127.0.0.1:3000/api/local-model/status', {
+            headers,
+          }),
+        );
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as {
+          ok: boolean;
+          loopbackHostEnabled: boolean;
+          report?: { managedSource?: { kind: string } };
+          managedInstall?: ManagedDiskInstallState;
+        };
+        expect(body.ok).toBe(true);
+        expect(body.loopbackHostEnabled).toBe(true);
+        expect(body.report?.managedSource?.kind).toBe('managed-local-dir');
+        expect(body.managedInstall?.status).toBe('idle');
+        expect(refreshSpy).toHaveBeenCalledTimes(0);
+
+        const managedRootLstats = lstatSpy.mock.calls.filter(
+          (call) => String(call[0]) === managedDir,
+        );
+        expect(managedRootLstats).toHaveLength(1);
+      }
+    } finally {
+      sharedInstaller.state = originalState;
+      refreshSpy.mockRestore();
+      lstatSpy.mockRestore();
+      for (const [key, val] of Object.entries(prevEnv)) {
+        if (val === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = val;
+        }
+      }
+    }
+  });
+
+  it('uses lightweight polling during active managed-disk installs without browser cache checks, checking flicker, hidden-tab polling, or overlapping polls', async () => {
+    vi.useFakeTimers();
+    const { manifest } = await createSyntheticLocalFixture();
+    const cacheStorage = new FakeCacheStorage();
+    const cacheHasSpy = vi.spyOn(cacheStorage, 'has');
+    const cacheOpenSpy = vi.spyOn(cacheStorage, 'open');
+    const estimateSpy = vi.fn(async () => ({
+      usage: 1_000_000,
+      quota: 2_000_000_000,
+    }));
+
+    const visibilityListeners = new Set<() => void>();
+    const fakeDocument = {
+      visibilityState: 'visible' as 'visible' | 'hidden',
+      addEventListener(event: string, listener: () => void) {
+        if (event === 'visibilitychange') {
+          visibilityListeners.add(listener);
+        }
+      },
+      removeEventListener(event: string, listener: () => void) {
+        if (event === 'visibilitychange') {
+          visibilityListeners.delete(listener);
+        }
+      },
+      dispatchVisibilityChange() {
+        for (const listener of visibilityListeners) {
+          listener();
+        }
+      },
+    };
+    vi.stubGlobal('document', fakeDocument);
+
+    let pollCount = 0;
+    let currentDownloadedBytes = 10;
+    let currentStatus: 'downloading' | 'validating' | 'installed' = 'downloading';
+    let deferredStatusResolve: (() => void) | null = null;
+    let holdNextFetch = false;
+
+    const bridge = createFetchLocalHostBridge({
+      isLoopback: () => true,
+      fetchFn: async () => new Response('{}'),
+    });
+    bridge.fetchStatus = vi.fn(async () => {
+      pollCount += 1;
+      if (holdNextFetch) {
+        holdNextFetch = false;
+        await new Promise<void>((resolve) => {
+          deferredStatusResolve = resolve;
+        });
+      }
+      if (currentStatus === 'installed') {
+        return {
+          loopbackHostEnabled: true,
+          activeSource: {
+            kind: 'managed-local-dir' as const,
+            label: 'Managed local installation (TermForge app cache)',
+            readOnly: false,
+            verifiedFiles: manifest.assets.map((a) => a.path),
+            verifiedBytes: manifest.totalRequiredBytes,
+            totalBytesRequired: manifest.totalRequiredBytes,
+          },
+          managedSource: {
+            exists: true,
+            complete: true,
+            verifiedFiles: manifest.assets.map((a) => a.path),
+            missingOrInvalidFiles: [],
+            verifiedBytes: manifest.totalRequiredBytes,
+            errorCode: null,
+            errorMessage: null,
+          },
+          managedInstall: {
+            status: 'installed' as const,
+            currentFilePath: null,
+            downloadedBytes: manifest.totalRequiredBytes,
+            verifiedBytes: manifest.totalRequiredBytes,
+            verifiedFiles: manifest.assets.map((a) => a.path),
+            missingOrInvalidFiles: [],
+            errorCode: null,
+            errorMessage: null,
+          },
+        };
+      }
+      return {
+        loopbackHostEnabled: true,
+        activeSource: null,
+        managedSource: {
+          exists: true,
+          complete: false,
+          verifiedFiles: ['config.json'],
+          missingOrInvalidFiles: manifest.assets
+            .filter((a) => a.path !== 'config.json')
+            .map((a) => a.path),
+          verifiedBytes: manifest.assets[0]!.sizeBytes,
+          errorCode: null,
+          errorMessage: null,
+        },
+        managedInstall: {
+          status: currentStatus,
+          currentFilePath: 'onnx/model_q4.onnx',
+          downloadedBytes: currentDownloadedBytes,
+          verifiedBytes: manifest.assets[0]!.sizeBytes,
+          verifiedFiles: ['config.json'],
+          missingOrInvalidFiles: manifest.assets
+            .filter((a) => a.path !== 'config.json')
+            .map((a) => a.path),
+          errorCode: null,
+          errorMessage: null,
+        },
+      };
+    });
+
+    const ctrl = new LocalModelInstallationController({
+      manifest,
+      cacheEnv: {
+        isSecureContext: true,
+        cacheStorage,
+        subtle: globalThis.crypto.subtle,
+        storageManager: { estimate: estimateSpy },
+      },
+      localHostBridge: bridge,
+    });
+
+    const emittedStatuses: string[] = [];
+    const unsubscribe = ctrl.subscribe((s) => {
+      emittedStatuses.push(s.status);
+    });
+
+    try {
+      // Initial full check detects active managed disk download and starts lightweight polling
+      const initial = await ctrl.initializeCheck();
+      expect(initial.status).toBe('downloading');
+      expect(initial.activeDownloadTarget).toBe('managed-local-dir');
+
+      // Reset spies/counters after initial check
+      cacheHasSpy.mockClear();
+      cacheOpenSpy.mockClear();
+      estimateSpy.mockClear();
+      emittedStatuses.length = 0;
+      const pollsBefore = pollCount;
+
+      // 1. Active poll with advancing bytes: no cache inspection, no quota check, no 'checking' state
+      currentDownloadedBytes = 25;
+      await vi.advanceTimersByTimeAsync(MANAGED_INSTALL_POLL_BASE_MS);
+      expect(pollCount).toBe(pollsBefore + 1);
+      expect(ctrl.getInstallState().downloadedBytes).toBe(25);
+      expect(cacheHasSpy).toHaveBeenCalledTimes(0);
+      expect(cacheOpenSpy).toHaveBeenCalledTimes(0);
+      expect(estimateSpy).toHaveBeenCalledTimes(0);
+      expect(emittedStatuses).toEqual(['downloading']);
+      expect(emittedStatuses).not.toContain('checking');
+
+      // 2. Unchanged progress applies bounded backoff (350ms -> 700ms)
+      await vi.advanceTimersByTimeAsync(MANAGED_INSTALL_POLL_BASE_MS);
+      expect(pollCount).toBe(pollsBefore + 2);
+      // Next poll should be backed off to 700ms, so 350ms is not enough
+      await vi.advanceTimersByTimeAsync(MANAGED_INSTALL_POLL_BASE_MS);
+      expect(pollCount).toBe(pollsBefore + 2);
+      await vi.advanceTimersByTimeAsync(MANAGED_INSTALL_POLL_BASE_MS);
+      expect(pollCount).toBe(pollsBefore + 3);
+
+      // 3. Deduplicate overlapping polls
+      holdNextFetch = true;
+      const pollsBeforeOverlap = pollCount;
+      const p1 = ctrl.pollManagedDiskProgress();
+      const p2 = ctrl.pollManagedDiskProgress();
+      expect(pollCount).toBe(pollsBeforeOverlap + 1);
+      const releaseDeferred = deferredStatusResolve as (() => void) | null;
+      releaseDeferred?.();
+      await Promise.all([p1, p2]);
+
+      // 4. Hidden tab pauses polling until visibility returns
+      fakeDocument.visibilityState = 'hidden';
+      fakeDocument.dispatchVisibilityChange();
+      const pollsWhenHidden = pollCount;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(pollCount).toBe(pollsWhenHidden);
+
+      // Resuming visibility triggers an immediate lightweight poll
+      currentDownloadedBytes = 40;
+      fakeDocument.visibilityState = 'visible';
+      fakeDocument.dispatchVisibilityChange();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(pollCount).toBe(pollsWhenHidden + 1);
+      expect(ctrl.getInstallState().downloadedBytes).toBe(40);
+      expect(cacheHasSpy).toHaveBeenCalledTimes(0);
+      expect(estimateSpy).toHaveBeenCalledTimes(0);
+
+      // 5. Leaving downloading/validating triggers a full initializeCheck()
+      currentStatus = 'installed';
+      await vi.advanceTimersByTimeAsync(MANAGED_INSTALL_POLL_BASE_MS);
+      expect(ctrl.getInstallState().status).toBe('files-installed');
+      expect(ctrl.getInstallState().activeDownloadTarget).toBeNull();
+      expect(estimateSpy).toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+      ctrl.dispose();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
     }
   });
 });

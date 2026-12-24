@@ -79,10 +79,36 @@ interface MemoizedRootVerification {
   readonly errorMessage: string | null;
 }
 
+interface MemoizedFileVerification {
+  readonly statFingerprint: string;
+  readonly sizeBytes: number;
+  readonly sha256: string;
+  readonly gitBlobSha1: string;
+}
+
 const rootVerificationMemo = new Map<string, MemoizedRootVerification>();
+const fileVerificationMemo = new Map<string, MemoizedFileVerification>();
+
+function buildFileVerificationMemoKey(
+  rootRealPath: string,
+  manifestRevision: string,
+  assetPath: string,
+): string {
+  return `${rootRealPath}|${manifestRevision}|${assetPath}`;
+}
+
+function evictFileVerificationMemoForRoot(rootPath: string): void {
+  const prefix = `${rootPath}|`;
+  for (const key of fileVerificationMemo.keys()) {
+    if (key.startsWith(prefix)) {
+      fileVerificationMemo.delete(key);
+    }
+  }
+}
 
 export function clearLocalModelFsMemoForTests(): void {
   rootVerificationMemo.clear();
+  fileVerificationMemo.clear();
 }
 
 /**
@@ -511,6 +537,9 @@ export async function inspectSingleLocalSourceDirectory(
   const rootCheck = await resolveVerifiedRootDirectory(descriptor.rootPath, homedir);
 
   if (!rootCheck.ok) {
+    const resolvedRoot = path.resolve(descriptor.rootPath);
+    rootVerificationMemo.delete(resolvedRoot);
+    evictFileVerificationMemoForRoot(resolvedRoot);
     return {
       kind: descriptor.kind,
       label: descriptor.label,
@@ -533,19 +562,36 @@ export async function inspectSingleLocalSourceDirectory(
   // First pass: non-recursive exact-allowlist stat fingerprint to avoid re-hashing
   // 174 MB weights on every UI render unless the filesystem changed or forceRehash=true.
   const statTokens: string[] = [];
+  const leafChecks: Array<
+    | { readonly ok: true; readonly statFingerprint: string }
+    | { readonly ok: false; readonly errorCode: string; readonly errorMessage: string }
+  > = [];
   let allSizesExact = true;
   for (const entry of manifest.assets) {
     const target = await resolveSafeLeafTarget(rootCheck.rootRealPath, entry.path);
     if (!target.ok) {
       allSizesExact = false;
       statTokens.push(`${entry.path}:missing:${target.errorCode}`);
+      leafChecks.push({
+        ok: false,
+        errorCode: target.errorCode,
+        errorMessage: target.errorMessage,
+      });
     } else if (target.stat.size !== entry.sizeBytes) {
       allSizesExact = false;
       statTokens.push(`${entry.path}:size:${target.stat.size}`);
+      leafChecks.push({
+        ok: false,
+        errorCode: 'SIZE_MISMATCH',
+        errorMessage: `Model asset "${entry.path}" size mismatch: expected ${entry.sizeBytes} bytes, found ${target.stat.size} bytes.`,
+      });
     } else {
-      statTokens.push(
-        `${entry.path}:${target.stat.dev}:${target.stat.ino}:${target.stat.size}:${target.stat.mtimeMs}`,
-      );
+      const statFingerprint = `${target.stat.dev}:${target.stat.ino}:${target.stat.size}:${target.stat.mtimeMs}`;
+      statTokens.push(`${entry.path}:${statFingerprint}`);
+      leafChecks.push({
+        ok: true,
+        statFingerprint,
+      });
     }
   }
 
@@ -569,23 +615,71 @@ export async function inspectSingleLocalSourceDirectory(
     }
   }
 
-  // Sequential full descriptor + SHA-256 (+ Git blob SHA-1) verification (no unbounded RAM)
+  // Sequential full descriptor + SHA-256 (+ Git blob SHA-1) verification (no unbounded RAM),
+  // reusing per-file verified memo entries when stat fingerprints are unchanged and forceRehash is false.
   const verifiedFiles: string[] = [];
   const missingOrInvalidFiles: string[] = [];
   let verifiedBytes = 0;
   let firstErrorCode: string | null = null;
   let firstErrorMessage: string | null = null;
 
-  for (const entry of manifest.assets) {
+  for (let i = 0; i < manifest.assets.length; i += 1) {
+    const entry = manifest.assets[i]!;
+    const leafCheck = leafChecks[i]!;
+    const fileMemoKey = buildFileVerificationMemoKey(
+      rootCheck.rootRealPath,
+      manifest.revision,
+      entry.path,
+    );
+
+    if (options?.forceRehash) {
+      fileVerificationMemo.delete(fileMemoKey);
+    }
+
+    if (!leafCheck.ok) {
+      fileVerificationMemo.delete(fileMemoKey);
+      missingOrInvalidFiles.push(entry.path);
+      if (!firstErrorCode && leafCheck.errorCode !== 'ASSET_MISSING') {
+        firstErrorCode = leafCheck.errorCode;
+        firstErrorMessage = leafCheck.errorMessage;
+      }
+      continue;
+    }
+
+    if (!options?.forceRehash) {
+      const cachedFile = fileVerificationMemo.get(fileMemoKey);
+      if (
+        cachedFile &&
+        cachedFile.statFingerprint === leafCheck.statFingerprint &&
+        cachedFile.sizeBytes === entry.sizeBytes &&
+        cachedFile.sha256 === entry.sha256 &&
+        cachedFile.gitBlobSha1 === (entry.gitBlobSha1 ?? '')
+      ) {
+        verifiedFiles.push(entry.path);
+        verifiedBytes += entry.sizeBytes;
+        continue;
+      }
+      if (cachedFile) {
+        fileVerificationMemo.delete(fileMemoKey);
+      }
+    }
+
     const readRes = await readAndVerifyLocalAssetFromRoot(
       descriptor.rootPath,
       entry,
       { homedir },
     );
     if (readRes.ok) {
+      fileVerificationMemo.set(fileMemoKey, {
+        statFingerprint: readRes.statFingerprint,
+        sizeBytes: entry.sizeBytes,
+        sha256: entry.sha256,
+        gitBlobSha1: entry.gitBlobSha1 ?? '',
+      });
       verifiedFiles.push(entry.path);
       verifiedBytes += entry.sizeBytes;
     } else {
+      fileVerificationMemo.delete(fileMemoKey);
       missingOrInvalidFiles.push(entry.path);
       if (!firstErrorCode && readRes.errorCode !== 'ASSET_MISSING') {
         firstErrorCode = readRes.errorCode;
@@ -754,6 +848,7 @@ export async function readAssetFromPriorityLocalSource(
   );
   if (!readRes.ok) {
     rootVerificationMemo.clear();
+    fileVerificationMemo.clear();
     return {
       ok: false,
       status: readRes.errorCode === 'ASSET_MISSING' ? 404 : 409,
