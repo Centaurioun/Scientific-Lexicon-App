@@ -118,4 +118,92 @@ describe('D9: Improved terminology lookup modes and homonym navigation', () => {
       'e-pd-1', 'e-pd-2',
     ]);
   });
+
+  it('applies NFC normalization and Turkish-safe İ folding across tr, shared, and undetermined expressions in case-insensitive-view mode', () => {
+    const now = '2026-11-27T00:00:00Z';
+    const snapshot = snapshotFixture({
+      libraryRevision: 5,
+      concepts: ['c-ins-tr', 'c-ins-shared', 'c-ins-undet', 'c-ins-lower-tr', 'c-ins-lower-shared']
+        .map((id) => conceptFixture(id, { revision: 1, createdAt: now })),
+      expressions: [
+        expressionFixture('e-ins-tr', 'c-ins-tr', 'İnsülin', {
+          revision: 1,
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: now,
+        }),
+        expressionFixture('e-ins-shared', 'c-ins-shared', 'İnsülin', {
+          revision: 1,
+          language: { kind: 'shared' },
+          createdAt: now,
+        }),
+        expressionFixture('e-ins-undet', 'c-ins-undet', 'İnsülin', {
+          revision: 1,
+          language: { kind: 'undetermined' },
+          createdAt: now,
+        }),
+        expressionFixture('e-ins-lower-tr', 'c-ins-lower-tr', 'insülin', {
+          revision: 1,
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: now,
+        }),
+        expressionFixture('e-ins-lower-shared', 'c-ins-lower-shared', 'insülin', {
+          revision: 1,
+          language: { kind: 'shared' },
+          createdAt: now,
+        }),
+      ],
+      assertions: [],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    // 'ins' matches 'İnsülin' under tr, shared, and undetermined
+    const insTr = lookupExpressions(snapshot, {
+      query: 'ins',
+      mode: 'case-insensitive-view',
+      language: 'tr',
+    });
+    expect(insTr.map((e) => e.id)).toEqual(['e-ins-lower-tr', 'e-ins-tr']);
+
+    const insShared = lookupExpressions(snapshot, {
+      query: 'ins',
+      mode: 'case-insensitive-view',
+      language: 'shared',
+    });
+    expect(insShared.map((e) => e.id)).toEqual(['e-ins-lower-shared', 'e-ins-shared']);
+
+    const insUndet = lookupExpressions(snapshot, {
+      query: 'ins',
+      mode: 'case-insensitive-view',
+      language: 'undetermined',
+    });
+    expect(insUndet.map((e) => e.id)).toEqual(['e-ins-undet']);
+
+    // NFD 'I\u0307nsülin' matches NFC 'insülin' and 'İnsülin' across languages
+    const nfdQuery = 'I\u0307nsülin';
+    const nfdMatches = lookupExpressions(snapshot, {
+      query: nfdQuery,
+      mode: 'case-insensitive-view',
+    });
+    expect(nfdMatches.map((e) => e.id)).toEqual([
+      'e-ins-lower-shared',
+      'e-ins-lower-tr',
+      'e-ins-shared',
+      'e-ins-tr',
+      'e-ins-undet',
+    ]);
+
+    // Raw modes ('exact', 'prefix', 'substring') remain raw UTF-16 (no NFC normalization),
+    // whereas 'case-insensitive-view' applies NFC normalization before case folding.
+    expect(lookupExpressions(snapshot, { query: nfdQuery, mode: 'exact' })).toEqual([]);
+    expect(lookupExpressions(snapshot, { query: 'I\u0307ns', mode: 'prefix' })).toEqual([]);
+    expect(lookupExpressions(snapshot, { query: 'su\u0308lin', mode: 'substring' })).toEqual([]);
+
+    // Stored canonical strings remain untouched
+    expect(snapshot.expressions.find((e) => e.id === 'e-ins-shared')?.text).toBe('İnsülin');
+    expect(snapshot.expressions.find((e) => e.id === 'e-ins-lower-tr')?.text).toBe('insülin');
+  });
 });

@@ -1119,4 +1119,240 @@ describe('FC-B06A Unified local embedding contract and hybrid retrieval', () => 
     expect(statusBody.embeddings.configured).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('supports NFC normalization and dual-key English/Turkish matching for mixed bilingual candidates without changing RetrievalCandidateRecord shape', () => {
+    const mixedSnapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 7,
+      concepts: [
+        {
+          ...conceptFixture('c-il6', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Immunology', 'İmmünoloji'],
+          definitions: [
+            {
+              id: 'def-il6',
+              language: { kind: 'language', tag: 'en' },
+              text: 'IL-6 inflammatory cytokine mediator',
+              evidenceIds: [],
+            },
+          ],
+        },
+        {
+          ...conceptFixture('c-igg', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Immunology'],
+        },
+        {
+          ...conceptFixture('c-ig', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Immunology'],
+        },
+        {
+          ...conceptFixture('c-ifng', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Immunology'],
+        },
+        {
+          ...conceptFixture('c-ic50', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Pharmacology'],
+        },
+        {
+          ...conceptFixture('c-insulin', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Endocrinology'],
+        },
+        {
+          ...conceptFixture('c-tr-mixed', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Optics', 'IŞIK fiziği'],
+          definitions: [
+            {
+              id: 'def-tr-mixed',
+              language: { kind: 'language', tag: 'tr' },
+              text: 'İstanbul optik ve ışık ölçüm protokolü',
+              evidenceIds: [],
+            },
+          ],
+        },
+        {
+          ...conceptFixture('c-tradeoff', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Physics'],
+        },
+      ],
+      expressions: [
+        expressionFixture('e-il6-en', 'c-il6', 'IL-6', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-il6-tr', 'c-il6', 'İnterlökin-6', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-igg-en', 'c-igg', 'IgG', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-igg-tr', 'c-igg', 'İmmünoglobulin G', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ig-en', 'c-ig', 'Ig', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ig-tr', 'c-ig', 'İmmünoglobulin', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ifng-en', 'c-ifng', 'IFN-γ', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ifng-tr', 'c-ifng', 'İnterferon gama', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ic50-en', 'c-ic50', 'IC50', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ic50-tr', 'c-ic50', 'Yarı maksimal inhibitör konsantrasyon', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-insulin-en', 'c-insulin', 'Insulin', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-insulin-tr', 'c-insulin', 'İnsülin', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tr-ist', 'c-tr-mixed', 'İstanbul', {
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tr-isik', 'c-tr-mixed', 'ışık', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tr-en-alias', 'c-tr-mixed', 'Istanbul light standard', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tradeoff-tr', 'c-tradeoff', 'ISIK', {
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tradeoff-en', 'c-tradeoff', 'light intensity', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+    };
+
+    const candidates = buildRetrievalCandidatesFromLibrarySnapshot(mixedSnapshot);
+    for (const c of candidates) {
+      expect(c.language).toBe('mixed');
+    }
+
+    // Lowercase English queries match mixed bilingual concepts at case-insensitive-scientific with score 1.0
+    const englishCases: Array<[string, string]> = [
+      ['il-6', 'c-il6'],
+      ['igg', 'c-igg'],
+      ['ig', 'c-ig'],
+      ['ifn-γ', 'c-ifng'],
+      ['ic50', 'c-ic50'],
+      ['insulin', 'c-insulin'],
+    ];
+
+    for (const [query, expectedConceptId] of englishCases) {
+      const res = retrieveHybridMatches({ query, candidates });
+      const hit = res.results.find((r) => r.itemId === expectedConceptId);
+      expect(hit, `Expected ${query} to match ${expectedConceptId}`).toBeDefined();
+      expect(hit?.exactMatchTier).toBe('case-insensitive-scientific');
+      expect(hit?.lexicalScore).toBe(1);
+    }
+
+    // Turkish queries still match İstanbul and ışık on mixed concepts via the Turkish folded key
+    const istRes = retrieveHybridMatches({ query: 'istanbul', candidates });
+    const istHit = istRes.results.find((r) => r.itemId === 'c-tr-mixed');
+    expect(istHit?.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(istHit?.lexicalScore).toBe(1);
+
+    const isikRes = retrieveHybridMatches({ query: 'IŞIK', candidates });
+    const isikHit = isikRes.results.find((r) => r.itemId === 'c-tr-mixed');
+    expect(isikHit?.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(isikHit?.lexicalScore).toBe(1);
+
+    // NFD-decomposed Turkish input matches NFC İnsülin
+    const nfdQuery = 'I\u0307nsülin';
+    const nfdRes = retrieveHybridMatches({ query: nfdQuery, candidates });
+    const nfdHit = nfdRes.results.find((r) => r.itemId === 'c-insulin');
+    expect(nfdHit?.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(nfdHit?.lexicalScore).toBe(1);
+
+    // Context-field matching on mixed candidates evaluates both English and Turkish folded keys
+    const ctxEnRes = retrieveHybridMatches({
+      query: 'il-6 inflammatory',
+      candidates,
+      includeContextLexicalFields: true,
+    });
+    const ctxEnHit = ctxEnRes.results.find((r) => r.itemId === 'c-il6');
+    expect(ctxEnHit).toBeDefined();
+    expect(ctxEnHit?.lexicalScore).toBeGreaterThanOrEqual(0.55);
+
+    const ctxTrRes = retrieveHybridMatches({
+      query: 'ışık fiziği',
+      candidates,
+      includeContextLexicalFields: true,
+    });
+    const ctxTrHit = ctxTrRes.results.find((r) => r.itemId === 'c-tr-mixed');
+    expect(ctxTrHit).toBeDefined();
+    expect(ctxTrHit?.lexicalScore).toBeGreaterThanOrEqual(0.62);
+
+    // Documented dual-key precision tradeoff: ASCII 'I' in a Turkish surface on a 'mixed'
+    // candidate matches lowercase 'i' via the English folded key.
+    const tradeoffRes = retrieveHybridMatches({ query: 'isik', candidates });
+    const tradeoffHit = tradeoffRes.results.find((r) => r.itemId === 'c-tradeoff');
+    expect(tradeoffHit?.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(tradeoffHit?.lexicalScore).toBe(1);
+
+    // Exact-case scientific priority remains strictly preserved
+    expect(evaluateExactMatchTier('p53', ['P53'], 'mixed').tier).toBe('case-insensitive-scientific');
+    expect(evaluateExactMatchTier('CD4+', ['CD4++'], 'mixed').tier).toBe('exact-prefix');
+
+    // Documented NFC tier boundary: raw tiers compare UTF-16 code units directly, while
+    // folded tiers normalize to NFC first.
+    expect(evaluateExactMatchTier('I\u0307nsülin', ['İnsülin'], 'mixed').tier).toBe(
+      'case-insensitive-scientific',
+    );
+    expect(evaluateExactMatchTier('I\u0307ns', ['İnsülin'], 'mixed').tier).toBe(
+      'case-insensitive-substring',
+    );
+    expect(evaluateExactMatchTier('nsu\u0308', ['İnsülin'], 'mixed').tier).toBe(
+      'case-insensitive-substring',
+    );
+  });
 });
