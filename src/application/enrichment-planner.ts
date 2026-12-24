@@ -115,7 +115,9 @@ function allocateUniqueId(
 /**
  * Pure additive enrichment ChangeSet planner (WP04 F7 + T3 narrowing).
  * Produces an immutable `ProposedChange` containing ONLY `addExpression` operations
- * targeting concepts inside the active ReviewTaskPacket, with `kind: 'manual', source: null`,
+ * targeting concepts inside the active ReviewTaskPacket, with `kind: 'reviewed-enrichment',
+ * source: null`, structured `reviewed-enrichment` `externalRef` provenance (while raw
+ * prompts, responses, model claims, and source excerpts remain non-canonical),
  * zero assertions, zero externally supplied canonical IDs, and max 250 operations.
  */
 export async function buildEnrichmentProposalPlan(params: {
@@ -330,7 +332,7 @@ export async function buildEnrichmentProposalPlan(params: {
 
 /**
  * Builds an explicit non-canonical session evidence report for optional user download.
- * Never persisted into canonical LibrarySnapshot v1 or portable backup.
+ * Never persisted into canonical LibrarySnapshot v2 or portable backup.
  */
 export function buildSessionEvidenceReport(params: {
   readonly packet: ReviewTaskPacketV1;
@@ -341,8 +343,7 @@ export function buildSessionEvidenceReport(params: {
   const report = {
     reportFormat: 'NON_CANONICAL_SESSION_EVIDENCE_REPORT',
     version: 1,
-    warning:
-      'Non-canonical session evidence export only. NOT a portable TermForge backup and NOT durable canonical provenance. Approved terminology commits store only manual/source:null expressions.',
+    warning: `Non-canonical session evidence export only. NOT a portable TermForge backup and NOT durable canonical provenance. Approved enrichment commits retain structured reviewed-enrichment provenance. ${ENRICHMENT_PROVENANCE_LIMITATION_DISCLOSURE}`,
     generatedAt: params.generatedAt ?? new Date().toISOString(),
     taskId: params.packet.taskId,
     taskDigest: params.packet.taskDigest,

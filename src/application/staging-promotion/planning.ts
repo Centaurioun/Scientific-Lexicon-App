@@ -41,6 +41,7 @@ import {
   sha256Utf8Sync,
   type StagingCollectionRecord,
   type StagingExpectedCanonicalOpSpec,
+  type StagingPromotionFieldAttributionEntry,
   type StagingRowPromotionStatus,
 } from '@/domain/staging-collections';
 import { isStagingBackupProofValidForPlan } from './approval';
@@ -75,6 +76,7 @@ interface PlannedRowOpBundle {
   readonly targetConceptId: string;
   readonly isCreate: boolean;
   readonly touchedExistingConceptId: string | null;
+  readonly fieldAttributions: readonly StagingPromotionFieldAttributionEntry[];
 }
 
 interface WorkingConceptTracker {
@@ -161,6 +163,7 @@ function partitionRowBundlesIntoBatches(params: {
   > = {};
   let currentCreatedIds = new Set<string>();
   let currentUpdatedIds = new Set<string>();
+  let currentFieldAttributions: StagingPromotionFieldAttributionEntry[] = [];
 
   const flushBatch = () => {
     if (currentOps.length === 0) return;
@@ -199,6 +202,9 @@ function partitionRowBundlesIntoBatches(params: {
       rowOutcomes: currentRowOutcomes,
       createdConceptIds: Array.from(currentCreatedIds),
       updatedConceptIds: Array.from(currentUpdatedIds),
+      ...(currentFieldAttributions.length > 0
+        ? { fieldAttributions: currentFieldAttributions }
+        : {}),
     });
     currentOps = [];
     currentOpAttribution = new Map();
@@ -206,6 +212,7 @@ function partitionRowBundlesIntoBatches(params: {
     currentRowOutcomes = {};
     currentCreatedIds = new Set<string>();
     currentUpdatedIds = new Set<string>();
+    currentFieldAttributions = [];
   };
 
   for (const bundle of rowBundles) {
@@ -240,6 +247,9 @@ function partitionRowBundlesIntoBatches(params: {
       currentCreatedIds.add(bundle.targetConceptId);
     } else if (bundle.touchedExistingConceptId) {
       currentUpdatedIds.add(bundle.touchedExistingConceptId);
+    }
+    if (bundle.fieldAttributions.length > 0) {
+      currentFieldAttributions.push(...bundle.fieldAttributions);
     }
   }
   flushBatch();
@@ -571,12 +581,15 @@ export function buildStagingPromotionPlan(params: {
 
       // Secondary expressions start at expectedConceptRevision: 0 on a newly created concept
       let nextConceptRev = 0;
+      const secondaryOpIdByFieldKind = new Map<ReviewFieldKind, string>();
       for (let i = 1; i < exprSpecs.length; i += 1) {
         const sec = exprSpecs[i]!;
         const secExprId = `stg-e${i}-${sha256Utf8Sync(`${conceptId}:${i}:${sec.fieldKind}`).slice(0, 14)}`;
+        const secOpId = `op-ae-${sha256Utf8Sync(secExprId).slice(0, 14)}`;
+        secondaryOpIdByFieldKind.set(sec.fieldKind, secOpId);
         ops.push({
           kind: 'addExpression',
-          opId: `op-ae-${sha256Utf8Sync(secExprId).slice(0, 14)}`,
+          opId: secOpId,
           expectedConceptRevision: nextConceptRev,
           expression: createExpressionRecord({
             id: secExprId,
@@ -622,6 +635,34 @@ export function buildStagingPromotionPlan(params: {
         });
       }
 
+      const createConceptOpId = ops[0]!.opId;
+      const rowFieldAttributions: StagingPromotionFieldAttributionEntry[] = [];
+      const pushFieldAttribution = (fieldKind: ReviewFieldKind, opId: string) => {
+        const meta = finalSel.fieldOrigins?.[fieldKind];
+        if (!meta?.fieldOrigin) return;
+        rowFieldAttributions.push({
+          rowId: row.rowId,
+          targetConceptId: conceptId,
+          fieldKind,
+          fieldOrigin: meta.fieldOrigin,
+          opId,
+          ...(meta.attributionKind ? { attributionKind: meta.attributionKind } : {}),
+          ...(meta.providerId ? { providerId: meta.providerId } : {}),
+          ...(meta.modelId ? { modelId: meta.modelId } : {}),
+          ...(meta.proposalId ? { proposalId: meta.proposalId } : {}),
+        });
+      };
+      for (let i = 0; i < exprSpecs.length; i += 1) {
+        const spec = exprSpecs[i]!;
+        const opId =
+          i === 0
+            ? createConceptOpId
+            : (secondaryOpIdByFieldKind.get(spec.fieldKind) ?? createConceptOpId);
+        pushFieldAttribution(spec.fieldKind, opId);
+      }
+      if (subjClean) pushFieldAttribution('subject-field', createConceptOpId);
+      if (defClean) pushFieldAttribution('definition', createConceptOpId);
+
       createdSurfaceKeysInPlan.add(intraKey);
       createConceptRowCount += 1;
       rowBundles.push({
@@ -631,6 +672,7 @@ export function buildStagingPromotionPlan(params: {
         targetConceptId: conceptId,
         isCreate: true,
         touchedExistingConceptId: null,
+        fieldAttributions: rowFieldAttributions,
       });
       continue;
     }
@@ -696,13 +738,16 @@ export function buildStagingPromotionPlan(params: {
       );
       tryQueueExpr('abbreviation', finalSel.abbreviation, defaultLang, 'abbreviation');
 
+      const enrichOpIdByFieldKind = new Map<ReviewFieldKind, string>();
       for (let idx = 0; idx < exprAdds.length; idx += 1) {
         const item = exprAdds[idx]!;
         const exprId = `stg-add-${sha256Utf8Sync(`${targetId}:${row.rowId}:${item.fieldKind}`).slice(0, 14)}`;
+        const addExprOpId = `op-ae-${sha256Utf8Sync(exprId).slice(0, 14)}`;
+        enrichOpIdByFieldKind.set(item.fieldKind, addExprOpId);
         const langUse = toLangUse(item.lang);
         ops.push({
           kind: 'addExpression',
-          opId: `op-ae-${sha256Utf8Sync(exprId).slice(0, 14)}`,
+          opId: addExprOpId,
           expectedConceptRevision: tracker.revision,
           expression: createExpressionRecord({
             id: exprId,
@@ -808,9 +853,12 @@ export function buildStagingPromotionPlan(params: {
         }
 
         // Preserve ALL unselected existing labels, subjectFields, definitions, notes, domainProfileIds!
+        const updateMetaOpId = `op-um-${sha256Utf8Sync(`${targetId}:${row.rowId}`).slice(0, 14)}`;
+        if (needsSubj) enrichOpIdByFieldKind.set('subject-field', updateMetaOpId);
+        if (needsDef) enrichOpIdByFieldKind.set('definition', updateMetaOpId);
         ops.push({
           kind: 'updateConceptMetadata',
-          opId: `op-um-${sha256Utf8Sync(`${targetId}:${row.rowId}`).slice(0, 14)}`,
+          opId: updateMetaOpId,
           conceptId: targetId,
           expectedRevision: tracker.revision,
           labels: [...tracker.labels],
@@ -833,6 +881,29 @@ export function buildStagingPromotionPlan(params: {
         continue;
       }
 
+      const rowFieldAttributions: StagingPromotionFieldAttributionEntry[] = [];
+      const pushEnrichAttribution = (fieldKind: ReviewFieldKind) => {
+        const meta = finalSel.fieldOrigins?.[fieldKind];
+        const opId = enrichOpIdByFieldKind.get(fieldKind);
+        if (!meta?.fieldOrigin || !opId) return;
+        rowFieldAttributions.push({
+          rowId: row.rowId,
+          targetConceptId: targetId,
+          fieldKind,
+          fieldOrigin: meta.fieldOrigin,
+          opId,
+          ...(meta.attributionKind ? { attributionKind: meta.attributionKind } : {}),
+          ...(meta.providerId ? { providerId: meta.providerId } : {}),
+          ...(meta.modelId ? { modelId: meta.modelId } : {}),
+          ...(meta.proposalId ? { proposalId: meta.proposalId } : {}),
+        });
+      };
+      for (const item of exprAdds) {
+        pushEnrichAttribution(item.fieldKind);
+      }
+      if (needsSubj) pushEnrichAttribution('subject-field');
+      if (needsDef) pushEnrichAttribution('definition');
+
       enrichConceptRowCount += 1;
       rowBundles.push({
         rowId: row.rowId,
@@ -841,6 +912,7 @@ export function buildStagingPromotionPlan(params: {
         targetConceptId: targetId,
         isCreate: false,
         touchedExistingConceptId: targetId,
+        fieldAttributions: rowFieldAttributions,
       });
     }
   }

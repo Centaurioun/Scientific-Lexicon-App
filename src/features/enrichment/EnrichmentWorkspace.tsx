@@ -1058,7 +1058,7 @@ export function EnrichmentWorkspace() {
                   />
                   <span>
                     {t('review.backupAck')}{' '}
-                    <code>manual / source: null</code> {t('review.noExternalMetadata')}
+                    <code>reviewed-enrichment / source: null</code> {t('review.noExternalMetadata')}
                   </span>
                 </label>
 

@@ -14,10 +14,22 @@ import type {
   StagingExpectedCanonicalOpSpec,
   StagingFieldValues,
   StagingPersistenceMode,
+  StagingPromotionAttributionKind,
   StagingPromotionBatchReceipt,
+  StagingPromotionFieldAttributionEntry,
+  StagingPromotionFieldOrigin,
   StagingRowPromotionStatus,
   StagingSourceReceipt,
 } from '@/domain/staging-collections';
+
+export interface ResolvedHumanSelectedField {
+  readonly value: string | null;
+  readonly fieldOrigin: StagingPromotionFieldOrigin | null;
+  readonly attributionKind: StagingPromotionAttributionKind | null;
+  readonly providerId: string | null;
+  readonly modelId: string | null;
+  readonly proposalId: string | null;
+}
 
 export interface FiveLayerRowInspectorView {
   readonly rowId: string;
@@ -60,6 +72,7 @@ export interface FiveLayerRowInspectorView {
       | 'already-promoted'
       | 'excluded';
     readonly readinessReason: string;
+    readonly fieldOrigins?: Readonly<Partial<Record<ReviewFieldKind, ResolvedHumanSelectedField>>>;
   };
 }
 
@@ -101,6 +114,7 @@ export interface StagingPromotionBatchPlan {
   >;
   readonly createdConceptIds: readonly string[];
   readonly updatedConceptIds: readonly string[];
+  readonly fieldAttributions?: readonly StagingPromotionFieldAttributionEntry[];
 }
 
 export interface StagingPromotionPlan {
