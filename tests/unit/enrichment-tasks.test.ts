@@ -176,4 +176,96 @@ describe('WP04 F2: Missing-field task discovery & bounded target selection', () 
     // Empty selection fails closed
     expect(() => selectEnrichmentTargets(largeSnapshot, [], 'missing-tr')).toThrow(/at least one/i);
   });
+
+  it('preserves missing-en eligibility for en-US and en-GB concepts while attaching an advisory regionalEnglishWarning', () => {
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 7,
+      concepts: [
+        conceptFixture('c-gb-only', { revision: 1, createdAt: TS }),
+        conceptFixture('c-us-and-tr', { revision: 1, createdAt: TS }),
+        conceptFixture('c-both-regional', { revision: 1, createdAt: TS }),
+        conceptFixture('c-strict-en-and-gb', { revision: 1, createdAt: TS }),
+        conceptFixture('c-tr-only', { revision: 1, createdAt: TS }),
+      ],
+      expressions: [
+        expressionFixture('e-gb-1', 'c-gb-only', 'haemoglobin', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-us-1', 'c-us-and-tr', 'colorimetry', {
+          language: { kind: 'language', tag: 'en-US' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-tr-1', 'c-us-and-tr', 'kolorimetri', {
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-gb-2', 'c-both-regional', 'tumour', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-us-2', 'c-both-regional', 'tumor', {
+          language: { kind: 'language', tag: 'en-US' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-en-3', 'c-strict-en-and-gb', 'hemoglobin', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-gb-3', 'c-strict-en-and-gb', 'haemoglobin', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-tr-only', 'c-tr-only', 'diş minesi', {
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+        }),
+      ],
+      provenance: [
+        provenanceFixture('p-1', 'e-gb-1', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-2', 'e-us-1', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-3', 'e-tr-1', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-4', 'e-gb-2', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-5', 'e-us-2', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-6', 'e-en-3', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-7', 'e-gb-3', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-8', 'e-tr-only', { kind: 'manual', createdAt: TS }),
+      ],
+    };
+
+    const missingEnPage = discoverMissingFieldTasks(snapshot, { taskKind: 'missing-en' });
+    // Eligibility count remains unchanged: c-gb-only, c-us-and-tr, c-both-regional, c-tr-only (4 concepts)
+    expect(missingEnPage.totalItems).toBe(4);
+    expect(missingEnPage.items.map((i) => i.conceptId)).toEqual([
+      'c-both-regional',
+      'c-gb-only',
+      'c-tr-only',
+      'c-us-and-tr',
+    ]);
+
+    const gbOnly = missingEnPage.items.find((i) => i.conceptId === 'c-gb-only');
+    expect(gbOnly?.eligibleKinds).toContain('missing-en');
+    expect(gbOnly?.missingLanguages).toContain('en');
+    expect(gbOnly?.regionalEnglishWarning).toMatch(/en-GB/);
+    expect(gbOnly?.regionalEnglishWarning).toMatch(/regional-English/i);
+
+    const usAndTr = missingEnPage.items.find((i) => i.conceptId === 'c-us-and-tr');
+    expect(usAndTr?.eligibleKinds).toContain('missing-en');
+    expect(usAndTr?.eligibleKinds).not.toContain('missing-tr');
+    expect(usAndTr?.regionalEnglishWarning).toMatch(/en-US/);
+
+    const bothRegional = missingEnPage.items.find((i) => i.conceptId === 'c-both-regional');
+    expect(bothRegional?.regionalEnglishWarning).toMatch(/en-GB, en-US/);
+
+    const trOnly = missingEnPage.items.find((i) => i.conceptId === 'c-tr-only');
+    expect(trOnly?.eligibleKinds).toContain('missing-en');
+    expect(trOnly?.regionalEnglishWarning).toBeNull();
+
+    // Concept with strict 'en' + 'en-GB' is not missing-en and gets no regionalEnglishWarning
+    const allPage = discoverMissingFieldTasks(snapshot, { taskKind: 'all' });
+    const strictEnAndGb = allPage.items.find((i) => i.conceptId === 'c-strict-en-and-gb');
+    expect(strictEnAndGb?.eligibleKinds).not.toContain('missing-en');
+    expect(strictEnAndGb?.regionalEnglishWarning).toBeNull();
+  });
 });

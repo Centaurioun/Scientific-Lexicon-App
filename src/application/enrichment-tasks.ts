@@ -39,6 +39,7 @@ export interface EnrichmentTaskCandidate {
   readonly hasProtectedExpression: boolean;
   readonly homonymSiblingCount: number;
   readonly uncertaintyNotice: string;
+  readonly regionalEnglishWarning: string | null;
 }
 
 export interface EnrichmentTaskDiscoveryOptions {
@@ -206,6 +207,26 @@ export function discoverMissingFieldTasks(
       }
     }
 
+    const regionalEnTags = Array.from(
+      new Set(
+        expressions
+          .filter(
+            (e) =>
+              languageMatchesFilter(e.language, 'en') &&
+              e.language.kind === 'language' &&
+              e.language.tag !== 'en',
+          )
+          .map((e) => (e.language.kind === 'language' ? e.language.tag : '')),
+      ),
+    )
+      .filter((tag) => tag.length > 0)
+      .sort(compareCodeUnits);
+
+    const regionalEnglishWarning =
+      eligibleKinds.includes('missing-en') && regionalEnTags.length > 0
+        ? `Advisory regional-English coverage warning: concept already has ${regionalEnTags.join(', ')} expression(s) excluded by strict "en" matching.`
+        : null;
+
     allCandidates.push({
       conceptId: concept.id,
       conceptRevision: concept.revision,
@@ -215,6 +236,7 @@ export function discoverMissingFieldTasks(
       hasProtectedExpression,
       homonymSiblingCount: siblingConcepts.size,
       uncertaintyNotice: ABSENCE_UNCERTAINTY_NOTICE,
+      regionalEnglishWarning,
     });
   }
 

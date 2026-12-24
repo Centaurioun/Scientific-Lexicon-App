@@ -634,4 +634,157 @@ describe('WP06 Q4 — Paired EN/TR translation consistency QA', () => {
     expect(surfaceCov?.summary).toContain('1 localized EN/TR');
     expect(engineAmbRes.findings[0]?.observedSurface).toBe('1,000 ↔ 1,000');
   });
+
+  it('emits advisory regional-English coverage warnings in bilingual-cannot-assess for TR->EN and EN->TR concepts tagged en-US or en-GB', async () => {
+    const regionalSnapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 6,
+      concepts: [
+        { id: 'c-haem-gb', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-color-us', revision: 0, createdAt: TS, updatedAt: TS },
+      ],
+      expressions: [
+        {
+          id: 'e-haem-tr',
+          conceptId: 'c-haem-gb',
+          revision: 0,
+          text: 'hemoglobin düzeyi',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-haem-gb',
+          conceptId: 'c-haem-gb',
+          revision: 0,
+          text: 'haemoglobin level',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-color-tr',
+          conceptId: 'c-color-us',
+          revision: 0,
+          text: 'kolorimetrik ölçüm',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-color-us',
+          conceptId: 'c-color-us',
+          revision: 0,
+          text: 'colorimetric assay',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    // 1. TR -> EN: targetLanguage === 'en' with en-GB and en-US expressions excluded by strict 'en' matching
+    const trToEn = await runBilingualConsistencyQaCheck({
+      snapshot: regionalSnapshot,
+      format: 'txt',
+      sourceLanguage: 'tr',
+      targetLanguage: 'en',
+      segments: [
+        {
+          id: 'seg-tr-en',
+          section: 'methods',
+          sourceText: 'Çalışmada hemoglobin düzeyi ve kolorimetrik ölçüm kaydedildi.',
+          targetText: 'We recorded blood metrics in the control arm.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 100,
+    });
+
+    const haemTrToEn = trToEn.findings.find(
+      (f) => f.kind === 'bilingual-cannot-assess' && f.conceptIds.includes('c-haem-gb'),
+    );
+    expect(haemTrToEn).toBeDefined();
+    expect(haemTrToEn?.advisoryOnly).toBe(true);
+    expect(haemTrToEn?.autoRewriteForbidden).toBe(true);
+    expect(haemTrToEn?.suggestedForm).toBeNull();
+    expect(haemTrToEn?.rationale).toMatch(/en-GB/);
+    expect(haemTrToEn?.rationale).toMatch(/regional English/i);
+
+    const colorTrToEn = trToEn.findings.find(
+      (f) => f.kind === 'bilingual-cannot-assess' && f.conceptIds.includes('c-color-us'),
+    );
+    expect(colorTrToEn).toBeDefined();
+    expect(colorTrToEn?.advisoryOnly).toBe(true);
+    expect(colorTrToEn?.autoRewriteForbidden).toBe(true);
+    expect(colorTrToEn?.suggestedForm).toBeNull();
+    expect(colorTrToEn?.rationale).toMatch(/en-US/);
+    expect(colorTrToEn?.rationale).toMatch(/regional English/i);
+
+    expect(
+      trToEn.findings.some((f) => f.kind === 'bilingual-missing-target-term'),
+    ).toBe(false);
+
+    // 2. EN -> TR: sourceLanguage === 'en' with en-GB and en-US source expressions emits bilingual-cannot-assess instead of silently skipping
+    const enToTr = await runBilingualConsistencyQaCheck({
+      snapshot: regionalSnapshot,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments: [
+        {
+          id: 'seg-en-tr',
+          section: 'methods',
+          sourceText: 'We recorded blood metrics in the control arm.',
+          targetText: 'Çalışmada hemoglobin düzeyi ve kolorimetrik ölçüm kaydedildi.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 100,
+    });
+
+    const haemEnToTr = enToTr.findings.find(
+      (f) =>
+        f.kind === 'bilingual-cannot-assess' &&
+        f.side === 'target' &&
+        f.conceptIds.includes('c-haem-gb'),
+    );
+    expect(haemEnToTr).toBeDefined();
+    expect(haemEnToTr?.advisoryOnly).toBe(true);
+    expect(haemEnToTr?.autoRewriteForbidden).toBe(true);
+    expect(haemEnToTr?.suggestedForm).toBeNull();
+    expect(haemEnToTr?.targetSpan?.surface).toBe('hemoglobin düzeyi');
+    expect(haemEnToTr?.rationale).toMatch(/en-GB/);
+    expect(haemEnToTr?.rationale).toMatch(/regional English/i);
+
+    const colorEnToTr = enToTr.findings.find(
+      (f) =>
+        f.kind === 'bilingual-cannot-assess' &&
+        f.side === 'target' &&
+        f.conceptIds.includes('c-color-us'),
+    );
+    expect(colorEnToTr).toBeDefined();
+    expect(colorEnToTr?.advisoryOnly).toBe(true);
+    expect(colorEnToTr?.autoRewriteForbidden).toBe(true);
+    expect(colorEnToTr?.suggestedForm).toBeNull();
+    expect(colorEnToTr?.targetSpan?.surface).toBe('kolorimetrik ölçüm');
+    expect(colorEnToTr?.rationale).toMatch(/en-US/);
+    expect(colorEnToTr?.rationale).toMatch(/regional English/i);
+
+    expect(
+      enToTr.findings.some((f) => f.kind === 'bilingual-target-only-term'),
+    ).toBe(false);
+  });
 });

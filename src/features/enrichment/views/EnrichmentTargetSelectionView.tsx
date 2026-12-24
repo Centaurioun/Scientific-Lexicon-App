@@ -229,6 +229,15 @@ export function EnrichmentTargetSelectionView({
                             {item.homonymSiblingCount} {t('review.homonymCount')}
                           </span>
                         )}
+                        {item.regionalEnglishWarning && (
+                          <div
+                            className="tag tag-amber"
+                            data-testid={`enrichment-regional-en-warning-${item.conceptId}`}
+                            style={{ marginTop: '0.25rem', whiteSpace: 'normal' }}
+                          >
+                            {item.regionalEnglishWarning}
+                          </div>
+                        )}
                         <div>{t('review.missingNotError')}</div>
                         <div style={{ marginTop: '0.25rem' }}>
                           <button
