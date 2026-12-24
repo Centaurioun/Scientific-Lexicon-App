@@ -257,7 +257,101 @@ describe('DiscoverAiReviewStatusView progressbar ARIA and high-contrast segments
 
     expect(html).toContain('role="progressbar"');
     expect(html).toContain('aria-valuenow="10"');
+    expect(html).toContain('aria-hidden="true" data-segment-kind="reviewed"');
     expect(html).not.toContain('data-segment-separator="true"');
+  });
+
+  it.each<UiLocale>(['en', 'tr'])(
+    'handles zero totalEligibleGroups safely with valid ARIA bounds, empty track, and localized labels in %s locale',
+    (locale) => {
+      const t = (key: UiMessageKey) => translate(locale, key);
+      const html = renderToStaticMarkup(
+        React.createElement(DiscoverAiReviewStatusView, {
+          coverageSummary: {
+            ...baseCoverage,
+            totalEligibleGroups: 0,
+            reviewedCount: 0,
+            pendingCount: 0,
+            runningCount: 0,
+            failedCount: 0,
+            excludedOrCancelledCount: 0,
+            isComplete: false,
+            isPartial: false,
+          },
+          resolvedScope: {
+            ...baseScope,
+            fullRunGroupCount: 0,
+            nonRejectedGroupCount: 0,
+            readyForAiPoolCount: 0,
+            visibleFilteredGroupCount: 0,
+          },
+          ledgerSummary: null,
+          humanDecisionCounts: {
+            ...baseHumanCounts,
+            awaitingHumanReview: 0,
+          },
+          planIsStale: false,
+          // Even if a caller passes stale non-zero or NaN pct props, zero total renders an empty track
+          reviewedPct: 25,
+          pendingPct: Number.NaN,
+          failedPct: 0,
+          excludedPct: 0,
+          locale,
+          t,
+        }),
+      );
+
+      const expectedLabel =
+        locale === 'tr' ? 'Yapay zekâ inceleme kapsamı' : 'AI review coverage';
+      const expectedValueText = [
+        t('closure26.ai.reviewed').replace('{count}', '0'),
+        t('closure26.ai.pending').replace('{count}', '0'),
+        t('closure26.ai.failed').replace('{count}', '0'),
+        t('closure26.ai.excluded').replace('{count}', '0'),
+        t('closure26.ai.scopeTotal').replace('{count}', '0'),
+      ].join(', ');
+
+      expect(html).toContain('role="progressbar"');
+      expect(html).toContain(`aria-label="${expectedLabel}"`);
+      expect(html).toContain('aria-valuemin="0"');
+      expect(html).toContain('aria-valuemax="1"');
+      expect(html).toContain('aria-valuenow="0"');
+      expect(html).toContain(`aria-valuetext="${expectedValueText}"`);
+      expect(html).not.toContain('data-segment-kind=');
+      expect(html).not.toContain('data-segment-separator="true"');
+    },
+  );
+
+  it('clamps aria-valuenow within [0, totalEligibleGroups] when reviewedCount exceeds denominator', () => {
+    const t = (key: UiMessageKey) => translate('en', key);
+    const html = renderToStaticMarkup(
+      React.createElement(DiscoverAiReviewStatusView, {
+        coverageSummary: {
+          ...baseCoverage,
+          totalEligibleGroups: 6,
+          reviewedCount: 9,
+          pendingCount: 0,
+          runningCount: 0,
+          failedCount: 0,
+          excludedOrCancelledCount: 0,
+        },
+        resolvedScope: baseScope,
+        ledgerSummary: null,
+        humanDecisionCounts: baseHumanCounts,
+        planIsStale: false,
+        reviewedPct: 150,
+        pendingPct: 0,
+        failedPct: 0,
+        excludedPct: 0,
+        locale: 'en',
+        t,
+      }),
+    );
+
+    expect(html).toContain('aria-valuemin="0"');
+    expect(html).toContain('aria-valuemax="6"');
+    expect(html).toContain('aria-valuenow="6"');
+    expect(html).toContain('width:100%');
   });
 });
 

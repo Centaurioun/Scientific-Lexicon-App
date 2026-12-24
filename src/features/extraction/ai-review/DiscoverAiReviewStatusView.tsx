@@ -43,6 +43,9 @@ export function DiscoverAiReviewStatusView({
   locale,
   t,
 }: DiscoverAiReviewStatusViewProps) {
+  const safeTotal = Math.max(0, coverageSummary.totalEligibleGroups);
+  const safeReviewed = Math.min(safeTotal, Math.max(0, coverageSummary.reviewedCount));
+  const progressMax = Math.max(1, safeTotal);
   const pendingTotal = coverageSummary.pendingCount + coverageSummary.runningCount;
   const progressAriaLabel =
     locale === 'tr' ? 'Yapay zekâ inceleme kapsamı' : 'AI review coverage';
@@ -54,24 +57,24 @@ export function DiscoverAiReviewStatusView({
       '{count}',
       String(coverageSummary.excludedOrCancelledCount),
     ),
-    t('closure26.ai.scopeTotal').replace(
-      '{count}',
-      String(coverageSummary.totalEligibleGroups),
-    ),
+    t('closure26.ai.scopeTotal').replace('{count}', String(safeTotal)),
   ].join(', ');
 
+  const normalizePct = (pct: number): number =>
+    safeTotal > 0 && Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0;
+
   const visibleSegments = [
-    reviewedPct > 0
-      ? { key: 'reviewed', pct: reviewedPct, backgroundColor: 'var(--d-primary)' }
+    normalizePct(reviewedPct) > 0
+      ? { key: 'reviewed', pct: normalizePct(reviewedPct), backgroundColor: 'var(--d-primary)' }
       : null,
-    pendingPct > 0
-      ? { key: 'pending', pct: pendingPct, backgroundColor: '#54675D' }
+    normalizePct(pendingPct) > 0
+      ? { key: 'pending', pct: normalizePct(pendingPct), backgroundColor: '#54675D' }
       : null,
-    failedPct > 0
-      ? { key: 'failed', pct: failedPct, backgroundColor: 'var(--d-warning)' }
+    normalizePct(failedPct) > 0
+      ? { key: 'failed', pct: normalizePct(failedPct), backgroundColor: 'var(--d-warning)' }
       : null,
-    excludedPct > 0
-      ? { key: 'excluded', pct: excludedPct, backgroundColor: '#475569' }
+    normalizePct(excludedPct) > 0
+      ? { key: 'excluded', pct: normalizePct(excludedPct), backgroundColor: '#475569' }
       : null,
   ].filter(
     (segment): segment is { key: string; pct: number; backgroundColor: string } =>
@@ -149,8 +152,8 @@ export function DiscoverAiReviewStatusView({
         role="progressbar"
         aria-label={progressAriaLabel}
         aria-valuemin={0}
-        aria-valuemax={coverageSummary.totalEligibleGroups}
-        aria-valuenow={coverageSummary.reviewedCount}
+        aria-valuemax={progressMax}
+        aria-valuenow={safeReviewed}
         aria-valuetext={progressValueText}
         style={{
           display: 'flex',
@@ -176,6 +179,7 @@ export function DiscoverAiReviewStatusView({
               />
             )}
             <div
+              aria-hidden="true"
               data-segment-kind={segment.key}
               style={{
                 width: `${segment.pct}%`,
