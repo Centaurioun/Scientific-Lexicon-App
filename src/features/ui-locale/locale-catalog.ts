@@ -2858,6 +2858,7 @@ const EN = {
   "lexiconSync.qaUpdated": "Lexicon updated to Rev {revision} — your draft is preserved; re-run check to refresh findings.",
   "lexiconSync.turkishUpdated": "Lexicon updated to Rev {revision} — your text is preserved; re-run analysis to refresh findings.",
   "lexiconSync.phrasebankUpdated": "Lexicon updated to Rev {revision} — canonical lookup and protected-term previews now use the latest revision. Your Phrasebank draft is preserved.",
+  "lexiconSync.staleUnavailable": "Local canonical library is unavailable; the displayed lexicon snapshot may be stale. Your draft is preserved.",
 } as const;
 export type UiMessageKey = keyof typeof EN;
 const TR: Record<UiMessageKey, string> = {
@@ -5710,6 +5711,7 @@ const TR: Record<UiMessageKey, string> = {
   "lexiconSync.qaUpdated": "Sözlük Rev {revision} sürümüne güncellendi — taslağınız korundu; bulguları yenilemek için kontrolü yeniden çalıştırın.",
   "lexiconSync.turkishUpdated": "Sözlük Rev {revision} sürümüne güncellendi — metniniz korundu; bulguları yenilemek için analizi yeniden çalıştırın.",
   "lexiconSync.phrasebankUpdated": "Sözlük Rev {revision} sürümüne güncellendi — kanonik arama ve korumalı terim önizlemeleri artık en güncel sürümü kullanıyor. Akademik İfadeler taslağınız korundu.",
+  "lexiconSync.staleUnavailable": "Yerel kanonik kütüphane kullanılamıyor; gösterilen sözlük anlık görüntüsü güncel olmayabilir. Taslağınız korundu.",
 };
 
 export const UI_MESSAGES = { en: EN, tr: TR } as const;

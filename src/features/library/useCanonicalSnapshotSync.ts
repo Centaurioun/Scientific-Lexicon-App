@@ -31,10 +31,19 @@ export interface CanonicalSnapshotLoadEvent {
   readonly changed: boolean;
 }
 
+export type CanonicalSnapshotSyncStatus =
+  | 'idle'
+  | 'loading'
+  | 'synced'
+  | 'stale-unavailable'
+  | 'unavailable';
+
 export interface CanonicalSnapshotSyncState {
   readonly snapshot: LibrarySnapshot | null;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly status: CanonicalSnapshotSyncStatus;
+  readonly stale: boolean;
   readonly loadedRevision: number | null;
   readonly loadedGeneration: string | null;
 }
@@ -63,10 +72,14 @@ export interface CanonicalSnapshotSyncControllerOptions {
  *
  * Guarantees:
  * - Zero canonical writes (reads only via `listLibrary` and optional `readRevisionMeta`).
- * - Guards every async snapshot load with `shouldApplySnapshotLoad` to prevent out-of-order
- *   or post-unmount state updates.
+ * - Guards every async snapshot load with `shouldApplySnapshotLoad` and a lifecycle epoch
+ *   to prevent out-of-order, post-stop, or cross-restart races.
  * - Subscribes to same-instance `repo.subscribeRevision` and checks for cross-tab IndexedDB
  *   updates on `visibilitychange` (`visible`) and `focus`.
+ * - Coalesces focus/visibility triggers arriving during an in-flight load or metadata probe
+ *   into a follow-up check so cross-tab updates are never silently dropped.
+ * - Surfaces explicit `stale` / `status` (`stale-unavailable` | `unavailable`) and `error`
+ *   when metadata is null after load or throws, rather than presenting stale storage as current.
  */
 export class CanonicalSnapshotSyncController {
   private readonly source: CanonicalSnapshotSyncSource;
@@ -77,14 +90,19 @@ export class CanonicalSnapshotSyncController {
     snapshot: null,
     loading: false,
     error: null,
+    status: 'idle',
+    stale: false,
     loadedRevision: null,
     loadedGeneration: null,
   };
 
   private listeners = new Set<() => void>();
   private mounted = false;
+  private lifecycleEpoch = 0;
   private loadSeq = 0;
   private checkingExternal = false;
+  private pendingExternalCheck = false;
+  private activeExternalCheckPromise: Promise<LibrarySnapshot | null> | null = null;
   private unsubRevision: (() => void) | null = null;
   private cleanupEvents: (() => void) | null = null;
 
@@ -128,9 +146,17 @@ export class CanonicalSnapshotSyncController {
     );
   }
 
+  private isCurrentLifecycle(capturedEpoch: number): boolean {
+    return this.mounted && capturedEpoch === this.lifecycleEpoch;
+  }
+
   start(targets?: VisibilityFocusTargets): void {
     if (this.mounted) return;
     this.mounted = true;
+    this.lifecycleEpoch += 1;
+    this.checkingExternal = false;
+    this.pendingExternalCheck = false;
+    this.activeExternalCheckPromise = null;
 
     void this.loadSnapshot('initial');
 
@@ -166,6 +192,10 @@ export class CanonicalSnapshotSyncController {
 
   stop(): void {
     this.mounted = false;
+    this.lifecycleEpoch += 1;
+    this.checkingExternal = false;
+    this.pendingExternalCheck = false;
+    this.activeExternalCheckPromise = null;
     this.unsubRevision?.();
     this.unsubRevision = null;
     this.cleanupEvents?.();
@@ -178,44 +208,108 @@ export class CanonicalSnapshotSyncController {
   }
 
   async checkForExternalRevision(): Promise<LibrarySnapshot | null> {
-    if (!this.mounted || this.checkingExternal || this.state.loading) {
+    if (!this.mounted) {
+      return null;
+    }
+
+    if (this.checkingExternal) {
+      this.pendingExternalCheck = true;
+      return this.activeExternalCheckPromise ?? this.state.snapshot;
+    }
+
+    if (this.state.loading) {
+      this.pendingExternalCheck = true;
       return this.state.snapshot;
     }
 
+    const capturedEpoch = this.lifecycleEpoch;
     this.checkingExternal = true;
-    try {
-      if (this.source.readRevisionMeta) {
-        let meta: CanonicalRevisionMeta | null = null;
-        try {
-          meta = await this.source.readRevisionMeta();
-        } catch {
-          return this.state.snapshot;
-        }
-        if (!this.mounted) return null;
-        if (
-          meta !== null &&
-          this.state.loadedRevision !== null &&
-          meta.libraryRevision === this.state.loadedRevision &&
-          meta.libraryGeneration === this.state.loadedGeneration
-        ) {
-          return this.state.snapshot;
-        }
-        if (meta === null && this.state.loadedRevision !== null) {
-          return this.state.snapshot;
+
+    const run = (async (): Promise<LibrarySnapshot | null> => {
+      let lastResult: LibrarySnapshot | null = this.state.snapshot;
+      try {
+        do {
+          this.pendingExternalCheck = false;
+          if (!this.isCurrentLifecycle(capturedEpoch)) {
+            return null;
+          }
+
+          if (this.source.readRevisionMeta) {
+            let meta: CanonicalRevisionMeta | null = null;
+            try {
+              meta = await this.source.readRevisionMeta();
+            } catch (err) {
+              if (!this.isCurrentLifecycle(capturedEpoch)) return null;
+              const message = err instanceof Error ? err.message : this.defaultErrorMessage;
+              this.setState({
+                error: message,
+                stale: true,
+                status: this.state.snapshot !== null ? 'stale-unavailable' : 'unavailable',
+              });
+              lastResult = this.state.snapshot;
+              continue;
+            }
+
+            if (!this.isCurrentLifecycle(capturedEpoch)) return null;
+
+            if (meta === null) {
+              if (this.state.loadedRevision !== null) {
+                this.setState({
+                  error: this.defaultErrorMessage,
+                  stale: true,
+                  status: 'stale-unavailable',
+                });
+                lastResult = this.state.snapshot;
+                continue;
+              }
+              lastResult = await this.loadSnapshot('visibility-focus');
+              continue;
+            }
+
+            if (
+              this.state.loadedRevision !== null &&
+              meta.libraryRevision === this.state.loadedRevision &&
+              meta.libraryGeneration === this.state.loadedGeneration
+            ) {
+              if (this.state.stale || this.state.error !== null || this.state.status !== 'synced') {
+                this.setState({
+                  error: null,
+                  stale: false,
+                  status: 'synced',
+                });
+              }
+              lastResult = this.state.snapshot;
+              continue;
+            }
+          }
+
+          lastResult = await this.loadSnapshot('visibility-focus');
+        } while (
+          this.isCurrentLifecycle(capturedEpoch) &&
+          this.pendingExternalCheck &&
+          !this.state.loading
+        );
+
+        return lastResult;
+      } finally {
+        if (capturedEpoch === this.lifecycleEpoch) {
+          this.checkingExternal = false;
+          this.activeExternalCheckPromise = null;
         }
       }
-      return await this.loadSnapshot('visibility-focus');
-    } finally {
-      this.checkingExternal = false;
-    }
+    })();
+
+    this.activeExternalCheckPromise = run;
+    return run;
   }
 
   private async loadSnapshot(
     trigger: CanonicalSnapshotSyncTrigger,
   ): Promise<LibrarySnapshot | null> {
+    const capturedEpoch = this.lifecycleEpoch;
     const capturedLoadSeq = ++this.loadSeq;
-    if (this.mounted) {
-      this.setState({ loading: true, error: null });
+    if (this.isCurrentLifecycle(capturedEpoch)) {
+      this.setState({ loading: true, error: null, status: 'loading' });
     }
 
     try {
@@ -223,6 +317,7 @@ export class CanonicalSnapshotSyncController {
         snapshot: () => this.source.snapshot(),
       } as LibraryRepository);
       if (
+        !this.isCurrentLifecycle(capturedEpoch) ||
         !shouldApplySnapshotLoad({
           mounted: this.mounted,
           capturedLoadSeq,
@@ -243,6 +338,8 @@ export class CanonicalSnapshotSyncController {
         snapshot: loaded,
         loading: false,
         error: null,
+        status: 'synced',
+        stale: false,
         loadedRevision: loaded.libraryRevision,
         loadedGeneration: loaded.libraryGeneration,
       });
@@ -255,9 +352,19 @@ export class CanonicalSnapshotSyncController {
         changed,
       });
 
+      if (
+        this.isCurrentLifecycle(capturedEpoch) &&
+        this.pendingExternalCheck &&
+        !this.checkingExternal
+      ) {
+        this.pendingExternalCheck = false;
+        void this.checkForExternalRevision();
+      }
+
       return loaded;
     } catch (err) {
       if (
+        !this.isCurrentLifecycle(capturedEpoch) ||
         !shouldApplySnapshotLoad({
           mounted: this.mounted,
           capturedLoadSeq,
@@ -269,7 +376,19 @@ export class CanonicalSnapshotSyncController {
       this.setState({
         loading: false,
         error: err instanceof Error ? err.message : this.defaultErrorMessage,
+        stale: true,
+        status: this.state.snapshot !== null ? 'stale-unavailable' : 'unavailable',
       });
+
+      if (
+        this.isCurrentLifecycle(capturedEpoch) &&
+        this.pendingExternalCheck &&
+        !this.checkingExternal
+      ) {
+        this.pendingExternalCheck = false;
+        void this.checkForExternalRevision();
+      }
+
       return null;
     }
   }
@@ -284,6 +403,8 @@ export interface UseCanonicalSnapshotSyncResult {
   readonly snapshot: LibrarySnapshot | null;
   readonly loading: boolean;
   readonly error: string | null;
+  readonly status: CanonicalSnapshotSyncStatus;
+  readonly stale: boolean;
   readonly refresh: () => Promise<LibrarySnapshot | null>;
 }
 
@@ -323,6 +444,8 @@ export function useCanonicalSnapshotSync(
     snapshot: state.snapshot,
     loading: state.loading,
     error: state.error,
+    status: state.status,
+    stale: state.stale,
     refresh,
   };
 }

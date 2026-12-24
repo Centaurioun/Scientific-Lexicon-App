@@ -102,6 +102,8 @@ export function PhrasebankWorkspace() {
   const {
     snapshot: canonicalSnapshot,
     loading: canonicalLoading,
+    error: canonicalError,
+    stale: canonicalStale,
     refresh: refreshCanonicalSnapshot,
   } = useCanonicalSnapshotSync({
     onSnapshot: ({ snapshot: loaded, changed }) => {
@@ -848,6 +850,12 @@ export function PhrasebankWorkspace() {
         {state.notice && (
           <div className="banner banner-info" role="status" data-testid="phrasebank-notice">
             {presentPhrasebankNotice(locale, state.notice)}
+          </div>
+        )}
+
+        {(canonicalError || canonicalStale) && (
+          <div className="banner banner-error" role="alert" data-testid="pb-lexicon-error-banner">
+            <strong>IndexedDB:</strong> {canonicalError ?? t('lexiconSync.staleUnavailable')}
           </div>
         )}
 

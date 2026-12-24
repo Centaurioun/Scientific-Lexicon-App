@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DexieLibraryRepository } from '@/adapters/storage/dexie-library';
 import { buildWp06EditorialQaPolicy } from '@/application/editorial-profiles';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import { conceptFixture, expressionFixture, snapshotFixture } from '../fixtures/canonical-v2';
@@ -429,5 +430,479 @@ describe('CanonicalSnapshotSyncController (read-only workspace lexicon sync)', (
 
     sync.stop();
     pbController.unmount();
+  });
+
+  it('coalesces focus/visibility triggers arriving during an in-flight load into a follow-up check', async () => {
+    const firstLoad = createDeferred<LibrarySnapshot>();
+    const secondLoad = createDeferred<LibrarySnapshot>();
+    let currentMeta: CanonicalRevisionMeta = { libraryRevision: 1, libraryGeneration: 'gen-c' };
+    let snapshotCall = 0;
+
+    const snapshotSpy = vi.fn(async () => {
+      snapshotCall += 1;
+      return snapshotCall === 1 ? firstLoad.promise : secondLoad.promise;
+    });
+    const readRevisionMetaSpy = vi.fn(async () => currentMeta);
+    const applySpy = vi.fn();
+
+    const fakeEnv = createFakeEventTargets();
+    const sync = new CanonicalSnapshotSyncController({
+      source: {
+        snapshot: snapshotSpy,
+        subscribeRevision: () => () => {},
+        readRevisionMeta: readRevisionMetaSpy,
+      },
+    });
+
+    sync.start(fakeEnv.targets);
+    expect(sync.getState().loading).toBe(true);
+    expect(sync.getState().status).toBe('loading');
+
+    // Cross-tab update occurs and focus/visibility triggers arrive BEFORE initial load resolves
+    currentMeta = { libraryRevision: 2, libraryGeneration: 'gen-c' };
+    fakeEnv.dispatchFocus();
+    fakeEnv.dispatchVisibilityChange();
+    expect(readRevisionMetaSpy).not.toHaveBeenCalled();
+
+    // Initial load settles with stale Rev 1 -> coalesced follow-up check must run automatically
+    firstLoad.resolve(makeSnapshot(1, 'gen-c'));
+    await flushMicrotasks();
+
+    expect(readRevisionMetaSpy).toHaveBeenCalledTimes(1);
+    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+
+    secondLoad.resolve(makeSnapshot(2, 'gen-c'));
+    await flushMicrotasks();
+
+    expect(sync.getState().snapshot?.libraryRevision).toBe(2);
+    expect(sync.getState().status).toBe('synced');
+    expect(sync.getState().stale).toBe(false);
+    expect(applySpy).not.toHaveBeenCalled();
+
+    sync.stop();
+  });
+
+  it('coalesces multiple focus/visibility triggers arriving during an in-flight readRevisionMeta probe into one follow-up check', async () => {
+    const firstProbe = createDeferred<CanonicalRevisionMeta | null>();
+    const secondProbe = createDeferred<CanonicalRevisionMeta | null>();
+    let currentSnapshot = makeSnapshot(1, 'gen-p');
+    let probeCall = 0;
+
+    const snapshotSpy = vi.fn(async () => currentSnapshot);
+    const readRevisionMetaSpy = vi.fn(async () => {
+      probeCall += 1;
+      return probeCall === 1 ? firstProbe.promise : secondProbe.promise;
+    });
+
+    const fakeEnv = createFakeEventTargets();
+    const sync = new CanonicalSnapshotSyncController({
+      source: {
+        snapshot: snapshotSpy,
+        subscribeRevision: () => () => {},
+        readRevisionMeta: readRevisionMetaSpy,
+      },
+    });
+
+    sync.start(fakeEnv.targets);
+    await flushMicrotasks();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(1);
+
+    // Start first external check (probe 1 stays pending)
+    fakeEnv.dispatchFocus();
+    expect(readRevisionMetaSpy).toHaveBeenCalledTimes(1);
+
+    // Cross-tab write advances to Rev 2 while probe 1 is in flight; multiple triggers arrive
+    currentSnapshot = makeSnapshot(2, 'gen-p');
+    fakeEnv.dispatchVisibilityChange();
+    fakeEnv.dispatchFocus();
+    fakeEnv.dispatchFocus();
+    // Still only 1 probe in flight
+    expect(readRevisionMetaSpy).toHaveBeenCalledTimes(1);
+
+    // Probe 1 resolves with old Rev 1 -> exactly ONE coalesced follow-up probe runs
+    firstProbe.resolve({ libraryRevision: 1, libraryGeneration: 'gen-p' });
+    await flushMicrotasks();
+    expect(readRevisionMetaSpy).toHaveBeenCalledTimes(2);
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Probe 2 resolves with Rev 2 -> triggers snapshot reload
+    secondProbe.resolve({ libraryRevision: 2, libraryGeneration: 'gen-p' });
+    await flushMicrotasks();
+
+    expect(readRevisionMetaSpy).toHaveBeenCalledTimes(2);
+    expect(snapshotSpy).toHaveBeenCalledTimes(2);
+    expect(sync.getState().snapshot?.libraryRevision).toBe(2);
+    expect(sync.getState().status).toBe('synced');
+    expect(sync.getState().stale).toBe(false);
+
+    sync.stop();
+  });
+
+  it('surfaces explicit stale/unavailable state when readRevisionMeta returns null or throws, and clears it upon recovery', async () => {
+    let currentSnapshot = makeSnapshot(3, 'gen-avail');
+    let metaBehavior: 'match' | 'null' | 'throw' = 'match';
+    let snapshotShouldThrow = false;
+
+    const snapshotSpy = vi.fn(async () => {
+      if (snapshotShouldThrow) {
+        throw new Error('IndexedDB open failed');
+      }
+      return currentSnapshot;
+    });
+    const readRevisionMetaSpy = vi.fn(async (): Promise<CanonicalRevisionMeta | null> => {
+      if (metaBehavior === 'null') return null;
+      if (metaBehavior === 'throw') throw new Error('Storage denied');
+      return {
+        libraryRevision: currentSnapshot.libraryRevision,
+        libraryGeneration: currentSnapshot.libraryGeneration,
+      };
+    });
+
+    const fakeEnv = createFakeEventTargets();
+    const sync = new CanonicalSnapshotSyncController({
+      source: {
+        snapshot: snapshotSpy,
+        subscribeRevision: () => () => {},
+        readRevisionMeta: readRevisionMetaSpy,
+      },
+      defaultErrorMessage: 'Canonical storage unavailable.',
+    });
+
+    sync.start(fakeEnv.targets);
+    await flushMicrotasks();
+    expect(sync.getState().status).toBe('synced');
+    expect(sync.getState().stale).toBe(false);
+    expect(sync.getState().error).toBeNull();
+
+    // Metadata returns null after a loaded snapshot -> must mark stale-unavailable (not appear current)
+    metaBehavior = 'null';
+    fakeEnv.dispatchFocus();
+    await flushMicrotasks();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(3);
+    expect(sync.getState().status).toBe('stale-unavailable');
+    expect(sync.getState().stale).toBe(true);
+    expect(sync.getState().error).toBe('Canonical storage unavailable.');
+
+    // Storage recovers with matching metadata -> clears stale/error without full snapshot reload
+    metaBehavior = 'match';
+    fakeEnv.dispatchFocus();
+    await flushMicrotasks();
+    expect(sync.getState().status).toBe('synced');
+    expect(sync.getState().stale).toBe(false);
+    expect(sync.getState().error).toBeNull();
+    expect(snapshotSpy).toHaveBeenCalledTimes(1);
+
+    // Metadata throws -> must mark stale-unavailable with thrown error message
+    metaBehavior = 'throw';
+    fakeEnv.dispatchVisibilityChange();
+    await flushMicrotasks();
+    expect(sync.getState().status).toBe('stale-unavailable');
+    expect(sync.getState().stale).toBe(true);
+    expect(sync.getState().error).toBe('Storage denied');
+
+    // Manual refresh failure preserves last snapshot while remaining stale-unavailable
+    snapshotShouldThrow = true;
+    await sync.refresh();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(3);
+    expect(sync.getState().status).toBe('stale-unavailable');
+    expect(sync.getState().stale).toBe(true);
+    expect(sync.getState().error).toBe('IndexedDB open failed');
+
+    // Manual refresh recovery loads Rev 4 and returns to synced
+    snapshotShouldThrow = false;
+    metaBehavior = 'match';
+    currentSnapshot = makeSnapshot(4, 'gen-avail');
+    await sync.refresh();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(4);
+    expect(sync.getState().status).toBe('synced');
+    expect(sync.getState().stale).toBe(false);
+    expect(sync.getState().error).toBeNull();
+
+    sync.stop();
+  });
+
+  it('verifies stop/start lifecycle idempotency, listener cleanup, and isolation of pre-stop in-flight probes', async () => {
+    const preStopProbe = createDeferred<CanonicalRevisionMeta | null>();
+    let currentSnapshot = makeSnapshot(1, 'gen-life');
+    let probeCount = 0;
+
+    const mock = createMockSyncSource(currentSnapshot, true);
+    mock.source.readRevisionMeta = vi.fn(async () => {
+      probeCount += 1;
+      if (probeCount === 1) return preStopProbe.promise;
+      return {
+        libraryRevision: currentSnapshot.libraryRevision,
+        libraryGeneration: currentSnapshot.libraryGeneration,
+      };
+    });
+
+    const fakeEnv = createFakeEventTargets();
+    const sync = new CanonicalSnapshotSyncController({ source: mock.source });
+
+    // Double start is idempotent
+    sync.start(fakeEnv.targets);
+    sync.start(fakeEnv.targets);
+    await flushMicrotasks();
+    expect(mock.snapshotSpy).toHaveBeenCalledTimes(1);
+    expect(mock.subscriberCount()).toBe(1);
+    expect(fakeEnv.listenerCounts()).toEqual({ doc: 1, win: 1 });
+
+    // Begin an external probe, then stop() before it resolves
+    fakeEnv.dispatchFocus();
+    sync.stop();
+    expect(mock.subscriberCount()).toBe(0);
+    expect(fakeEnv.listenerCounts()).toEqual({ doc: 0, win: 0 });
+
+    // Restart with a newer revision in storage
+    currentSnapshot = makeSnapshot(2, 'gen-life');
+    mock.setCurrent(currentSnapshot);
+    sync.start(fakeEnv.targets);
+    await flushMicrotasks();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(2);
+    expect(mock.subscriberCount()).toBe(1);
+    expect(fakeEnv.listenerCounts()).toEqual({ doc: 1, win: 1 });
+
+    // Late resolution of pre-stop probe (with stale error/null) must NOT corrupt restarted state
+    preStopProbe.resolve(null);
+    await flushMicrotasks();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(2);
+    expect(sync.getState().status).toBe('synced');
+    expect(sync.getState().stale).toBe(false);
+    expect(sync.getState().error).toBeNull();
+
+    sync.stop();
+    expect(mock.subscriberCount()).toBe(0);
+    expect(fakeEnv.listenerCounts()).toEqual({ doc: 0, win: 0 });
+  });
+
+  it('detects generation replacement with equal and lower revision across both cross-tab and same-tab triggers', async () => {
+    const mock = createMockSyncSource(makeSnapshot(5, 'gen-a'), true);
+    const fakeEnv = createFakeEventTargets();
+    const events: CanonicalSnapshotLoadEvent[] = [];
+    const sync = new CanonicalSnapshotSyncController({
+      source: mock.source,
+      onSnapshot: (event) => events.push(event),
+    });
+
+    sync.start(fakeEnv.targets);
+    await flushMicrotasks();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(5);
+    expect(sync.getState().snapshot?.libraryGeneration).toBe('gen-a');
+
+    // Cross-tab generation replacement with EQUAL revision (5 -> 5, gen-a -> gen-b)
+    mock.setCurrent(makeSnapshot(5, 'gen-b'));
+    fakeEnv.dispatchFocus();
+    await flushMicrotasks();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(5);
+    expect(sync.getState().snapshot?.libraryGeneration).toBe('gen-b');
+    expect(events.at(-1)?.changed).toBe(true);
+    expect(events.at(-1)?.previousGeneration).toBe('gen-a');
+
+    // Cross-tab generation replacement with LOWER revision (5 -> 0, gen-b -> gen-c, e.g. restore/replace)
+    mock.setCurrent(makeSnapshot(0, 'gen-c'));
+    fakeEnv.dispatchVisibilityChange();
+    await flushMicrotasks();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(0);
+    expect(sync.getState().snapshot?.libraryGeneration).toBe('gen-c');
+    expect(events.at(-1)?.changed).toBe(true);
+    expect(events.at(-1)?.previousRevision).toBe(5);
+    expect(events.at(-1)?.previousGeneration).toBe('gen-b');
+
+    // Same-tab subscribeRevision generation replacement with equal/lower revision (0 -> 0, gen-c -> gen-d)
+    mock.setCurrent(makeSnapshot(0, 'gen-d'));
+    mock.emitRevision(0, 'gen-d');
+    await flushMicrotasks();
+    expect(sync.getState().snapshot?.libraryRevision).toBe(0);
+    expect(sync.getState().snapshot?.libraryGeneration).toBe('gen-d');
+    expect(events.at(-1)?.changed).toBe(true);
+
+    sync.stop();
+  });
+
+  it('aborts in-flight Writing QA and Turkish analyses on revision/generation change, preserving drafts and provenance', async () => {
+    // 1. Writing QA in-flight audit provenance + bilingual & single draft preservation
+    const qaMock = createMockSyncSource(makeSnapshotWithTerm(4, 'gen-qa-1', 'periodontal ligament'));
+    const qaController = new WritingQaSessionController();
+    qaController.activate();
+    let qaStaleNotice: number | null = null;
+
+    const qaSync = new CanonicalSnapshotSyncController({
+      source: qaMock.source,
+      onSnapshot: ({ snapshot, changed }) => {
+        const prev = qaController.getState();
+        const hadSavedOrInFlight =
+          (prev.result !== null || prev.status === 'running') &&
+          !prev.usingSyntheticDemoSnapshot;
+        qaController.setCanonicalSnapshot(snapshot);
+        if (changed && hadSavedOrInFlight) {
+          qaStaleNotice = snapshot.libraryRevision;
+        }
+      },
+    });
+
+    qaSync.start({ document: null, window: null });
+    await flushMicrotasks();
+
+    qaController.setSingleText('The periodontal ligament was evaluated in this manuscript.');
+    const inFlightQa = qaController.runAudit();
+    expect(qaController.getState().status).toBe('running');
+
+    // Generation replacement with lower revision arrives mid-run (Rev 4 gen-qa-1 -> Rev 1 gen-qa-2)
+    qaMock.setCurrent(makeSnapshotWithTerm(1, 'gen-qa-2', 'alveolar bone'));
+    qaMock.emitRevision(1, 'gen-qa-2');
+    await flushMicrotasks();
+    const qaRunResult = await inFlightQa;
+
+    expect(qaRunResult).toBeNull();
+    expect(qaController.getState().result).toBeNull();
+    expect(qaController.getState().canonicalSnapshot?.libraryRevision).toBe(1);
+    expect(qaController.getState().canonicalSnapshot?.libraryGeneration).toBe('gen-qa-2');
+    expect(qaController.getState().singleText).toBe(
+      'The periodontal ligament was evaluated in this manuscript.',
+    );
+    expect(qaStaleNotice).toBe(1);
+
+    // Re-running now produces result stamped with the new revision provenance
+    const freshQaResult = await qaController.runAudit();
+    expect(freshQaResult).not.toBeNull();
+    expect(freshQaResult?.libraryRevision).toBe(1);
+
+    qaSync.stop();
+    qaController.dispose();
+
+    // 2. Turkish in-flight analysis provenance + draft preservation
+    const trMock = createMockSyncSource(makeSnapshotWithTerm(4, 'gen-tr-1', 'periodontal bağ'));
+    const trController = new TurkishSessionController();
+    trController.activate();
+    let trStaleNotice: number | null = null;
+
+    const trSync = new CanonicalSnapshotSyncController({
+      source: trMock.source,
+      onSnapshot: ({ snapshot, changed }) => {
+        const prev = trController.getState();
+        const hadSavedOrInFlight =
+          (prev.result !== null || prev.status === 'running') &&
+          !prev.usingSyntheticDemoSnapshot;
+        trController.setCanonicalSnapshot(snapshot);
+        if (changed && hadSavedOrInFlight) {
+          trStaleNotice = snapshot.libraryRevision;
+        }
+      },
+    });
+
+    trSync.start({ document: null, window: null });
+    await flushMicrotasks();
+
+    trController.setText('periodontal bağ dokusu incelendi.');
+    const inFlightTr = trController.runAnalysis();
+    expect(trController.getState().status).toBe('running');
+
+    // Generation replacement with lower revision arrives mid-run (Rev 4 gen-tr-1 -> Rev 0 gen-tr-2)
+    trMock.setCurrent(makeSnapshotWithTerm(0, 'gen-tr-2', 'alveolar kemik'));
+    trMock.emitRevision(0, 'gen-tr-2');
+    await flushMicrotasks();
+    const trRunResult = await inFlightTr;
+
+    expect(trRunResult).toBeNull();
+    expect(trController.getState().result).toBeNull();
+    expect(trController.getState().canonicalSnapshot?.libraryRevision).toBe(0);
+    expect(trController.getState().canonicalSnapshot?.libraryGeneration).toBe('gen-tr-2');
+    expect(trController.getState().text).toBe('periodontal bağ dokusu incelendi.');
+    expect(trStaleNotice).toBe(0);
+
+    // Re-running produces result stamped with the new revision provenance
+    const freshTrResult = await trController.runAnalysis();
+    expect(freshTrResult).not.toBeNull();
+    expect(freshTrResult?.libraryRevision).toBe(0);
+
+    trSync.stop();
+    trController.dispose();
+  });
+
+  it('DexieLibraryRepository.readRevisionMeta reads only the meta store in readonly mode without invoking inspectStorageState', async () => {
+    const originalIndexedDb = globalThis.indexedDB;
+    const openedTransactions: Array<{ stores: string[]; mode: string }> = [];
+    let closedCount = 0;
+
+    const fakeMetaRecord = {
+      key: 'library',
+      schemaVersion: 2,
+      libraryGeneration: 'gen-meta-only',
+      libraryRevision: 7,
+    };
+
+    const fakeDb = {
+      version: 20,
+      objectStoreNames: {
+        contains: (name: string) => name === 'meta',
+      },
+      transaction(stores: string | string[], mode: string) {
+        const list = Array.isArray(stores) ? stores : [stores];
+        openedTransactions.push({ stores: list, mode });
+        const tx: Record<string, unknown> = {
+          onabort: null,
+          onerror: null,
+          objectStore(storeName: string) {
+            expect(storeName).toBe('meta');
+            return {
+              get(key: string) {
+                expect(key).toBe('library');
+                const req: { result?: unknown; onsuccess?: (() => void) | null } = {};
+                queueMicrotask(() => {
+                  req.result = fakeMetaRecord;
+                  req.onsuccess?.();
+                });
+                return req;
+              },
+            };
+          },
+        };
+        return tx;
+      },
+      close() {
+        closedCount += 1;
+      },
+    };
+
+    try {
+      Object.defineProperty(globalThis, 'indexedDB', {
+        configurable: true,
+        writable: true,
+        value: {
+          open() {
+            const req: {
+              result?: unknown;
+              onsuccess?: (() => void) | null;
+              onerror?: (() => void) | null;
+              onupgradeneeded?: (() => void) | null;
+            } = {};
+            queueMicrotask(() => {
+              req.result = fakeDb;
+              req.onsuccess?.();
+            });
+            return req;
+          },
+        },
+      });
+
+      const repo = new DexieLibraryRepository('test-meta-only-db');
+      const inspectSpy = vi.spyOn(repo, 'inspectStorageState');
+
+      const meta = await repo.readRevisionMeta();
+
+      expect(meta).toEqual({
+        libraryRevision: 7,
+        libraryGeneration: 'gen-meta-only',
+      });
+      expect(inspectSpy).not.toHaveBeenCalled();
+      expect(openedTransactions).toEqual([{ stores: ['meta'], mode: 'readonly' }]);
+      expect(closedCount).toBe(1);
+    } finally {
+      Object.defineProperty(globalThis, 'indexedDB', {
+        configurable: true,
+        writable: true,
+        value: originalIndexedDb,
+      });
+    }
   });
 });

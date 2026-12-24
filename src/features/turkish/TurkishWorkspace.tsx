@@ -160,14 +160,17 @@ export function TurkishWorkspace() {
     snapshot: browserSnapshot,
     loading: libraryLoading,
     error: libraryError,
+    stale: libraryStale,
     refresh: refreshCanonicalSnapshot,
   } = useCanonicalSnapshotSync({
     defaultErrorMessage: 'Yerel IndexedDB kütüphanesi okunamadı.',
     onSnapshot: ({ snapshot: loaded, changed }) => {
       const prevState = controller.getState();
-      const hadSavedResult = prevState.result !== null && !prevState.usingSyntheticDemoSnapshot;
+      const hadSavedResultOrInFlight =
+        (prevState.result !== null || prevState.status === 'running') &&
+        !prevState.usingSyntheticDemoSnapshot;
       controller.setCanonicalSnapshot(loaded);
-      if (changed && hadSavedResult) {
+      if (changed && hadSavedResultOrInFlight) {
         setLexiconUpdatedRevision(loaded.libraryRevision);
       }
     },
@@ -245,9 +248,9 @@ export function TurkishWorkspace() {
           <details><summary>{ui('shell.details')}</summary>G4 NOT READY · G5 NOT ESTABLISHED · tr-morph-v3</details>
         </div>
 
-        {libraryError && (
-          <div className="banner banner-error" role="alert">
-            <strong>IndexedDB:</strong> {libraryError}
+        {(libraryError || libraryStale) && (
+          <div className="banner banner-error" role="alert" data-testid="tr-lexicon-error-banner">
+            <strong>IndexedDB:</strong> {libraryError ?? ui('lexiconSync.staleUnavailable')}
           </div>
         )}
 

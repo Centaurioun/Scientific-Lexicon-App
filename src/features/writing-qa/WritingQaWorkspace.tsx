@@ -240,14 +240,17 @@ export function WritingQaWorkspace() {
     snapshot: browserSnapshot,
     loading: libraryLoading,
     error: libraryLoadError,
+    stale: libraryStale,
     refresh: refreshCanonicalSnapshot,
   } = useCanonicalSnapshotSync({
     defaultErrorMessage: 'Unable to read local canonical library.',
     onSnapshot: ({ snapshot: loaded, changed }) => {
       const prevState = controller.getState();
-      const hadSavedResult = prevState.result !== null && !prevState.usingSyntheticDemoSnapshot;
+      const hadSavedResultOrInFlight =
+        (prevState.result !== null || prevState.status === 'running') &&
+        !prevState.usingSyntheticDemoSnapshot;
       controller.setCanonicalSnapshot(loaded);
-      if (changed && hadSavedResult) {
+      if (changed && hadSavedResultOrInFlight) {
         setLexiconUpdatedRevision(loaded.libraryRevision);
       }
     },
@@ -467,9 +470,15 @@ export function WritingQaWorkspace() {
           <details><summary>{t('shell.details')}</summary>G4 NOT READY · G5 NOT ESTABLISHED</details>
         </div>
 
-        {libraryLoadError && (
-          <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
-            <strong>{t('qa.workspace.libraryError')}</strong> {libraryLoadError}
+        {(libraryLoadError || libraryStale) && (
+          <div
+            className="banner banner-error"
+            role="alert"
+            data-testid="qa-lexicon-error-banner"
+            style={{ marginBottom: 0 }}
+          >
+            <strong>{t('qa.workspace.libraryError')}</strong>{' '}
+            {libraryLoadError ?? t('lexiconSync.staleUnavailable')}
           </div>
         )}
 
