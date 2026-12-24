@@ -1,5 +1,6 @@
 'use client';
 
+import { FormField } from '@/components/FormField';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 
@@ -78,6 +79,9 @@ export function ConceptEditor({
   const [role, setRole] = useState<ExpressionRole>(initialRole);
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [textFieldError, setTextFieldError] = useState<string | null>(null);
+  const [labelsJsonError, setLabelsJsonError] = useState<string | null>(null);
+  const [definitionsJsonError, setDefinitionsJsonError] = useState<string | null>(null);
   const conceptForMetadata = mode.kind === 'edit-concept-metadata' ? mode.concept : null;
   const expressionForMetadata = mode.kind === 'edit-expression-lexical-metadata' ? mode.expression : null;
   const [labelsJson, setLabelsJson] = useState(() => JSON.stringify(conceptForMetadata?.labels ?? [], null, 2));
@@ -90,6 +94,8 @@ export function ConceptEditor({
   const [blockedForms, setBlockedForms] = useState(() => (expressionForMetadata?.lexicalMetadata.blockedForms ?? []).join('\n'));
   const [lexicalNote, setLexicalNote] = useState(() => expressionForMetadata?.lexicalMetadata.note ?? '');
   const textInputRef = useRef<HTMLInputElement | null>(null);
+  const labelsTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const definitionsTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const duplicatePreflight = useMemo(() => {
     if (
@@ -158,6 +164,44 @@ export function ConceptEditor({
     const submitMetadata = async (event: React.FormEvent) => {
       event.preventDefault();
       setLocalError(null);
+      setLabelsJsonError(null);
+      setDefinitionsJsonError(null);
+
+      let parsedLabels: ConceptLabel[] | undefined;
+      let parsedDefinitions: ConceptDefinition[] | undefined;
+
+      if (isConcept) {
+        try {
+          const parsed = JSON.parse(labelsJson) as unknown;
+          if (!Array.isArray(parsed)) {
+            throw new Error('Labels must be a valid JSON array.');
+          }
+          parsedLabels = parsed as ConceptLabel[];
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Invalid metadata. Check JSON fields.';
+          setLabelsJsonError(msg);
+          setLocalError(msg);
+          onValidationError(msg);
+          labelsTextareaRef.current?.focus();
+          return;
+        }
+
+        try {
+          const parsed = JSON.parse(definitionsJson) as unknown;
+          if (!Array.isArray(parsed)) {
+            throw new Error('Definitions must be a valid JSON array.');
+          }
+          parsedDefinitions = parsed as ConceptDefinition[];
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Invalid metadata. Check JSON fields.';
+          setDefinitionsJsonError(msg);
+          setLocalError(msg);
+          onValidationError(msg);
+          definitionsTextareaRef.current?.focus();
+          return;
+        }
+      }
+
       try {
         const op = isConcept
           ? {
@@ -165,9 +209,9 @@ export function ConceptEditor({
               opId: crypto.randomUUID(),
               conceptId: mode.concept.id,
               expectedRevision: mode.concept.revision,
-              labels: JSON.parse(labelsJson) as ConceptLabel[],
+              labels: parsedLabels!,
               subjectFields: subjectFields.split('\n').map((v) => v.trim()).filter(Boolean),
-              definitions: JSON.parse(definitionsJson) as ConceptDefinition[],
+              definitions: parsedDefinitions!,
               notes: conceptNotes,
               domainProfileIds: domainProfileIds.split('\n').map((v) => v.trim()).filter(Boolean),
             }
@@ -205,8 +249,44 @@ export function ConceptEditor({
         <form className="stack-md" onSubmit={(event) => void submitMetadata(event)}>
           {isConcept ? (
             <>
-              <label>{t('editor.labels')}<textarea className="input" rows={5} value={labelsJson} onChange={(e) => setLabelsJson(e.target.value)} disabled={disabled} /></label>
-              <label>{t('editor.definitions')}<textarea className="input" rows={7} value={definitionsJson} onChange={(e) => setDefinitionsJson(e.target.value)} disabled={disabled} /></label>
+              <FormField
+                label={t('editor.labels')}
+                error={labelsJsonError ? presentScientificWorkflowError(locale, labelsJsonError) : undefined}
+              >
+                {(controlProps) => (
+                  <textarea
+                    {...controlProps}
+                    ref={labelsTextareaRef}
+                    className="input"
+                    rows={5}
+                    value={labelsJson}
+                    onChange={(e) => {
+                      setLabelsJson(e.target.value);
+                      if (labelsJsonError) setLabelsJsonError(null);
+                    }}
+                    disabled={disabled}
+                  />
+                )}
+              </FormField>
+              <FormField
+                label={t('editor.definitions')}
+                error={definitionsJsonError ? presentScientificWorkflowError(locale, definitionsJsonError) : undefined}
+              >
+                {(controlProps) => (
+                  <textarea
+                    {...controlProps}
+                    ref={definitionsTextareaRef}
+                    className="input"
+                    rows={7}
+                    value={definitionsJson}
+                    onChange={(e) => {
+                      setDefinitionsJson(e.target.value);
+                      if (definitionsJsonError) setDefinitionsJsonError(null);
+                    }}
+                    disabled={disabled}
+                  />
+                )}
+              </FormField>
               <label>{t('editor.fields')}<textarea className="input" rows={3} value={subjectFields} onChange={(e) => setSubjectFields(e.target.value)} disabled={disabled} /></label>
               <label>{t('editor.profiles')}<textarea className="input" rows={2} value={domainProfileIds} onChange={(e) => setDomainProfileIds(e.target.value)} disabled={disabled} /></label>
               <label>{t('editor.notes')}<textarea className="input" rows={4} value={conceptNotes} onChange={(e) => setConceptNotes(e.target.value)} disabled={disabled} /></label>
@@ -229,10 +309,12 @@ export function ConceptEditor({
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setLocalError(null);
+    setTextFieldError(null);
 
     if (text.trim().length === 0) {
       const msg = 'Expression text cannot be empty or whitespace-only.';
       setLocalError(msg);
+      setTextFieldError(msg);
       onValidationError(msg);
       textInputRef.current?.focus();
       return;
@@ -244,7 +326,9 @@ export function ConceptEditor({
     if (duplicatePreflight?.status === 'same-concept-exact-duplicate') {
       const msg = duplicatePreflight.message;
       setLocalError(msg);
+      setTextFieldError(msg);
       onValidationError(msg);
+      textInputRef.current?.focus();
       return;
     }
 
@@ -377,6 +461,7 @@ export function ConceptEditor({
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Unable to construct change proposal.';
       setLocalError(msg);
+      setTextFieldError(msg);
       onValidationError(msg);
       textInputRef.current?.focus();
     }
@@ -482,20 +567,28 @@ export function ConceptEditor({
       )}
 
       <form onSubmit={handleSubmit} noValidate className="stack-md">
-        <div className="field">
-          <label htmlFor="editor-text-input">{textLabel}</label>
-          <input
-            ref={textInputRef}
-            id="editor-text-input"
-            type="text"
-            className="input"
-            value={text}
-            onChange={(event) => setText(event.target.value)}
-            disabled={disabled}
-            placeholder={t('closure.editor.example')}
-            autoComplete="off"
-          />
-        </div>
+        <FormField
+          id="editor-text-input"
+          label={textLabel}
+          error={textFieldError ? presentScientificWorkflowError(locale, textFieldError) : undefined}
+        >
+          {(controlProps) => (
+            <input
+              {...controlProps}
+              ref={textInputRef}
+              type="text"
+              className="input"
+              value={text}
+              onChange={(event) => {
+                setText(event.target.value);
+                if (textFieldError) setTextFieldError(null);
+              }}
+              disabled={disabled}
+              placeholder={t('closure.editor.example')}
+              autoComplete="off"
+            />
+          )}
+        </FormField>
 
         <div className="form-grid">
           <div className="field">

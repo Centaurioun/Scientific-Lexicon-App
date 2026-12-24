@@ -423,11 +423,31 @@ h3 {
   flex: 1 1 14rem;
 }
 
-.field label {
+.field label,
+.field-label {
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--ink-secondary);
   letter-spacing: 0.02em;
+}
+
+.field-hint {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.field-error {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #8f2222;
+  font-weight: 500;
+}
+
+.input[aria-invalid='true'],
+.select[aria-invalid='true'],
+.textarea[aria-invalid='true'] {
+  border-color: #c24141;
 }
 
 .input,

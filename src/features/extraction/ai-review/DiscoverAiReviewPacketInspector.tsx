@@ -1,5 +1,6 @@
 'use client';
 
+import { FormField } from '@/components/FormField';
 import type { DiscoverAiMultiPacketPlan } from '@/application/discover-ai-review';
 import type { DiscoverAiReviewPacketV1 } from '@/domain/discover-ai-review';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
@@ -62,27 +63,34 @@ export function DiscoverAiReviewPacketInspector({
             </label>
           )}
         </div>
-        <textarea
-          readOnly
-          className="input mono"
-          value={activePacket ? JSON.stringify(activePacket, null, 2) : ''}
-          rows={7}
-          style={{ width: '100%', marginTop: '0.35rem', fontSize: '0.75rem' }}
-        />
+        <FormField label={t('aiReview.preview')} hideLabel>
+          {(controlProps) => (
+            <textarea
+              {...controlProps}
+              readOnly
+              className="input mono"
+              value={activePacket ? JSON.stringify(activePacket, null, 2) : ''}
+              rows={7}
+              style={{ width: '100%', marginTop: '0.35rem', fontSize: '0.75rem' }}
+            />
+          )}
+        </FormField>
       </div>
       <div>
-        <strong className="small">
-          Import Structured Response JSON (DiscoverAiReviewResponseV1):
-        </strong>
-        <textarea
-          className="input mono"
-          data-testid="ai-review-import-textarea"
-          placeholder={t('aiReview.jsonPlaceholder')}
-          value={importJsonText}
-          onChange={(e) => onImportTextChange(e.target.value)}
-          rows={5}
-          style={{ width: '100%', marginTop: '0.35rem', fontSize: '0.75rem' }}
-        />
+        <FormField label={t('aiReview.importResponse')}>
+          {(controlProps) => (
+            <textarea
+              {...controlProps}
+              className="input mono"
+              data-testid="ai-review-import-textarea"
+              placeholder={t('aiReview.jsonPlaceholder')}
+              value={importJsonText}
+              onChange={(e) => onImportTextChange(e.target.value)}
+              rows={5}
+              style={{ width: '100%', marginTop: '0.35rem', fontSize: '0.75rem' }}
+            />
+          )}
+        </FormField>
         <button
           type="button"
           className="btn btn-sm btn-primary"
