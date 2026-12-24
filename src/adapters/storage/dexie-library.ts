@@ -62,11 +62,14 @@ export interface MetaRecord {
   libraryRevision: number;
 }
 
+const CANONICAL_SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
 export interface CanonicalRevisions {
   readonly libraryGeneration: string | null;
   readonly libraryRevision: number | null;
   readonly workspaceGeneration: string | null;
   readonly workspaceRevision: number | null;
+  readonly workspaceSnapshotDigest?: string | null;
 }
 
 export interface DexieRepositoryOptions {
@@ -254,27 +257,88 @@ export class DexieLibraryRepository implements RecoveryRepository {
     if (!idbProbe.available) {
       throw new Error(idbProbe.reason ?? 'IndexedDB is unavailable in this runtime environment.');
     }
+    const rawDb = await openExistingDatabase(this.dbName);
+    if (!rawDb) {
+      return {
+        libraryGeneration: null,
+        libraryRevision: null,
+        workspaceGeneration: null,
+        workspaceRevision: null,
+        workspaceSnapshotDigest: null,
+      };
+    }
+    try {
+      if (rawDb.version > CANONICAL_NATIVE_VERSION) {
+        throw new Error('Database was created by a newer TermForge schema.');
+      }
+      if (rawDb.version === LEGACY_NATIVE_VERSION) {
+        throw new Error('A legacy v1 library requires migration before reading canonical v2 revision headers.');
+      }
+      if (rawDb.version !== CANONICAL_NATIVE_VERSION) {
+        throw new Error(`Unsupported native database version ${rawDb.version}.`);
+      }
+      if (!rawDb.objectStoreNames.contains('meta') || !rawDb.objectStoreNames.contains('phraseWorkspaces')) {
+        throw new Error('Unexpected v2 object-store layout: missing canonical header stores.');
+      }
+    } finally {
+      rawDb.close();
+    }
+
     return this.db.transaction('r', [this.db.meta, this.db.phraseWorkspaces], async () => {
       const [meta, phraseWorkspace] = await Promise.all([
         this.db.meta.get('library'),
         this.db.phraseWorkspaces.get('local-editorial-workspace'),
       ]);
-      const hasValidMeta =
-        meta != null &&
-        meta.schemaVersion === 2 &&
-        typeof meta.libraryGeneration === 'string' &&
-        typeof meta.libraryRevision === 'number' &&
-        Number.isSafeInteger(meta.libraryRevision);
-      const hasValidPhrasebank =
-        phraseWorkspace != null &&
-        typeof phraseWorkspace.workspaceGeneration === 'string' &&
-        typeof phraseWorkspace.workspaceRevision === 'number' &&
-        Number.isSafeInteger(phraseWorkspace.workspaceRevision);
+
+      let libraryGeneration: string | null = null;
+      let libraryRevision: number | null = null;
+      if (meta !== undefined) {
+        const validMeta =
+          meta !== null &&
+          typeof meta === 'object' &&
+          meta.key === 'library' &&
+          meta.schemaVersion === 2 &&
+          typeof meta.libraryGeneration === 'string' &&
+          meta.libraryGeneration.trim().length > 0 &&
+          typeof meta.libraryRevision === 'number' &&
+          Number.isSafeInteger(meta.libraryRevision) &&
+          meta.libraryRevision >= 0;
+        if (!validMeta) {
+          throw new Error('Corrupted canonical library metadata header.');
+        }
+        libraryGeneration = meta.libraryGeneration;
+        libraryRevision = meta.libraryRevision;
+      }
+
+      let workspaceGeneration: string | null = null;
+      let workspaceRevision: number | null = null;
+      let workspaceSnapshotDigest: string | null = null;
+      if (phraseWorkspace !== undefined) {
+        const validPhrasebank =
+          phraseWorkspace !== null &&
+          typeof phraseWorkspace === 'object' &&
+          phraseWorkspace.workspaceId === 'local-editorial-workspace' &&
+          typeof phraseWorkspace.workspaceGeneration === 'string' &&
+          phraseWorkspace.workspaceGeneration.trim().length > 0 &&
+          typeof phraseWorkspace.workspaceRevision === 'number' &&
+          Number.isSafeInteger(phraseWorkspace.workspaceRevision) &&
+          phraseWorkspace.workspaceRevision >= 0 &&
+          typeof phraseWorkspace.snapshotDigest === 'string' &&
+          CANONICAL_SHA256_HEX_RE.test(phraseWorkspace.snapshotDigest);
+        if (!validPhrasebank) {
+          throw new Error('Corrupted canonical Phrasebank workspace header.');
+        }
+        workspaceGeneration = phraseWorkspace.workspaceGeneration;
+        workspaceRevision = phraseWorkspace.workspaceRevision;
+        workspaceSnapshotDigest = phraseWorkspace.snapshotDigest;
+      }
+
       return {
-        libraryGeneration: hasValidMeta ? meta.libraryGeneration : null,
-        libraryRevision: hasValidMeta ? meta.libraryRevision : null,
-        workspaceGeneration: hasValidPhrasebank ? phraseWorkspace.workspaceGeneration : null,
-        workspaceRevision: hasValidPhrasebank ? phraseWorkspace.workspaceRevision : null,
+        libraryGeneration,
+        libraryRevision,
+        workspaceGeneration,
+        workspaceRevision,
+        workspaceSnapshotDigest,
       };
     });
   }

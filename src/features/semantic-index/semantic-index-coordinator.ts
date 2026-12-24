@@ -277,6 +277,7 @@ export class SemanticIndexCoordinator {
   private activeAbortController: AbortController | null = null;
   private activeJobPromise: Promise<void> | null = null;
   private jobEpoch = 0;
+  private lastPhrasebankSnapshotDigest: string | null = null;
   private sessionAbortController: AbortController | null = null;
   private sessionEpochCounter = 0;
   private broadcastChannel: BroadcastChannel | null = null;
@@ -568,6 +569,7 @@ export class SemanticIndexCoordinator {
     if (!enabled) {
       this.removeDurableRecordsFromRamIndex();
       this.clearDurableCollectionMaps();
+      this.lastPhrasebankSnapshotDigest = null;
       this.broadcast('cache-invalidated');
       return this.recomputeStateAndEmit(
         {
@@ -623,6 +625,7 @@ export class SemanticIndexCoordinator {
     this.clearDiscoverSessionVectorsInternal(this.state.discoverSessionContext);
     this.removeDurableRecordsFromRamIndex();
     this.clearDurableCollectionMaps();
+    this.lastPhrasebankSnapshotDigest = null;
 
     let nextEpoch = this.state.cacheEpoch + 1;
     let storageError: string | null = null;
@@ -891,6 +894,7 @@ export class SemanticIndexCoordinator {
     if (!canonicalRes.ok) {
       this.removeDurableRecordsFromRamIndex();
       this.clearDurableCollectionMaps();
+      this.lastPhrasebankSnapshotDigest = null;
       return this.recomputeStateAndEmit(
         {
           status: 'error',
@@ -996,6 +1000,9 @@ export class SemanticIndexCoordinator {
       );
       for (const inp of stsInputs) {
         stsDigestByConceptId.set(inp.itemId, inp.contentDigest);
+      }
+      if (myEpoch !== this.jobEpoch) {
+        return this.state;
       }
     }
 
@@ -1219,23 +1226,49 @@ export class SemanticIndexCoordinator {
       this.index.ingestValidatedRecords(recordsToHydrateInRam);
     }
 
-    // Physically delete orphaned/corrupted/incompatible rows & update collection watermarks in meta
+    // Atomically delete orphaned/corrupted/incompatible rows & update collection watermarks in meta,
+    // fenced by pre-commit canonical revision verification and store-level epoch + monotonic revision checks.
     if (persistenceEnabled && storageSupported && !storageError) {
-      let epochConflict = false;
-      if (keysToDelete.size > 0) {
-        const delRes = await this.deps.derivedStore.deleteStorageKeys(
-          Array.from(keysToDelete),
-          cacheEpoch,
-        );
-        if (!delRes.ok) {
-          if (delRes.errorCode === 'EPOCH_CONFLICT') {
-            epochConflict = true;
-          } else {
-            storageError = delRes.errorMessage;
+      let canonicalDriftedBeforeCommit = false;
+      if (this.deps.readCanonicalRevisions) {
+        try {
+          const liveRevs = await this.deps.readCanonicalRevisions();
+          if (myEpoch !== this.jobEpoch) {
+            return this.state;
           }
+          const expectedPbDigest = inventory.phrasebank?.snapshotDigest ?? null;
+          const pbDigestDrifted =
+            liveRevs.workspaceSnapshotDigest !== undefined &&
+            liveRevs.workspaceSnapshotDigest !== expectedPbDigest;
+          canonicalDriftedBeforeCommit =
+            liveRevs.libraryGeneration !== inventory.lexicon.libraryGeneration ||
+            liveRevs.libraryRevision !== inventory.lexicon.libraryRevision ||
+            liveRevs.workspaceGeneration !== (inventory.phrasebank?.workspaceGeneration ?? null) ||
+            liveRevs.workspaceRevision !== (inventory.phrasebank?.workspaceRevision ?? null) ||
+            pbDigestDrifted;
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : 'Canonical header verification failed.';
+          this.removeDurableRecordsFromRamIndex();
+          this.clearDurableCollectionMaps();
+          this.lastPhrasebankSnapshotDigest = null;
+          return this.recomputeStateAndEmit(
+            {
+              status: 'error',
+              errorCode: 'CANONICAL_READ_FAILED',
+              errorMessage: `Canonical verification failed before derived commit: ${msg}`,
+              lastReconciledIso: null,
+              lastLibraryGeneration: null,
+              lastLibraryRevision: null,
+              lastPhrasebankGeneration: null,
+              lastPhrasebankRevision: null,
+            },
+            true,
+          );
         }
       }
-      if (!epochConflict) {
+
+      if (!canonicalDriftedBeforeCommit) {
         const metaRes = await this.deps.derivedStore.updateCollectionMeta(
           {
             lexiconGeneration: inventory.lexicon.libraryGeneration,
@@ -1247,12 +1280,24 @@ export class SemanticIndexCoordinator {
           },
           cacheEpoch,
           this.nowIso(),
+          keysToDelete.size > 0
+            ? { deleteStorageKeys: Array.from(keysToDelete) }
+            : undefined,
         );
-        if (!metaRes.ok && metaRes.errorCode !== 'EPOCH_CONFLICT') {
+        if (myEpoch !== this.jobEpoch) {
+          return this.state;
+        }
+        if (
+          !metaRes.ok &&
+          metaRes.errorCode !== 'EPOCH_CONFLICT' &&
+          metaRes.errorCode !== 'STALE_REVISION'
+        ) {
           storageError = metaRes.errorMessage;
         }
       }
     }
+
+    this.lastPhrasebankSnapshotDigest = inventory.phrasebank?.snapshotDigest ?? null;
 
     const totals = sumCollectionCounts([
       buildCollectionCountsFromMap(this.collectionItemStates.lexiconConcepts),
@@ -1374,6 +1419,7 @@ export class SemanticIndexCoordinator {
     const startLibRev = this.state.lastLibraryRevision;
     const startPbGen = this.state.lastPhrasebankGeneration;
     const startPbRev = this.state.lastPhrasebankRevision;
+    const startPbDigest = this.lastPhrasebankSnapshotDigest;
 
     const targetSpace = createLocalEmbeddingSpaceIdentity({ backend });
     const docScope = createLocalEmbeddingScopeKey({
@@ -1559,11 +1605,15 @@ export class SemanticIndexCoordinator {
         let canonicalDrifted: boolean;
         if (this.deps.readCanonicalRevisions) {
           const liveRevs = await this.deps.readCanonicalRevisions();
+          const pbDigestDrifted =
+            liveRevs.workspaceSnapshotDigest !== undefined &&
+            liveRevs.workspaceSnapshotDigest !== startPbDigest;
           canonicalDrifted =
             liveRevs.libraryGeneration !== startLibGen ||
             liveRevs.libraryRevision !== startLibRev ||
             liveRevs.workspaceGeneration !== startPbGen ||
-            liveRevs.workspaceRevision !== startPbRev;
+            liveRevs.workspaceRevision !== startPbRev ||
+            pbDigestDrifted;
         } else {
           const [liveLex, livePb] = await Promise.all([
             this.deps.readCanonicalLexicon(),
@@ -1573,7 +1623,8 @@ export class SemanticIndexCoordinator {
             liveLex.libraryGeneration !== startLibGen ||
             liveLex.libraryRevision !== startLibRev ||
             (livePb?.workspaceGeneration ?? null) !== startPbGen ||
-            (livePb?.workspaceRevision ?? null) !== startPbRev;
+            (livePb?.workspaceRevision ?? null) !== startPbRev ||
+            (livePb?.snapshotDigest ?? null) !== startPbDigest;
         }
         if (canonicalDrifted) {
           abortedOrStale = true;

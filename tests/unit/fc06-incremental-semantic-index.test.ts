@@ -1441,6 +1441,7 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
           libraryRevision: currentLibrary.libraryRevision,
           workspaceGeneration: currentPhrasebank?.workspaceGeneration ?? null,
           workspaceRevision: currentPhrasebank?.workspaceRevision ?? null,
+          workspaceSnapshotDigest: currentPhrasebank?.snapshotDigest ?? null,
         };
       },
       getRuntimeState: () => makeRuntimeState({ status: 'ready', backend: 'webgpu' }),
@@ -1466,7 +1467,8 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
     expect(built.durableTotals.indexed).toBe(166);
     expect(lexiconReadCount).toBe(1);
     expect(phrasebankReadCount).toBe(1);
-    expect(revisionHeaderReadCount).toBe(Math.ceil(166 / DEFAULT_INDEX_BATCH_SIZE));
+    // 1 pre-commit canonical fence in reconcileWithCanonical + 1 per batch in runDurableIndexJob
+    expect(revisionHeaderReadCount).toBe(1 + Math.ceil(166 / DEFAULT_INDEX_BATCH_SIZE));
 
     const metaAfterBuild = await store.readMeta();
     expect(metaAfterBuild.ok).toBe(true);
@@ -1523,7 +1525,8 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
     expect(afterIncrementalBuild.durableTotals.newlyIndexed).toBe(1);
     expect(lexiconReadCount).toBe(1);
     expect(phrasebankReadCount).toBe(1);
-    expect(revisionHeaderReadCount).toBe(1);
+    // 1 pre-commit canonical fence in reconcileWithCanonical + 1 batch check
+    expect(revisionHeaderReadCount).toBe(2);
     const totalRecordsWrittenOnEdit = putSpy.mock.calls.reduce(
       (sum, [recs]) => sum + recs.length,
       0,
@@ -1584,9 +1587,11 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
 
     await driftCoord.initialize();
     await driftCoord.setPersistenceEnabled(true);
+    driftRevHeaderReads = 0;
     const driftRes = await driftCoord.buildOrUpdateDurableIndex();
     // Batch 0 (8 items) committed before drift; batch 1 detected drift and reconciled to rev 2!
-    expect(driftRevHeaderReads).toBe(2);
+    // 1 pre-commit fence in initial reconcile + 2 per-batch checks + 1 pre-commit fence in drift reconcile
+    expect(driftRevHeaderReads).toBe(4);
     expect(driftRes.lastLibraryRevision).toBe(2);
     expect(driftRes.durableTotals.indexed).toBeLessThan(40);
 
@@ -1622,5 +1627,321 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
 
     coord.dispose();
     driftCoord.dispose();
+  });
+
+  it('8. DATA-06 audit hardening: atomic delete+watermark abort on non-epoch failure, concurrent coordinators & monotonic revision fencing, unchanged-revision digest drift, malformed header fail-closed, and restart hydration never trusts watermark as completeness proof', async () => {
+    // (a) Non-epoch deletion failure aborts atomic commit and NEVER publishes updated watermarks
+    let currentLib = buildSyntheticLibrary({
+      conceptCount: 6,
+      generation: 'lex-gen-audit',
+      revision: 1,
+    });
+    let currentPb: PhrasebankWorkspaceRecord | null =
+      await buildSyntheticPhrasebankRecord({
+        entryCount: 2,
+        ruleCount: 1,
+        workspaceGeneration: 'pb-gen-audit',
+        workspaceRevision: 1,
+      });
+
+    const store = new InMemoryDerivedSemanticIndexStore();
+    const { embedTextBatch } = makeMockEmbedder();
+
+    const coord = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => currentLib,
+      readCanonicalPhrasebank: async () => currentPb,
+      readCanonicalRevisions: async () => ({
+        libraryGeneration: currentLib.libraryGeneration,
+        libraryRevision: currentLib.libraryRevision,
+        workspaceGeneration: currentPb?.workspaceGeneration ?? null,
+        workspaceRevision: currentPb?.workspaceRevision ?? null,
+        workspaceSnapshotDigest: currentPb?.snapshotDigest ?? null,
+      }),
+      getRuntimeState: () => makeRuntimeState({ status: 'ready', backend: 'webgpu' }),
+      getInstallState: () => makeReadyInstallState(1),
+      embedTextBatch,
+      derivedStore: store,
+      batchSize: 4,
+      yieldBetweenBatches: async () => undefined,
+    });
+
+    await coord.initialize();
+    await coord.setPersistenceEnabled(true);
+    await coord.buildOrUpdateDurableIndex();
+
+    const metaRev1 = await store.readMeta();
+    expect(metaRev1.ok && metaRev1.meta.lexiconRevision).toBe(1);
+
+    // Delete concept c-0001 at rev 2, but inject a non-epoch deletion failure
+    currentLib = {
+      ...currentLib,
+      libraryRevision: 2,
+      concepts: currentLib.concepts.filter((c) => c.id !== 'c-0001'),
+      expressions: currentLib.expressions.filter((e) => e.conceptId !== 'c-0001'),
+    };
+    store.injectDeleteFailureOnNextWrite(true);
+    const failedDelState = await coord.reconcileWithCanonical();
+    expect(failedDelState.storageError).toContain('non-epoch storage failure');
+    // Watermark MUST NOT have advanced to rev 2 while orphan deletion failed!
+    const metaAfterFailedDel = await store.readMeta();
+    expect(metaAfterFailedDel.ok).toBe(true);
+    if (metaAfterFailedDel.ok) {
+      expect(metaAfterFailedDel.meta.lexiconRevision).toBe(1);
+    }
+    // Recovery: next reconcile succeeds atomically — deletes orphans AND publishes rev 2
+    const recoveredDelState = await coord.reconcileWithCanonical();
+    expect(recoveredDelState.storageError).toBeNull();
+    const metaAfterRecovery = await store.readMeta();
+    expect(metaAfterRecovery.ok && metaAfterRecovery.meta.lexiconRevision).toBe(2);
+    expect(
+      Array.from(store.inspectRawRowsForTest().keys()).some((k) => k.includes('c-0001')),
+    ).toBe(false);
+
+    // (b) Out-of-order watermark updates rejected by monotonic canonical revision fencing
+    const liveEpoch = metaAfterRecovery.ok ? metaAfterRecovery.meta.cacheEpoch : 1;
+    const lexRegression = await store.updateCollectionMeta(
+      {
+        lexiconGeneration: 'lex-gen-audit',
+        lexiconRevision: 1, // < 2 on same generation!
+        phrasebankWorkspaceId: currentPb.workspaceId,
+        phrasebankGeneration: currentPb.workspaceGeneration,
+        phrasebankRevision: currentPb.workspaceRevision,
+        phrasebankSnapshotDigest: currentPb.snapshotDigest,
+      },
+      liveEpoch,
+      TS,
+    );
+    expect(lexRegression.ok).toBe(false);
+    if (!lexRegression.ok) {
+      expect(lexRegression.errorCode).toBe('STALE_REVISION');
+    }
+    const metaAfterRegression = await store.readMeta();
+    expect(metaAfterRegression.ok && metaAfterRegression.meta.lexiconRevision).toBe(2);
+
+    // Advance Phrasebank to rev 2, then verify rev 1 regression is rejected
+    currentPb = await buildSyntheticPhrasebankRecord({
+      entryCount: 2,
+      ruleCount: 1,
+      workspaceGeneration: 'pb-gen-audit',
+      workspaceRevision: 2,
+    });
+    await coord.reconcileWithCanonical();
+    const pbRegression = await store.updateCollectionMeta(
+      {
+        lexiconGeneration: 'lex-gen-audit',
+        lexiconRevision: 2,
+        phrasebankWorkspaceId: currentPb.workspaceId,
+        phrasebankGeneration: currentPb.workspaceGeneration,
+        phrasebankRevision: 1, // < 2 on same generation!
+        phrasebankSnapshotDigest: currentPb.snapshotDigest,
+      },
+      liveEpoch,
+      TS,
+    );
+    expect(pbRegression.ok).toBe(false);
+    if (!pbRegression.ok) {
+      expect(pbRegression.errorCode).toBe('STALE_REVISION');
+    }
+
+    // (c) Concurrent coordinators: stale Coordinator A paused at rev 2 cannot regress Coordinator B's rev 3 commit
+    let releaseCoordA!: () => void;
+    const coordAPause = new Promise<void>((resolve) => {
+      releaseCoordA = resolve;
+    });
+    const libAtRev2 = currentLib;
+    const libAtRev3 = buildSyntheticLibrary({
+      conceptCount: 6,
+      generation: 'lex-gen-audit',
+      revision: 3,
+      customFirstAlias: 'Concurrent rev 3 edit',
+    });
+    let liveConcurrentLib = libAtRev2;
+
+    const coordA = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => {
+        const snap = libAtRev2;
+        await coordAPause;
+        return snap;
+      },
+      readCanonicalPhrasebank: async () => currentPb,
+      readCanonicalRevisions: async () => ({
+        libraryGeneration: liveConcurrentLib.libraryGeneration,
+        libraryRevision: liveConcurrentLib.libraryRevision,
+        workspaceGeneration: currentPb?.workspaceGeneration ?? null,
+        workspaceRevision: currentPb?.workspaceRevision ?? null,
+        workspaceSnapshotDigest: currentPb?.snapshotDigest ?? null,
+      }),
+      getRuntimeState: () => makeRuntimeState({ status: 'ready', backend: 'webgpu' }),
+      getInstallState: () => makeReadyInstallState(1),
+      embedTextBatch,
+      derivedStore: store,
+      yieldBetweenBatches: async () => undefined,
+    });
+
+    const coordB = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => liveConcurrentLib,
+      readCanonicalPhrasebank: async () => currentPb,
+      readCanonicalRevisions: async () => ({
+        libraryGeneration: liveConcurrentLib.libraryGeneration,
+        libraryRevision: liveConcurrentLib.libraryRevision,
+        workspaceGeneration: currentPb?.workspaceGeneration ?? null,
+        workspaceRevision: currentPb?.workspaceRevision ?? null,
+        workspaceSnapshotDigest: currentPb?.snapshotDigest ?? null,
+      }),
+      getRuntimeState: () => makeRuntimeState({ status: 'ready', backend: 'webgpu' }),
+      getInstallState: () => makeReadyInstallState(1),
+      embedTextBatch,
+      derivedStore: store,
+      yieldBetweenBatches: async () => undefined,
+    });
+
+    const coordAPromise = coordA.reconcileWithCanonical();
+    // Canonical advances to rev 3 and Coordinator B reconciles & commits rev 3 first
+    liveConcurrentLib = libAtRev3;
+    await coordB.reconcileWithCanonical();
+    const metaAfterB = await store.readMeta();
+    expect(metaAfterB.ok && metaAfterB.meta.lexiconRevision).toBe(3);
+
+    // Now release stale Coordinator A: it must NOT regress the watermark to rev 2!
+    releaseCoordA();
+    await coordAPromise;
+    const metaAfterA = await store.readMeta();
+    expect(metaAfterA.ok && metaAfterA.meta.lexiconRevision).toBe(3);
+
+    coordA.dispose();
+    coordB.dispose();
+
+    // (d) Unchanged-revision Phrasebank snapshotDigest drift + malformed header fail-closed vs genuinely absent Phrasebank
+    let tamperedDigest = currentPb.snapshotDigest;
+    let simulateMalformedHeader = false;
+    const digestDriftEmbedder = makeMockEmbedder({
+      onBeforeBatch: async (batchIdx) => {
+        if (batchIdx === 0) {
+          // Same workspaceGeneration & workspaceRevision, but different snapshotDigest!
+          tamperedDigest = 'f'.repeat(64);
+        }
+      },
+    });
+    const digestStore = new InMemoryDerivedSemanticIndexStore();
+    const digestCoord = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => libAtRev3,
+      readCanonicalPhrasebank: async () => currentPb,
+      readCanonicalRevisions: async () => {
+        if (simulateMalformedHeader) {
+          throw new Error('Corrupted canonical Phrasebank workspace header.');
+        }
+        return {
+          libraryGeneration: libAtRev3.libraryGeneration,
+          libraryRevision: libAtRev3.libraryRevision,
+          workspaceGeneration: currentPb?.workspaceGeneration ?? null,
+          workspaceRevision: currentPb?.workspaceRevision ?? null,
+          workspaceSnapshotDigest: tamperedDigest,
+        };
+      },
+      getRuntimeState: () => makeRuntimeState({ status: 'ready', backend: 'webgpu' }),
+      getInstallState: () => makeReadyInstallState(1),
+      embedTextBatch: digestDriftEmbedder.embedTextBatch,
+      derivedStore: digestStore,
+      batchSize: 4,
+      yieldBetweenBatches: async () => undefined,
+    });
+
+    await digestCoord.initialize();
+    await digestCoord.setPersistenceEnabled(true);
+    const digestDriftRes = await digestCoord.buildOrUpdateDurableIndex();
+    // Unchanged-revision digest mismatch aborted batch 0 before committing any vectors!
+    expect(digestDriftRes.durableTotals.indexed).toBe(0);
+    expect(digestStore.inspectRawRowsForTest().size).toBe(0);
+
+    // Malformed header throws -> fails closed with CANONICAL_READ_FAILED (not treated as absent)
+    simulateMalformedHeader = true;
+    const malformedRes = await digestCoord.reconcileWithCanonical();
+    expect(malformedRes.status).toBe('error');
+    expect(malformedRes.errorCode).toBe('CANONICAL_READ_FAILED');
+    expect(digestCoord.getIndex().size()).toBe(0);
+    digestCoord.dispose();
+
+    // (e) Partial build + corrupted row at unchanged canonical revision:
+    //     Restart hydration MUST NOT treat matching meta watermark as proof of complete valid rows
+    const restartStore = new InMemoryDerivedSemanticIndexStore();
+    const restartLib = buildSyntheticLibrary({
+      conceptCount: 6,
+      generation: 'lex-gen-restart',
+      revision: 1,
+    });
+    let failSecondBatchOnce = true;
+    const partialEmbedder = makeMockEmbedder({
+      onBeforeBatch: async (batchIdx) => {
+        if (failSecondBatchOnce && batchIdx === 1) {
+          failSecondBatchOnce = false;
+          throw new Error('Transient partial failure on batch 1');
+        }
+      },
+    });
+
+    const coordBeforeRestart = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => restartLib,
+      readCanonicalPhrasebank: async () => null,
+      readCanonicalRevisions: async () => ({
+        libraryGeneration: restartLib.libraryGeneration,
+        libraryRevision: restartLib.libraryRevision,
+        workspaceGeneration: null,
+        workspaceRevision: null,
+        workspaceSnapshotDigest: null,
+      }),
+      getRuntimeState: () => makeRuntimeState({ status: 'ready', backend: 'webgpu' }),
+      getInstallState: () => makeReadyInstallState(1),
+      embedTextBatch: partialEmbedder.embedTextBatch,
+      derivedStore: restartStore,
+      batchSize: 4,
+      yieldBetweenBatches: async () => undefined,
+    });
+
+    await coordBeforeRestart.initialize();
+    await coordBeforeRestart.setPersistenceEnabled(true);
+    const partialRes = await coordBeforeRestart.buildOrUpdateDurableIndex();
+    expect(partialRes.status).toBe('partial');
+    expect(partialRes.durableTotals.indexed).toBe(8);
+    expect(partialRes.durableTotals.failed).toBe(4);
+    // Meta watermark matches live canonical gen/rev, yet 4 rows are missing and we also corrupt 1 persisted row!
+    const metaBeforeRestart = await restartStore.readMeta();
+    expect(metaBeforeRestart.ok && metaBeforeRestart.meta.lexiconRevision).toBe(1);
+    const firstPersistedKey = Array.from(restartStore.inspectRawRowsForTest().keys())[0]!;
+    restartStore.injectRawRowForTest(firstPersistedKey, {
+      storageKey: firstPersistedKey,
+      schemaVersion: 1,
+      vectorBuffer: new ArrayBuffer(8), // Corrupt buffer at unchanged revision!
+    });
+    coordBeforeRestart.dispose();
+
+    // Fresh coordinator after restart (runtime unloaded): must inspect every row, quarantine corrupt row, and report partial (7 reused, 5 pending)
+    const coordAfterRestart = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => restartLib,
+      readCanonicalPhrasebank: async () => null,
+      readCanonicalRevisions: async () => ({
+        libraryGeneration: restartLib.libraryGeneration,
+        libraryRevision: restartLib.libraryRevision,
+        workspaceGeneration: null,
+        workspaceRevision: null,
+        workspaceSnapshotDigest: null,
+      }),
+      getRuntimeState: () => makeRuntimeState({ status: 'unloaded', backend: 'none' }),
+      getInstallState: () => makeReadyInstallState(2),
+      embedTextBatch: async () => {
+        throw new Error('Restart hydration MUST NOT call embedTextBatch');
+      },
+      derivedStore: restartStore,
+      yieldBetweenBatches: async () => undefined,
+    });
+
+    const hydrated = await coordAfterRestart.initialize();
+    expect(hydrated.status).toBe('partial');
+    expect(hydrated.durableTotals.eligible).toBe(12);
+    expect(hydrated.durableTotals.validReused).toBe(7);
+    expect(hydrated.durableTotals.pending).toBe(5);
+    expect(hydrated.corruptedRowsQuarantined).toBe(1);
+
+    coord.dispose();
+    coordAfterRestart.dispose();
   });
 });
