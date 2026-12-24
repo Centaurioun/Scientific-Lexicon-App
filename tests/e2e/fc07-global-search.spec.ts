@@ -119,4 +119,56 @@ test.describe('FC-B07 Global Search and Quick Navigation', () => {
     // Zero external network requests during offline Global Search workflow
     expect(externalRequests).toEqual([]);
   });
+
+  test('retrieves bilingual mixed-language concepts for lowercase il-6, igg, and ig queries without English I->ı corruption', async ({
+    page,
+  }) => {
+    await page.goto('/library');
+    await expect(page.getByTestId('global-search-trigger')).toBeVisible();
+
+    const seedBilingualConcept = async (
+      enTerm: string,
+      trAlias: string,
+      expectedRevAfterEn: number,
+      expectedRevAfterTr: number,
+    ) => {
+      await page.getByRole('button', { name: 'New concept' }).click();
+      await page.locator('#editor-text-input').fill(enTerm);
+      await page.locator('#editor-language-select').selectOption('en');
+      await page.getByRole('button', { name: 'Preview change' }).click();
+      await page.getByRole('button', { name: 'Approve and save' }).click();
+      await expect(page.getByTestId('library-revision')).toContainText(`Rev ${expectedRevAfterEn}`);
+
+      await page.getByTestId('lexicon-concept-row').getByRole('button', { name: enTerm, exact: true }).click();
+      const inspector = page.getByTestId('focused-concept-banner');
+      await expect(inspector.getByTestId('lexicon-inspector-title')).toHaveText(enTerm);
+      await inspector.getByRole('button', { name: '+ Add expression', exact: true }).click();
+      await page.getByLabel('Expression text').fill(trAlias);
+      await page.getByLabel('Expression language').selectOption('tr');
+      await page.getByRole('button', { name: 'Preview change' }).click();
+      await page.getByRole('button', { name: 'Approve and save' }).click();
+      await expect(page.getByTestId('library-revision')).toContainText(`Rev ${expectedRevAfterTr}`);
+    };
+
+    await seedBilingualConcept('IL-6', 'İnterlökin-6', 1, 2);
+    await seedBilingualConcept('IgG', 'İmmünoglobulin G', 3, 4);
+    await seedBilingualConcept('Ig', 'İmmünoglobulin', 5, 6);
+
+    await page.getByTestId('global-search-trigger').click();
+    const dialog = page.getByTestId('global-search-dialog');
+    await expect(dialog).toBeVisible();
+    const input = page.getByTestId('global-search-input');
+
+    for (const [query, expectedSurface] of [
+      ['il-6', 'IL-6'],
+      ['igg', 'IgG'],
+      ['ig', 'Ig'],
+    ] as const) {
+      await input.fill(query);
+      await expect(page.getByTestId('global-search-option').first()).toContainText(expectedSurface);
+    }
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  });
 });

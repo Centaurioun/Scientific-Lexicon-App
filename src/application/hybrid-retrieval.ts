@@ -36,6 +36,10 @@ import {
   type ValidatedEmbeddingRecord,
 } from '../domain/semantic-embeddings';
 import type { ReviewGroup } from './review-groups';
+import {
+  foldTurkishSafeCase,
+  turkishComparisonKey,
+} from './turkish-tokenizer';
 
 /**
  * FC-B06A (FC06 Part A) — Partitioned In-Memory Scoped Index & Hybrid Retrieval Engine
@@ -376,6 +380,8 @@ export interface RetrievalCandidateRecord {
   readonly primarySurface: string;
   readonly aliases: readonly string[];
   readonly language: string;
+  readonly primarySurfaceLanguage?: string;
+  readonly aliasLanguages?: readonly string[];
   readonly domainContext: string;
   readonly definitionText: string;
   readonly lifecycleStatus: 'active' | 'archived' | 'deprecated' | 'merged';
@@ -440,6 +446,7 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
       const definitionText = parent.definitions.map((d) => d.text).join(' ');
       const recordKey = formatEmbeddingRecordKey('lexicon-expression', expr.id);
 
+      const expressionLanguage = resolveLanguageUseLabel(expr.language);
       out.push({
         recordKey,
         resultIdentityKey: recordKey,
@@ -448,7 +455,9 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
         conceptId: parent.id,
         primarySurface: expr.text,
         aliases: [],
-        language: resolveLanguageUseLabel(expr.language),
+        language: expressionLanguage,
+        primarySurfaceLanguage: expressionLanguage,
+        aliasLanguages: [],
         domainContext,
         definitionText,
         lifecycleStatus: isActive ? 'active' : 'archived',
@@ -470,17 +479,35 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
 
     const exprs = exprsByConcept.get(concept.id) ?? [];
     const primarySurface = resolvePreferredConceptLabel(concept, exprs);
+    const surfaceLangSources = new Map<string, LanguageUse[]>();
+    const recordSurfaceLang = (text: string, lang: LanguageUse) => {
+      const list = surfaceLangSources.get(text) ?? [];
+      list.push(lang);
+      surfaceLangSources.set(text, list);
+    };
     const aliasSet = new Set<string>();
     for (const expr of exprs) {
+      recordSurfaceLang(expr.text, expr.language);
       if (expr.text !== primarySurface) {
         aliasSet.add(expr.text);
       }
     }
     for (const label of concept.labels) {
+      recordSurfaceLang(label.text, label.language);
       if (label.text !== primarySurface) {
         aliasSet.add(label.text);
       }
     }
+
+    const aliases = Array.from(aliasSet);
+    const primaryLangSources = surfaceLangSources.get(primarySurface);
+    const primarySurfaceLanguage = primaryLangSources
+      ? resolveCollectionLanguage(primaryLangSources)
+      : 'undetermined';
+    const aliasLanguages = aliases.map((alias) => {
+      const langs = surfaceLangSources.get(alias);
+      return langs ? resolveCollectionLanguage(langs) : 'undetermined';
+    });
 
     const langSources: LanguageUse[] = [
       ...exprs.map((e) => e.language),
@@ -502,8 +529,10 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
       kind: 'lexicon-concept',
       conceptId: concept.id,
       primarySurface,
-      aliases: Array.from(aliasSet),
+      aliases,
       language,
+      primarySurfaceLanguage,
+      aliasLanguages,
       domainContext,
       definitionText,
       lifecycleStatus: isArchived ? 'archived' : 'active',
@@ -559,12 +588,25 @@ export function buildRetrievalCandidatesFromPhrasebank(
     if (!includeArchived && phrase.archived) continue;
     const variants = variantsByPhrase.get(phrase.id) ?? [];
     const primarySurface = resolvePrimaryPhraseSurface(phrase, variants);
+    const surfaceLangSources = new Map<string, LanguageUse[]>();
     const aliasSet = new Set<string>();
     for (const v of variants) {
+      const list = surfaceLangSources.get(v.text) ?? [];
+      list.push(v.language);
+      surfaceLangSources.set(v.text, list);
       if (v.text !== primarySurface) {
         aliasSet.add(v.text);
       }
     }
+    const aliases = Array.from(aliasSet);
+    const primaryLangSources = surfaceLangSources.get(primarySurface);
+    const primarySurfaceLanguage = primaryLangSources
+      ? resolveCollectionLanguage(primaryLangSources)
+      : 'undetermined';
+    const aliasLanguages = aliases.map((alias) => {
+      const langs = surfaceLangSources.get(alias);
+      return langs ? resolveCollectionLanguage(langs) : 'undetermined';
+    });
     const language = resolveCollectionLanguage(variants.map((v) => v.language));
     const domainContext = `${phrase.section} · ${phrase.rhetoricalFunction} · ${phrase.register}`;
     const definitionText = [
@@ -582,8 +624,10 @@ export function buildRetrievalCandidatesFromPhrasebank(
       itemId: phrase.id,
       kind: 'phrasebank-entry',
       primarySurface,
-      aliases: Array.from(aliasSet),
+      aliases,
       language,
+      primarySurfaceLanguage,
+      aliasLanguages,
       domainContext,
       definitionText,
       lifecycleStatus: phrase.archived ? 'archived' : 'active',
@@ -607,6 +651,7 @@ export function buildRetrievalCandidatesFromPhrasebank(
           ? [rule.preferredReplacement]
           : [];
       const recordKey = formatEmbeddingRecordKey('phrasebank-rule', rule.id);
+      const ruleLanguage = resolveLanguageUseLabel(rule.language);
       out.push({
         recordKey,
         resultIdentityKey: recordKey,
@@ -614,7 +659,9 @@ export function buildRetrievalCandidatesFromPhrasebank(
         kind: 'phrasebank-rule',
         primarySurface: rule.literalTarget,
         aliases,
-        language: resolveLanguageUseLabel(rule.language),
+        language: ruleLanguage,
+        primarySurfaceLanguage: ruleLanguage,
+        aliasLanguages: aliases.map(() => ruleLanguage),
         domainContext: `${rule.scopeSection} · ${rule.kind}`,
         definitionText: rule.rationale,
         lifecycleStatus: rule.active ? 'active' : 'archived',
@@ -801,11 +848,24 @@ export async function buildStructuredEmbeddingInputsFromCandidates(
 const TURKISH_CHAR_RE = /[İıĞğŞşÜüÖöÇç]/;
 
 function foldScientificCaseForAdvisory(text: string, languageHint: string): string {
-  const useTurkishLocale =
-    languageHint === 'tr' ||
-    languageHint === 'mixed' ||
-    TURKISH_CHAR_RE.test(text);
-  return useTurkishLocale ? text.toLocaleLowerCase('tr') : text.toLowerCase();
+  const nfc = text.normalize('NFC');
+  if (languageHint === 'tr') {
+    return turkishComparisonKey(nfc);
+  }
+  if (
+    languageHint === 'en' ||
+    languageHint === 'en-US' ||
+    languageHint === 'en-GB' ||
+    languageHint === 'shared' ||
+    languageHint === 'undetermined'
+  ) {
+    return foldTurkishSafeCase(nfc);
+  }
+  // Fallback for `'mixed'` (e.g. custom candidates without per-surface language tags or
+  // mixed-language context fields): apply Turkish folding only when Turkish characters are present.
+  return TURKISH_CHAR_RE.test(nfc)
+    ? turkishComparisonKey(nfc)
+    : foldTurkishSafeCase(nfc);
 }
 
 export type ExactMatchTier =
@@ -841,8 +901,9 @@ export function evaluateExactMatchTier(
   query: string,
   surfaces: readonly string[],
   languageHint: string = 'undetermined',
+  surfaceLanguages?: readonly (string | undefined)[],
 ): ExactMatchEvaluation {
-  const trimmedQuery = query.trim();
+  const trimmedQuery = query.trim().normalize('NFC');
   if (!trimmedQuery || surfaces.length === 0) {
     return {
       tier: 'none',
@@ -852,29 +913,29 @@ export function evaluateExactMatchTier(
     };
   }
 
-  const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, languageHint);
   let bestTier: ExactMatchTier = 'none';
   let bestPriority = 0;
   let bestSurface: string | null = null;
 
-  for (const rawSurface of surfaces) {
-    const candidate = rawSurface.trim();
+  for (let i = 0; i < surfaces.length; i++) {
+    const rawSurface = surfaces[i]!;
+    const candidate = rawSurface.trim().normalize('NFC');
     if (!candidate) continue;
+
+    const surfaceLang = surfaceLanguages?.[i] ?? languageHint;
+    const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, surfaceLang);
+    const foldedCandidate = foldScientificCaseForAdvisory(candidate, surfaceLang);
 
     let tier: ExactMatchTier = 'none';
     if (candidate === trimmedQuery) {
       tier = 'exact-case-unicode';
-    } else if (
-      foldScientificCaseForAdvisory(candidate, languageHint) === foldedQuery
-    ) {
+    } else if (foldedCandidate === foldedQuery) {
       tier = 'case-insensitive-scientific';
     } else if (candidate.startsWith(trimmedQuery)) {
       tier = 'exact-prefix';
     } else if (candidate.includes(trimmedQuery)) {
       tier = 'exact-substring';
-    } else if (
-      foldScientificCaseForAdvisory(candidate, languageHint).includes(foldedQuery)
-    ) {
+    } else if (foldedCandidate.includes(foldedQuery)) {
       tier = 'case-insensitive-substring';
     }
 
@@ -1244,7 +1305,16 @@ export function retrieveHybridMatches(
 
   for (const cand of eligible) {
     const surfaces = [cand.primarySurface, ...cand.aliases];
-    const exact = evaluateExactMatchTier(trimmedQuery, surfaces, cand.language);
+    const surfaceLanguages = [
+      cand.primarySurfaceLanguage ?? cand.language,
+      ...cand.aliases.map((_, idx) => cand.aliasLanguages?.[idx] ?? cand.language),
+    ];
+    const exact = evaluateExactMatchTier(
+      trimmedQuery,
+      surfaces,
+      cand.language,
+      surfaceLanguages,
+    );
     exactByKey.set(cand.resultIdentityKey, exact);
 
     let bestLexScore = 0;
@@ -1256,10 +1326,11 @@ export function retrieveHybridMatches(
 
     for (let i = 0; i < surfaces.length; i++) {
       const s = surfaces[i]!;
+      const surfaceLang = surfaceLanguages[i] ?? cand.language;
       const score = computeDeterministicLexicalSimilarity(
         trimmedQuery,
         s,
-        cand.language,
+        surfaceLang,
       );
       if (score > bestLexScore) {
         bestLexScore = score;

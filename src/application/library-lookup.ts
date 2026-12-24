@@ -7,6 +7,10 @@ import {
   type ExpressionRole,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import {
+  foldTurkishSafeCase,
+  turkishComparisonKey,
+} from './turkish-tokenizer';
 
 export type LookupMode = 'substring' | 'exact' | 'prefix' | 'case-insensitive-view';
 export type LibraryLanguageFilter = 'all' | 'en' | 'tr' | 'shared' | 'undetermined';
@@ -51,18 +55,20 @@ export function findExpressions(
 
 function matchesQueryByMode(expr: Expression, query: string, mode: LookupMode): boolean {
   if (query.length === 0) return true;
+  const nfcText = expr.text.normalize('NFC');
+  const nfcQuery = query.normalize('NFC');
   switch (mode) {
     case 'substring':
-      return expr.text.includes(query);
+      return nfcText.includes(nfcQuery);
     case 'exact':
-      return expr.text === query;
+      return nfcText === nfcQuery;
     case 'prefix':
-      return expr.text.startsWith(query);
+      return nfcText.startsWith(nfcQuery);
     case 'case-insensitive-view': {
       if (expr.language.kind === 'language' && expr.language.tag === 'tr') {
-        return expr.text.toLocaleLowerCase('tr').includes(query.toLocaleLowerCase('tr'));
+        return turkishComparisonKey(nfcText).includes(turkishComparisonKey(nfcQuery));
       }
-      return expr.text.toLowerCase().includes(query.toLowerCase());
+      return foldTurkishSafeCase(nfcText).includes(foldTurkishSafeCase(nfcQuery));
     }
   }
 }
