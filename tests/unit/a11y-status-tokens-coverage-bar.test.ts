@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   SegmentedCoverageBar,
+  normalizeCoverageSegments,
   type CoverageBarSegment,
 } from '@/components/SegmentedCoverageBar';
 import type { Occurrence } from '@/domain/schema';
@@ -155,19 +156,25 @@ describe('Shared semantic status tokens and accessible coverage bar', () => {
       expect(contrastRatio(segHex, trackBg)).toBeGreaterThanOrEqual(4.5);
     }
 
+    expect(css).toContain('border: 1px solid var(--occ-known-border);');
+    expect(css).toContain('border: 1px dashed var(--occ-new-border);');
+    expect(css).toContain('border: 1px dotted var(--occ-ambiguous-border);');
+    expect(css).toContain('border-bottom-width: 2px;');
+
     expect(css).toContain('@media (forced-colors: active)');
-    expect(css).toContain('border-bottom: 2px solid CanvasText;');
-    expect(css).toContain('border-bottom: 2px dashed CanvasText;');
-    expect(css).toContain('border-bottom: 2px dotted CanvasText;');
+    expect(css).toContain('border: 1px solid CanvasText;');
+    expect(css).toContain('border: 1px dashed CanvasText;');
+    expect(css).toContain('border: 1px dotted CanvasText;');
     expect(css).toContain('outline: 2px solid Highlight;');
   });
 
   it('renders SourceContext occurrence buttons with aria-pressed, localized sr-only state, and patterned legend without title attributes in EN and TR', () => {
-    const text = 'TNF-α and CD4+ with p53 variant.';
+    const text = 'TNF-α and CD4+ with p53 variant or NF-κB.';
     const occurrences: Occurrence[] = [
       makeOccurrence('occ-1', 'TNF-α', 0, 'known-form'),
       makeOccurrence('occ-2', 'CD4+', 10, 'new-candidate'),
       makeOccurrence('occ-3', 'p53', 20, 'ambiguous'),
+      makeOccurrence('occ-4', 'NF-κB', 35, 'possible-new-form'),
     ];
 
     for (const locale of ['en', 'tr'] as const) {
@@ -197,7 +204,7 @@ describe('Shared semantic status tokens and accessible coverage bar', () => {
       expect(html).toContain(translate(locale, 'source.ambiguousHelp'));
       expect(html).not.toContain(' title="');
 
-      // Occurrence buttons expose aria-pressed and localized .sr-only suffix without overriding visible label
+      // Occurrence buttons expose aria-pressed, exact canonical state, and localized .sr-only suffix without overriding visible label
       expect(html).toContain(
         `class="occ-mark occ-known" aria-pressed="false" data-occurrence-state="known-form">TNF-α<span class="sr-only"> (${translate(locale, 'source.knownHelp')})</span></button>`,
       );
@@ -206,6 +213,9 @@ describe('Shared semantic status tokens and accessible coverage bar', () => {
       );
       expect(html).toContain(
         `class="occ-mark occ-ambiguous" aria-pressed="false" data-occurrence-state="ambiguous">p53<span class="sr-only"> (${translate(locale, 'source.ambiguousHelp')})</span></button>`,
+      );
+      expect(html).toContain(
+        `class="occ-mark occ-ambiguous" aria-pressed="false" data-occurrence-state="possible-new-form">NF-κB<span class="sr-only"> (${translate(locale, 'source.ambiguousHelp')})</span></button>`,
       );
     }
   });
@@ -310,6 +320,125 @@ describe('Shared semantic status tokens and accessible coverage bar', () => {
         .replace('{failed}', '1')
         .replace('{excluded}', '1');
       expect(html).toContain(`aria-valuetext="${expectedValueText}"`);
+    }
+  });
+
+  it('enforces count/percentage consistency and safely handles zero totals and non-finite inputs', () => {
+    // Mismatched or stale percentages are normalized from counts against total; zero-count segments are omitted
+    const inconsistentSegments: CoverageBarSegment[] = [
+      { kind: 'reviewed', count: 3, percentage: 90, label: '3 reviewed' },
+      { kind: 'pending', count: 0, percentage: 25, label: '0 pending' },
+      { kind: 'failed', count: 1, percentage: 0, label: '1 failed' },
+      { kind: 'excluded', count: 6, percentage: Number.NaN, label: '6 excluded' },
+    ];
+
+    const normalized = normalizeCoverageSegments(inconsistentSegments, 10);
+    expect(normalized.map((s) => ({ kind: s.kind, count: s.count, pct: s.percentage }))).toEqual([
+      { kind: 'reviewed', count: 3, pct: 30 },
+      { kind: 'failed', count: 1, pct: 10 },
+      { kind: 'excluded', count: 6, pct: 60 },
+    ]);
+
+    const barHtml = renderToStaticMarkup(
+      React.createElement(SegmentedCoverageBar, {
+        segments: inconsistentSegments,
+        total: 10,
+        reviewedCount: 3,
+        ariaLabel: 'AI review coverage progress',
+        ariaValueText: '3 of 10 candidate groups reviewed',
+      }),
+    );
+    expect(barHtml).toContain('data-segment-kind="reviewed" data-segment-count="3"');
+    expect(barHtml).toContain('flex-basis:30%');
+    expect(barHtml).not.toContain('data-segment-kind="pending"');
+    expect(barHtml).toContain('data-segment-kind="failed" data-segment-count="1"');
+    expect(barHtml).toContain('flex-basis:10%');
+    expect(barHtml).toContain('data-segment-kind="excluded" data-segment-count="6"');
+    expect(barHtml).toContain('flex-basis:60%');
+
+    // Sum of segment counts exceeding total normalizes to 100% total width
+    const overAllocated = normalizeCoverageSegments(
+      [
+        { kind: 'reviewed', count: 6, label: '6 reviewed' },
+        { kind: 'pending', count: 6, label: '6 pending' },
+      ],
+      10,
+    );
+    expect(overAllocated.map((s) => s.percentage)).toEqual([50, 50]);
+
+    // Zero total renders an empty progressbar track with zero ARIA bounds even if stale segment values are supplied
+    expect(normalizeCoverageSegments(inconsistentSegments, 0)).toEqual([]);
+    expect(normalizeCoverageSegments(inconsistentSegments, Number.NaN)).toEqual([]);
+
+    const zeroBarHtml = renderToStaticMarkup(
+      React.createElement(SegmentedCoverageBar, {
+        segments: inconsistentSegments,
+        total: 0,
+        reviewedCount: 3,
+        ariaLabel: 'AI review coverage progress',
+        ariaValueText: '0 of 0 candidate groups reviewed (0 pending, 0 failed, 0 excluded or cancelled)',
+      }),
+    );
+    expect(zeroBarHtml).toContain('role="progressbar"');
+    expect(zeroBarHtml).toContain('aria-valuemin="0"');
+    expect(zeroBarHtml).toContain('aria-valuemax="0"');
+    expect(zeroBarHtml).toContain('aria-valuenow="0"');
+    expect(zeroBarHtml).not.toContain('data-segment-kind=');
+    expect(zeroBarHtml).not.toContain('coverage-bar-gap');
+
+    // DiscoverAiReviewStatusView renders cleanly with zero eligible groups in both EN and TR
+    for (const locale of ['en', 'tr'] as const satisfies readonly UiLocale[]) {
+      const t = (key: UiMessageKey) => translate(locale, key);
+      const zeroViewHtml = renderToStaticMarkup(
+        React.createElement(DiscoverAiReviewStatusView, {
+          coverageSummary: {
+            scopeMode: 'all-eligible',
+            totalEligibleGroups: 0,
+            fullRunGroupCount: 0,
+            excludedBySessionRejectionCount: 0,
+            reviewedCount: 0,
+            pendingCount: 0,
+            runningCount: 0,
+            failedCount: 0,
+            excludedOrCancelledCount: 0,
+            isComplete: false,
+            isPartial: false,
+          },
+          resolvedScope: {
+            scopeMode: 'all-eligible',
+            fullRunGroupCount: 0,
+            nonRejectedGroupCount: 0,
+            readyForAiPoolCount: 0,
+            eligibleGroupsForReview: [],
+            excludedBySessionRejectionCount: 0,
+            alreadyCoveredExcludedCount: 0,
+            cappedByCountLimitCount: 0,
+            outsideSelectedSubsetCount: 0,
+            visibleFilteredGroupCount: 0,
+          },
+          ledgerSummary: null,
+          humanDecisionCounts: {
+            awaitingHumanReview: 0,
+            decidedTargets: 0,
+            stagedTargets: 0,
+            pendingCommitTargets: 0,
+            committedTargets: 0,
+          },
+          planIsStale: false,
+          reviewedPct: 0,
+          pendingPct: 0,
+          failedPct: 0,
+          excludedPct: 0,
+          locale,
+          t,
+        }),
+      );
+
+      expect(zeroViewHtml).toContain('aria-valuemin="0"');
+      expect(zeroViewHtml).toContain('aria-valuemax="0"');
+      expect(zeroViewHtml).toContain('aria-valuenow="0"');
+      expect(zeroViewHtml).not.toContain('data-segment-kind=');
+      expect(zeroViewHtml).not.toContain('coverage-bar-gap');
     }
   });
 });

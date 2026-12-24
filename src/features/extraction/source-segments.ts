@@ -119,36 +119,39 @@ export function getOccurrencePresentation(
   state: Occurrence['state'],
   isActive: boolean,
 ): OccurrencePresentation {
-  if (state === 'known-form') {
-    const base = 'occ-mark occ-known';
-    return {
-      className: isActive ? `${base} occ-active` : base,
-      semanticState: 'known-form',
-      labelKey: 'source.known',
-      helpKey: 'source.knownHelp',
-      borderStyle: 'solid',
-    };
+  switch (state) {
+    case 'known-form': {
+      const base = 'occ-mark occ-known';
+      return {
+        className: isActive ? `${base} occ-active` : base,
+        semanticState: 'known-form',
+        labelKey: 'source.known',
+        helpKey: 'source.knownHelp',
+        borderStyle: 'solid',
+      };
+    }
+    case 'ambiguous':
+    case 'possible-new-form': {
+      const base = 'occ-mark occ-ambiguous';
+      return {
+        className: isActive ? `${base} occ-active` : base,
+        semanticState: 'ambiguous',
+        labelKey: 'source.ambiguous',
+        helpKey: 'source.ambiguousHelp',
+        borderStyle: 'dotted',
+      };
+    }
+    case 'new-candidate': {
+      const base = 'occ-mark occ-new';
+      return {
+        className: isActive ? `${base} occ-active` : base,
+        semanticState: 'new-candidate',
+        labelKey: 'source.new',
+        helpKey: 'source.newHelp',
+        borderStyle: 'dashed',
+      };
+    }
   }
-
-  if (state === 'ambiguous' || state === 'possible-new-form') {
-    const base = 'occ-mark occ-ambiguous';
-    return {
-      className: isActive ? `${base} occ-active` : base,
-      semanticState: 'ambiguous',
-      labelKey: 'source.ambiguous',
-      helpKey: 'source.ambiguousHelp',
-      borderStyle: 'dotted',
-    };
-  }
-
-  const base = 'occ-mark occ-new';
-  return {
-    className: isActive ? `${base} occ-active` : base,
-    semanticState: 'new-candidate',
-    labelKey: 'source.new',
-    helpKey: 'source.newHelp',
-    borderStyle: 'dashed',
-  };
 }
 
 export const OCCURRENCE_LEGEND_ITEMS: readonly OccurrencePresentation[] = [

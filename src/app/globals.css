@@ -886,8 +886,8 @@ h3 {
 .occ-mark {
   border-radius: 0.2rem;
   padding: 0.05rem 0.16rem;
-  border: 0;
-  border-bottom: 2px solid transparent;
+  border: 1px solid transparent;
+  border-bottom-width: 2px;
   cursor: pointer;
   background: transparent;
   font: inherit;
@@ -896,17 +896,20 @@ h3 {
 
 .occ-known {
   background: var(--indigo-soft);
-  border-bottom: 2px solid var(--occ-known-border);
+  border: 1px solid var(--occ-known-border);
+  border-bottom-width: 2px;
 }
 
 .occ-new {
   background: var(--accent-soft);
-  border-bottom: 2px dashed var(--occ-new-border);
+  border: 1px dashed var(--occ-new-border);
+  border-bottom-width: 2px;
 }
 
 .occ-ambiguous {
   background: var(--amber-soft);
-  border-bottom: 2px dotted var(--occ-ambiguous-border);
+  border: 1px dotted var(--occ-ambiguous-border);
+  border-bottom-width: 2px;
 }
 
 .occ-active {
@@ -1965,15 +1968,18 @@ footer {
   }
 
   .occ-known {
-    border-bottom: 2px solid CanvasText;
+    border: 1px solid CanvasText;
+    border-bottom-width: 2px;
   }
 
   .occ-new {
-    border-bottom: 2px dashed CanvasText;
+    border: 1px dashed CanvasText;
+    border-bottom-width: 2px;
   }
 
   .occ-ambiguous {
-    border-bottom: 2px dotted CanvasText;
+    border: 1px dotted CanvasText;
+    border-bottom-width: 2px;
   }
 
   .occ-active {

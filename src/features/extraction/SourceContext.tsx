@@ -291,7 +291,7 @@ export const SourceContext = memo(function SourceContext({
               type="button"
               className={presentation.className}
               aria-pressed={isSelected}
-              data-occurrence-state={presentation.semanticState}
+              data-occurrence-state={seg.occurrence.state}
               onClick={() => onSelectOccurrence(seg.occurrence!.id)}
             >
               {seg.text}
