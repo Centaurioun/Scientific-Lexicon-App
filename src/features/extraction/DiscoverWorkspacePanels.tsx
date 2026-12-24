@@ -2,6 +2,7 @@
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { ContextualHelp } from '@/components/ContextualHelp';
+import { StatusBanner } from '@/components/StatusBanner';
 import type { ChangeEvent } from 'react';
 import type { TopNRecommendationLimit, selectTopNRecommendedReviewGroups } from '@/application/candidate-quality';
 import type { DiscoverWorkspaceLayoutMode } from '@/application/document-session-context';
@@ -99,9 +100,9 @@ export function DiscoverDocumentSetup({
             description={t('discover.b03.markdownExcludesCodeFencesInlineCode')}/>
         </div>
       </div>
-      {sourceLanguage!=='en'&&<div className="banner banner-warning small" data-testid="discover-turkish-language-notice">
+      {sourceLanguage!=='en'&&<StatusBanner variant="warning" compact data-testid="discover-turkish-language-notice">
         {t('discover.b03.turkishAndMixedCandidatesUseLanguage')}
-      </div>}
+      </StatusBanner>}
       <div className="row-inline">
         <button type="button" className="btn btn-primary" disabled={analyzing||applying||loadingLibrary||!processingLimitsReady||!hasSnapshot||!sourceText.trim()}
           onClick={()=>void onAnalyze()}>{analyzing?(t('discover.b03.analyzingLocally')):(t('discover.b03.analyzeLocally'))}</button>

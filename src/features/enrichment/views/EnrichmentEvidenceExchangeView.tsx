@@ -1,3 +1,4 @@
+import { StatusBanner } from '@/components/StatusBanner';
 import type { SourceEvidenceLookupResult } from '@/adapters/sources/synthetic-source-adapter';
 import type { ReviewTaskPacketV1 } from '@/domain/review-exchange';
 import { formatLanguageUse } from '@/domain/schema';
@@ -76,7 +77,7 @@ export function EnrichmentEvidenceExchangeView({
           </select>
         </div>
 
-        <div className="banner banner-info small" data-testid="f3-source-policy-card">
+        <StatusBanner variant="info" compact data-testid="f3-source-policy-card">
           <div>
             <strong>{t('review.sourceRelease')}</strong> {selectedRegistryEntry.sourceRelease} ·{' '}
             <strong>{t('review.rightsVerified')}</strong>{' '}
@@ -90,7 +91,7 @@ export function EnrichmentEvidenceExchangeView({
               {selectedRegistryEntry.disabledReason}
             </div>
           )}
-        </div>
+        </StatusBanner>
 
         <button
           type="button"
@@ -184,7 +185,7 @@ export function EnrichmentEvidenceExchangeView({
 
         {packet && (
           <div className="stack-sm" data-testid="f4-packet-preview">
-            <div className="banner banner-info small">
+            <StatusBanner variant="info" compact>
               <div>
                 <strong>{t('closure.review.taskId')}</strong>{' '}
                 <span className="mono">{packet.taskId}</span> ·{' '}
@@ -195,7 +196,7 @@ export function EnrichmentEvidenceExchangeView({
               <div style={{ marginTop: '0.25rem' }}>
                 {packet.externalUsageInstructions}
               </div>
-            </div>
+            </StatusBanner>
 
             <label className="checkbox-row">
               <input

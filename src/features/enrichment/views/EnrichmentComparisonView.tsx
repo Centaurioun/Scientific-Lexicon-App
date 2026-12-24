@@ -1,3 +1,4 @@
+import { StatusBanner } from '@/components/StatusBanner';
 import type { ReviewComparisonSummary } from '@/domain/review-comparison';
 import { formatLanguageUse } from '@/domain/schema';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
@@ -29,9 +30,9 @@ export function EnrichmentComparisonView({
 
   return (
     <div className="stack-md" data-testid="f6-comparison-panel">
-      <div className="banner banner-info small">
+      <StatusBanner variant="info" compact>
         {comparisonSummary.blindReviewLimitationDisclosure}
-      </div>
+      </StatusBanner>
 
       <div className="row-inline">
         <span className="tag" data-testid="f6-responded-count">

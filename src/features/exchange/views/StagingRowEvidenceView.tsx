@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { StatusBanner } from '@/components/StatusBanner';
 import {
   formatCanonicalSummaryLabel,
   type StagedRowReconciliationResult,
@@ -174,14 +175,14 @@ export function StagingRowEvidenceView({
               : 'Intra-Collection & Cross-Collection Matches'}
           </strong>
           {result.intraCollectionMatches.map((im) => (
-            <div key={im.peerRowId} className="banner banner-warning" style={{ marginBottom: 0, padding: '0.45rem 0.65rem' }}>
+            <StatusBanner key={im.peerRowId} variant="warning" style={{ marginBottom: 0, padding: '0.45rem 0.65rem' }}>
               <span className="small">{im.detail}</span>
-            </div>
+            </StatusBanner>
           ))}
           {result.crossCollectionMatches.map((cm) => (
-            <div
+            <StatusBanner
               key={`${cm.collectionId}-${cm.rowId}`}
-              className={cm.hasFieldConflict ? 'banner banner-error' : 'banner banner-info'}
+              variant={cm.hasFieldConflict ? 'error' : 'info'}
               style={{ marginBottom: 0, padding: '0.45rem 0.65rem' }}
             >
               <span className="small">
@@ -194,7 +195,7 @@ export function StagingRowEvidenceView({
                     ? '(örtüşme)'
                     : '(overlap)'}
               </span>
-            </div>
+            </StatusBanner>
           ))}
         </div>
       )}

@@ -6,6 +6,7 @@ import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
 import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
+import { StatusBanner } from '@/components/StatusBanner';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
@@ -246,10 +247,10 @@ export function TurkishWorkspace() {
           </div>
         </div>
 
-        <div className="banner banner-warning" role="note" data-testid="tr-boundary-banner">
+        <StatusBanner variant="warning" live="off" role="note" data-testid="tr-boundary-banner">
           <strong>{t.bannerTitle}</strong> {t.bannerBody}
           <details><summary>{ui('shell.details')}</summary>G4 NOT READY · G5 NOT ESTABLISHED · tr-morph-v3</details>
-        </div>
+        </StatusBanner>
 
         {libraryError && (
           <div className="banner banner-error" role="alert">
