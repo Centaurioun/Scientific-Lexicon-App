@@ -447,7 +447,79 @@ describe('Accessibility: native button triggers and keyboard SVG controls', () =
     );
   });
 
-  it('renders ReviewGroupCard title as native button when onSelectGroup is provided and strong when omitted', () => {
+  it('renders native button without role="button" div or nested controls in WritingQaFindingsPanel grouped view', () => {
+    const finding = makeQaFinding();
+    const groupedPageFindings = [
+      {
+        groupId: 'g-1',
+        segmentId: finding.segmentId,
+        sourceSpan: finding.sourceSpan,
+        targetSpan: finding.targetSpan,
+        primarySurface: finding.observedSurface,
+        highestSeverity: finding.severity,
+        hasProtectedOverlap: false,
+        hasAmbiguousHomonym: false,
+        findings: [finding],
+      },
+    ];
+
+    const groupedSelectedHtml = renderToStaticMarkup(
+      React.createElement(
+        UiLocaleProvider,
+        null,
+        React.createElement(WritingQaFindingsPanel, {
+          categoryFilter: 'all',
+          severityFilter: 'all',
+          setCategoryFilter: () => {},
+          setSeverityFilter: () => {},
+          findingsViewMode: 'grouped',
+          setFindingsViewMode: () => {},
+          setFindingsPage: () => {},
+          groupedPageFindings,
+          pageFindings: [finding],
+          filteredFindingCount: 1,
+          safePage: 1,
+          totalPages: 1,
+          selectedFinding: finding,
+          onSelectFinding: () => {},
+        }),
+      ),
+    );
+
+    expect(groupedSelectedHtml).toContain(
+      '<button type="button" class="qa-grouped-finding-btn" aria-pressed="true" data-testid="qa-finding-row-editorial-preferred-form"',
+    );
+    expect(groupedSelectedHtml).not.toContain('role="button"');
+
+    const groupedUnselectedHtml = renderToStaticMarkup(
+      React.createElement(
+        UiLocaleProvider,
+        null,
+        React.createElement(WritingQaFindingsPanel, {
+          categoryFilter: 'all',
+          severityFilter: 'all',
+          setCategoryFilter: () => {},
+          setSeverityFilter: () => {},
+          findingsViewMode: 'grouped',
+          setFindingsViewMode: () => {},
+          setFindingsPage: () => {},
+          groupedPageFindings,
+          pageFindings: [finding],
+          filteredFindingCount: 1,
+          safePage: 1,
+          totalPages: 1,
+          selectedFinding: null,
+          onSelectFinding: () => {},
+        }),
+      ),
+    );
+
+    expect(groupedUnselectedHtml).toContain(
+      '<button type="button" class="qa-grouped-finding-btn" aria-pressed="false" data-testid="qa-finding-row-editorial-preferred-form"',
+    );
+  });
+
+  it('renders ReviewGroupCard title as native button when onSelectGroup is provided and keeps sibling controls unnested', () => {
     const group = makeReviewGroup();
 
     const selectableHtml = renderToStaticMarkup(
@@ -464,6 +536,8 @@ describe('Accessibility: native button triggers and keyboard SVG controls', () =
           selectedOccurrenceId: null,
           actedOccurrenceId: null,
           revealOccurrenceSeq: 0,
+          isChecked: false,
+          onToggleSelect: () => {},
           onToggleExpand: () => {},
           onSelectGroup: () => {},
           onSubgroupPageAnchorChange: () => {},
@@ -475,6 +549,15 @@ describe('Accessibility: native button triggers and keyboard SVG controls', () =
     expect(selectableHtml).toContain(
       '<button type="button" class="review-group-title review-group-title-btn" aria-pressed="true">TNF-α</button>',
     );
+    // Sibling checkbox precedes .review-group-main and sibling toggle button follows it (no nested interactive controls)
+    const checkboxIdx = selectableHtml.indexOf('data-testid="select-review-group-TNF-α"');
+    const mainIdx = selectableHtml.indexOf('class="review-group-main"');
+    const titleBtnIdx = selectableHtml.indexOf('class="review-group-title review-group-title-btn"');
+    const toggleIdx = selectableHtml.indexOf('data-testid="review-group-toggle"');
+    expect(checkboxIdx).toBeGreaterThan(-1);
+    expect(mainIdx).toBeGreaterThan(checkboxIdx);
+    expect(titleBtnIdx).toBeGreaterThan(mainIdx);
+    expect(toggleIdx).toBeGreaterThan(titleBtnIdx);
 
     const nonSelectableHtml = renderToStaticMarkup(
       React.createElement(

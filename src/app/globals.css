@@ -817,6 +817,20 @@ h3 {
   text-decoration: underline;
 }
 
+.qa-grouped-finding-btn {
+  appearance: none;
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.55rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--d-border);
+  background-color: #ffffff;
+}
+
 .concept-graph-node:focus-visible {
   outline: none;
 }

@@ -471,7 +471,10 @@ export function ReviewGroupCard({
           onClick={
             onSelectGroup
               ? (e) => {
-                  if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) {
+                  if (
+                    e.target instanceof Element &&
+                    e.target.closest('button, a, input, select, textarea, [role="button"]')
+                  ) {
                     return;
                   }
                   onSelectGroup();

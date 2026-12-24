@@ -63,7 +63,7 @@ test.describe('Accessibility: native button triggers and keyboard SVG controls',
     await expect(page.getByTestId('tr-observed-surface')).toContainText(unknownSurface);
   });
 
-  test('supports keyboard selection in Writing QA flat table view without breaking row clicks', async ({
+  test('supports keyboard selection in Writing QA grouped and flat table views without nested-control conflicts', async ({
     page,
   }) => {
     await page.goto('/writing-qa');
@@ -72,6 +72,23 @@ test.describe('Accessibility: native button triggers and keyboard SVG controls',
     await page.getByTestId('run-qa-btn').click();
     await expect(page.getByTestId('qa-results-section')).toBeVisible();
 
+    // Grouped view (default): native <button> responds to Enter and Space and updates aria-pressed
+    const groupedHomonymBtn = page.getByTestId('qa-finding-row-ambiguous-homonym').first();
+    await expect(groupedHomonymBtn).toBeVisible();
+    expect(await groupedHomonymBtn.evaluate((el) => el.tagName)).toBe('BUTTON');
+    await groupedHomonymBtn.focus();
+    await page.keyboard.press('Enter');
+    await expect(groupedHomonymBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('qa-highlighted-span')).toHaveText('plaque');
+
+    const groupedProtBtn = page.getByTestId('qa-finding-row-protected-expression-review').first();
+    await groupedProtBtn.focus();
+    await page.keyboard.press('Space');
+    await expect(groupedProtBtn).toHaveAttribute('aria-pressed', 'true');
+    await expect(groupedHomonymBtn).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByTestId('qa-highlighted-span')).toHaveText('pericementum');
+
+    // Switch to flat table view
     await page.getByTestId('qa-findings-table-toggle').click();
 
     const homonymRow = page.getByTestId('qa-finding-row-ambiguous-homonym').first();
@@ -86,10 +103,11 @@ test.describe('Accessibility: native button triggers and keyboard SVG controls',
     const protRow = page.getByTestId('qa-finding-row-protected-expression-review').first();
     await protRow.locator('td').nth(2).click();
     await expect(protRow.locator('button').first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(homonymBtn).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByTestId('qa-highlighted-span')).toHaveText('pericementum');
   });
 
-  test('supports keyboard selection of ReviewGroupCard via native title button', async ({
+  test('supports keyboard selection of ReviewGroupCard via native title button and isolates sibling controls', async ({
     page,
   }) => {
     await page.goto('/extraction');
@@ -111,6 +129,26 @@ test.describe('Accessibility: native button triggers and keyboard SVG controls',
 
     await expect(titleBtn).toHaveAttribute('aria-pressed', 'true');
     await expect(tnfCard).toHaveClass(/selected/);
+    await expect(tnfCard).toHaveAttribute('data-expanded', 'false');
+
+    // Sibling checkbox toggles independently without expanding the card
+    const checkbox = tnfCard.locator('input[type="checkbox"]').first();
+    if ((await checkbox.count()) > 0) {
+      await checkbox.focus();
+      await page.keyboard.press('Space');
+      await expect(checkbox).toBeChecked();
+      await expect(tnfCard).toHaveAttribute('data-expanded', 'false');
+    }
+
+    // Sibling Inspect/Hide toggle operates independently via keyboard Enter
+    const toggleBtn = tnfCard.getByTestId('review-group-toggle');
+    await toggleBtn.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    await expect(tnfCard).toHaveAttribute('data-expanded', 'true');
+    await page.keyboard.press('Space');
+    await expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    await expect(tnfCard).toHaveAttribute('data-expanded', 'false');
   });
 
   test('exposes accessible SVG graph name, keyboard-focusable nodes, and AA contrast in ConceptGraphPanel', async ({

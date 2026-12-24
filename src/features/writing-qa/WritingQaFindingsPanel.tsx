@@ -162,38 +162,28 @@ export function WritingQaFindingsPanel({
                 {group.findings.map((f) => {
                   const isSelected = selectedFinding?.key === f.key;
                   return (
-                    <div
+                    <button
                       key={f.key}
-                      role="button"
-                      tabIndex={0}
+                      type="button"
+                      className="qa-grouped-finding-btn"
                       aria-pressed={isSelected}
                       data-testid={`qa-finding-row-${f.kind}`}
                       onClick={() => onSelectFinding(f.key)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectFinding(f.key);
-                        }
-                      }}
                       style={{
-                        cursor: 'pointer',
-                        padding: '0.55rem 0.7rem',
-                        borderRadius: '6px',
-                        border: `1px solid ${
-                          isSelected ? 'var(--d-primary)' : 'var(--d-border)'
-                        }`,
+                        borderColor: isSelected ? 'var(--d-primary)' : 'var(--d-border)',
                         backgroundColor: isSelected ? 'var(--d-primary-soft)' : '#ffffff',
                       }}
                     >
-                      <div
+                      <span
                         className="row-inline"
                         style={{
                           justifyContent: 'space-between',
                           flexWrap: 'wrap',
                           gap: '0.4rem',
+                          width: '100%',
                         }}
                       >
-                        <div
+                        <span
                           className="row-inline"
                           style={{ flexWrap: 'wrap', gap: '0.4rem' }}
                         >
@@ -207,8 +197,8 @@ export function WritingQaFindingsPanel({
                           {f.protectedOverlap && (
                             <span className="tag tag-amber">{t('qa.findings.protected')}</span>
                           )}
-                        </div>
-                        <div>
+                        </span>
+                        <span>
                           {f.suggestedForm ? (
                             <span className="tag tag-accent">
                               {t('qa.findings.suggestion')} {f.suggestedForm}
@@ -218,12 +208,12 @@ export function WritingQaFindingsPanel({
                               {t('qa.findings.suggestionNone')}
                             </span>
                           )}
-                        </div>
-                      </div>
-                      <div className="small" style={{ marginTop: '0.3rem' }}>
+                        </span>
+                      </span>
+                      <span className="small" style={{ display: 'block', marginTop: '0.3rem' }}>
                         {presentQaFindingRationale(locale, f)}
-                      </div>
-                    </div>
+                      </span>
+                    </button>
                   );
                 })}
               </div>
@@ -252,7 +242,10 @@ export function WritingQaFindingsPanel({
                     style={{ cursor: 'pointer' }}
                     data-testid={`qa-finding-row-${f.kind}`}
                     onClick={(e) => {
-                      if ((e.target as HTMLElement).closest('button, a, input, select, textarea')) {
+                      if (
+                        e.target instanceof Element &&
+                        e.target.closest('button, a, input, select, textarea, [role="button"]')
+                      ) {
                         return;
                       }
                       onSelectFinding(f.key);

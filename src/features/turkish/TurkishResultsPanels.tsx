@@ -319,7 +319,15 @@ export function TurkishResultsSection({
                     <tr
                       key={item.spanKey}
                       className={isSelected ? 'row-selected' : undefined}
-                      onClick={() => onSelectSpanKey(item.spanKey)}
+                      onClick={(e) => {
+                        if (
+                          e.target instanceof Element &&
+                          e.target.closest('button, a, input, select, textarea, [role="button"]')
+                        ) {
+                          return;
+                        }
+                        onSelectSpanKey(item.spanKey);
+                      }}
                     >
                       <td>
                         <button
@@ -379,7 +387,15 @@ export function TurkishResultsSection({
                     <tr
                       key={m.id}
                       className={isSelected ? 'row-selected' : undefined}
-                      onClick={() => onSelectSpanKey(spanKey)}
+                      onClick={(e) => {
+                        if (
+                          e.target instanceof Element &&
+                          e.target.closest('button, a, input, select, textarea, [role="button"]')
+                        ) {
+                          return;
+                        }
+                        onSelectSpanKey(spanKey);
+                      }}
                     >
                       <td>
                         <button
@@ -433,7 +449,15 @@ export function TurkishResultsSection({
                     <tr
                       key={h.id}
                       className={isSelected ? 'row-selected' : undefined}
-                      onClick={() => onSelectSpanKey(spanKey)}
+                      onClick={(e) => {
+                        if (
+                          e.target instanceof Element &&
+                          e.target.closest('button, a, input, select, textarea, [role="button"]')
+                        ) {
+                          return;
+                        }
+                        onSelectSpanKey(spanKey);
+                      }}
                     >
                       <td>
                         <button
@@ -495,7 +519,15 @@ export function TurkishResultsSection({
                     <tr
                       key={u.id}
                       className={isSelected ? 'row-selected' : undefined}
-                      onClick={() => onSelectSpanKey(spanKey)}
+                      onClick={(e) => {
+                        if (
+                          e.target instanceof Element &&
+                          e.target.closest('button, a, input, select, textarea, [role="button"]')
+                        ) {
+                          return;
+                        }
+                        onSelectSpanKey(spanKey);
+                      }}
                     >
                       <td>
                         <button
