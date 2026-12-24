@@ -1493,15 +1493,17 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
     }));
 
     // Accept TR on existing concept (path 1: addExpression on existing concept)
-    // and EN + TR + Abbreviation on new concept (paths 2 & 3: createConcept primary + secondary addExpression)
+    // and EN + TR (accepted) + Abbreviation (human-edited) on new concept
+    // (paths 2 & 3: createConcept primary + secondary addExpression)
     const decided = rawEvaluations.map((ev) => {
       let next: (typeof builtEvaluations)[number] = ev;
       for (const fp of ev.fieldProposals) {
-        if (
+        if (fp.fieldKind === 'abbreviation' && fp.proposedValue) {
+          next = setFieldProposalDecision(next, fp.proposalId, 'edit', 'GB-2-HUMAN');
+        } else if (
           fp.fieldKind === 'concept-link' ||
           fp.fieldKind === 'en-expression' ||
-          fp.fieldKind === 'tr-expression' ||
-          fp.fieldKind === 'abbreviation'
+          fp.fieldKind === 'tr-expression'
         ) {
           next = setFieldProposalDecision(next, fp.proposalId, 'accept');
         }
@@ -1532,24 +1534,27 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
     expect(provOps).toHaveLength(4);
 
     for (const op of provOps) {
+      const exprText = op.kind === 'createConcept' ? op.firstExpression.text : op.expression.text;
+      const expectedDecisionOrigin = exprText === 'GB-2-HUMAN' ? 'human-edited' : 'ai-accepted';
       expect(op.provenance.source).toBeNull();
       expect(op.provenance.externalRef).toMatchObject({
         origin: 'shared-ai-review',
         providerId: 'gemini',
         modelId: 'gemini-2.5-flash',
+        decisionOrigin: expectedDecisionOrigin,
         objective: 'comprehensive',
-        sourceLabel: 'Shared AI terminology review',
+        sourceLabel: 'Shared AI terminology review (workflow provenance; not scientific evidence)',
       });
       if (op.provenance.externalRef?.origin !== 'shared-ai-review') {
         throw new Error('Expected shared-ai-review externalRef');
       }
-      expect(op.provenance.externalRef.responseDigest).toMatch(/^[0-9a-f]{64}$/);
+      expect(op.provenance.externalRef.proposalDigest).toMatch(/^[0-9a-f]{64}$/);
     }
 
-    // Deterministic responseDigest across repeated planning calls
+    // Deterministic proposalDigest across repeated planning calls
     const digests1 = provOps.map((op) =>
       op.provenance.externalRef?.origin === 'shared-ai-review'
-        ? op.provenance.externalRef.responseDigest
+        ? op.provenance.externalRef.proposalDigest
         : '',
     );
     const digests2 = plan2.changeBatches[0]!.ops
@@ -1559,12 +1564,13 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
       )
       .map((op) =>
         op.provenance.externalRef?.origin === 'shared-ai-review'
-          ? op.provenance.externalRef.responseDigest
+          ? op.provenance.externalRef.proposalDigest
           : '',
       );
     expect(digests1).toEqual(digests2);
 
     // Apply through canonical v2 evaluator and verify zero prompt/rationale leakage
+    // and strict separation from scientific evidence & verification assertions
     const evalRes = await evaluateChangeOnSnapshot(
       snapshot,
       batch,
@@ -1575,6 +1581,8 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
       const serialized = JSON.stringify(evalRes.nextSnapshot);
       expect(serialized).not.toContain(rawPromptMarker);
       expect(serialized).not.toContain(rawRationaleMarker);
+      expect(evalRes.nextSnapshot.evidence).toHaveLength(0);
+      expect(evalRes.nextSnapshot.assertions).toHaveLength(0);
       expect(
         evalRes.nextSnapshot.provenance.every(
           (p) => p.externalRef?.origin === 'shared-ai-review',

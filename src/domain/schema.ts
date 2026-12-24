@@ -258,6 +258,12 @@ export const SharedAiReviewObjectiveSchema = z.enum([
   'assessment-only',
 ]);
 
+export const SharedAiReviewDecisionOriginSchema = z.enum([
+  'ai-accepted',
+  'human-edited',
+]);
+export type SharedAiReviewDecisionOrigin = z.infer<typeof SharedAiReviewDecisionOriginSchema>;
+
 export const StructuredProvenanceRefSchema = z.discriminatedUnion('origin', [
   z
     .object({
@@ -289,7 +295,10 @@ export const StructuredProvenanceRefSchema = z.discriminatedUnion('origin', [
       origin: z.literal('shared-ai-review'),
       providerId: OpaqueIdSchema,
       modelId: OpaqueIdSchema,
-      responseDigest: Sha256HexSchema,
+      /** SHA-256 over selected bounded evaluation/proposal fields (NOT raw AI response text). */
+      proposalDigest: Sha256HexSchema,
+      /** Distinguishes accepted AI suggestions from final human-edited values; never implies scientific evidence. */
+      decisionOrigin: SharedAiReviewDecisionOriginSchema,
       objective: SharedAiReviewObjectiveSchema.optional(),
       sourceLabel: BoundedShortTextSchema,
     })

@@ -16,6 +16,7 @@ import {
   type LanguageTag,
   type LanguageUse,
   type LibrarySnapshot,
+  type SharedAiReviewDecisionOrigin,
   type StructuredProvenanceRef,
 } from '../../domain/schema';
 import type {
@@ -45,15 +46,38 @@ function sanitizeOpaqueProvenanceId(raw: string | undefined, fallback: string): 
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
+function resolveSharedAiReviewDecisionOrigin(
+  proposal: FieldProposal,
+): SharedAiReviewDecisionOrigin {
+  if (proposal.humanDecision === 'edit') {
+    return 'human-edited';
+  }
+  const editedClean = proposal.editedValue?.trim() || null;
+  const proposedClean = proposal.proposedValue?.trim() || null;
+  if (editedClean && editedClean !== proposedClean) {
+    return 'human-edited';
+  }
+  return 'ai-accepted';
+}
+
+/**
+ * Builds bounded workflow provenance for Shared AI Terminology Review commits.
+ * `proposalDigest` hashes selected bounded evaluation and proposal fields only
+ * (NEVER raw prompts, raw AI responses, model rationales, or source excerpts).
+ * `decisionOrigin` distinguishes AI-accepted suggestions from final human edits.
+ * This record captures workflow origin only and does NOT establish scientific evidence.
+ */
 function buildSharedAiReviewProvenanceRef(
   evaluation: SharedReviewTargetEvaluation,
   proposal: FieldProposal,
+  finalValue: string,
 ): Extract<StructuredProvenanceRef, { readonly origin: 'shared-ai-review' }> {
   const providerId = sanitizeOpaqueProvenanceId(evaluation.providerId, 'unknown-provider');
   const modelId = sanitizeOpaqueProvenanceId(evaluation.modelId, 'unknown-model');
-  const responseDigest = sha256Utf8Sync(
+  const decisionOrigin = resolveSharedAiReviewDecisionOrigin(proposal);
+  const proposalDigest = sha256Utf8Sync(
     canonicalJson({
-      schema: 'shared-ai-review-provenance.v1',
+      schema: 'shared-ai-review-proposal-digest.v1',
       sourceKind: evaluation.identity.sourceKind,
       targetId: evaluation.identity.targetId,
       contentDigest: evaluation.identity.contentDigest,
@@ -61,12 +85,14 @@ function buildSharedAiReviewProvenanceRef(
       modelId,
       objective: evaluation.objective ?? null,
       recommendedAction: evaluation.recommendedAction,
+      decisionOrigin,
       proposal: {
         proposalId: proposal.proposalId,
         fieldKind: proposal.fieldKind,
         languageTag: proposal.languageTag ?? null,
         expressionRole: proposal.expressionRole ?? null,
         proposedValue: proposal.proposedValue ?? null,
+        finalValue,
         status: proposal.status,
       },
     }),
@@ -76,9 +102,10 @@ function buildSharedAiReviewProvenanceRef(
     origin: 'shared-ai-review',
     providerId,
     modelId,
-    responseDigest,
+    proposalDigest,
+    decisionOrigin,
     ...(evaluation.objective ? { objective: evaluation.objective } : {}),
-    sourceLabel: 'Shared AI terminology review',
+    sourceLabel: 'Shared AI terminology review (workflow provenance; not scientific evidence)',
   };
 }
 
@@ -346,7 +373,11 @@ function planExistingConceptEnrichment(args: {
                 : 'reviewed-candidate',
             createdAt: nowIso,
             source: null,
-            externalRef: buildSharedAiReviewProvenanceRef(evaluation, exprItem.proposal),
+            externalRef: buildSharedAiReviewProvenanceRef(
+              evaluation,
+              exprItem.proposal,
+              exprItem.text,
+            ),
           }),
         };
 
@@ -712,7 +743,11 @@ function planNewConceptCreation(args: {
           kind: 'reviewed-candidate',
           createdAt: nowIso,
           source: null,
-          externalRef: buildSharedAiReviewProvenanceRef(evaluation, primaryProposal),
+          externalRef: buildSharedAiReviewProvenanceRef(
+            evaluation,
+            primaryProposal,
+            primarySurface,
+          ),
         }),
       },
       targetId: evaluation.identity.targetId,
@@ -782,7 +817,7 @@ function planNewConceptCreation(args: {
             kind: 'reviewed-candidate',
             createdAt: nowIso,
             source: null,
-            externalRef: buildSharedAiReviewProvenanceRef(evaluation, sec.proposal),
+            externalRef: buildSharedAiReviewProvenanceRef(evaluation, sec.proposal, sec.text),
           }),
         },
         targetId: evaluation.identity.targetId,
