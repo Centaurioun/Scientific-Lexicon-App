@@ -1004,10 +1004,24 @@ export function parseOccurrence(input: unknown): Occurrence {
   return OccurrenceSchema.parse(input);
 }
 
+const validatedLibrarySnapshots = new WeakSet<LibrarySnapshot>();
+let librarySnapshotValidationCount = 0;
+
+export function isValidatedLibrarySnapshot(snapshot: LibrarySnapshot): boolean {
+  return validatedLibrarySnapshots.has(snapshot);
+}
+
+export function getLibrarySnapshotValidationCount(): number {
+  return librarySnapshotValidationCount;
+}
+
 export function parseLibrarySnapshot(input: unknown): LibrarySnapshot {
+  librarySnapshotValidationCount += 1;
   const parsed = LibrarySnapshotBaseSchema.parse(input);
   validateLibrarySnapshotIntegrity(parsed);
-  return sortSnapshotCollections(parsed);
+  const sorted = sortSnapshotCollections(parsed);
+  validatedLibrarySnapshots.add(sorted);
+  return sorted;
 }
 
 export function isConceptActive(concept: Pick<Concept, 'lifecycleStatus'>): boolean {

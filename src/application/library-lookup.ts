@@ -1,6 +1,7 @@
 import type { LibraryRepository } from '@/domain/repository';
 import {
   compareCodeUnits,
+  isValidatedLibrarySnapshot,
   languageMatchesFilter,
   parseLibrarySnapshot,
   type Expression,
@@ -26,7 +27,7 @@ export interface HomonymSibling {
 
 export async function listLibrary(repo: LibraryRepository): Promise<LibrarySnapshot> {
   const snapshot = await repo.snapshot();
-  return parseLibrarySnapshot(snapshot);
+  return isValidatedLibrarySnapshot(snapshot) ? snapshot : parseLibrarySnapshot(snapshot);
 }
 
 export function findExpressions(
