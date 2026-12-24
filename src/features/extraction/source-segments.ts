@@ -1,4 +1,16 @@
 import type { Occurrence } from '@/domain/schema';
+import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
+
+export type OccurrenceSemanticState = 'known-form' | 'new-candidate' | 'ambiguous';
+export type OccurrenceBorderStyle = 'solid' | 'dashed' | 'dotted';
+
+export interface OccurrencePresentation {
+  readonly className: string;
+  readonly semanticState: OccurrenceSemanticState;
+  readonly labelKey: UiMessageKey;
+  readonly helpKey: UiMessageKey;
+  readonly borderStyle: OccurrenceBorderStyle;
+}
 
 export interface TextSegment {
   readonly key: string;
@@ -103,15 +115,51 @@ export function buildDisplaySegments(
   return segments;
 }
 
+export function getOccurrencePresentation(
+  state: Occurrence['state'],
+  isActive: boolean,
+): OccurrencePresentation {
+  if (state === 'known-form') {
+    const base = 'occ-mark occ-known';
+    return {
+      className: isActive ? `${base} occ-active` : base,
+      semanticState: 'known-form',
+      labelKey: 'source.known',
+      helpKey: 'source.knownHelp',
+      borderStyle: 'solid',
+    };
+  }
+
+  if (state === 'ambiguous' || state === 'possible-new-form') {
+    const base = 'occ-mark occ-ambiguous';
+    return {
+      className: isActive ? `${base} occ-active` : base,
+      semanticState: 'ambiguous',
+      labelKey: 'source.ambiguous',
+      helpKey: 'source.ambiguousHelp',
+      borderStyle: 'dotted',
+    };
+  }
+
+  const base = 'occ-mark occ-new';
+  return {
+    className: isActive ? `${base} occ-active` : base,
+    semanticState: 'new-candidate',
+    labelKey: 'source.new',
+    helpKey: 'source.newHelp',
+    borderStyle: 'dashed',
+  };
+}
+
+export const OCCURRENCE_LEGEND_ITEMS: readonly OccurrencePresentation[] = [
+  getOccurrencePresentation('known-form', false),
+  getOccurrencePresentation('new-candidate', false),
+  getOccurrencePresentation('ambiguous', false),
+];
+
 export function classForOccurrenceState(
   state: Occurrence['state'],
   isActive: boolean,
 ): string {
-  const base =
-    state === 'known-form'
-      ? 'occ-mark occ-known'
-      : state === 'ambiguous' || state === 'possible-new-form'
-        ? 'occ-mark occ-ambiguous'
-        : 'occ-mark occ-new';
-  return isActive ? `${base} occ-active` : base;
+  return getOccurrencePresentation(state, isActive).className;
 }
