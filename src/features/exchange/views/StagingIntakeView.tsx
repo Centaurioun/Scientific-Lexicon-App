@@ -262,6 +262,7 @@ export function StagingIntakeView({
           {importPreview.reimportDetection.kind !== 'new-source' && (
             <div
               className="banner banner-warning"
+              role="status"
               data-testid="staging-reimport-warning"
               style={{ marginBottom: 0 }}
             >

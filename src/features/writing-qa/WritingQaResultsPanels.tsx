@@ -139,7 +139,7 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
       </div>
 
       {result.conflicts.length > 0 && (
-        <div className="banner banner-warning" style={{ marginBottom: 0 }}>
+        <div className="banner banner-warning" role="status" style={{ marginBottom: 0 }}>
           <strong>{t('qa.results.conflicts')} ({result.conflicts.length}):</strong>
           <ul className="preview-list">
             {result.conflicts.map((conf) => (
@@ -186,7 +186,7 @@ export function WritingQaExportTabPanel({
   const { t, locale } = useUiLocale();
   return (
     <div className="stack-md" data-testid="qa-export-panel">
-      <div className="banner banner-info" style={{ marginBottom: 0 }}>
+      <div className="banner banner-info" role="status" style={{ marginBottom: 0 }}>
         {t('qa.results.exportPrivacy')}
       </div>
 

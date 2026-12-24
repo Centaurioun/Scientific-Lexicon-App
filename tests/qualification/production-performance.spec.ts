@@ -48,7 +48,7 @@ for (const count of [5_000, 10_000]) {
     if (count === 10_000) {
       await page.getByLabel('Maximum candidate occurrences').fill('10000');
       await page.getByRole('button', { name: 'Save processing limits' }).click();
-      await expect(page.getByRole('status')).toContainText(/processing limits saved/i);
+      await expect(page.getByRole('status').filter({ hasText: /processing limits saved/i })).toBeVisible();
     }
     const groupedToggle = page.locator('#grouped-view-toggle');
     await expect(groupedToggle).toBeEnabled();
