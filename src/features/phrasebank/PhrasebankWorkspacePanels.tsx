@@ -162,7 +162,7 @@ export function PhrasebankMetricsPanel({
           <strong>{workspaceRuleConflictCount}</strong>
           <span>{t('pb.metricsConflicts')}</span>
         </div>
-        <div className="metric-chip">
+        <div className="metric-chip" data-testid="phrasebank-canonical-revision">
           <strong>
             {canonicalSnapshot ? `Rev ${canonicalSnapshot.libraryRevision}` : 'Read-only'}
           </strong>

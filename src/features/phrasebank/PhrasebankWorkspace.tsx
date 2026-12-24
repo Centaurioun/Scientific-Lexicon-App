@@ -10,7 +10,7 @@ import {
   detectEditorialRuleConflicts,
   inspectEditorialProfile,
 } from '@/application/editorial-profiles';
-import { listLibrary } from '@/application/library';
+import { useCanonicalSnapshotSync } from '@/features/library/useCanonicalSnapshotSync';
 import {
   buildFocusedPhrasebankQueryText,
   formatPhrasebankFilterSignature,
@@ -43,7 +43,6 @@ import {
 import {
   formatLanguageUse,
   type LanguageUse,
-  type LibrarySnapshot,
 } from '@/domain/schema';
 import {
   PhrasebankSessionController,
@@ -98,8 +97,19 @@ export function PhrasebankWorkspace() {
     controllerRef.current!.getState(),
   );
 
-  // Read-only canonical snapshot (NEVER written from /phrasebank)
-  const [canonicalSnapshot, setCanonicalSnapshot] = useState<LibrarySnapshot | null>(null);
+  // Read-only canonical snapshot sync (NEVER written from /phrasebank)
+  const [lexiconUpdatedRevision, setLexiconUpdatedRevision] = useState<number | null>(null);
+  const {
+    snapshot: canonicalSnapshot,
+    loading: canonicalLoading,
+    refresh: refreshCanonicalSnapshot,
+  } = useCanonicalSnapshotSync({
+    onSnapshot: ({ snapshot: loaded, changed }) => {
+      if (changed) {
+        setLexiconUpdatedRevision(loaded.libraryRevision);
+      }
+    },
+  });
   const [canonicalLookupQuery, setCanonicalLookupQuery] = useState('');
 
   // Tab navigation
@@ -206,18 +216,7 @@ export function PhrasebankWorkspace() {
     setState(controller.getState());
     void controller.inspectDurableWorkspace();
 
-    let active = true;
-    void (async () => {
-      try {
-        const snap = await listLibrary(getBrowserLibraryRepository());
-        if (active) setCanonicalSnapshot(snap);
-      } catch {
-        // Read-only lookup degrades gracefully if IndexedDB is unavailable
-      }
-    })();
-
     return () => {
-      active = false;
       controller.unmount();
     };
   }, []);
@@ -756,7 +755,16 @@ export function PhrasebankWorkspace() {
               {t('pb.intro')}
             </p>
           </div>
-          <div className="row-inline">
+          <div className="row-inline" style={{ flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn"
+              data-testid="pb-refresh-lexicon-btn"
+              disabled={canonicalLoading}
+              onClick={() => void refreshCanonicalSnapshot()}
+            >
+              {canonicalLoading ? t('lexiconSync.refreshing') : t('lexiconSync.refresh')}
+            </button>
             <button
               type="button"
               className="btn"
@@ -840,6 +848,27 @@ export function PhrasebankWorkspace() {
         {state.notice && (
           <div className="banner banner-info" role="status" data-testid="phrasebank-notice">
             {presentPhrasebankNotice(locale, state.notice)}
+          </div>
+        )}
+
+        {lexiconUpdatedRevision !== null && (
+          <div
+            className="banner banner-info"
+            role="status"
+            data-testid="pb-lexicon-updated-banner"
+          >
+            <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+              <span>
+                {t('lexiconSync.phrasebankUpdated').replace('{revision}', String(lexiconUpdatedRevision))}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setLexiconUpdatedRevision(null)}
+              >
+                {t('qa.workspace.dismiss')}
+              </button>
+            </div>
           </div>
         )}
 

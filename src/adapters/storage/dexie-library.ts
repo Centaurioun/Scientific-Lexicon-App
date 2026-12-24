@@ -540,6 +540,23 @@ export class DexieLibraryRepository implements RecoveryRepository {
     throw new Error(state.status === 'unsupported-future-version' ? state.reason : `Library storage is unavailable: ${state.reason}`);
   }
 
+  async readRevisionMeta(): Promise<{ libraryRevision: number; libraryGeneration: string } | null> {
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) return null;
+    const state = await this.inspectStorageState();
+    if (state.status !== 'ready-v2') return null;
+    return this.db.transaction('r', this.db.meta, async () => {
+      const meta = await this.db.meta.get('library');
+      if (!meta || meta.schemaVersion !== 2 || typeof meta.libraryGeneration !== 'string') {
+        return null;
+      }
+      return {
+        libraryRevision: meta.libraryRevision,
+        libraryGeneration: meta.libraryGeneration,
+      };
+    });
+  }
+
   async snapshot(): Promise<LibrarySnapshot> {
     const idbProbe = probeIndexedDbAccess();
     if (!idbProbe.available) {
