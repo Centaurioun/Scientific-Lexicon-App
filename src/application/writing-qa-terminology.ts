@@ -17,6 +17,7 @@ import {
   compareCodeUnits,
   formatLanguageUse,
   isExpressionProtected,
+  languageMatchesFilter,
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
@@ -177,7 +178,7 @@ function expressionMatchesLanguage(expr: Expression, language: QaLanguage): bool
 function protectedExpressionRelevantToLanguage(expr: Expression, language: QaLanguage): boolean {
   if (expr.language.kind === 'shared') return true;
   if (language === 'undetermined') return true;
-  return expr.language.kind === 'language' && expr.language.tag === language;
+  return languageMatchesFilter(expr.language, language);
 }
 
 /**

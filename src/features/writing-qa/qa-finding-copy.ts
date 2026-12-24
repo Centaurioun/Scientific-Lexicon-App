@@ -39,6 +39,11 @@ export function presentQaFindingRationale(locale: UiLocale, finding: QaFinding):
         add('qa.rationale.noRegistered', { language });
         add('qa.rationale.excluded', { language });
       }
+      for (const tags of ['en-GB', 'en-US', 'en-GB, en-US']) {
+        add('qa.rationale.regionalEnSharedMissing', { tags });
+        add('qa.rationale.regionalEnTargetMissing', { tags });
+        add('qa.rationale.regionalEnSourceMissing', { tags });
+      }
       break;
     case 'bilingual-missing-target-term':
       for (const language of ['en', 'tr', 'undetermined']) {
