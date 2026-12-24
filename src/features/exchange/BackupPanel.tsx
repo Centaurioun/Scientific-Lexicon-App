@@ -79,17 +79,43 @@ function triggerUtf8Download(filename: string, content: string, mimeType: string
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export interface PurgeStaleReviewInboxOptions {
+  readonly replacedLibraryGeneration: string;
+  readonly expectedActiveGeneration: string;
+  readonly getAuthoritativeGeneration?: () => Promise<string | null>;
+  readonly getStore?: () => Pick<ReviewInboxStorePort, 'purgeGeneration'>;
+}
+
 /**
  * Non-blocking post-commit hygiene step executed outside the canonical Lexicon
- * transaction after a successful restore, replace, or reset. Never blocks or
- * rolls back canonical Lexicon recovery and never touches `termforge-staging-v1`.
+ * transaction AFTER recovery UI reporting completes. Acquires both the
+ * authoritative Lexicon repository and the Review Inbox store inside `try`,
+ * verifies against the live canonical Lexicon generation that
+ * `replacedLibraryGeneration` has been superseded, and deletes strictly rows
+ * tagged with `replacedLibraryGeneration` so concurrent-tab newer generations
+ * can never be deleted. Never blocks or rolls back canonical Lexicon recovery
+ * and never touches `termforge-staging-v1`.
  */
 export async function purgeStaleReviewInboxForGeneration(
-  activeLibraryGeneration: string,
-  store: Pick<ReviewInboxStorePort, 'purgeWrongGeneration'> = getBrowserReviewInboxStore(),
+  options: PurgeStaleReviewInboxOptions,
 ): Promise<void> {
   try {
-    const purgeResult = await store.purgeWrongGeneration(activeLibraryGeneration);
+    const replacedGen = options.replacedLibraryGeneration.trim();
+    const expectedActiveGen = options.expectedActiveGeneration.trim();
+    if (!replacedGen || !expectedActiveGen || replacedGen === expectedActiveGen) {
+      return;
+    }
+
+    const readAuthoritativeGeneration =
+      options.getAuthoritativeGeneration ??
+      (async () => (await getBrowserLibraryRepository().snapshot()).libraryGeneration);
+    const liveGeneration = await readAuthoritativeGeneration();
+    if (!liveGeneration || liveGeneration.trim() === replacedGen) {
+      return;
+    }
+
+    const store = (options.getStore ?? getBrowserReviewInboxStore)();
+    const purgeResult = await store.purgeGeneration(replacedGen);
     if (!purgeResult.ok) {
       console.warn(
         `[TermForge] Non-blocking Review Inbox generation purge returned ${purgeResult.errorCode}: ${purgeResult.errorMessage}`,
@@ -306,6 +332,8 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
     setRestoreNotice(null);
 
     try {
+      const priorLibraryGeneration =
+        currentRecoveryBackup?.libraryGeneration ?? snapshot.libraryGeneration;
       const repo = getBrowserLibraryRepository();
       const result = targetIsEmpty
         ? await restoreEmptyLibrary(repo, validatedRestore, approveRestore(validatedRestore))
@@ -324,7 +352,6 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
           );
 
       if (result.status === 'applied' || result.status === 'replay') {
-        await purgeStaleReviewInboxForGeneration(result.generation);
         setValidatedRestore(null);
         setCurrentRecoveryBackup(null);
         setCurrentBackupAcknowledged(false);
@@ -333,6 +360,10 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
         setRestoreNotice(
           { key: restoringIntoEmptyLibrary ? 'recovery.restored' : 'recovery.replaced', params: { revision: result.revision } },
         );
+        void purgeStaleReviewInboxForGeneration({
+          replacedLibraryGeneration: priorLibraryGeneration,
+          expectedActiveGeneration: result.generation,
+        });
       } else {
         setRestoreError(recoveryResultNotice(result));
       }
@@ -395,6 +426,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
     setRestoreError(null);
     setRestoreNotice(null);
     try {
+      const priorLibraryGeneration = currentRecoveryBackup.libraryGeneration;
       const result = await resetLibraryToEmpty(
         getBrowserLibraryRepository(),
         approveReplaceLibrary({
@@ -408,12 +440,15 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
         }),
       );
       if (result.status === 'applied' || result.status === 'replay') {
-        await purgeStaleReviewInboxForGeneration(result.generation);
         setCurrentRecoveryBackup(null);
         setCurrentBackupAcknowledged(false);
         setTypedRecoveryConfirmation('');
         await onRestored();
         setRestoreNotice({ key: 'recovery.reset', params: { revision: result.revision } });
+        void purgeStaleReviewInboxForGeneration({
+          replacedLibraryGeneration: priorLibraryGeneration,
+          expectedActiveGeneration: result.generation,
+        });
       } else {
         setRestoreError(recoveryResultNotice(result));
       }

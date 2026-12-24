@@ -69,6 +69,10 @@ export interface ReviewInboxStorePort {
     activeLibraryGeneration: string,
     nowIso?: string,
   ): Promise<ReviewInboxStoreResult<{ readonly removedCount: number }>>;
+  purgeGeneration(
+    staleLibraryGeneration: string,
+    nowIso?: string,
+  ): Promise<ReviewInboxStoreResult<{ readonly removedCount: number }>>;
   subscribe?(listener: ReviewInboxStoreSyncListener): () => void;
 }
 
@@ -437,6 +441,29 @@ export class InMemoryReviewInboxStore implements ReviewInboxStorePort {
     }
     for (const [key, row] of this.pending.entries()) {
       if (row.libraryGeneration !== activeLibraryGeneration) {
+        this.pending.delete(key);
+        removedCount += 1;
+      }
+    }
+    return { ok: true, data: { removedCount } };
+  }
+
+  public async purgeGeneration(
+    staleLibraryGeneration: string,
+  ): Promise<ReviewInboxStoreResult<{ readonly removedCount: number }>> {
+    const target = staleLibraryGeneration.trim();
+    if (target.length === 0) {
+      return { ok: true, data: { removedCount: 0 } };
+    }
+    let removedCount = 0;
+    for (const [key, row] of this.receipts.entries()) {
+      if (row.libraryGeneration === target) {
+        this.receipts.delete(key);
+        removedCount += 1;
+      }
+    }
+    for (const [key, row] of this.pending.entries()) {
+      if (row.libraryGeneration === target) {
         this.pending.delete(key);
         removedCount += 1;
       }
@@ -1037,6 +1064,41 @@ export class DexieReviewInboxStore implements ReviewInboxStorePort {
         errorCode: 'STORAGE_ERROR',
         errorMessage:
           error instanceof Error ? error.message : 'Failed to purge wrong-generation rows.',
+      };
+    }
+  }
+
+  public async purgeGeneration(
+    staleLibraryGeneration: string,
+  ): Promise<ReviewInboxStoreResult<{ readonly removedCount: number }>> {
+    const target = staleLibraryGeneration.trim();
+    if (target.length === 0) return { ok: true, data: { removedCount: 0 } };
+    const db = this.getDb();
+    if (!db) return { ok: true, data: { removedCount: 0 } };
+    try {
+      const removedCount = await db.transaction(
+        'rw',
+        db.receipts,
+        db.pendingEvaluations,
+        async () => {
+          const staleReceipts = await db.receipts
+            .filter((r) => r.libraryGeneration === target)
+            .primaryKeys();
+          const stalePending = await db.pendingEvaluations
+            .filter((p) => p.libraryGeneration === target)
+            .primaryKeys();
+          if (staleReceipts.length > 0) await db.receipts.bulkDelete(staleReceipts);
+          if (stalePending.length > 0) await db.pendingEvaluations.bulkDelete(stalePending);
+          return staleReceipts.length + stalePending.length;
+        },
+      );
+      return { ok: true, data: { removedCount } };
+    } catch (error) {
+      return {
+        ok: false,
+        errorCode: 'STORAGE_ERROR',
+        errorMessage:
+          error instanceof Error ? error.message : 'Failed to purge superseded generation rows.',
       };
     }
   }

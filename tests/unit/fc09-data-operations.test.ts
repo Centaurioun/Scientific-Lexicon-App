@@ -633,7 +633,22 @@ describe('FC-B09 §3: Workspace bundle capture authority, tamper rejection, and 
     ]);
     expect(bundle.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
 
+    // New bundle survives parse -> serialize -> reparse with identical SHA-256 digest
+    const validatedNew = await parseAndValidateWorkspaceBundle(
+      serializeWorkspaceBundleEnvelope(bundle),
+    );
+    expect(validatedNew.bundleDigest).toBe(bundle.bundleDigest);
+    expect(validatedNew.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
+    const reparsedNew = await parseAndValidateWorkspaceBundle(
+      serializeWorkspaceBundleEnvelope(validatedNew),
+    );
+    expect(reparsedNew.bundleDigest).toBe(bundle.bundleDigest);
+
     // Legacy v1 bundle omitting excludedOptionalPersistentStores remains valid with original SHA-256
+    // AND preserves its unsigned payload shape so parse -> serialize -> reparse succeeds without digest mismatch
     const legacyObj = JSON.parse(serializeWorkspaceBundleEnvelope(bundle)) as Record<string, unknown>;
     const legacyCoverage = legacyObj.coverage as Record<string, unknown>;
     delete legacyCoverage.excludedOptionalPersistentStores;
@@ -642,11 +657,15 @@ describe('FC-B09 §3: Workspace bundle capture authority, tamper rejection, and 
 
     const validatedLegacy = await parseAndValidateWorkspaceBundle(JSON.stringify(legacyObj));
     expect(validatedLegacy.bundleDigest).toBe(legacyObj.bundleDigest);
-    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toEqual([
-      'termforge-staging-v1',
-      'termforge-review-inbox-v1',
-    ]);
+    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toBeUndefined();
+    expect('excludedOptionalPersistentStores' in validatedLegacy.coverage).toBe(false);
     expect(validatedLegacy.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
+
+    const reparsedLegacy = await parseAndValidateWorkspaceBundle(
+      serializeWorkspaceBundleEnvelope(validatedLegacy),
+    );
+    expect(reparsedLegacy.bundleDigest).toBe(legacyObj.bundleDigest);
+    expect(reparsedLegacy.coverage.excludedOptionalPersistentStores).toBeUndefined();
 
     // Tampered excludedOptionalPersistentStores (even with recomputed outer digest) is rejected
     const tamperedCases: unknown[] = [

@@ -39,7 +39,7 @@ export interface WorkspaceBundleEnvelopeV1 {
       'temporary-document-session',
       'ai-review-drafts',
     ];
-    readonly excludedOptionalPersistentStores: readonly [
+    readonly excludedOptionalPersistentStores?: readonly [
       'termforge-staging-v1',
       'termforge-review-inbox-v1',
     ];
@@ -393,7 +393,9 @@ export async function parseAndValidateWorkspaceBundle(
   ) {
     throw new Error('Workspace bundle coverage manifest is malformed or incomplete.');
   }
-  if (coverage.excludedOptionalPersistentStores !== undefined) {
+  const hasExcludedOptionalPersistentStores =
+    coverage.excludedOptionalPersistentStores !== undefined;
+  if (hasExcludedOptionalPersistentStores) {
     if (
       !Array.isArray(coverage.excludedOptionalPersistentStores) ||
       coverage.excludedOptionalPersistentStores.length !== 2 ||
@@ -458,7 +460,9 @@ export async function parseAndValidateWorkspaceBundle(
       phrasebankIncluded: validatedPhrasebank !== null,
       phrasebankDigest: validatedPhrasebank ? validatedPhrasebank.digest : null,
       excludedSessionOnlyData: ['temporary-document-session', 'ai-review-drafts'],
-      excludedOptionalPersistentStores: EXCLUDED_OPTIONAL_PERSISTENT_STORES,
+      ...(hasExcludedOptionalPersistentStores
+        ? { excludedOptionalPersistentStores: EXCLUDED_OPTIONAL_PERSISTENT_STORES }
+        : {}),
     },
     restorePolicy: {
       combinedCrossStoreDestructiveRestoreEnabled: false,

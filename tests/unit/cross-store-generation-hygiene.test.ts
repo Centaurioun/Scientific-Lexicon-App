@@ -183,44 +183,213 @@ describe('Cross-store Review Inbox generation hygiene', () => {
     }
   });
 
-  it('DexieReviewInboxStore.purgeWrongGeneration returns ok with 0 removed when IndexedDB is unavailable', async () => {
+  it('DexieReviewInboxStore.purgeGeneration returns ok with 0 removed when IndexedDB is unavailable', async () => {
     const dexieStore = new DexieReviewInboxStore('termforge-review-inbox-unavailable-test');
-    const result = await dexieStore.purgeWrongGeneration('gen-new');
+    const result = await dexieStore.purgeGeneration('gen-old');
     expect(result).toEqual({ ok: true, data: { removedCount: 0 } });
   });
 
-  it('purgeStaleReviewInboxForGeneration stays non-blocking when store returns STORAGE_ERROR or throws', async () => {
+  it('purgeStaleReviewInboxForGeneration fences against concurrent-tab newer generations (gen-A -> gen-B -> gen-C)', async () => {
+    const store = new InMemoryReviewInboxStore(NOW);
+    const modeRes = await store.setPersistenceMode({
+      mode: 'receipts-and-pending-proposals',
+      nowIso: NOW,
+    });
+    expect(modeRes.ok).toBe(true);
+    if (!modeRes.ok) return;
+
+    // Seed gen-A rows (created before Tab 1 restore)
+    const writeGenA = await store.writeReceiptsAndProposals({
+      expectedEpoch: modeRes.data.storeEpoch,
+      receipts: [makeReceipt('gen-A', 1)],
+      pendingSavedEvaluations: [makeSavedEvaluation('gen-A', 1)],
+      nowIso: NOW,
+    });
+    expect(writeGenA.ok).toBe(true);
+
+    // Tab 1 commits gen-A -> gen-B, but before Tab 1's cleanup runs,
+    // Tab 2 commits gen-B -> gen-C and writes new gen-C Review Inbox records.
+    const writeGenC = await store.writeReceiptsAndProposals({
+      expectedEpoch: modeRes.data.storeEpoch,
+      receipts: [makeReceipt('gen-C', 1)],
+      pendingSavedEvaluations: [makeSavedEvaluation('gen-C', 1)],
+      nowIso: NOW,
+    });
+    expect(writeGenC.ok).toBe(true);
+    expect(store.getRawRowCounts()).toEqual({ receipts: 2, pending: 2 });
+
+    // Tab 1's delayed cleanup runs with replaced='gen-A', expectedActive='gen-B',
+    // while authoritative live generation is already 'gen-C'.
+    await purgeStaleReviewInboxForGeneration({
+      replacedLibraryGeneration: 'gen-A',
+      expectedActiveGeneration: 'gen-B',
+      getAuthoritativeGeneration: async () => 'gen-C',
+      getStore: () => store,
+    });
+
+    // Only gen-A rows are deleted; newer gen-C rows are 100% preserved!
+    expect(store.getRawRowCounts()).toEqual({ receipts: 1, pending: 1 });
+    const readGenC = await store.read({ activeLibraryGeneration: 'gen-C', nowIso: NOW });
+    expect(readGenC.ok).toBe(true);
+    if (readGenC.ok) {
+      expect(readGenC.data.receipts).toHaveLength(1);
+      expect(readGenC.data.receipts[0]?.libraryGeneration).toBe('gen-C');
+      expect(readGenC.data.pendingEvaluations).toHaveLength(1);
+      expect(readGenC.data.pendingEvaluations[0]?.libraryGeneration).toBe('gen-C');
+    }
+  });
+
+  it('purgeStaleReviewInboxForGeneration aborts without deleting when live generation still matches replaced generation or authority read fails', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const store = new InMemoryReviewInboxStore(NOW);
+    const modeRes = await store.setPersistenceMode({
+      mode: 'receipts-and-pending-proposals',
+      nowIso: NOW,
+    });
+    expect(modeRes.ok).toBe(true);
+    if (!modeRes.ok) return;
+
+    await store.writeReceiptsAndProposals({
+      expectedEpoch: modeRes.data.storeEpoch,
+      receipts: [makeReceipt('gen-A', 1)],
+      pendingSavedEvaluations: [makeSavedEvaluation('gen-A', 1)],
+      nowIso: NOW,
+    });
+
+    // 1. Live generation is STILL gen-A -> must NOT delete gen-A rows
+    await purgeStaleReviewInboxForGeneration({
+      replacedLibraryGeneration: 'gen-A',
+      expectedActiveGeneration: 'gen-B',
+      getAuthoritativeGeneration: async () => 'gen-A',
+      getStore: () => store,
+    });
+    expect(store.getRawRowCounts()).toEqual({ receipts: 1, pending: 1 });
+
+    // 2. Authoritative generation reader returns null -> must NOT delete
+    await purgeStaleReviewInboxForGeneration({
+      replacedLibraryGeneration: 'gen-A',
+      expectedActiveGeneration: 'gen-B',
+      getAuthoritativeGeneration: async () => null,
+      getStore: () => store,
+    });
+    expect(store.getRawRowCounts()).toEqual({ receipts: 1, pending: 1 });
+
+    // 3. Authoritative generation reader throws -> caught as warning, must NOT delete
+    await expect(
+      purgeStaleReviewInboxForGeneration({
+        replacedLibraryGeneration: 'gen-A',
+        expectedActiveGeneration: 'gen-B',
+        getAuthoritativeGeneration: async () => {
+          throw new Error('Lexicon IDB unavailable');
+        },
+        getStore: () => store,
+      }),
+    ).resolves.toBeUndefined();
+    expect(store.getRawRowCounts()).toEqual({ receipts: 1, pending: 1 });
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+
+    warnSpy.mockRestore();
+  });
+
+  it('purgeStaleReviewInboxForGeneration handles store acquisition throws, STORAGE_ERROR, stalls, and crash/retry idempotency without blocking recovery', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onRestored = vi.fn(async () => {});
 
-    const failingStore: Pick<ReviewInboxStorePort, 'purgeWrongGeneration'> = {
-      purgeWrongGeneration: vi.fn(async () => ({
-        ok: false as const,
-        errorCode: 'STORAGE_ERROR' as const,
-        errorMessage: 'Simulated IndexedDB write failure',
-      })),
-    };
-
+    // 1. Store acquisition itself throws -> caught inside helper try block
     await expect(
-      purgeStaleReviewInboxForGeneration('gen-after-restore', failingStore),
+      purgeStaleReviewInboxForGeneration({
+        replacedLibraryGeneration: 'gen-old',
+        expectedActiveGeneration: 'gen-new',
+        getAuthoritativeGeneration: async () => 'gen-new',
+        getStore: () => {
+          throw new Error('IndexedDB factory blocked');
+        },
+      }),
     ).resolves.toBeUndefined();
-    await onRestored();
+    expect(warnSpy).toHaveBeenCalledTimes(1);
 
-    expect(failingStore.purgeWrongGeneration).toHaveBeenCalledWith('gen-after-restore');
-    expect(onRestored).toHaveBeenCalledTimes(1);
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('STORAGE_ERROR'),
-    );
+    // 2. First attempt returns STORAGE_ERROR, then retry succeeds idempotently
+    const backingStore = new InMemoryReviewInboxStore(NOW);
+    const modeRes = await backingStore.setPersistenceMode({
+      mode: 'receipts-and-pending-proposals',
+      nowIso: NOW,
+    });
+    expect(modeRes.ok).toBe(true);
+    if (!modeRes.ok) return;
+    await backingStore.writeReceiptsAndProposals({
+      expectedEpoch: modeRes.data.storeEpoch,
+      receipts: [makeReceipt('gen-old', 1)],
+      pendingSavedEvaluations: [makeSavedEvaluation('gen-old', 1)],
+      nowIso: NOW,
+    });
 
-    const throwingStore: Pick<ReviewInboxStorePort, 'purgeWrongGeneration'> = {
-      purgeWrongGeneration: vi.fn(async () => {
-        throw new Error('Unexpected IDB close');
+    let failOnce = true;
+    const flakyStore: Pick<ReviewInboxStorePort, 'purgeGeneration'> = {
+      purgeGeneration: vi.fn(async (gen: string) => {
+        if (failOnce) {
+          failOnce = false;
+          return {
+            ok: false as const,
+            errorCode: 'STORAGE_ERROR' as const,
+            errorMessage: 'Simulated transient IDB failure',
+          };
+        }
+        return backingStore.purgeGeneration(gen);
       }),
     };
+
+    // First attempt fails gracefully and does not block onRestored
     await expect(
-      purgeStaleReviewInboxForGeneration('gen-after-reset', throwingStore),
+      purgeStaleReviewInboxForGeneration({
+        replacedLibraryGeneration: 'gen-old',
+        expectedActiveGeneration: 'gen-new',
+        getAuthoritativeGeneration: async () => 'gen-new',
+        getStore: () => flakyStore,
+      }),
     ).resolves.toBeUndefined();
-    expect(warnSpy).toHaveBeenCalledTimes(2);
+    await onRestored();
+    expect(onRestored).toHaveBeenCalledTimes(1);
+    expect(backingStore.getRawRowCounts()).toEqual({ receipts: 1, pending: 1 });
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('STORAGE_ERROR'));
+
+    // Retry succeeds and deletes stale rows
+    await purgeStaleReviewInboxForGeneration({
+      replacedLibraryGeneration: 'gen-old',
+      expectedActiveGeneration: 'gen-new',
+      getAuthoritativeGeneration: async () => 'gen-new',
+      getStore: () => flakyStore,
+    });
+    expect(backingStore.getRawRowCounts()).toEqual({ receipts: 0, pending: 0 });
+
+    // Second retry is an idempotent no-op
+    const idempotentRes = await backingStore.purgeGeneration('gen-old');
+    expect(idempotentRes).toEqual({ ok: true, data: { removedCount: 0 } });
+
+    // 3. Stalled purge promise does not block caller when fired non-blockingly
+    let releaseStall!: () => void;
+    const stalledStore: Pick<ReviewInboxStorePort, 'purgeGeneration'> = {
+      purgeGeneration: vi.fn(
+        () =>
+          new Promise<{ ok: true; data: { readonly removedCount: number } }>((resolve) => {
+            releaseStall = () => resolve({ ok: true, data: { removedCount: 0 } });
+          }),
+      ),
+    };
+    const cleanupPromise = purgeStaleReviewInboxForGeneration({
+      replacedLibraryGeneration: 'gen-old',
+      expectedActiveGeneration: 'gen-new',
+      getAuthoritativeGeneration: async () => 'gen-new',
+      getStore: () => stalledStore,
+    });
+    // Caller proceeds immediately without awaiting cleanupPromise
+    let recoveryReported = false;
+    recoveryReported = true;
+    expect(recoveryReported).toBe(true);
+    // Flush microtasks so stalledStore.purgeGeneration is entered, then release
+    await Promise.resolve();
+    await Promise.resolve();
+    releaseStall();
+    await expect(cleanupPromise).resolves.toBeUndefined();
 
     warnSpy.mockRestore();
   });

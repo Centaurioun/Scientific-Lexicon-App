@@ -119,6 +119,13 @@ test.describe('Cross-store Review Inbox generation hygiene on Lexicon recovery',
     });
 
     // 4. Assert zero generation-A rows remain in termforge-review-inbox-v1 IndexedDB
+    // (poll because post-commit cleanup is non-blocking and fires after recovery status renders)
+    await expect
+      .poll(async () => (await inspectReviewInboxIdb(page)).receiptsCount, { timeout: 10000 })
+      .toBe(0);
+    await expect
+      .poll(async () => (await inspectReviewInboxIdb(page)).pendingCount, { timeout: 10000 })
+      .toBe(0);
     const afterResetIdb = await inspectReviewInboxIdb(page);
     expect(afterResetIdb.receiptsCount).toBe(0);
     expect(afterResetIdb.pendingCount).toBe(0);
