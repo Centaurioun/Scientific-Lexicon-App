@@ -186,12 +186,24 @@ describe('D9: Improved terminology lookup modes and homonym navigation', () => {
     expect(nfdQueryMatches.map((e) => e.id)).toEqual(nfcLowerMatches.map((e) => e.id));
     expect(nfdQueryMatches).toHaveLength(4);
 
-    // Exact mode equates NFC and NFD canonical equivalents without folding case
-    const exactNfd = lookupExpressions(snapshot, {
-      query: 'I\u0307nsülin',
+    // Exact/prefix/substring modes preserve strict raw UTF-16 literal identity without NFC rewriting
+    const exactNfc = lookupExpressions(snapshot, {
+      query: 'İnsülin',
       mode: 'exact',
     });
-    expect(exactNfd).toHaveLength(4);
+    expect(exactNfc.map((e) => e.id).sort()).toEqual([
+      'e-ins-shared',
+      'e-ins-tr',
+      'e-ins-undet',
+    ]);
+    const exactNfdStored = lookupExpressions(snapshot, {
+      query: nfdStored,
+      mode: 'exact',
+    });
+    expect(exactNfdStored.map((e) => e.id)).toEqual(['e-ins-nfd']);
+    expect(
+      lookupExpressions(snapshot, { query: 'I\u0307nsülin', mode: 'exact' }),
+    ).toEqual([]);
     expect(
       lookupExpressions(snapshot, { query: 'insülin', mode: 'exact' }),
     ).toEqual([]);

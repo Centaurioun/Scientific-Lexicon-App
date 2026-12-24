@@ -105,6 +105,24 @@ export function resolveCollectionLanguage(languages: readonly LanguageUse[]): st
   return 'undetermined';
 }
 
+/**
+ * Preserves deduplicated, deterministically ordered per-surface language provenance
+ * labels (e.g. `['en', 'tr']` when the same surface appears under both languages)
+ * instead of collapsing multi-source surfaces solely to `'mixed'`.
+ */
+export function resolveSurfaceLanguageSet(
+  languages: readonly LanguageUse[],
+): readonly string[] {
+  if (languages.length === 0) return ['undetermined'];
+  const labels = new Set<string>();
+  for (const lang of languages) {
+    labels.add(resolveLanguageUseLabel(lang));
+  }
+  return Array.from(labels).sort(compareCodeUnits);
+}
+
+export type SurfaceLanguageSpec = string | readonly string[] | undefined;
+
 interface PartitionBucket {
   readonly scope: EmbeddingIndexScopeKey;
   readonly records: Map<string, ValidatedEmbeddingRecord>;
@@ -382,6 +400,8 @@ export interface RetrievalCandidateRecord {
   readonly language: string;
   readonly primarySurfaceLanguage?: string;
   readonly aliasLanguages?: readonly string[];
+  readonly primarySurfaceLanguages?: readonly string[];
+  readonly aliasLanguageSets?: readonly (readonly string[])[];
   readonly domainContext: string;
   readonly definitionText: string;
   readonly lifecycleStatus: 'active' | 'archived' | 'deprecated' | 'merged';
@@ -458,6 +478,8 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
         language: expressionLanguage,
         primarySurfaceLanguage: expressionLanguage,
         aliasLanguages: [],
+        primarySurfaceLanguages: [expressionLanguage],
+        aliasLanguageSets: [],
         domainContext,
         definitionText,
         lifecycleStatus: isActive ? 'active' : 'archived',
@@ -504,9 +526,16 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
     const primarySurfaceLanguage = primaryLangSources
       ? resolveCollectionLanguage(primaryLangSources)
       : 'undetermined';
+    const primarySurfaceLanguages = primaryLangSources
+      ? resolveSurfaceLanguageSet(primaryLangSources)
+      : ['undetermined'];
     const aliasLanguages = aliases.map((alias) => {
       const langs = surfaceLangSources.get(alias);
       return langs ? resolveCollectionLanguage(langs) : 'undetermined';
+    });
+    const aliasLanguageSets = aliases.map((alias) => {
+      const langs = surfaceLangSources.get(alias);
+      return langs ? resolveSurfaceLanguageSet(langs) : ['undetermined'];
     });
 
     const langSources: LanguageUse[] = [
@@ -533,6 +562,8 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
       language,
       primarySurfaceLanguage,
       aliasLanguages,
+      primarySurfaceLanguages,
+      aliasLanguageSets,
       domainContext,
       definitionText,
       lifecycleStatus: isArchived ? 'archived' : 'active',
@@ -603,9 +634,16 @@ export function buildRetrievalCandidatesFromPhrasebank(
     const primarySurfaceLanguage = primaryLangSources
       ? resolveCollectionLanguage(primaryLangSources)
       : 'undetermined';
+    const primarySurfaceLanguages = primaryLangSources
+      ? resolveSurfaceLanguageSet(primaryLangSources)
+      : ['undetermined'];
     const aliasLanguages = aliases.map((alias) => {
       const langs = surfaceLangSources.get(alias);
       return langs ? resolveCollectionLanguage(langs) : 'undetermined';
+    });
+    const aliasLanguageSets = aliases.map((alias) => {
+      const langs = surfaceLangSources.get(alias);
+      return langs ? resolveSurfaceLanguageSet(langs) : ['undetermined'];
     });
     const language = resolveCollectionLanguage(variants.map((v) => v.language));
     const domainContext = `${phrase.section} · ${phrase.rhetoricalFunction} · ${phrase.register}`;
@@ -628,6 +666,8 @@ export function buildRetrievalCandidatesFromPhrasebank(
       language,
       primarySurfaceLanguage,
       aliasLanguages,
+      primarySurfaceLanguages,
+      aliasLanguageSets,
       domainContext,
       definitionText,
       lifecycleStatus: phrase.archived ? 'archived' : 'active',
@@ -662,6 +702,8 @@ export function buildRetrievalCandidatesFromPhrasebank(
         language: ruleLanguage,
         primarySurfaceLanguage: ruleLanguage,
         aliasLanguages: aliases.map(() => ruleLanguage),
+        primarySurfaceLanguages: [ruleLanguage],
+        aliasLanguageSets: aliases.map(() => [ruleLanguage]),
         domainContext: `${rule.scopeSection} · ${rule.kind}`,
         definitionText: rule.rationale,
         lifecycleStatus: rule.active ? 'active' : 'archived',
@@ -845,27 +887,80 @@ export async function buildStructuredEmbeddingInputsFromCandidates(
   return out;
 }
 
-const TURKISH_CHAR_RE = /[İıĞğŞşÜüÖöÇç]/;
+type AdvisoryFoldingMode = 'non-tr' | 'tr';
 
-function foldScientificCaseForAdvisory(text: string, languageHint: string): string {
-  const nfc = text.normalize('NFC');
-  if (languageHint === 'tr') {
-    return turkishComparisonKey(nfc);
+/**
+ * Resolves the exact advisory folding modes for a surface language spec.
+ * - Single `'tr'` provenance -> `['tr']` only (preserves Turkish `I`/`ı`/`İ`/`i` precision).
+ * - Single non-Turkish provenance (`'en'`, `'en-US'`, `'en-GB'`, `'shared'`, `'undetermined'`)
+ *   -> `['non-tr']` only (never corrupts English ASCII `I` into dotless `ı`).
+ * - Multi-language provenance sets (e.g. `['en', 'tr']`) or explicit `'mixed'` fallback
+ *   -> `['non-tr', 'tr']`, evaluated symmetrically with the SAME mode applied to both
+ *   query and surface (never inferring language independently from characters on one side).
+ */
+function resolveAdvisoryFoldingModes(
+  spec: SurfaceLanguageSpec,
+  fallbackLanguage: string = 'undetermined',
+): readonly AdvisoryFoldingMode[] {
+  const tags: readonly string[] =
+    Array.isArray(spec) && spec.length > 0
+      ? spec
+      : typeof spec === 'string' && spec.length > 0
+        ? [spec]
+        : [fallbackLanguage];
+
+  let hasTr = false;
+  let hasNonTr = false;
+  for (const tag of tags) {
+    if (tag === 'tr') {
+      hasTr = true;
+    } else if (
+      tag === 'en' ||
+      tag === 'en-US' ||
+      tag === 'en-GB' ||
+      tag === 'shared' ||
+      tag === 'undetermined'
+    ) {
+      hasNonTr = true;
+    } else {
+      // Explicit symmetric ambiguity policy for `'mixed'` or unrecognized language hints:
+      // evaluate both folding modes symmetrically on (query, surface).
+      hasNonTr = true;
+      hasTr = true;
+    }
   }
-  if (
-    languageHint === 'en' ||
-    languageHint === 'en-US' ||
-    languageHint === 'en-GB' ||
-    languageHint === 'shared' ||
-    languageHint === 'undetermined'
-  ) {
-    return foldTurkishSafeCase(nfc);
-  }
-  // Fallback for `'mixed'` (e.g. custom candidates without per-surface language tags or
-  // mixed-language context fields): apply Turkish folding only when Turkish characters are present.
-  return TURKISH_CHAR_RE.test(nfc)
-    ? turkishComparisonKey(nfc)
-    : foldTurkishSafeCase(nfc);
+
+  if (hasNonTr && hasTr) return ['non-tr', 'tr'];
+  if (hasTr) return ['tr'];
+  return ['non-tr'];
+}
+
+function foldByAdvisoryMode(text: string, mode: AdvisoryFoldingMode): string {
+  return mode === 'tr' ? turkishComparisonKey(text) : foldTurkishSafeCase(text);
+}
+
+/**
+ * Resolves a candidate's per-surface language specs in strict 1:1 alignment
+ * with `[cand.primarySurface, ...cand.aliases]`, preferring preserved provenance
+ * sets (`primarySurfaceLanguages` / `aliasLanguageSets`) over collapsed strings
+ * (`primarySurfaceLanguage` / `aliasLanguages`) and falling back to `cand.language`.
+ */
+export function resolveCandidateSurfaceLanguageSpecs(
+  cand: RetrievalCandidateRecord,
+): readonly SurfaceLanguageSpec[] {
+  const primarySpec: SurfaceLanguageSpec =
+    cand.primarySurfaceLanguages && cand.primarySurfaceLanguages.length > 0
+      ? cand.primarySurfaceLanguages
+      : (cand.primarySurfaceLanguage ?? cand.language);
+
+  return [
+    primarySpec,
+    ...cand.aliases.map((_, idx): SurfaceLanguageSpec => {
+      const set = cand.aliasLanguageSets?.[idx];
+      if (set && set.length > 0) return set;
+      return cand.aliasLanguages?.[idx] ?? cand.language;
+    }),
+  ];
 }
 
 export type ExactMatchTier =
@@ -893,17 +988,20 @@ export interface ExactMatchEvaluation {
 }
 
 /**
- * Evaluates scientific exact-match hierarchy strictly preserving case/symbols:
- * `p53` vs `P53` -> `'case-insensitive-scientific'` (never `'exact-case-unicode'`)
- * `CD4+` vs `CD4++` -> `'exact-prefix'` (never `'exact-case-unicode'`)
+ * Evaluates scientific exact-match hierarchy strictly preserving raw UTF-16 case/symbols:
+ * - `'exact-case-unicode'`, `'exact-prefix'`, `'exact-substring'` compare raw trimmed UTF-16
+ *   strings without NFC rewriting (`p53` !== `P53`, `CD4+` !== `CD4++`, NFD !== NFC raw).
+ * - `'case-insensitive-scientific'` and `'case-insensitive-substring'` use NFC-first
+ *   per-surface language-aware folding applied symmetrically to query and surface.
+ * - `matchedSurface` always preserves the original unmutated `rawSurface`.
  */
 export function evaluateExactMatchTier(
   query: string,
   surfaces: readonly string[],
-  languageHint: string = 'undetermined',
-  surfaceLanguages?: readonly (string | undefined)[],
+  languageHint: SurfaceLanguageSpec = 'undetermined',
+  surfaceLanguages?: readonly SurfaceLanguageSpec[],
 ): ExactMatchEvaluation {
-  const trimmedQuery = query.trim().normalize('NFC');
+  const trimmedQuery = query.trim();
   if (!trimmedQuery || surfaces.length === 0) {
     return {
       tier: 'none',
@@ -916,27 +1014,43 @@ export function evaluateExactMatchTier(
   let bestTier: ExactMatchTier = 'none';
   let bestPriority = 0;
   let bestSurface: string | null = null;
+  const fallbackLanguage = typeof languageHint === 'string' ? languageHint : 'undetermined';
 
   for (let i = 0; i < surfaces.length; i++) {
     const rawSurface = surfaces[i]!;
-    const candidate = rawSurface.trim().normalize('NFC');
+    const candidate = rawSurface.trim();
     if (!candidate) continue;
 
-    const surfaceLang = surfaceLanguages?.[i] ?? languageHint;
-    const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, surfaceLang);
-    const foldedCandidate = foldScientificCaseForAdvisory(candidate, surfaceLang);
+    const surfaceSpec = surfaceLanguages?.[i] ?? languageHint;
+    const modes = resolveAdvisoryFoldingModes(surfaceSpec, fallbackLanguage);
 
     let tier: ExactMatchTier = 'none';
     if (candidate === trimmedQuery) {
       tier = 'exact-case-unicode';
-    } else if (foldedCandidate === foldedQuery) {
-      tier = 'case-insensitive-scientific';
-    } else if (candidate.startsWith(trimmedQuery)) {
-      tier = 'exact-prefix';
-    } else if (candidate.includes(trimmedQuery)) {
-      tier = 'exact-substring';
-    } else if (foldedCandidate.includes(foldedQuery)) {
-      tier = 'case-insensitive-substring';
+    } else {
+      let foldedExactMatch = false;
+      let foldedSubstringMatch = false;
+      for (const mode of modes) {
+        const foldedQuery = foldByAdvisoryMode(trimmedQuery, mode);
+        const foldedCandidate = foldByAdvisoryMode(candidate, mode);
+        if (foldedCandidate === foldedQuery) {
+          foldedExactMatch = true;
+          break;
+        }
+        if (foldedCandidate.includes(foldedQuery)) {
+          foldedSubstringMatch = true;
+        }
+      }
+
+      if (foldedExactMatch) {
+        tier = 'case-insensitive-scientific';
+      } else if (candidate.startsWith(trimmedQuery)) {
+        tier = 'exact-prefix';
+      } else if (candidate.includes(trimmedQuery)) {
+        tier = 'exact-substring';
+      } else if (foldedSubstringMatch) {
+        tier = 'case-insensitive-substring';
+      }
     }
 
     const priority = EXACT_TIER_PRIORITY[tier];
@@ -956,14 +1070,14 @@ export function evaluateExactMatchTier(
   };
 }
 
-function normalizeForTrigrams(surface: string, languageHint: string): string {
+function normalizeForTrigrams(surface: string, mode: AdvisoryFoldingMode): string {
   const trimmed = surface.trim().replace(/\s+/g, ' ');
   if (!trimmed) return '';
-  return foldScientificCaseForAdvisory(trimmed, languageHint);
+  return foldByAdvisoryMode(trimmed, mode);
 }
 
-function buildCharTrigrams(text: string, languageHint: string): Set<string> {
-  const padded = `  ${normalizeForTrigrams(text, languageHint)}  `;
+function buildCharTrigramsFromNormalized(normalized: string): Set<string> {
+  const padded = `  ${normalized}  `;
   const grams = new Set<string>();
   for (let i = 0; i <= padded.length - 3; i++) {
     grams.add(padded.slice(i, i + 3));
@@ -974,23 +1088,33 @@ function buildCharTrigrams(text: string, languageHint: string): Set<string> {
 export function computeDeterministicLexicalSimilarity(
   a: string,
   b: string,
-  languageHint: string = 'undetermined',
+  languageHint: SurfaceLanguageSpec = 'undetermined',
 ): number {
-  const normA = normalizeForTrigrams(a, languageHint);
-  const normB = normalizeForTrigrams(b, languageHint);
-  if (!normA || !normB) return 0;
-  if (normA === normB) return 1;
+  const modes = resolveAdvisoryFoldingModes(languageHint);
+  let bestScore = 0;
 
-  const gramsA = buildCharTrigrams(normA, languageHint);
-  const gramsB = buildCharTrigrams(normB, languageHint);
-  if (gramsA.size === 0 || gramsB.size === 0) return 0;
+  for (const mode of modes) {
+    const normA = normalizeForTrigrams(a, mode);
+    const normB = normalizeForTrigrams(b, mode);
+    if (!normA || !normB) continue;
+    if (normA === normB) return 1;
 
-  let intersection = 0;
-  for (const g of gramsA) {
-    if (gramsB.has(g)) intersection++;
+    const gramsA = buildCharTrigramsFromNormalized(normA);
+    const gramsB = buildCharTrigramsFromNormalized(normB);
+    if (gramsA.size === 0 || gramsB.size === 0) continue;
+
+    let intersection = 0;
+    for (const g of gramsA) {
+      if (gramsB.has(g)) intersection++;
+    }
+    const union = gramsA.size + gramsB.size - intersection;
+    const score = union > 0 ? intersection / union : 0;
+    if (score > bestScore) {
+      bestScore = score;
+    }
   }
-  const union = gramsA.size + gramsB.size - intersection;
-  return union > 0 ? intersection / union : 0;
+
+  return bestScore;
 }
 
 export type DenseVectorOmissionReason =
@@ -1305,10 +1429,7 @@ export function retrieveHybridMatches(
 
   for (const cand of eligible) {
     const surfaces = [cand.primarySurface, ...cand.aliases];
-    const surfaceLanguages = [
-      cand.primarySurfaceLanguage ?? cand.language,
-      ...cand.aliases.map((_, idx) => cand.aliasLanguages?.[idx] ?? cand.language),
-    ];
+    const surfaceLanguages = resolveCandidateSurfaceLanguageSpecs(cand);
     const exact = evaluateExactMatchTier(
       trimmedQuery,
       surfaces,
@@ -1342,14 +1463,17 @@ export function retrieveHybridMatches(
     }
 
     if (includeContextLexicalFields) {
-      const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, cand.language);
+      const contextModes = resolveAdvisoryFoldingModes(cand.language);
       const domainTrimmed = cand.domainContext.trim();
-      if (domainTrimmed.length > 0 && foldedQuery.length > 0) {
-        const foldedDomain = foldScientificCaseForAdvisory(domainTrimmed, cand.language);
+      if (domainTrimmed.length > 0 && trimmedQuery.length > 0) {
+        const domainIncludes = contextModes.some((mode) => {
+          const fq = foldByAdvisoryMode(trimmedQuery, mode);
+          return fq.length > 0 && foldByAdvisoryMode(domainTrimmed, mode).includes(fq);
+        });
         const rawDomainScore =
           computeDeterministicLexicalSimilarity(trimmedQuery, domainTrimmed, cand.language) *
           0.85;
-        const domainScore = foldedDomain.includes(foldedQuery)
+        const domainScore = domainIncludes
           ? Math.max(rawDomainScore, 0.62)
           : rawDomainScore;
         if (domainScore > bestLexScore) {
@@ -1362,12 +1486,15 @@ export function retrieveHybridMatches(
       }
 
       const defTrimmed = cand.definitionText.trim();
-      if (defTrimmed.length > 0 && foldedQuery.length > 0) {
-        const foldedDef = foldScientificCaseForAdvisory(defTrimmed, cand.language);
+      if (defTrimmed.length > 0 && trimmedQuery.length > 0) {
+        const defIncludes = contextModes.some((mode) => {
+          const fq = foldByAdvisoryMode(trimmedQuery, mode);
+          return fq.length > 0 && foldByAdvisoryMode(defTrimmed, mode).includes(fq);
+        });
         const rawDefScore =
           computeDeterministicLexicalSimilarity(trimmedQuery, defTrimmed, cand.language) *
           0.8;
-        const defScore = foldedDef.includes(foldedQuery)
+        const defScore = defIncludes
           ? Math.max(rawDefScore, 0.55)
           : rawDefScore;
         if (defScore > bestLexScore) {

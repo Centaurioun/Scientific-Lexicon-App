@@ -55,20 +55,18 @@ export function findExpressions(
 
 function matchesQueryByMode(expr: Expression, query: string, mode: LookupMode): boolean {
   if (query.length === 0) return true;
-  const nfcText = expr.text.normalize('NFC');
-  const nfcQuery = query.normalize('NFC');
   switch (mode) {
     case 'substring':
-      return nfcText.includes(nfcQuery);
+      return expr.text.includes(query);
     case 'exact':
-      return nfcText === nfcQuery;
+      return expr.text === query;
     case 'prefix':
-      return nfcText.startsWith(nfcQuery);
+      return expr.text.startsWith(query);
     case 'case-insensitive-view': {
       if (expr.language.kind === 'language' && expr.language.tag === 'tr') {
-        return turkishComparisonKey(nfcText).includes(turkishComparisonKey(nfcQuery));
+        return turkishComparisonKey(expr.text).includes(turkishComparisonKey(query));
       }
-      return foldTurkishSafeCase(nfcText).includes(foldTurkishSafeCase(nfcQuery));
+      return foldTurkishSafeCase(expr.text).includes(foldTurkishSafeCase(query));
     }
   }
 }
