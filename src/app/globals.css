@@ -27,7 +27,7 @@
   --surface: var(--d-surface);
   --surface-subtle: #edf1eb;
   --line: var(--d-border);
-  --line-strong: #b6c5b8;
+  --line-strong: #6b7f73;
   --accent: var(--d-primary);
   --accent-hover: #194d3a;
   --accent-soft: var(--d-primary-soft);
@@ -68,11 +68,14 @@ body {
 
 a {
   color: var(--accent);
-  text-decoration: none;
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  text-decoration-thickness: 1.5px;
 }
 
-a:hover {
-  text-decoration: underline;
+a:where(:hover, :focus-visible) {
+  color: var(--accent-hover);
+  text-decoration-thickness: 2px;
 }
 
 :focus-visible {
@@ -91,6 +94,7 @@ a:hover {
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
   border: 0;
+  text-decoration: none;
 }
 
 .skip-to-main-link:focus,
@@ -154,6 +158,7 @@ a:hover {
   letter-spacing: -0.03em;
   color: var(--ink);
   white-space: nowrap;
+  text-decoration: none;
 }
 
 .brand-mark:hover {
@@ -187,6 +192,7 @@ a:hover {
   color: var(--muted);
   border: 1px solid transparent;
   white-space: nowrap;
+  text-decoration: none;
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
@@ -493,6 +499,7 @@ h3 {
   font-weight: 600;
   cursor: pointer;
   line-height: 1.25;
+  text-decoration: none;
   transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 
@@ -531,7 +538,7 @@ h3 {
 
 .btn-subtle {
   background: var(--surface-subtle);
-  border-color: var(--line);
+  border-color: var(--line-strong);
 }
 
 .btn-sm {
@@ -544,7 +551,7 @@ h3 {
   display: inline-flex;
   flex-wrap: wrap;
   max-width: 100%;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   padding: 0.15rem;
@@ -1245,7 +1252,7 @@ footer {
   justify-content: center;
   width: 1.65rem;
   height: 1.65rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--paper);
   color: var(--muted);
@@ -1280,7 +1287,7 @@ footer {
   align-items: center;
   gap: 0.35rem;
   padding: 0.25rem 0.55rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--ink-secondary);
@@ -1685,7 +1692,7 @@ footer {
 
 /* UXP-02: settings categories and truthful inventory rows. */
 .settings-workspace .settings-category-nav { gap: .35rem; }
-.settings-category-nav .btn[aria-pressed="true"] { background: var(--d-primary-soft); color: var(--d-text); border-color: var(--d-border); }
+.settings-category-nav .btn[aria-pressed="true"] { background: var(--d-primary-soft); color: var(--d-text); border-color: var(--line-strong); }
 .settings-section-heading { border-bottom: 1px solid var(--d-border); padding-bottom: .65rem; }
 .settings-section-heading h2, .settings-section-heading p { margin: 0; }
 .settings-status-list { display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2.5fr); margin: 0; }
@@ -1745,7 +1752,7 @@ footer {
 
 /* UXP-06: task navigation and independent backup/recovery work areas. */
 .task-anchor-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(9rem,1fr)); gap:.5rem; }
-.task-anchor-grid a { display:block; padding:.55rem .65rem; color:var(--d-text); border:1px solid var(--d-border); border-radius:5px; text-decoration:none; }
+.task-anchor-grid a { display:block; padding:.55rem .65rem; color:var(--d-text); border:1px solid var(--line-strong); border-radius:5px; text-decoration:none; }
 .task-anchor-grid a:focus-visible { outline:2px solid var(--d-primary); }
 .task-filter-strip { display:flex; flex-wrap:wrap; gap:.4rem; }
 .task-filter-strip .btn[aria-pressed="true"] { color:var(--d-text); background:var(--d-primary-soft); border-color:var(--d-primary); }
@@ -1773,7 +1780,7 @@ footer {
   display: inline-flex;
   flex-shrink: 0;
   align-items: stretch;
-  border: 1px solid var(--d-border);
+  border: 1px solid var(--line-strong);
   border-radius: 0.5rem;
   background: var(--surface);
 }
@@ -1810,7 +1817,7 @@ footer {
   justify-content: center;
   min-width: 30px;
   min-height: 30px;
-  border: 1px solid var(--d-border);
+  border: 1px solid var(--line-strong);
   border-radius: 50%;
   background: var(--surface);
   color: var(--ink);
