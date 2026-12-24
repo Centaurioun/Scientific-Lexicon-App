@@ -77,12 +77,29 @@ test.describe('FC-B09: Controlled synthetic multi-batch import and independent w
     // 5. Download workspace bundle, inspect it non-destructively, and extract verified Lexicon backup
     const bundlePromise = page.waitForEvent('download');
     await page.getByTestId('data-task-backup').click();
+
+    // Verify excluded persistent stores disclosure in English and Turkish
+    const coverageSummary = page.getByTestId('backup-coverage-summary');
+    await expect(coverageSummary).toContainText('termforge-staging-v1');
+    await expect(coverageSummary).toContainText('termforge-review-inbox-v1');
+    await expect(coverageSummary).toContainText('termforge-staging-export-v1');
+    await expect(coverageSummary).toContainText(/Review Inbox export/i);
+    await page.getByTestId('ui-locale-tr').click();
+    await expect(coverageSummary).toContainText('termforge-staging-v1');
+    await expect(coverageSummary).toContainText('termforge-review-inbox-v1');
+    await expect(coverageSummary).toContainText('termforge-staging-export-v1');
+    await expect(coverageSummary).toContainText(/İnceleme Gelen Kutusu/i);
+    await page.getByTestId('ui-locale-en').click();
+
     await page.getByRole('button', { name: /Download workspace bundle/i }).click();
     const bundleDownload = await bundlePromise;
     const bundlePath = await bundleDownload.path();
     const bundleText = bundlePath ? await readFile(bundlePath, 'utf8') : '';
     expect(bundleText).toContain('termforge-workspace-bundle');
     expect(bundleText).toContain('"combinedCrossStoreDestructiveRestoreEnabled": false');
+    expect(bundleText).toContain('"excludedOptionalPersistentStores"');
+    expect(bundleText).toContain('"termforge-staging-v1"');
+    expect(bundleText).toContain('"termforge-review-inbox-v1"');
 
     await page.getByTestId('data-task-restore').click();
     await page.getByTestId('workspace-bundle-file-input').setInputFiles({

@@ -98,6 +98,15 @@ describe('R1 (H01): Workspace bundle consistency, error handling, validation, an
     const validated = await parseAndValidateWorkspaceBundle(raw);
     expect(validated.bundleDigest).toBe(bundle.bundleDigest);
     expect(validated.coverage.phrasebankIncluded).toBe(true);
+    expect(validated.coverage.excludedSessionOnlyData).toEqual([
+      'temporary-document-session',
+      'ai-review-drafts',
+    ]);
+    expect(validated.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
+    expect(validated.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
 
     // Safe independent file extraction (no combined cross-store destructive restore)
     const extracted = extractIndependentlyRestorableFiles(validated);
