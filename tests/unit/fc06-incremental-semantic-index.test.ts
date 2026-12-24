@@ -1401,4 +1401,226 @@ describe('FC-B06B: Persistent and incremental semantic index', () => {
 
     coord.dispose();
   });
+
+  it('7. Revision headers avoid per-batch full canonical reads, meta watermarks eliminate unchanged vector rewrites on edit, and cross-tab drift / epoch conflicts remain enforced', async () => {
+    let currentLibrary = buildSyntheticLibrary({
+      conceptCount: 80,
+      generation: 'lex-gen-perf',
+      revision: 1,
+    });
+    let currentPhrasebank: PhrasebankWorkspaceRecord | null =
+      await buildSyntheticPhrasebankRecord({
+        entryCount: 4,
+        ruleCount: 2,
+        workspaceGeneration: 'pb-gen-perf',
+        workspaceRevision: 1,
+      });
+
+    let lexiconReadCount = 0;
+    let phrasebankReadCount = 0;
+    let revisionHeaderReadCount = 0;
+
+    const store = new InMemoryDerivedSemanticIndexStore();
+    const putSpy = vi.spyOn(store, 'putValidatedRecords');
+    const updateMetaSpy = vi.spyOn(store, 'updateCollectionMeta');
+    const { embedTextBatch } = makeMockEmbedder();
+
+    const coord = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => {
+        lexiconReadCount++;
+        return currentLibrary;
+      },
+      readCanonicalPhrasebank: async () => {
+        phrasebankReadCount++;
+        return currentPhrasebank;
+      },
+      readCanonicalRevisions: async () => {
+        revisionHeaderReadCount++;
+        return {
+          libraryGeneration: currentLibrary.libraryGeneration,
+          libraryRevision: currentLibrary.libraryRevision,
+          workspaceGeneration: currentPhrasebank?.workspaceGeneration ?? null,
+          workspaceRevision: currentPhrasebank?.workspaceRevision ?? null,
+        };
+      },
+      getRuntimeState: () => makeRuntimeState({ status: 'ready', backend: 'webgpu' }),
+      getInstallState: () => makeReadyInstallState(1),
+      embedTextBatch,
+      derivedStore: store,
+      batchSize: DEFAULT_INDEX_BATCH_SIZE,
+      yieldBetweenBatches: async () => undefined,
+    });
+
+    await coord.initialize();
+    await coord.setPersistenceEnabled(true);
+
+    // (a) Multi-batch build (166 items -> 11 batches of <= 16) calls full canonical readers ONLY ONCE
+    lexiconReadCount = 0;
+    phrasebankReadCount = 0;
+    revisionHeaderReadCount = 0;
+    putSpy.mockClear();
+
+    const built = await coord.buildOrUpdateDurableIndex();
+    expect(built.status).toBe('ready');
+    expect(built.durableTotals.eligible).toBe(166);
+    expect(built.durableTotals.indexed).toBe(166);
+    expect(lexiconReadCount).toBe(1);
+    expect(phrasebankReadCount).toBe(1);
+    expect(revisionHeaderReadCount).toBe(Math.ceil(166 / DEFAULT_INDEX_BATCH_SIZE));
+
+    const metaAfterBuild = await store.readMeta();
+    expect(metaAfterBuild.ok).toBe(true);
+    if (metaAfterBuild.ok) {
+      expect(metaAfterBuild.meta.lexiconGeneration).toBe('lex-gen-perf');
+      expect(metaAfterBuild.meta.lexiconRevision).toBe(1);
+      expect(metaAfterBuild.meta.phrasebankGeneration).toBe('pb-gen-perf');
+      expect(metaAfterBuild.meta.phrasebankRevision).toBe(1);
+      expect(metaAfterBuild.meta.phrasebankSnapshotDigest).toBe(
+        currentPhrasebank.snapshotDigest,
+      );
+    }
+
+    // (b) Single-item edit (concept-only alias change, libraryRevision 1 -> 2) writes ZERO unchanged vectors
+    putSpy.mockClear();
+    updateMetaSpy.mockClear();
+    currentLibrary = buildSyntheticLibrary({
+      conceptCount: 80,
+      generation: 'lex-gen-perf',
+      revision: 2,
+      customFirstAlias: 'TP53 alias watermark check',
+    });
+
+    const reconciledAfterEdit = await coord.reconcileWithCanonical();
+    expect(reconciledAfterEdit.durableTotals.validReused).toBe(165);
+    expect(reconciledAfterEdit.durableTotals.pending).toBe(1);
+    // Zero vectors rewritten during reconciliation!
+    expect(putSpy).not.toHaveBeenCalled();
+    expect(updateMetaSpy).toHaveBeenCalledTimes(1);
+
+    // Meta watermark reflects revision 2 and in-memory freshness reflects revision 2
+    const metaAfterEdit = await store.readMeta();
+    expect(metaAfterEdit.ok).toBe(true);
+    if (metaAfterEdit.ok) {
+      expect(metaAfterEdit.meta.lexiconRevision).toBe(2);
+      expect(metaAfterEdit.meta.lexiconGeneration).toBe('lex-gen-perf');
+    }
+    const unchangedRec = coord
+      .getIndex()
+      .getRecordByKey(
+        reconciledAfterEdit.activeDocumentScope!,
+        formatEmbeddingRecordKey('lexicon-concept', 'c-0002'),
+      );
+    expect(unchangedRec?.freshness.libraryRevision).toBe(2);
+
+    // Incremental build writes ONLY the 1 modified record (zero unchanged vectors rewritten)
+    lexiconReadCount = 0;
+    phrasebankReadCount = 0;
+    revisionHeaderReadCount = 0;
+    putSpy.mockClear();
+    const afterIncrementalBuild = await coord.buildOrUpdateDurableIndex();
+    expect(afterIncrementalBuild.status).toBe('ready');
+    expect(afterIncrementalBuild.durableTotals.validReused).toBe(165);
+    expect(afterIncrementalBuild.durableTotals.newlyIndexed).toBe(1);
+    expect(lexiconReadCount).toBe(1);
+    expect(phrasebankReadCount).toBe(1);
+    expect(revisionHeaderReadCount).toBe(1);
+    const totalRecordsWrittenOnEdit = putSpy.mock.calls.reduce(
+      (sum, [recs]) => sum + recs.length,
+      0,
+    );
+    expect(totalRecordsWrittenOnEdit).toBe(1);
+
+    // (c) Cross-tab revision drift detected via readCanonicalRevisions aborts stale batch cleanly
+    //     (including when readCanonicalRevisions returns null header values for uninitialized/reset DB)
+    const driftStore = new InMemoryDerivedSemanticIndexStore();
+    let driftLib = buildSyntheticLibrary({
+      conceptCount: 20,
+      generation: 'lex-gen-drift',
+      revision: 1,
+    });
+    let simulateMissingMetaHeader = false;
+    let driftRevHeaderReads = 0;
+    const driftEmbedder = makeMockEmbedder({
+      onBeforeBatch: async (batchIdx) => {
+        if (batchIdx === 1) {
+          // Simulate another tab advancing libraryRevision while batch 1 is in flight
+          driftLib = buildSyntheticLibrary({
+            conceptCount: 20,
+            generation: 'lex-gen-drift',
+            revision: 2,
+            customFirstAlias: 'Cross-tab edit',
+          });
+        }
+      },
+    });
+
+    const driftCoord = new SemanticIndexCoordinator({
+      readCanonicalLexicon: async () => driftLib,
+      readCanonicalPhrasebank: async () => null,
+      readCanonicalRevisions: async () => {
+        driftRevHeaderReads++;
+        if (simulateMissingMetaHeader) {
+          return {
+            libraryGeneration: null,
+            libraryRevision: null,
+            workspaceGeneration: null,
+            workspaceRevision: null,
+          };
+        }
+        return {
+          libraryGeneration: driftLib.libraryGeneration,
+          libraryRevision: driftLib.libraryRevision,
+          workspaceGeneration: null,
+          workspaceRevision: null,
+        };
+      },
+      getRuntimeState: () => makeRuntimeState({ status: 'ready', backend: 'webgpu' }),
+      getInstallState: () => makeReadyInstallState(1),
+      embedTextBatch: driftEmbedder.embedTextBatch,
+      derivedStore: driftStore,
+      batchSize: 8,
+      yieldBetweenBatches: async () => undefined,
+    });
+
+    await driftCoord.initialize();
+    await driftCoord.setPersistenceEnabled(true);
+    const driftRes = await driftCoord.buildOrUpdateDurableIndex();
+    // Batch 0 (8 items) committed before drift; batch 1 detected drift and reconciled to rev 2!
+    expect(driftRevHeaderReads).toBe(2);
+    expect(driftRes.lastLibraryRevision).toBe(2);
+    expect(driftRes.durableTotals.indexed).toBeLessThan(40);
+
+    // Null header values from readCanonicalRevisions also trigger drift & reconciliation cleanly
+    simulateMissingMetaHeader = true;
+    const nullHeaderRes = await driftCoord.buildOrUpdateDurableIndex();
+    expect(nullHeaderRes.status).toBe('partial');
+    expect(nullHeaderRes.lastLibraryRevision).toBe(2);
+
+    // (d) updateCollectionMeta rejects stale cacheEpoch with EPOCH_CONFLICT and discards update
+    const epochBeforeClear = (await driftStore.readMeta());
+    expect(epochBeforeClear.ok).toBe(true);
+    const staleEpoch = epochBeforeClear.ok ? epochBeforeClear.meta.cacheEpoch : 1;
+    await driftStore.clearAllVectors(TS);
+    const conflictRes = await driftStore.updateCollectionMeta(
+      {
+        lexiconGeneration: 'stale-gen',
+        lexiconRevision: 999,
+      },
+      staleEpoch,
+      TS,
+    );
+    expect(conflictRes.ok).toBe(false);
+    if (!conflictRes.ok) {
+      expect(conflictRes.errorCode).toBe('EPOCH_CONFLICT');
+    }
+    const metaAfterConflict = await driftStore.readMeta();
+    expect(metaAfterConflict.ok).toBe(true);
+    if (metaAfterConflict.ok) {
+      expect(metaAfterConflict.meta.lexiconGeneration).toBeUndefined();
+      expect(metaAfterConflict.meta.lexiconRevision).toBeUndefined();
+    }
+
+    coord.dispose();
+    driftCoord.dispose();
+  });
 });

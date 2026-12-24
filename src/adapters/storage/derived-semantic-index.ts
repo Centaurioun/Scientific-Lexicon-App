@@ -75,7 +75,16 @@ export function formatDerivedStorageKey(
   return JSON.stringify([scopeKey, recordKey]);
 }
 
-export interface DerivedSemanticMetaRecord {
+export interface DerivedCollectionWatermarks {
+  readonly lexiconGeneration?: string | null;
+  readonly lexiconRevision?: number | null;
+  readonly phrasebankWorkspaceId?: string | null;
+  readonly phrasebankGeneration?: string | null;
+  readonly phrasebankRevision?: number | null;
+  readonly phrasebankSnapshotDigest?: string | null;
+}
+
+export interface DerivedSemanticMetaRecord extends DerivedCollectionWatermarks {
   readonly key: 'derived-index-state';
   readonly schemaVersion: typeof DERIVED_SEMANTIC_SCHEMA_VERSION;
   readonly persistenceEnabled: boolean;
@@ -177,6 +186,11 @@ export interface DerivedSemanticIndexStore {
     storageKeys: readonly string[],
     expectedEpoch: number,
   ): Promise<DerivedStoreWriteResult>;
+  updateCollectionMeta(
+    watermarks: DerivedCollectionWatermarks,
+    expectedEpoch: number,
+    nowIso?: string,
+  ): Promise<DerivedStoreMetaResult>;
   clearAllVectors(nowIso?: string): Promise<DerivedStoreMetaResult>;
   close?(): void;
 }
@@ -837,6 +851,54 @@ export class DexieDerivedSemanticIndexStore implements DerivedSemanticIndexStore
     }
   }
 
+  public async updateCollectionMeta(
+    watermarks: DerivedCollectionWatermarks,
+    expectedEpoch: number,
+    nowIso = new Date().toISOString(),
+  ): Promise<DerivedStoreMetaResult> {
+    if (!this.isSupported()) {
+      return {
+        ok: false,
+        errorCode: 'STORAGE_UNSUPPORTED',
+        errorMessage: 'Browser IndexedDB is unavailable.',
+      };
+    }
+    try {
+      return await withOptionalCrossTabLock(DERIVED_SEMANTIC_LOCK_NAME, async () => {
+        const db = this.ensureDb();
+        return db.transaction('rw', [db.meta], async () => {
+          const current = (await db.meta.get('derived-index-state')) ?? defaultMetaRecord(nowIso);
+          if (current.cacheEpoch !== expectedEpoch || !current.persistenceEnabled) {
+            return {
+              ok: false as const,
+              errorCode: 'EPOCH_CONFLICT' as const,
+              errorMessage:
+                'Derived cache epoch changed or persistence was disabled during metadata update; stale update discarded.',
+            };
+          }
+          const next: DerivedSemanticMetaRecord = {
+            key: 'derived-index-state',
+            schemaVersion: DERIVED_SEMANTIC_SCHEMA_VERSION,
+            persistenceEnabled: current.persistenceEnabled,
+            cacheEpoch: current.cacheEpoch,
+            updatedAtIso: nowIso,
+            lexiconGeneration: watermarks.lexiconGeneration ?? null,
+            lexiconRevision: watermarks.lexiconRevision ?? null,
+            phrasebankWorkspaceId: watermarks.phrasebankWorkspaceId ?? null,
+            phrasebankGeneration: watermarks.phrasebankGeneration ?? null,
+            phrasebankRevision: watermarks.phrasebankRevision ?? null,
+            phrasebankSnapshotDigest: watermarks.phrasebankSnapshotDigest ?? null,
+          };
+          await db.meta.put(next);
+          return { ok: true as const, meta: next };
+        });
+      });
+    } catch (err) {
+      const c = classifyDerivedStorageError(err);
+      return { ok: false, ...c };
+    }
+  }
+
   public async clearAllVectors(
     nowIso = new Date().toISOString(),
   ): Promise<DerivedStoreMetaResult> {
@@ -942,7 +1004,8 @@ export class InMemoryDerivedSemanticIndexStore
       };
     }
     this.meta = {
-      ...this.meta,
+      key: 'derived-index-state',
+      schemaVersion: DERIVED_SEMANTIC_SCHEMA_VERSION,
       persistenceEnabled: Boolean(enabled),
       cacheEpoch: this.meta.cacheEpoch + 1,
       updatedAtIso: nowIso,
@@ -1054,6 +1117,42 @@ export class InMemoryDerivedSemanticIndexStore
     };
   }
 
+  public async updateCollectionMeta(
+    watermarks: DerivedCollectionWatermarks,
+    expectedEpoch: number,
+    nowIso = new Date().toISOString(),
+  ): Promise<DerivedStoreMetaResult> {
+    if (!this.supported) {
+      return {
+        ok: false,
+        errorCode: 'STORAGE_UNSUPPORTED',
+        errorMessage: 'Derived storage unsupported.',
+      };
+    }
+    if (this.meta.cacheEpoch !== expectedEpoch || !this.meta.persistenceEnabled) {
+      return {
+        ok: false,
+        errorCode: 'EPOCH_CONFLICT',
+        errorMessage:
+          'Derived cache epoch changed or persistence was disabled during metadata update; stale update discarded.',
+      };
+    }
+    this.meta = {
+      key: 'derived-index-state',
+      schemaVersion: DERIVED_SEMANTIC_SCHEMA_VERSION,
+      persistenceEnabled: this.meta.persistenceEnabled,
+      cacheEpoch: this.meta.cacheEpoch,
+      updatedAtIso: nowIso,
+      lexiconGeneration: watermarks.lexiconGeneration ?? null,
+      lexiconRevision: watermarks.lexiconRevision ?? null,
+      phrasebankWorkspaceId: watermarks.phrasebankWorkspaceId ?? null,
+      phrasebankGeneration: watermarks.phrasebankGeneration ?? null,
+      phrasebankRevision: watermarks.phrasebankRevision ?? null,
+      phrasebankSnapshotDigest: watermarks.phrasebankSnapshotDigest ?? null,
+    };
+    return { ok: true, meta: { ...this.meta } };
+  }
+
   public async clearAllVectors(
     nowIso = new Date().toISOString(),
   ): Promise<DerivedStoreMetaResult> {
@@ -1066,7 +1165,9 @@ export class InMemoryDerivedSemanticIndexStore
     }
     this.rawRows.clear();
     this.meta = {
-      ...this.meta,
+      key: 'derived-index-state',
+      schemaVersion: DERIVED_SEMANTIC_SCHEMA_VERSION,
+      persistenceEnabled: this.meta.persistenceEnabled,
       cacheEpoch: this.meta.cacheEpoch + 1,
       updatedAtIso: nowIso,
     };

@@ -36,6 +36,7 @@ import {
   type DerivedSemanticIndexStore,
   type DurableSemanticRecordKind,
 } from '@/adapters/storage/derived-semantic-index';
+import type { CanonicalRevisions } from '@/adapters/storage/dexie-library';
 import type {
   LocalEmbeddingBatchResult,
   LocalEmbeddingInput,
@@ -112,6 +113,7 @@ function mapKindToCollectionKey(
 export interface SemanticIndexCoordinatorDeps {
   readonly readCanonicalLexicon: () => Promise<LibrarySnapshot>;
   readonly readCanonicalPhrasebank: () => Promise<PhrasebankWorkspaceRecord | null>;
+  readonly readCanonicalRevisions?: () => Promise<CanonicalRevisions>;
   readonly getRuntimeState: () => LocalModelRuntimeState;
   readonly getInstallState: () => LocalModelInstallState;
   readonly embedTextBatch: (
@@ -1018,7 +1020,6 @@ export class SemanticIndexCoordinator {
     }
 
     const keysToDelete = new Set<string>(corruptedStorageKeys);
-    const recordsToRebindOnDisk: ValidatedEmbeddingRecord[] = [];
     const recordsToHydrateInRam: ValidatedEmbeddingRecord[] = [];
     let incompatibleRowsCleared = targetSpaceRes.conflictingSpaceCount;
     let orphanedRowsDeleted = 0;
@@ -1033,9 +1034,7 @@ export class SemanticIndexCoordinator {
       readonly contentDigest: string;
       readonly inputSerializationVersion: string;
       readonly collectionGeneration: string;
-      readonly collectionRevision: number;
       readonly collectionWorkspaceId?: string;
-      readonly collectionSnapshotDigest?: string;
       readonly vector: Float32Array;
       readonly sourceKind: 'local-directory' | 'browser-cache';
       readonly sourceGeneration: number;
@@ -1134,20 +1133,6 @@ export class SemanticIndexCoordinator {
         this.collectionItemStates[colKey].set(params.recordKey, {
           state: 'reused',
         });
-
-        // Rebind revision/snapshotDigest metadata on same generation without recomputing vector
-        const needsMetaRebind =
-          (collection === 'lexicon' &&
-            params.collectionRevision !== inventory.lexicon.libraryRevision) ||
-          (collection === 'phrasebank' &&
-            inventory.phrasebank &&
-            (params.collectionRevision !==
-              inventory.phrasebank.workspaceRevision ||
-              params.collectionSnapshotDigest !==
-                inventory.phrasebank.snapshotDigest));
-        if (needsMetaRebind && params.storageKey) {
-          recordsToRebindOnDisk.push(hydrated);
-        }
       } else if (
         params.scope.taskProfile === 'sts-similarity' &&
         params.kind === 'lexicon-concept'
@@ -1180,12 +1165,6 @@ export class SemanticIndexCoordinator {
         };
         recordsToHydrateInRam.push(hydratedSts);
         stsReusedCount++;
-        if (
-          params.storageKey &&
-          params.collectionRevision !== inventory.lexicon.libraryRevision
-        ) {
-          recordsToRebindOnDisk.push(hydratedSts);
-        }
       } else {
         if (params.storageKey) keysToDelete.add(params.storageKey);
       }
@@ -1202,9 +1181,7 @@ export class SemanticIndexCoordinator {
           contentDigest: decoded.row.contentDigest,
           inputSerializationVersion: decoded.row.inputSerializationVersion,
           collectionGeneration: decoded.row.collectionGeneration,
-          collectionRevision: decoded.row.collectionRevision,
           collectionWorkspaceId: decoded.row.collectionWorkspaceId,
-          collectionSnapshotDigest: decoded.row.collectionSnapshotDigest,
           vector: decoded.vector,
           sourceKind: decoded.row.sourceKind,
           sourceGeneration: decoded.row.sourceGeneration,
@@ -1229,12 +1206,7 @@ export class SemanticIndexCoordinator {
             col === 'lexicon'
               ? (ramRec.freshness.libraryGeneration ?? '')
               : (ramRec.freshness.phrasebankWorkspaceGeneration ?? ''),
-          collectionRevision:
-            col === 'lexicon'
-              ? (ramRec.freshness.libraryRevision ?? -1)
-              : (ramRec.freshness.phrasebankRevision ?? -1),
           collectionWorkspaceId: ramRec.freshness.phrasebankWorkspaceId,
-          collectionSnapshotDigest: ramRec.freshness.phrasebankSnapshotDigest,
           vector: ramRec.vector,
           sourceKind: ramRec.freshness.sourceKind,
           sourceGeneration: ramRec.freshness.sourceGeneration,
@@ -1247,24 +1219,37 @@ export class SemanticIndexCoordinator {
       this.index.ingestValidatedRecords(recordsToHydrateInRam);
     }
 
-    // Physically delete orphaned/corrupted/incompatible rows & rebind updated metadata
-    if (persistenceEnabled && storageSupported) {
+    // Physically delete orphaned/corrupted/incompatible rows & update collection watermarks in meta
+    if (persistenceEnabled && storageSupported && !storageError) {
+      let epochConflict = false;
       if (keysToDelete.size > 0) {
         const delRes = await this.deps.derivedStore.deleteStorageKeys(
           Array.from(keysToDelete),
           cacheEpoch,
         );
-        if (!delRes.ok && delRes.errorCode !== 'EPOCH_CONFLICT') {
-          storageError = delRes.errorMessage;
+        if (!delRes.ok) {
+          if (delRes.errorCode === 'EPOCH_CONFLICT') {
+            epochConflict = true;
+          } else {
+            storageError = delRes.errorMessage;
+          }
         }
       }
-      if (recordsToRebindOnDisk.length > 0) {
-        const rebindRes = await this.deps.derivedStore.putValidatedRecords(
-          recordsToRebindOnDisk,
+      if (!epochConflict) {
+        const metaRes = await this.deps.derivedStore.updateCollectionMeta(
+          {
+            lexiconGeneration: inventory.lexicon.libraryGeneration,
+            lexiconRevision: inventory.lexicon.libraryRevision,
+            phrasebankWorkspaceId: inventory.phrasebank?.workspaceId ?? null,
+            phrasebankGeneration: inventory.phrasebank?.workspaceGeneration ?? null,
+            phrasebankRevision: inventory.phrasebank?.workspaceRevision ?? null,
+            phrasebankSnapshotDigest: inventory.phrasebank?.snapshotDigest ?? null,
+          },
           cacheEpoch,
+          this.nowIso(),
         );
-        if (!rebindRes.ok && rebindRes.errorCode !== 'EPOCH_CONFLICT') {
-          storageError = rebindRes.errorMessage;
+        if (!metaRes.ok && metaRes.errorCode !== 'EPOCH_CONFLICT') {
+          storageError = metaRes.errorMessage;
         }
       }
     }
@@ -1571,15 +1556,25 @@ export class SemanticIndexCoordinator {
 
       // Re-verify canonical generation/revision before committing batch!
       try {
-        const [liveLex, livePb] = await Promise.all([
-          this.deps.readCanonicalLexicon(),
-          this.deps.readCanonicalPhrasebank(),
-        ]);
-        const canonicalDrifted =
-          liveLex.libraryGeneration !== startLibGen ||
-          liveLex.libraryRevision !== startLibRev ||
-          (livePb?.workspaceGeneration ?? null) !== startPbGen ||
-          (livePb?.workspaceRevision ?? null) !== startPbRev;
+        let canonicalDrifted: boolean;
+        if (this.deps.readCanonicalRevisions) {
+          const liveRevs = await this.deps.readCanonicalRevisions();
+          canonicalDrifted =
+            liveRevs.libraryGeneration !== startLibGen ||
+            liveRevs.libraryRevision !== startLibRev ||
+            liveRevs.workspaceGeneration !== startPbGen ||
+            liveRevs.workspaceRevision !== startPbRev;
+        } else {
+          const [liveLex, livePb] = await Promise.all([
+            this.deps.readCanonicalLexicon(),
+            this.deps.readCanonicalPhrasebank(),
+          ]);
+          canonicalDrifted =
+            liveLex.libraryGeneration !== startLibGen ||
+            liveLex.libraryRevision !== startLibRev ||
+            (livePb?.workspaceGeneration ?? null) !== startPbGen ||
+            (livePb?.workspaceRevision ?? null) !== startPbRev;
+        }
         if (canonicalDrifted) {
           abortedOrStale = true;
           this.activeAbortController = null;

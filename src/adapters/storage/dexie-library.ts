@@ -62,6 +62,13 @@ export interface MetaRecord {
   libraryRevision: number;
 }
 
+export interface CanonicalRevisions {
+  readonly libraryGeneration: string | null;
+  readonly libraryRevision: number | null;
+  readonly workspaceGeneration: string | null;
+  readonly workspaceRevision: number | null;
+}
+
 export interface DexieRepositoryOptions {
   /** Test-only fault injection hook invoked inside the transaction after writes and before commit. */
   afterWritesBeforeCommit?: () => void;
@@ -240,6 +247,36 @@ export class DexieLibraryRepository implements RecoveryRepository {
     if (options.onRevisionCommitted) {
       this.revisionListeners.add(options.onRevisionCommitted);
     }
+  }
+
+  async readCanonicalRevisions(): Promise<CanonicalRevisions> {
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
+      throw new Error(idbProbe.reason ?? 'IndexedDB is unavailable in this runtime environment.');
+    }
+    return this.db.transaction('r', [this.db.meta, this.db.phraseWorkspaces], async () => {
+      const [meta, phraseWorkspace] = await Promise.all([
+        this.db.meta.get('library'),
+        this.db.phraseWorkspaces.get('local-editorial-workspace'),
+      ]);
+      const hasValidMeta =
+        meta != null &&
+        meta.schemaVersion === 2 &&
+        typeof meta.libraryGeneration === 'string' &&
+        typeof meta.libraryRevision === 'number' &&
+        Number.isSafeInteger(meta.libraryRevision);
+      const hasValidPhrasebank =
+        phraseWorkspace != null &&
+        typeof phraseWorkspace.workspaceGeneration === 'string' &&
+        typeof phraseWorkspace.workspaceRevision === 'number' &&
+        Number.isSafeInteger(phraseWorkspace.workspaceRevision);
+      return {
+        libraryGeneration: hasValidMeta ? meta.libraryGeneration : null,
+        libraryRevision: hasValidMeta ? meta.libraryRevision : null,
+        workspaceGeneration: hasValidPhrasebank ? phraseWorkspace.workspaceGeneration : null,
+        workspaceRevision: hasValidPhrasebank ? phraseWorkspace.workspaceRevision : null,
+      };
+    });
   }
 
   async readPhrasebankWorkspace(): Promise<PhrasebankWorkspaceRecord | null> {
