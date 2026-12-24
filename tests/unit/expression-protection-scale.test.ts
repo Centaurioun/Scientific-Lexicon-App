@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { discoverMissingFieldTasks } from '@/application/enrichment-tasks';
+import { selectExportRows } from '@/application/exchange';
 import { buildRetrievalCandidatesFromLibrarySnapshot } from '@/application/hybrid-retrieval';
+import { parseTurkishDocument, tokenizeTurkishDocument } from '@/application/turkish-tokenizer';
+import { findTurkishCaseInsensitiveLexicalMatches } from '@/application/writing-qa-bilingual/turkish-matches';
+import { buildChangePreview } from '@/domain/changes-preview';
 import { projectLexiconDuplicateReview } from '@/domain/duplicate-policy';
 import {
   buildActiveTextAssertionsByExpressionId,
@@ -170,5 +175,204 @@ describe('pre-indexed active text assertion scaling', () => {
     expect(t10k.exprModeMs / Math.max(t1k.exprModeMs, 1)).toBeLessThan(35);
     expect(t10k.conceptModeMs / Math.max(t1k.conceptModeMs, 1)).toBeLessThan(35);
     expect(t10k.dupReviewMs / Math.max(t1k.dupReviewMs, 1)).toBeLessThan(35);
+  });
+
+  it('reflects revocation, changed expression text, and in-place source mutation across migrated projections without stale index survival', () => {
+    const base = createEmptySnapshot();
+    const c1 = conceptFixture('c-1', {
+      labels: [{ text: 'Işıma', language: { kind: 'language', tag: 'tr' } }],
+      subjectFields: ['Physics'],
+      createdAt: TS,
+      updatedAt: TS,
+    });
+    const c2 = conceptFixture('c-2', {
+      labels: [{ text: 'Işıma', language: { kind: 'language', tag: 'tr' } }],
+      subjectFields: ['Physics'],
+      createdAt: TS,
+      updatedAt: TS,
+    });
+    const e1 = expressionFixture('e-1', 'c-1', 'Işıma', {
+      language: { kind: 'language', tag: 'tr' },
+      role: 'preferred',
+      createdAt: TS,
+      updatedAt: TS,
+    });
+    const e2 = expressionFixture('e-2', 'c-2', 'Işıma', {
+      language: { kind: 'language', tag: 'tr' },
+      role: 'preferred',
+      createdAt: TS,
+      updatedAt: TS,
+    });
+
+    // Pad assertions above 32 items (with valid matching expressions for canonical integrity)
+    // to verify operation-scoped indexing never retains a WeakMap-like stale cache if a caller
+    // mutates the assertions array/record between calls.
+    const padExpressions: Expression[] = Array.from({ length: 40 }, (_, i) =>
+      expressionFixture(`e-pad-${i}`, 'c-2', `Pad ${i}`, {
+        language: { kind: 'language', tag: 'en' },
+        role: 'alternative',
+        createdAt: TS,
+        updatedAt: TS,
+      }),
+    );
+    const assertions: VerificationAssertion[] = [
+      assertionFixture('a-1', 'e-1', 'Işıma', 0, TS),
+      ...padExpressions.map((expr, i) => assertionFixture(`a-pad-${i}`, expr.id, expr.text, 0, TS)),
+    ];
+
+    const snapshot: LibrarySnapshot = {
+      ...base,
+      libraryGeneration: 'gen-lifecycle-test',
+      libraryRevision: 1,
+      concepts: [c1, c2],
+      expressions: [e1, e2, ...padExpressions],
+      assertions,
+    };
+
+    const previewPayload = {
+      schemaVersion: 2 as const,
+      libraryGeneration: snapshot.libraryGeneration,
+      batchId: 'batch-preview',
+      baseLibraryRevision: snapshot.libraryRevision,
+      ops: [
+        {
+          kind: 'setExpressionLifecycle' as const,
+          opId: 'op-1',
+          id: 'e-1',
+          expectedRevision: e1.revision,
+          expectedConceptRevision: c1.revision,
+          lifecycleStatus: 'archived' as const,
+          acknowledgeProtectedImpact: true,
+        },
+      ],
+    };
+
+    const trDocText = 'ışıma ölçümü yapıldı.';
+    const trTokens = tokenizeTurkishDocument(parseTurkishDocument(trDocText, 'txt')).tokens;
+
+    const observeAllSurfaces = (snap: LibrarySnapshot) => ({
+      exchangeConcepts: selectExportRows(snap, null, {
+        scope: 'library-concepts',
+        sort: 'alphabetical',
+        language: 'all',
+        includeKnown: true,
+      }).find((r) => r.conceptId === 'c-1')?.state,
+      exchangeExpressions: selectExportRows(snap, null, {
+        scope: 'library-expressions',
+        sort: 'alphabetical',
+        language: 'all',
+        includeKnown: true,
+      }).find((r) => r.id === 'e-1')?.state,
+      enrichmentProtected: discoverMissingFieldTasks(snap).items
+        .find((item) => item.conceptId === 'c-1')
+        ?.expressions.find((expr) => expr.id === 'e-1')?.protected,
+      retrievalExprProtected: buildRetrievalCandidatesFromLibrarySnapshot(snap, { mode: 'expression' }).find(
+        (c) => c.itemId === 'e-1',
+      )?.protectedForm,
+      retrievalConceptProtected: buildRetrievalCandidatesFromLibrarySnapshot(snap, { mode: 'concept' }).find(
+        (c) => c.conceptId === 'c-1',
+      )?.protectedForm,
+      duplicateReviewProtected: projectLexiconDuplicateReview(snap).clusters[0]?.hasProtectedExpressions,
+      changePreviewHasProtectedTag: buildChangePreview(snap, previewPayload)[0]?.includes('[PROTECTED]'),
+      bilingualTrMatchProtected: findTurkishCaseInsensitiveLexicalMatches({
+        text: trDocText,
+        tokens: trTokens,
+        expressions: [snap.expressions[0]],
+        assertions: snap.assertions,
+        exactSpanKeys: new Set<string>(),
+      })[0]?.protectedOverlap,
+    });
+
+    // 1. Active matching text assertion -> protected across all surfaces
+    const activeState = observeAllSurfaces(snapshot);
+    expect(activeState).toEqual({
+      exchangeConcepts: 'user-confirmed',
+      exchangeExpressions: 'user-confirmed',
+      enrichmentProtected: true,
+      retrievalExprProtected: true,
+      retrievalConceptProtected: true,
+      duplicateReviewProtected: true,
+      changePreviewHasProtectedTag: true,
+      bilingualTrMatchProtected: true,
+    });
+
+    // 2. Changed expression text while assertion stays active for old value -> unprotected across all surfaces
+    const changedTextSnapshot: LibrarySnapshot = {
+      ...snapshot,
+      expressions: [
+        { ...e1, text: 'Işıma yeni' },
+        { ...e2, text: 'Işıma yeni' },
+        ...padExpressions,
+      ],
+    };
+    const changedTextDoc = 'ışıma yeni ölçümü yapıldı.';
+    const changedState = {
+      exchangeConcepts: selectExportRows(changedTextSnapshot, null, {
+        scope: 'library-concepts',
+        sort: 'alphabetical',
+        language: 'all',
+        includeKnown: true,
+      }).find((r) => r.conceptId === 'c-1')?.state,
+      exchangeExpressions: selectExportRows(changedTextSnapshot, null, {
+        scope: 'library-expressions',
+        sort: 'alphabetical',
+        language: 'all',
+        includeKnown: true,
+      }).find((r) => r.id === 'e-1')?.state,
+      enrichmentProtected: discoverMissingFieldTasks(changedTextSnapshot).items
+        .find((item) => item.conceptId === 'c-1')
+        ?.expressions.find((expr) => expr.id === 'e-1')?.protected,
+      retrievalExprProtected: buildRetrievalCandidatesFromLibrarySnapshot(changedTextSnapshot, {
+        mode: 'expression',
+      }).find((c) => c.itemId === 'e-1')?.protectedForm,
+      retrievalConceptProtected: buildRetrievalCandidatesFromLibrarySnapshot(changedTextSnapshot, {
+        mode: 'concept',
+      }).find((c) => c.conceptId === 'c-1')?.protectedForm,
+      duplicateReviewProtected: projectLexiconDuplicateReview(changedTextSnapshot).clusters[0]
+        ?.hasProtectedExpressions,
+      changePreviewHasProtectedTag: buildChangePreview(changedTextSnapshot, previewPayload)[0]?.includes(
+        '[PROTECTED]',
+      ),
+      bilingualTrMatchProtected: findTurkishCaseInsensitiveLexicalMatches({
+        text: changedTextDoc,
+        tokens: tokenizeTurkishDocument(parseTurkishDocument(changedTextDoc, 'txt')).tokens,
+        expressions: [{ ...e1, text: 'Işıma yeni' }],
+        assertions: changedTextSnapshot.assertions,
+        exactSpanKeys: new Set<string>(),
+      })[0]?.protectedOverlap,
+    };
+    expect(changedState).toEqual({
+      exchangeConcepts: 'unasserted',
+      exchangeExpressions: 'unasserted',
+      enrichmentProtected: false,
+      retrievalExprProtected: false,
+      retrievalConceptProtected: false,
+      duplicateReviewProtected: false,
+      changePreviewHasProtectedTag: false,
+      bilingualTrMatchProtected: false,
+    });
+
+    // 3. In-place revocation on the original assertions array reference -> immediately unprotected
+    // across all surfaces (proves no index survives source mutation).
+    const mutableAssertion = assertions[0] as {
+      status: 'active' | 'revoked';
+      revokedAt: string | null;
+      revocationReason: string | null;
+    };
+    mutableAssertion.status = 'revoked';
+    mutableAssertion.revokedAt = TS;
+    mutableAssertion.revocationReason = 'revoked in test';
+
+    const revokedState = observeAllSurfaces(snapshot);
+    expect(revokedState).toEqual({
+      exchangeConcepts: 'unasserted',
+      exchangeExpressions: 'unasserted',
+      enrichmentProtected: false,
+      retrievalExprProtected: false,
+      retrievalConceptProtected: false,
+      duplicateReviewProtected: false,
+      changePreviewHasProtectedTag: false,
+      bilingualTrMatchProtected: false,
+    });
   });
 });

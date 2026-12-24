@@ -218,4 +218,55 @@ describe('canonical record schemas (A2)', () => {
     }
     expect(buildProtectedExpressionIdSet(expressions, []).size).toBe(0);
   });
+
+  it('preserves Turkish/Unicode exact-match parity and isolates snapshot lifetime from source mutation', () => {
+    const trExact = expressionFixture('e-tr', 'c1', 'Işıma', {
+      language: { kind: 'language', tag: 'tr' },
+      createdAt: TS,
+      updatedAt: TS,
+    });
+    const trLowercaseMismatch = { ...trExact, text: 'ışıma' };
+    const trIstanbulMismatch = expressionFixture('e-ist', 'c1', 'İstanbul', {
+      language: { kind: 'language', tag: 'tr' },
+      createdAt: TS,
+      updatedAt: TS,
+    });
+    const trDiacritic = expressionFixture('e-diac', 'c1', 'tümör nekroz faktörü alfa', {
+      language: { kind: 'language', tag: 'tr' },
+      createdAt: TS,
+      updatedAt: TS,
+    });
+
+    const mutableAssertions: VerificationAssertion[] = [
+      assertionFixture('a-tr', 'e-tr', 'Işıma', 0, TS),
+      assertionFixture('a-ist-lower', 'e-ist', 'istanbul', 0, TS),
+      assertionFixture('a-diac', 'e-diac', 'tümör nekroz faktörü alfa', 0, TS),
+    ];
+
+    const snapshotIndex = buildActiveTextAssertionsByExpressionId(mutableAssertions);
+    for (const candidate of [trExact, trLowercaseMismatch, trIstanbulMismatch, trDiacritic]) {
+      expect(isExpressionProtectedByIndex(candidate, snapshotIndex)).toBe(
+        isExpressionProtected(candidate, mutableAssertions),
+      );
+    }
+    expect(isExpressionProtectedByIndex(trExact, snapshotIndex)).toBe(true);
+    expect(isExpressionProtectedByIndex(trLowercaseMismatch, snapshotIndex)).toBe(false);
+    expect(isExpressionProtectedByIndex(trIstanbulMismatch, snapshotIndex)).toBe(false);
+    expect(isExpressionProtectedByIndex(trDiacritic, snapshotIndex)).toBe(true);
+
+    // Mutate source assertions in place: revoke a-tr and push a new active assertion for e-ist
+    (mutableAssertions[0] as { status: 'active' | 'revoked' }).status = 'revoked';
+    mutableAssertions.push(assertionFixture('a-ist-active', 'e-ist', 'İstanbul', 0, TS));
+
+    // Existing snapshotIndex retains its immutable snapshot of build-time state
+    expect(isExpressionProtectedByIndex(trExact, snapshotIndex)).toBe(true);
+    expect(isExpressionProtectedByIndex(trIstanbulMismatch, snapshotIndex)).toBe(false);
+
+    // Fresh index immediately reflects source mutations (no hidden global cache survives mutation)
+    const rebuiltIndex = buildActiveTextAssertionsByExpressionId(mutableAssertions);
+    expect(isExpressionProtectedByIndex(trExact, rebuiltIndex)).toBe(false);
+    expect(isExpressionProtected(trExact, mutableAssertions)).toBe(false);
+    expect(isExpressionProtectedByIndex(trIstanbulMismatch, rebuiltIndex)).toBe(true);
+    expect(isExpressionProtected(trIstanbulMismatch, mutableAssertions)).toBe(true);
+  });
 });
