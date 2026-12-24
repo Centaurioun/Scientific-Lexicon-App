@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { activeCanonicalExpressions, createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 import {
   inspectLibraryQuality,
@@ -371,6 +371,9 @@ describe('WP03 E7: Read-only quality and maintenance inspector', () => {
         assertionId: 'a-2-active',
         actor: 'local-user',
         assertedAt: TS,
+        lifecycleStatus: 'active',
+        conceptLifecycleStatus: 'active',
+        assertionStatus: 'active',
       },
     ]);
 
@@ -379,6 +382,249 @@ describe('WP03 E7: Read-only quality and maintenance inspector', () => {
     expect(historyReport.protectedExpressionItems.map((item) => item.assertionId)).toEqual([
       'a-2-active',
       'a-5-archived-expr',
+    ]);
+    expect(historyReport.protectedExpressionItems[1]).toMatchObject({
+      expressionId: 'e-archived-active-assertion',
+      conceptId: 'c-archived',
+      assertionId: 'a-5-archived-expr',
+      lifecycleStatus: 'archived',
+      conceptLifecycleStatus: 'archived',
+      assertionStatus: 'active',
+    });
+  });
+
+  it('fails closed on inactive-parent/active-child snapshots in both active and history modes, preserving whole-snapshot integrity validation', () => {
+    const invalidSnapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 14,
+      concepts: [
+        conceptFixture('c-archived-parent', {
+          revision: 2,
+          lifecycleStatus: 'archived',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      expressions: [
+        expressionFixture('e-active-child', 'c-archived-parent', 'orphaned active term', {
+          lifecycleStatus: 'active',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      provenance: [provenanceFixture('p-1', 'e-active-child', { createdAt: TS })],
+    };
+
+    const activeReport = inspectLibraryQuality(invalidSnapshot);
+    expect(activeReport.referentialIntegrity.status).toBe('invalid-fail-closed');
+    expect(activeReport.referentialIntegrity.errorMessage).toMatch(
+      /Active expression e-active-child cannot belong to inactive concept c-archived-parent/i
+    );
+    expect(activeReport.activeExpressions).toBe(0);
+    expect(activeReport.exactSameConceptDuplicates).toEqual([]);
+    expect(activeReport.protectedExpressionItems).toEqual([]);
+
+    const historyReport = inspectLibraryQuality(invalidSnapshot, { includeInactive: true });
+    expect(historyReport.referentialIntegrity.status).toBe('invalid-fail-closed');
+    expect(historyReport.referentialIntegrity.errorMessage).toMatch(
+      /Active expression e-active-child cannot belong to inactive concept c-archived-parent/i
+    );
+    expect(historyReport.activeExpressions).toBe(0);
+  });
+
+  it('reconciles activeExpressions with activeCanonicalExpressions and propagates historical lifecycle and assertion statuses across all five report categories', () => {
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 15,
+      concepts: [
+        conceptFixture('c-active', { revision: 2, createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-archived-parent', {
+          revision: 2,
+          lifecycleStatus: 'archived',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        conceptFixture('c-merged-parent', {
+          revision: 2,
+          lifecycleStatus: 'merged',
+          mergedIntoConceptId: 'c-active',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      expressions: [
+        // Active parent + active expressions + deprecated duplicate
+        expressionFixture('e-active-en', 'c-active', 'PD', {
+          revision: 1,
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-deprecated-dup', 'c-active', 'PD', {
+          revision: 1,
+          role: 'preferred',
+          lifecycleStatus: 'deprecated',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-active-tr', 'c-active', 'sondalama derinliği', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        // Archived concept with archived duplicate expressions + homonym 'PD' + advisory + active assertion
+        expressionFixture('e-archived-1', 'c-archived-parent', 'PD', {
+          revision: 1,
+          lifecycleStatus: 'archived',
+          role: 'unspecified',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-archived-2', 'c-archived-parent', 'PD', {
+          revision: 1,
+          lifecycleStatus: 'archived',
+          role: 'unspecified',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        // Merged concept with deprecated expression carrying advisory + active assertion
+        expressionFixture('e-merged-1', 'c-merged-parent', '=legacy', {
+          revision: 1,
+          lifecycleStatus: 'deprecated',
+          language: { kind: 'undetermined' },
+          role: 'unspecified',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      assertions: [
+        assertionFixture('a-active', 'e-active-en', 'PD', 1, TS),
+        assertionFixture('a-archived-expr', 'e-archived-1', 'PD', 1, TS),
+        assertionFixture('a-merged-expr', 'e-merged-1', '=legacy', 1, TS),
+      ],
+      provenance: [
+        provenanceFixture('p-1', 'e-active-en', { createdAt: TS }),
+        provenanceFixture('p-2', 'e-deprecated-dup', { createdAt: TS }),
+        provenanceFixture('p-3', 'e-active-tr', { createdAt: TS }),
+        provenanceFixture('p-4', 'e-archived-1', { createdAt: TS }),
+        provenanceFixture('p-5', 'e-archived-2', { createdAt: TS }),
+        provenanceFixture('p-6', 'e-merged-1', { createdAt: TS }),
+      ],
+    };
+
+    const canonicalActiveCount = activeCanonicalExpressions(snapshot).length;
+    expect(canonicalActiveCount).toBe(2);
+
+    // Default active-only mode: denominator and scoped diagnostics match activeCanonicalExpressions
+    const activeReport = inspectLibraryQuality(snapshot);
+    expect(activeReport.referentialIntegrity.status).toBe('valid');
+    expect(activeReport.totalConcepts).toBe(3);
+    expect(activeReport.activeConcepts).toBe(1);
+    expect(activeReport.totalExpressions).toBe(6);
+    expect(activeReport.activeExpressions).toBe(canonicalActiveCount);
+    expect(activeReport.exactSameConceptDuplicates).toEqual([]);
+    expect(activeReport.homonymGroups).toEqual([]);
+    expect(activeReport.conceptCoverageItems).toEqual([]);
+    expect(activeReport.expressionAdvisoryItems).toEqual([]);
+    expect(activeReport.protectedExpressionItems.map((i) => i.expressionId)).toEqual(['e-active-en']);
+
+    // History mode: activeExpressions denominator remains reconciled with activeCanonicalExpressions
+    // while historical items carry concept and expression lifecycle statuses for badge rendering
+    const historyReport = inspectLibraryQuality(snapshot, { includeInactive: true });
+    expect(historyReport.referentialIntegrity.status).toBe('valid');
+    expect(historyReport.activeExpressions).toBe(canonicalActiveCount);
+    expect(historyReport.totalExpressions).toBe(6);
+
+    expect(historyReport.exactSameConceptDuplicates).toEqual([
+      expect.objectContaining({
+        conceptId: 'c-active',
+        text: 'PD',
+        lifecycleStatus: 'active',
+        expressionIds: ['e-active-en', 'e-deprecated-dup'],
+        expressionLifecycleStatuses: {
+          'e-active-en': 'active',
+          'e-deprecated-dup': 'deprecated',
+        },
+      }),
+      expect.objectContaining({
+        conceptId: 'c-archived-parent',
+        text: 'PD',
+        lifecycleStatus: 'archived',
+        expressionIds: ['e-archived-1', 'e-archived-2'],
+        expressionLifecycleStatuses: {
+          'e-archived-1': 'archived',
+          'e-archived-2': 'archived',
+        },
+      }),
+    ]);
+
+    expect(historyReport.homonymGroups).toEqual([
+      expect.objectContaining({
+        surface: 'PD',
+        conceptIds: ['c-active', 'c-archived-parent'],
+        lifecycleStatus: 'active',
+        conceptLifecycleStatuses: {
+          'c-active': 'active',
+          'c-archived-parent': 'archived',
+        },
+        expressionLifecycleStatuses: ['active', 'archived', 'deprecated'],
+      }),
+    ]);
+
+    expect(
+      historyReport.conceptCoverageItems.map((i) => ({
+        conceptId: i.conceptId,
+        lifecycleStatus: i.lifecycleStatus,
+      }))
+    ).toEqual([
+      { conceptId: 'c-archived-parent', lifecycleStatus: 'archived' },
+      { conceptId: 'c-merged-parent', lifecycleStatus: 'merged' },
+    ]);
+
+    expect(historyReport.expressionAdvisoryItems).toEqual([
+      expect.objectContaining({
+        expressionId: 'e-archived-1',
+        conceptId: 'c-archived-parent',
+        lifecycleStatus: 'archived',
+        conceptLifecycleStatus: 'archived',
+      }),
+      expect.objectContaining({
+        expressionId: 'e-archived-2',
+        conceptId: 'c-archived-parent',
+        lifecycleStatus: 'archived',
+        conceptLifecycleStatus: 'archived',
+      }),
+      expect.objectContaining({
+        expressionId: 'e-merged-1',
+        conceptId: 'c-merged-parent',
+        lifecycleStatus: 'deprecated',
+        conceptLifecycleStatus: 'merged',
+      }),
+    ]);
+
+    expect(historyReport.protectedExpressionItems).toEqual([
+      expect.objectContaining({
+        expressionId: 'e-active-en',
+        conceptId: 'c-active',
+        lifecycleStatus: 'active',
+        conceptLifecycleStatus: 'active',
+        assertionStatus: 'active',
+      }),
+      expect.objectContaining({
+        expressionId: 'e-archived-1',
+        conceptId: 'c-archived-parent',
+        lifecycleStatus: 'archived',
+        conceptLifecycleStatus: 'archived',
+        assertionStatus: 'active',
+      }),
+      expect.objectContaining({
+        expressionId: 'e-merged-1',
+        conceptId: 'c-merged-parent',
+        lifecycleStatus: 'deprecated',
+        conceptLifecycleStatus: 'merged',
+        assertionStatus: 'active',
+      }),
     ]);
   });
 });
