@@ -210,14 +210,23 @@ test('Backup coverage disclosure follows locale and preserves contract tags with
   const coverage = page.getByTestId('backup-coverage-summary');
   await expect(coverage).toContainText('Canonical Lexicon Backup');
   await expect(coverage).toContainText('termforge-backup');
+  await expect(coverage).toContainText('Excluded opt-in persistent stores:');
+  await expect(coverage).toContainText('Staging Collections (termforge-staging-v1)');
+  await expect(coverage).toContainText('Review Inbox records (termforge-review-inbox-v1)');
+  await expect(coverage).toContainText('portable exports');
   await page.getByTestId('ui-locale-tr').click();
   await expect(coverage).toContainText('Kanonik Terim Sözlüğü yedeği');
   await expect(coverage).toContainText('termforge-backup');
   await expect(coverage).toContainText('termforge-workspace-bundle');
+  await expect(coverage).toContainText('Kapsam dışı isteğe bağlı kalıcı depolar:');
+  await expect(coverage).toContainText('Hazırlık Koleksiyonları (termforge-staging-v1)');
+  await expect(coverage).toContainText('İnceleme Gelen Kutusu kayıtları (termforge-review-inbox-v1)');
+  await expect(coverage).toContainText('taşınabilir dışa aktarma');
   await expect(coverage).toContainText('geri yüklenebilir yedek değildir');
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
   await page.getByTestId('ui-locale-en').click();
   await expect(coverage).toContainText('Canonical Lexicon Backup');
+  await expect(coverage).toContainText('Excluded opt-in persistent stores:');
 });
 
 test('Invalid backup and bundle notices follow locale without reselecting files or restoring', async ({ page }) => {

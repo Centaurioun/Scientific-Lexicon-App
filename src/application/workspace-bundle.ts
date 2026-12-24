@@ -35,6 +35,10 @@ export interface WorkspaceBundleEnvelopeV1 {
       'temporary-document-session',
       'ai-review-drafts',
     ];
+    readonly excludedOptionalPersistentStores: readonly [
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ];
   };
   readonly restorePolicy: {
     readonly combinedCrossStoreDestructiveRestoreEnabled: false;
@@ -135,6 +139,10 @@ export async function createWorkspaceBundleEnvelope(params: {
       excludedSessionOnlyData: [
         'temporary-document-session',
         'ai-review-drafts',
+      ] as const,
+      excludedOptionalPersistentStores: [
+        'termforge-staging-v1',
+        'termforge-review-inbox-v1',
       ] as const,
     },
     restorePolicy: {
@@ -385,6 +393,20 @@ export async function parseAndValidateWorkspaceBundle(
     throw new Error('Workspace bundle coverage manifest is malformed or incomplete.');
   }
 
+  if (Object.prototype.hasOwnProperty.call(coverage, 'excludedOptionalPersistentStores')) {
+    const excludedPersistent = coverage.excludedOptionalPersistentStores;
+    if (
+      !Array.isArray(excludedPersistent) ||
+      excludedPersistent.length !== 2 ||
+      excludedPersistent[0] !== 'termforge-staging-v1' ||
+      excludedPersistent[1] !== 'termforge-review-inbox-v1'
+    ) {
+      throw new Error(
+        'Workspace bundle coverage.excludedOptionalPersistentStores is malformed or tampered.',
+      );
+    }
+  }
+
   // 1. Verify outer bundle digest over canonical unsigned payload
   const { bundleDigest, ...unsignedPayload } = obj;
   const expectedBundleDigest = await digest(unsignedPayload);
@@ -437,6 +459,10 @@ export async function parseAndValidateWorkspaceBundle(
       phrasebankIncluded: validatedPhrasebank !== null,
       phrasebankDigest: validatedPhrasebank ? validatedPhrasebank.digest : null,
       excludedSessionOnlyData: ['temporary-document-session', 'ai-review-drafts'],
+      excludedOptionalPersistentStores: [
+        'termforge-staging-v1',
+        'termforge-review-inbox-v1',
+      ],
     },
     restorePolicy: {
       combinedCrossStoreDestructiveRestoreEnabled: false,

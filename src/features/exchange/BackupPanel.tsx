@@ -506,6 +506,10 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
             &bull; <strong>{t('closure.backup.bundle')}<code>termforge-workspace-bundle</code> v1):</strong>{' '}
             {t('closure.backup.bundleBody')}
           </div>
+          <div>
+            &bull; <strong>{t('closure.backup.excludedPersistent')}</strong>{' '}
+            {t('closure.backup.excludedPersistentBody')}
+          </div>
           <div className="muted">
             &bull; <strong>{t('closure.backup.excluded')}</strong> {t('closure.backup.excludedBody')}
           </div>

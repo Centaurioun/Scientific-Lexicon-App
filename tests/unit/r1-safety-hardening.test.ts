@@ -17,6 +17,7 @@ import { analyzeText } from '@/application/extraction';
 import { WinkNlpEngine } from '@/adapters/nlp/wink-engine';
 import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-matcher';
 import { createEmptyPhraseEditorialWorkspace } from '@/domain/phrasebank';
+import { digest } from '@/domain/changes';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import {
   DiscoverAiPlanExecutionController,
@@ -98,6 +99,50 @@ describe('R1 (H01): Workspace bundle consistency, error handling, validation, an
     const validated = await parseAndValidateWorkspaceBundle(raw);
     expect(validated.bundleDigest).toBe(bundle.bundleDigest);
     expect(validated.coverage.phrasebankIncluded).toBe(true);
+    expect(validated.coverage.excludedSessionOnlyData).toEqual([
+      'temporary-document-session',
+      'ai-review-drafts',
+    ]);
+    expect(validated.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
+    expect(validated.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
+
+    // Legacy v1 bundle omitting excludedOptionalPersistentStores remains valid with original SHA-256 digest
+    const legacy = JSON.parse(raw) as Record<string, unknown>;
+    delete (legacy.coverage as Record<string, unknown>).excludedOptionalPersistentStores;
+    const { bundleDigest: _legacyDigest, ...legacyUnsigned } = legacy;
+    legacy.bundleDigest = await digest(legacyUnsigned);
+    const validatedLegacy = await parseAndValidateWorkspaceBundle(JSON.stringify(legacy));
+    expect(validatedLegacy.bundleDigest).toBe(legacy.bundleDigest);
+    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
+
+    // Tampered excludedOptionalPersistentStores fails closed even when outer digest is recomputed
+    const tamperedStores = JSON.parse(raw) as Record<string, unknown>;
+    (tamperedStores.coverage as Record<string, unknown>).excludedOptionalPersistentStores = [
+      'termforge-staging-v1',
+      'tampered-inbox',
+    ];
+    const { bundleDigest: _storesDigest, ...tamperedStoresUnsigned } = tamperedStores;
+    tamperedStores.bundleDigest = await digest(tamperedStoresUnsigned);
+    await expect(
+      parseAndValidateWorkspaceBundle(JSON.stringify(tamperedStores)),
+    ).rejects.toThrow(/excludedOptionalPersistentStores/i);
+
+    // Enabling combinedCrossStoreDestructiveRestoreEnabled fails closed even with recomputed digest
+    const tamperedPolicy = JSON.parse(raw) as Record<string, unknown>;
+    (
+      tamperedPolicy.restorePolicy as { combinedCrossStoreDestructiveRestoreEnabled: boolean }
+    ).combinedCrossStoreDestructiveRestoreEnabled = true;
+    const { bundleDigest: _policyDigest, ...tamperedPolicyUnsigned } = tamperedPolicy;
+    tamperedPolicy.bundleDigest = await digest(tamperedPolicyUnsigned);
+    await expect(
+      parseAndValidateWorkspaceBundle(JSON.stringify(tamperedPolicy)),
+    ).rejects.toThrow(/combined cross-store destructive restore/i);
 
     // Safe independent file extraction (no combined cross-store destructive restore)
     const extracted = extractIndependentlyRestorableFiles(validated);

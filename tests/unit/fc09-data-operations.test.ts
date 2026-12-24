@@ -563,11 +563,23 @@ describe('FC-B09 §3: Workspace bundle capture authority, tamper rejection, and 
     });
 
     expect(captured.phrasebankState).toBe('present');
+    expect(captured.bundle.coverage.excludedSessionOnlyData).toEqual([
+      'temporary-document-session',
+      'ai-review-drafts',
+    ]);
+    expect(captured.bundle.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
     expect(captured.bundle.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
 
     const validated = await parseAndValidateWorkspaceBundle(
       serializeWorkspaceBundleEnvelope(captured.bundle),
     );
+    expect(validated.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
     const extracted = extractIndependentlyRestorableFiles(validated);
     expect(extracted.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
 
@@ -577,6 +589,57 @@ describe('FC-B09 §3: Workspace bundle capture authority, tamper rejection, and 
 
     const parsedPb = await parseAndVerifyPhraseEditorialPortableText(extracted.phrasebankBackupJson!);
     expect(parsedPb.digest).toBe(extracted.phrasebankDigest);
+  });
+
+  it('accepts legacy v1 bundles omitting excludedOptionalPersistentStores and rejects tampered excludedOptionalPersistentStores even with recomputed digest', async () => {
+    const lex = createEmptySnapshot('gen-legacy-v1');
+    const pb = createEmptyPhraseEditorialWorkspace();
+    const bundle = await createWorkspaceBundleEnvelope({
+      lexiconSnapshot: lex,
+      phrasebankSnapshot: pb,
+      exportedAt: TS,
+    });
+
+    // 1. Legacy v1 bundle omitting excludedOptionalPersistentStores preserves SHA-256 verification
+    const legacy = JSON.parse(serializeWorkspaceBundleEnvelope(bundle)) as Record<string, unknown>;
+    const legacyCoverage = legacy.coverage as Record<string, unknown>;
+    delete legacyCoverage.excludedOptionalPersistentStores;
+    const { bundleDigest: _oldLegacy, ...unsignedLegacy } = legacy;
+    legacy.bundleDigest = await digest(unsignedLegacy);
+
+    const validatedLegacy = await parseAndValidateWorkspaceBundle(JSON.stringify(legacy));
+    expect(validatedLegacy.bundleDigest).toBe(legacy.bundleDigest);
+    expect(validatedLegacy.coverage.excludedSessionOnlyData).toEqual([
+      'temporary-document-session',
+      'ai-review-drafts',
+    ]);
+    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
+    expect(validatedLegacy.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
+
+    // 2. Tampered excludedOptionalPersistentStores with recomputed outer digest fails closed
+    for (const tamperedValue of [
+      ['termforge-staging-v1'],
+      ['termforge-review-inbox-v1', 'termforge-staging-v1'],
+      ['termforge-staging-v1', 'tampered-store-v1'],
+      ['termforge-staging-v1', 'termforge-review-inbox-v1', 'extra-store'],
+      null,
+      'termforge-staging-v1',
+    ]) {
+      const tampered = JSON.parse(serializeWorkspaceBundleEnvelope(bundle)) as Record<
+        string,
+        unknown
+      >;
+      (tampered.coverage as Record<string, unknown>).excludedOptionalPersistentStores =
+        tamperedValue;
+      const { bundleDigest: _oldTampered, ...unsignedTampered } = tampered;
+      tampered.bundleDigest = await digest(unsignedTampered);
+      await expect(
+        parseAndValidateWorkspaceBundle(JSON.stringify(tampered)),
+      ).rejects.toThrow(/excludedOptionalPersistentStores/i);
+    }
   });
 
   it('rejects nested tamper even with recomputed outer digest, prototype keys, unexpected top keys, and enabled combined cross-store destructive restore', async () => {
