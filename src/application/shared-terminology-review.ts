@@ -1,3 +1,5 @@
+import { normalizeDecisionKey } from './decision-memory';
+export { normalizeDecisionKey };
 import {
   digest,
   MAX_CHANGE_OPS_PER_BATCH,
@@ -316,21 +318,31 @@ export function matchDecisionMemoryAdvisory(params: {
   readonly conceptId?: string | null;
   readonly snapshot: LibrarySnapshot;
 }): DecisionMemoryAdvisoryMatch | undefined {
-  const normalized = params.surface.trim().toLowerCase();
-  if (!normalized || params.snapshot.decisions.length === 0) return undefined;
+  const trimmedSurface = params.surface.trim();
+  if (!trimmedSurface || params.snapshot.decisions.length === 0) return undefined;
 
   for (const dec of params.snapshot.decisions) {
     if (dec.status !== 'active') continue;
-    const decNormalized = (dec.normalizedKey || dec.observedSurface).trim().toLowerCase();
-    const surfaceMatches =
-      decNormalized === normalized ||
-      dec.observedSurface.trim().toLowerCase() === normalized;
-    if (!surfaceMatches) continue;
     if (params.languageTag && dec.language.kind === 'language') {
       const decLangBase = dec.language.tag.split('-')[0]?.toLowerCase();
       const paramLangBase = params.languageTag.split('-')[0]?.toLowerCase();
       if (decLangBase && paramLangBase && decLangBase !== paramLangBase) continue;
     }
+    const effectiveLanguage =
+      dec.language.kind === 'language' ? dec.language : params.languageTag;
+    const normalized = normalizeDecisionKey(trimmedSurface, effectiveLanguage);
+    const decNormalized = normalizeDecisionKey(
+      dec.normalizedKey || dec.observedSurface,
+      effectiveLanguage,
+    );
+    const decObservedNormalized = normalizeDecisionKey(
+      dec.observedSurface,
+      effectiveLanguage,
+    );
+    const surfaceMatches =
+      decNormalized === normalized ||
+      decObservedNormalized === normalized;
+    if (!surfaceMatches) continue;
     if (
       params.subjectFields &&
       params.subjectFields.length > 0 &&
@@ -338,9 +350,9 @@ export function matchDecisionMemoryAdvisory(params: {
       dec.domainScope.toLowerCase() !== 'general' &&
       dec.domainScope.toLowerCase() !== 'all'
     ) {
-      const domainLower = dec.domainScope.trim().toLowerCase();
+      const domainNormalized = normalizeDecisionKey(dec.domainScope, effectiveLanguage);
       const hasOverlap = params.subjectFields.some(
-        (sf) => sf.trim().toLowerCase() === domainLower,
+        (sf) => normalizeDecisionKey(sf, effectiveLanguage) === domainNormalized,
       );
       if (!hasOverlap) continue;
     }
