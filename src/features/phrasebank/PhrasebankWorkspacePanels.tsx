@@ -272,20 +272,42 @@ export function PhrasebankProposalPreview({
 }
 
 export function PhrasebankCanonicalLookup({
-  canonicalSnapshot, canonicalLookupQuery, setCanonicalLookupQuery, canonicalLookupMatches,
+  canonicalSnapshot,
+  canonicalLookupQuery,
+  setCanonicalLookupQuery,
+  canonicalLookupMatches,
+  onRefreshLexicon,
+  refreshingLexicon = false,
 }: {
   canonicalSnapshot: LibrarySnapshot | null;
   canonicalLookupQuery: string;
   setCanonicalLookupQuery: (value: string) => void;
   canonicalLookupMatches: readonly Expression[];
+  onRefreshLexicon?: () => void;
+  refreshingLexicon?: boolean;
 }) {
   const {t}=useUiLocale();
   return (
     <>
       {/* Read-only Canonical Library Lookup */}
       <section className="panel stack-sm" aria-labelledby="canonical-lookup-heading">
-        <p className="status-label">{t('closure.pb.lookupLabel')}</p>
-        <h3 id="canonical-lookup-heading">{t('pb.lookup')}</h3>
+        <div className="panel-header" style={{ marginBottom: 0 }}>
+          <div>
+            <p className="status-label">{t('closure.pb.lookupLabel')}</p>
+            <h3 id="canonical-lookup-heading">{t('pb.lookup')}</h3>
+          </div>
+          {onRefreshLexicon && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="pb-refresh-lexicon-btn"
+              disabled={refreshingLexicon}
+              onClick={onRefreshLexicon}
+            >
+              {refreshingLexicon ? t('lexicon.refreshing') : t('lexicon.refresh')}
+            </button>
+          )}
+        </div>
         <p className="muted small" style={{ margin: 0 }}>
           {t('closure.pb.lookupBody').replace('{scope}', () => canonicalSnapshot ? t('closure.pb.lookupCounts').replace('{concepts}', String(canonicalSnapshot.concepts.length)).replace('{expressions}', String(canonicalSnapshot.expressions.length)) : t('closure.pb.unavailable'))}
         </p>

@@ -4,7 +4,7 @@ import { ContextualHelp } from '@/components/ContextualHelp';
 import { QaTestFileInput } from './QaTestFileInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
-import { listLibrary } from '@/application/library';
+import { ReadOnlyLibraryRefresher } from '@/application/read-only-library-refresh';
 import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
@@ -135,6 +135,8 @@ export function WritingQaWorkspace() {
   const [alignmentReset,setAlignmentReset]=useState(0);
   const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
   const [libraryLoadError, setLibraryLoadError] = useState<string | null>(null);
+  const [refreshingLibrary, setRefreshingLibrary] = useState(false);
+  const libraryRefresherRef = useRef<ReadOnlyLibraryRefresher | null>(null);
   const [focusedSessionDocBanner, setFocusedSessionDocBanner] = useState<'qa.workspace.sourceFocus' | 'qa.workspace.targetFocus' | null>(null);
 
   // Policy portable upload state
@@ -237,29 +239,33 @@ export function WritingQaWorkspace() {
     resetAlignment();controller.loadSyntheticBilingualPairFixture();
   };
 
-  // Read-only canonical snapshot load from browser IndexedDB (ZERO writes!)
+  // Read-only canonical snapshot load & manual refresh from browser IndexedDB (ZERO writes!)
   useEffect(() => {
-    let active = true;
-    const loadReadOnlyCanonical = async () => {
-      try {
-        const repo = getBrowserLibraryRepository();
-        const loaded = await listLibrary(repo);
-        if (!active) return;
+    const refresher = new ReadOnlyLibraryRefresher({
+      getRepository: getBrowserLibraryRepository,
+      onSnapshot: (loaded) => {
         setBrowserSnapshot(loaded);
         controller.setCanonicalSnapshot(loaded);
         setLibraryLoadError(null);
-      } catch (err) {
-        if (!active) return;
+      },
+      onError: (err) => {
         setLibraryLoadError(
           err instanceof Error ? err.message : 'Unable to read local canonical library.',
         );
-      }
-    };
-    void loadReadOnlyCanonical();
+      },
+      onLoadingChange: setRefreshingLibrary,
+    });
+    libraryRefresherRef.current = refresher;
+    void refresher.refresh();
     return () => {
-      active = false;
+      libraryRefresherRef.current = null;
+      refresher.dispose();
     };
   }, [controller]);
+
+  const handleRefreshLexicon = () => {
+    void libraryRefresherRef.current?.refresh();
+  };
 
   // Reset pagination & export notices whenever result changes
   const resultDigest = state.result?.inputDigest ?? null;
@@ -721,6 +727,15 @@ export function WritingQaWorkspace() {
               {state.usingSyntheticDemoSnapshot
                 ? t('qa.switchSaved')
                 : t('qa.switchExample')}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="qa-refresh-lexicon-btn"
+              disabled={refreshingLibrary}
+              onClick={handleRefreshLexicon}
+            >
+              {refreshingLibrary ? t('lexicon.refreshing') : t('lexicon.refresh')}
             </button>
             <ContextualHelp label={t('qa.termsHelp')} description={t('qa.termsBody')}/>
           </div>

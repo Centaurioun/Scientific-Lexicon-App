@@ -10,7 +10,7 @@ import {
   detectEditorialRuleConflicts,
   inspectEditorialProfile,
 } from '@/application/editorial-profiles';
-import { listLibrary } from '@/application/library';
+import { ReadOnlyLibraryRefresher } from '@/application/read-only-library-refresh';
 import {
   buildFocusedPhrasebankQueryText,
   formatPhrasebankFilterSignature,
@@ -101,6 +101,8 @@ export function PhrasebankWorkspace() {
   // Read-only canonical snapshot (NEVER written from /phrasebank)
   const [canonicalSnapshot, setCanonicalSnapshot] = useState<LibrarySnapshot | null>(null);
   const [canonicalLookupQuery, setCanonicalLookupQuery] = useState('');
+  const [refreshingLibrary, setRefreshingLibrary] = useState(false);
+  const libraryRefresherRef = useRef<ReadOnlyLibraryRefresher | null>(null);
 
   // Tab navigation
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('phrases');
@@ -206,18 +208,20 @@ export function PhrasebankWorkspace() {
     setState(controller.getState());
     void controller.inspectDurableWorkspace();
 
-    let active = true;
-    void (async () => {
-      try {
-        const snap = await listLibrary(getBrowserLibraryRepository());
-        if (active) setCanonicalSnapshot(snap);
-      } catch {
+    const refresher = new ReadOnlyLibraryRefresher({
+      getRepository: getBrowserLibraryRepository,
+      onSnapshot: setCanonicalSnapshot,
+      onError: () => {
         // Read-only lookup degrades gracefully if IndexedDB is unavailable
-      }
-    })();
+      },
+      onLoadingChange: setRefreshingLibrary,
+    });
+    libraryRefresherRef.current = refresher;
+    void refresher.refresh();
 
     return () => {
-      active = false;
+      libraryRefresherRef.current = null;
+      refresher.dispose();
       controller.unmount();
     };
   }, []);
@@ -1338,6 +1342,8 @@ export function PhrasebankWorkspace() {
                 canonicalLookupQuery={canonicalLookupQuery}
                 setCanonicalLookupQuery={setCanonicalLookupQuery}
                 canonicalLookupMatches={canonicalLookupMatches}
+                onRefreshLexicon={() => void libraryRefresherRef.current?.refresh()}
+                refreshingLexicon={refreshingLibrary}
               />
             </aside>
           </div>
