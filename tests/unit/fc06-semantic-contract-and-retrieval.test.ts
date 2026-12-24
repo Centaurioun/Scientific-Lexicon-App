@@ -25,7 +25,13 @@ import {
   PINNED_EMBEDDING_REVISION,
 } from '@/domain/local-model-manifest';
 import type { PhraseEditorialWorkspaceSnapshot } from '@/domain/phrasebank';
-import { createEmptySnapshot, isExpressionProtected, type LibrarySnapshot } from '@/domain/schema';
+import {
+  buildActiveTextAssertionsByExpressionId,
+  createEmptySnapshot,
+  isExpressionProtected,
+  isExpressionProtectedByIndex,
+  type LibrarySnapshot,
+} from '@/domain/schema';
 import {
   areEmbeddingSpacesCompatible,
   areStorageScopesIdentical,
@@ -1163,9 +1169,12 @@ describe('FC-B06A Unified local embedding contract and hybrid retrieval', () => 
     const exprCandidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
       mode: 'expression',
     });
+    const activeTextIndex = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
     for (const expr of snapshot.expressions) {
+      const expectedProtected = isExpressionProtected(expr, snapshot.assertions);
+      expect(isExpressionProtectedByIndex(expr, activeTextIndex)).toBe(expectedProtected);
       const cand = exprCandidates.find((c) => c.itemId === expr.id);
-      expect(cand?.protectedForm).toBe(isExpressionProtected(expr, snapshot.assertions));
+      expect(cand?.protectedForm).toBe(expectedProtected);
     }
 
     const conceptCandidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {

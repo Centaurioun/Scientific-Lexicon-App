@@ -525,12 +525,12 @@ export function GlobalSearchProvider({
   }, [compatibleDocumentScope,currentIndexVersion,currentSourceGeneration,ephemeralQueryVector,semanticAvailable,semanticOptIn,trimmedQuery]);
 
   const snapshotIndex = useMemo(() => {
-    if (!liveSources.librarySnapshot) return null;
+    if (!isOpen || !liveSources.librarySnapshot) return null;
     return buildGlobalSearchSnapshotIndex(
       liveSources.librarySnapshot,
       includeArchived,
     );
-  }, [includeArchived, liveSources.librarySnapshot]);
+  }, [includeArchived, isOpen, liveSources.librarySnapshot]);
 
   const response = useMemo<GlobalSearchResponse>(() => {
     return executeGlobalSearch({

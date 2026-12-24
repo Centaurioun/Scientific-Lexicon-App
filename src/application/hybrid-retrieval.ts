@@ -1,5 +1,7 @@
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
+  isExpressionProtectedByIndex,
   type Concept,
   type Expression,
   type LanguageUse,
@@ -416,18 +418,8 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
   const conceptsById = new Map<string, Concept>(
     snapshot.concepts.map((c) => [c.id, c]),
   );
-  const protectedTextByExpressionId = new Map<string, Set<string>>();
-  for (const assertion of snapshot.assertions) {
-    if (assertion.status !== 'active' || assertion.field !== 'text') continue;
-    let values = protectedTextByExpressionId.get(assertion.expressionId);
-    if (!values) {
-      values = new Set<string>();
-      protectedTextByExpressionId.set(assertion.expressionId, values);
-    }
-    values.add(assertion.value);
-  }
-  const isProtected = (expr: Pick<Expression, 'id' | 'text'>): boolean =>
-    protectedTextByExpressionId.get(expr.id)?.has(expr.text) ?? false;
+  const activeTextAssertionsByExpressionId =
+    buildActiveTextAssertionsByExpressionId(snapshot.assertions);
 
   const exprsByConcept = new Map<string, Expression[]>();
   for (const expr of snapshot.expressions) {
@@ -465,7 +457,10 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
         definitionText,
         lifecycleStatus: isActive ? 'active' : 'archived',
         archived: !isActive,
-        protectedForm: isProtected(expr),
+        protectedForm: isExpressionProtectedByIndex(
+          expr,
+          activeTextAssertionsByExpressionId,
+        ),
         freshness: {
           libraryGeneration: snapshot.libraryGeneration,
           libraryRevision: snapshot.libraryRevision,
@@ -502,7 +497,9 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
     const language = resolveCollectionLanguage(langSources);
     const domainContext = concept.subjectFields.join(', ') || 'General';
     const definitionText = concept.definitions.map((d) => d.text).join(' ');
-    const protectedForm = exprs.some(isProtected);
+    const protectedForm = exprs.some((expr) =>
+      isExpressionProtectedByIndex(expr, activeTextAssertionsByExpressionId),
+    );
     const recordKey = formatEmbeddingRecordKey('lexicon-concept', concept.id);
 
     out.push({

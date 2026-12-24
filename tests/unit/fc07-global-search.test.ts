@@ -49,10 +49,12 @@ import {
   type GlobalNavigationIntent,
   type GlobalSearchInventorySources,
 } from '@/features/global-search/global-search-types';
+import * as globalSearchEngine from '@/features/global-search/global-search-engine';
 import {
   buildGlobalSearchSnapshotIndex,
   DEFAULT_GLOBAL_SEARCH_PAGE_SIZE,
   executeGlobalSearch,
+  isGlobalSearchSnapshotIndexValid,
   MAX_GLOBAL_SEARCH_QUERY_LENGTH,
   sanitizeGlobalSearchQuery,
   validateNavigationIntentTarget,
@@ -1209,6 +1211,10 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
 
     const indexActive = buildGlobalSearchSnapshotIndex(snapshotA, false);
     const indexWithArchived = buildGlobalSearchSnapshotIndex(snapshotA, true);
+    expect(Object.isFrozen(indexActive)).toBe(true);
+    expect(Object.isFrozen(indexActive.retrievalCandidates)).toBe(true);
+    expect(isGlobalSearchSnapshotIndexValid(indexActive, snapshotA, false)).toBe(true);
+    expect(isGlobalSearchSnapshotIndexValid(indexActive, snapshotA, true)).toBe(false);
     expect(indexActive.archivedExcludedCount).toBe(expectedArchivedExcluded);
     expect(indexWithArchived.archivedExcludedCount).toBe(0);
 
@@ -1310,5 +1316,132 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
       snapshotIndex: indexActive, // stale index from snapshotA
     });
     expect(freshResult.items.some((i) => i.title === 'unique fresh thermostable marker')).toBe(true);
+
+    // Ranking parity with includeArchived: true
+    const unindexedArchivedRank = executeGlobalSearch({
+      query: 'p53',
+      sources: sourcesA,
+      includeArchived: true,
+      limit: 50,
+    });
+    const indexedArchivedRank = executeGlobalSearch({
+      query: 'p53',
+      sources: sourcesA,
+      includeArchived: true,
+      limit: 50,
+      snapshotIndex: indexWithArchived,
+    });
+    expect(indexedArchivedRank).toEqual(unindexedArchivedRank);
+
+    // Invalidation on in-place generation, revision, or collection mutation
+    const mutableSnapshot: LibrarySnapshot = {
+      ...snapshotA,
+      concepts: [...snapshotA.concepts],
+      expressions: [...snapshotA.expressions],
+      assertions: [...snapshotA.assertions],
+    };
+    const mutableIndex = buildGlobalSearchSnapshotIndex(mutableSnapshot, false);
+    expect(isGlobalSearchSnapshotIndexValid(mutableIndex, mutableSnapshot, false)).toBe(true);
+
+    const revMutated = mutableSnapshot as unknown as {
+      libraryRevision: number;
+      libraryGeneration: string;
+    };
+    revMutated.libraryRevision += 1;
+    expect(isGlobalSearchSnapshotIndexValid(mutableIndex, mutableSnapshot, false)).toBe(false);
+    revMutated.libraryRevision -= 1;
+    expect(isGlobalSearchSnapshotIndexValid(mutableIndex, mutableSnapshot, false)).toBe(true);
+
+    revMutated.libraryGeneration = '99999999-9999-4999-8999-999999999999';
+    expect(isGlobalSearchSnapshotIndexValid(mutableIndex, mutableSnapshot, false)).toBe(false);
+    revMutated.libraryGeneration = snapshotA.libraryGeneration;
+    expect(isGlobalSearchSnapshotIndexValid(mutableIndex, mutableSnapshot, false)).toBe(true);
+
+    // In-place array push invalidates stale index and forces fresh rebuild inside executeGlobalSearch
+    mutableSnapshot.concepts.push(uniqueConcept);
+    mutableSnapshot.expressions.push(uniqueExpr);
+    expect(isGlobalSearchSnapshotIndexValid(mutableIndex, mutableSnapshot, false)).toBe(false);
+    const mutatedSearchResult = executeGlobalSearch({
+      query: 'unique fresh thermostable marker',
+      sources: { ...sourcesA, librarySnapshot: mutableSnapshot },
+      includeArchived: false,
+      snapshotIndex: mutableIndex,
+    });
+    expect(
+      mutatedSearchResult.items.some((i) => i.title === 'unique fresh thermostable marker'),
+    ).toBe(true);
+  });
+
+  it('skips GlobalSearchSnapshotIndex construction while the search dialog is closed', () => {
+    const snapshot = makeSyntheticLibrarySnapshot();
+    const sources: GlobalSearchInventorySources = {
+      librarySnapshot: snapshot,
+      phrasebankRecord: null,
+      activeRun: null,
+      discoverGroups: [],
+      discoverEpoch: 0,
+      sharedSource: null,
+      sharedTarget: null,
+    };
+    const buildSpy = vi.spyOn(globalSearchEngine, 'buildGlobalSearchSnapshotIndex');
+    try {
+      renderToStaticMarkup(
+        React.createElement(
+          UiLocaleProvider,
+          null,
+          React.createElement(
+            LocalModelProvider,
+            null,
+            React.createElement(
+              DocumentContextProvider,
+              null,
+              React.createElement(
+                SemanticIndexProvider,
+                null,
+                React.createElement(
+                  GlobalSearchProvider,
+                  {
+                    initialOpen: false,
+                    sourcesOverride: sources,
+                  },
+                  React.createElement(AppHeader, { revision: 7 }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(buildSpy).toHaveBeenCalledTimes(0);
+
+      renderToStaticMarkup(
+        React.createElement(
+          UiLocaleProvider,
+          null,
+          React.createElement(
+            LocalModelProvider,
+            null,
+            React.createElement(
+              DocumentContextProvider,
+              null,
+              React.createElement(
+                SemanticIndexProvider,
+                null,
+                React.createElement(
+                  GlobalSearchProvider,
+                  {
+                    initialOpen: true,
+                    sourcesOverride: sources,
+                  },
+                  React.createElement(AppHeader, { revision: 7 }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(buildSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      buildSpy.mockRestore();
+    }
   });
 });

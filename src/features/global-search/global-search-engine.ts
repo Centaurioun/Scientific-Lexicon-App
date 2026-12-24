@@ -69,6 +69,14 @@ export function resolveCollectionAvailability(
 
 export interface GlobalSearchSnapshotIndex {
   readonly snapshot: LibrarySnapshot;
+  readonly libraryGeneration: string;
+  readonly libraryRevision: number;
+  readonly conceptsRef: LibrarySnapshot['concepts'];
+  readonly expressionsRef: LibrarySnapshot['expressions'];
+  readonly assertionsRef: LibrarySnapshot['assertions'];
+  readonly conceptCount: number;
+  readonly expressionCount: number;
+  readonly assertionCount: number;
   readonly includeArchived: boolean;
   readonly retrievalCandidates: readonly RetrievalCandidateRecord[];
   readonly conceptsById: ReadonlyMap<string, Concept>;
@@ -77,11 +85,31 @@ export interface GlobalSearchSnapshotIndex {
   readonly archivedExcludedCount: number;
 }
 
+export function isGlobalSearchSnapshotIndexValid(
+  index: GlobalSearchSnapshotIndex | null | undefined,
+  snapshot: LibrarySnapshot,
+  includeArchived: boolean,
+): index is GlobalSearchSnapshotIndex {
+  if (!index) return false;
+  return (
+    index.snapshot === snapshot &&
+    index.includeArchived === includeArchived &&
+    index.libraryGeneration === snapshot.libraryGeneration &&
+    index.libraryRevision === snapshot.libraryRevision &&
+    index.conceptsRef === snapshot.concepts &&
+    index.expressionsRef === snapshot.expressions &&
+    index.assertionsRef === snapshot.assertions &&
+    index.conceptCount === snapshot.concepts.length &&
+    index.expressionCount === snapshot.expressions.length &&
+    index.assertionCount === snapshot.assertions.length
+  );
+}
+
 export function buildGlobalSearchSnapshotIndex(
   snapshot: LibrarySnapshot,
   includeArchived: boolean = false,
 ): GlobalSearchSnapshotIndex {
-  const retrievalCandidates: RetrievalCandidateRecord[] = [
+  const retrievalCandidates: readonly RetrievalCandidateRecord[] = Object.freeze([
     ...buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
       includeArchived,
       mode: 'concept',
@@ -90,7 +118,7 @@ export function buildGlobalSearchSnapshotIndex(
       includeArchived,
       mode: 'expression',
     }),
-  ];
+  ]);
 
   const conceptsById = new Map<string, Concept>();
   const conceptArchivedById = new Map<string, boolean>();
@@ -121,15 +149,23 @@ export function buildGlobalSearchSnapshotIndex(
     }
   }
 
-  return {
+  return Object.freeze({
     snapshot,
+    libraryGeneration: snapshot.libraryGeneration,
+    libraryRevision: snapshot.libraryRevision,
+    conceptsRef: snapshot.concepts,
+    expressionsRef: snapshot.expressions,
+    assertionsRef: snapshot.assertions,
+    conceptCount: snapshot.concepts.length,
+    expressionCount: snapshot.expressions.length,
+    assertionCount: snapshot.assertions.length,
     includeArchived,
     retrievalCandidates,
     conceptsById,
     conceptArchivedById,
     expressionArchivedById,
     archivedExcludedCount,
-  };
+  });
 }
 
 export interface ExecuteGlobalSearchParams {
@@ -165,12 +201,13 @@ export function executeGlobalSearch(params: ExecuteGlobalSearchParams): GlobalSe
   if (!trimmedQuery || !snapshot || availability.lexicon === 'unavailable' ||
       (params.category && params.category !== 'all' && params.category !== 'lexicon')) return empty;
   const includeArchived = params.includeArchived ?? false;
-  const snapshotIndex =
-    params.snapshotIndex &&
-    params.snapshotIndex.snapshot === snapshot &&
-    params.snapshotIndex.includeArchived === includeArchived
-      ? params.snapshotIndex
-      : buildGlobalSearchSnapshotIndex(snapshot, includeArchived);
+  const snapshotIndex = isGlobalSearchSnapshotIndexValid(
+    params.snapshotIndex,
+    snapshot,
+    includeArchived,
+  )
+    ? params.snapshotIndex
+    : buildGlobalSearchSnapshotIndex(snapshot, includeArchived);
   const {
     retrievalCandidates,
     conceptsById,
