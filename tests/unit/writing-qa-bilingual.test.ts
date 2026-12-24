@@ -819,5 +819,137 @@ describe('WP06 Q4 — Paired EN/TR translation consistency QA', () => {
         (f) => f.kind === 'bilingual-target-only-term' && f.observedSurface === 'tümör',
       ),
     ).toBe(true);
+
+    // Original regional tags are preserved verbatim in scopedGlossary
+    const oedemaGlossary = trToEnOut.scopedGlossary.find((g) => g.conceptId === 'c-oedema-gb');
+    expect(oedemaGlossary?.expressions.map((e) => e.languageLabel)).toContain('en-GB');
+    const tumorGlossary = trToEnOut.scopedGlossary.find((g) => g.conceptId === 'c-tumor-us');
+    expect(tumorGlossary?.expressions.map((e) => e.languageLabel)).toContain('en-US');
+  });
+
+  it('prevents cross-dialect preferred suggestions in cross-segment variant checks and preserves shared/undetermined bilingual semantics', async () => {
+    const snapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 7,
+      concepts: [
+        { id: 'c-cross-dialect', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-shared-only', revision: 0, createdAt: TS, updatedAt: TS },
+      ],
+      expressions: [
+        {
+          id: 'e-cd-tr',
+          conceptId: 'c-cross-dialect',
+          revision: 0,
+          text: 'hemoglobin',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-cd-us-pref',
+          conceptId: 'c-cross-dialect',
+          revision: 0,
+          text: 'hemoglobin',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-cd-gb-alt',
+          conceptId: 'c-cross-dialect',
+          revision: 0,
+          text: 'haemoglobin',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'alternative',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-sh-sym',
+          conceptId: 'c-shared-only',
+          revision: 0,
+          text: 'HbA1c',
+          language: { kind: 'shared' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    // Cross-segment target variants: seg-1 uses en-US 'hemoglobin', seg-2 uses en-GB 'haemoglobin' (alternative).
+    // Variant inconsistency is reported, but suggestedForm MUST be null (no en-GB -> en-US cross-dialect suggestion).
+    const crossSegOut = await runBilingualConsistencyQaCheck({
+      snapshot,
+      format: 'txt',
+      sourceLanguage: 'tr',
+      targetLanguage: 'en',
+      segments: [
+        {
+          id: 'seg-1',
+          section: 'methods',
+          sourceText: 'Kanda hemoglobin ölçüldü.',
+          targetText: 'Blood hemoglobin was measured.',
+        },
+        {
+          id: 'seg-2',
+          section: 'results',
+          sourceText: 'Kanda hemoglobin ve HbA1c ölçüldü.',
+          targetText: 'Blood haemoglobin was reported.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 5000,
+    });
+
+    const variantFinding = crossSegOut.findings.find(
+      (f) =>
+        f.kind === 'bilingual-variant-inconsistency' &&
+        f.side === 'target' &&
+        f.observedSurface === 'haemoglobin',
+    );
+    expect(variantFinding).toBeDefined();
+    expect(variantFinding?.suggestedForm).toBeNull();
+
+    // Shared symbol missing on target side still emits bilingual-cannot-assess (never bilingual-missing-target-term)
+    expect(
+      crossSegOut.findings.some(
+        (f) => f.kind === 'bilingual-cannot-assess' && f.observedSurface === 'HbA1c',
+      ),
+    ).toBe(true);
+    expect(
+      crossSegOut.findings.some(
+        (f) => f.kind === 'bilingual-missing-target-term' && f.observedSurface === 'HbA1c',
+      ),
+    ).toBe(false);
+
+    // Undetermined target language still emits bilingual-cannot-assess
+    const undetOut = await runBilingualConsistencyQaCheck({
+      snapshot,
+      format: 'txt',
+      sourceLanguage: 'tr',
+      targetLanguage: 'undetermined',
+      segments: [
+        {
+          id: 'seg-undet',
+          section: 'results',
+          sourceText: 'Kanda hemoglobin ölçüldü.',
+          targetText: 'Blood levels were measured.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 5000,
+    });
+    expect(undetOut.findings.some((f) => f.kind === 'bilingual-cannot-assess')).toBe(true);
   });
 });

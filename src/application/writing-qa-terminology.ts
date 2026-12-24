@@ -295,26 +295,43 @@ function findUnambiguousPreferredForm(
   declaredLanguage: QaLanguage,
   observedSurface: string,
 ): string | null {
-  // Determine target language family from the matched expression(s) if single-language, else declared language
-  const matchedLangFamilies = new Set<'en' | 'tr'>();
+  // Determine target language from the matched expression(s) if single-language, else declared language.
+  // Preserve regional dialect specificity (en-US vs en-GB) to prevent unwanted cross-dialect suggestions.
+  const matchedLangTags = new Set<string>();
   let hasShared = false;
   for (const expr of matchedExprs) {
-    if (languageMatchesFilter(expr.language, 'en')) {
-      matchedLangFamilies.add('en');
-    } else if (languageMatchesFilter(expr.language, 'tr')) {
-      matchedLangFamilies.add('tr');
+    if (expr.language.kind === 'language') {
+      matchedLangTags.add(expr.language.tag);
     } else if (expr.language.kind === 'shared') {
       hasShared = true;
     }
   }
 
+  const hasEnUs = matchedLangTags.has('en-US');
+  const hasEnGb = matchedLangTags.has('en-GB');
+  if (hasEnUs && hasEnGb) {
+    return null;
+  }
+
   const candidatePreferred = allConceptExprs.filter((expr) => {
     if (expr.role !== 'preferred') return false;
-    if (matchedLangFamilies.size === 1) {
-      const onlyFamily = [...matchedLangFamilies][0];
-      return languageMatchesFilter(expr.language, onlyFamily);
+    if (matchedLangTags.size === 1) {
+      const onlyTag = [...matchedLangTags][0];
+      if (onlyTag === 'en-US' || onlyTag === 'en-GB') {
+        return expr.language.kind === 'language' && expr.language.tag === onlyTag;
+      }
+      if (onlyTag === 'en' || onlyTag === 'tr') {
+        return languageMatchesFilter(expr.language, onlyTag);
+      }
+      return expr.language.kind === 'language' && expr.language.tag === onlyTag;
     }
-    if (hasShared && matchedLangFamilies.size === 0) {
+    if (hasEnUs) {
+      return expr.language.kind === 'language' && expr.language.tag === 'en-US';
+    }
+    if (hasEnGb) {
+      return expr.language.kind === 'language' && expr.language.tag === 'en-GB';
+    }
+    if (hasShared && matchedLangTags.size === 0) {
       return expr.language.kind === 'shared';
     }
     return expressionMatchesLanguage(expr, declaredLanguage);

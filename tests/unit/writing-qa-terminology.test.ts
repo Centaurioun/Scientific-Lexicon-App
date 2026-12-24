@@ -492,4 +492,321 @@ describe('WP06 Q2 — Read-only terminology & scoped glossary QA', () => {
     );
     expect(hbAbbrFinding).toBeUndefined();
   });
+
+  it('prevents unwanted cross-dialect en-US/en-GB preferred-form suggestions while resolving same-dialect regional preferred forms', async () => {
+    const snapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 4,
+      concepts: [
+        { id: 'c-gb-vs-us-only', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-us-vs-gb-only', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-gb-vs-coarse-only', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-both-regional-pref', revision: 0, createdAt: TS, updatedAt: TS },
+      ],
+      expressions: [
+        // en-GB alternative with only en-US preferred -> must NOT suggest en-US
+        {
+          id: 'e-1-gb-alt',
+          conceptId: 'c-gb-vs-us-only',
+          revision: 0,
+          text: 'haemoglobin-alt',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'alternative',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-1-us-pref',
+          conceptId: 'c-gb-vs-us-only',
+          revision: 0,
+          text: 'hemoglobin',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        // en-US nonpreferred with only en-GB preferred -> must NOT suggest en-GB
+        {
+          id: 'e-2-us-nonpref',
+          conceptId: 'c-us-vs-gb-only',
+          revision: 0,
+          text: 'tumor-old',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'nonpreferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-2-gb-pref',
+          conceptId: 'c-us-vs-gb-only',
+          revision: 0,
+          text: 'tumour',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        // en-GB nonpreferred with only coarse en preferred -> must NOT override regional with coarse en
+        {
+          id: 'e-3-gb-nonpref',
+          conceptId: 'c-gb-vs-coarse-only',
+          revision: 0,
+          text: 'leukaemia-old',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'nonpreferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-3-en-pref',
+          conceptId: 'c-gb-vs-coarse-only',
+          revision: 0,
+          text: 'leukemia',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        // Both en-GB and en-US preferred exist: en-GB nonpreferred resolves ONLY en-GB preferred
+        {
+          id: 'e-4-gb-pref',
+          conceptId: 'c-both-regional-pref',
+          revision: 0,
+          text: 'oedema',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-4-us-pref',
+          conceptId: 'c-both-regional-pref',
+          revision: 0,
+          text: 'edema',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-4-gb-nonpref',
+          conceptId: 'c-both-regional-pref',
+          revision: 0,
+          text: 'swelling-gb',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'nonpreferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    const out = await runTerminologyQaCheck({
+      snapshot,
+      text: 'Observed haemoglobin-alt, tumor-old, leukaemia-old, and swelling-gb.',
+      format: 'txt',
+      language: 'en',
+      section: 'results',
+      side: 'single',
+      segmentId: null,
+      maxFindings: 5000,
+    });
+
+    const gbVsUs = out.findings.find(
+      (f) => f.kind === 'nonpreferred-variant-use' && f.observedSurface === 'haemoglobin-alt',
+    );
+    expect(gbVsUs).toBeDefined();
+    expect(gbVsUs?.suggestedForm).toBeNull();
+
+    const usVsGb = out.findings.find(
+      (f) => f.kind === 'nonpreferred-variant-use' && f.observedSurface === 'tumor-old',
+    );
+    expect(usVsGb).toBeDefined();
+    expect(usVsGb?.suggestedForm).toBeNull();
+
+    const gbVsCoarse = out.findings.find(
+      (f) => f.kind === 'nonpreferred-variant-use' && f.observedSurface === 'leukaemia-old',
+    );
+    expect(gbVsCoarse).toBeDefined();
+    expect(gbVsCoarse?.suggestedForm).toBeNull();
+
+    const sameDialectGb = out.findings.find(
+      (f) => f.kind === 'nonpreferred-variant-use' && f.observedSurface === 'swelling-gb',
+    );
+    expect(sameDialectGb).toBeDefined();
+    expect(sameDialectGb?.suggestedForm).toBe('oedema');
+
+    // Original regional tags are preserved verbatim in scopedGlossary
+    const bothGlossary = out.scopedGlossary.find((g) => g.conceptId === 'c-both-regional-pref');
+    expect(bothGlossary?.expressions.map((e) => e.languageLabel)).toContain('en-GB');
+    expect(bothGlossary?.expressions.map((e) => e.languageLabel)).toContain('en-US');
+  });
+
+  it('replaces #42 defect-characterization baseline with corrected en-GB protection/abbreviation checks and enforces fail-closed caps and shared/undetermined semantics', async () => {
+    const snapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 5,
+      concepts: [
+        { id: 'c-hb', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-us-prot', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-shared-sym', revision: 0, createdAt: TS, updatedAt: TS },
+      ],
+      expressions: [
+        {
+          id: 'e-hb-gb',
+          conceptId: 'c-hb',
+          revision: 0,
+          text: 'haemoglobin',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-hb-abbr',
+          conceptId: 'c-hb',
+          revision: 0,
+          text: 'Hb',
+          language: { kind: 'language', tag: 'en' },
+          role: 'abbreviation',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-hb-nonpref',
+          conceptId: 'c-hb',
+          revision: 0,
+          text: 'red pigment',
+          language: { kind: 'language', tag: 'en' },
+          role: 'nonpreferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-us-prot',
+          conceptId: 'c-us-prot',
+          revision: 0,
+          text: 'anesthesia',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-shared-alt',
+          conceptId: 'c-shared-sym',
+          revision: 0,
+          text: 'NaCl-old',
+          language: { kind: 'shared' },
+          role: 'nonpreferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-shared-gb-pref',
+          conceptId: 'c-shared-sym',
+          revision: 0,
+          text: 'sodium chloride',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [
+        {
+          id: 'a-hb-gb',
+          expressionId: 'e-hb-gb',
+          kind: 'user-confirmed',
+          field: 'text',
+          value: 'haemoglobin',
+          recordRevision: 0,
+          actor: 'local-user',
+          assertedAt: TS,
+        },
+        {
+          id: 'a-us-prot',
+          expressionId: 'e-us-prot',
+          kind: 'user-confirmed',
+          field: 'text',
+          value: 'anesthesia',
+          recordRevision: 0,
+          actor: 'local-user',
+          assertedAt: TS,
+        },
+      ],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    // Corrected regression for #42 scenario: en-GB user-confirmed term is protected and abbreviation check runs
+    const enOut = await runTerminologyQaCheck({
+      snapshot,
+      text: 'Hb levels were measured before haemoglobin was defined; NaCl-old was noted.',
+      format: 'txt',
+      language: 'en',
+      section: 'results',
+      side: 'single',
+      segmentId: null,
+      maxFindings: 500,
+    });
+    expect(enOut.protectedCoverage.status).toBe('complete');
+    expect(enOut.protectedCoverage.protectedExpressionCount).toBe(2);
+    expect(enOut.protectedSpans.length).toBe(1);
+    expect(enOut.findings.some((f) => f.kind === 'abbreviation-used-before-expansion')).toBe(true);
+
+    // Shared expression does NOT receive an en-GB preferred replacement
+    const sharedFinding = enOut.findings.find(
+      (f) => f.kind === 'nonpreferred-variant-use' && f.observedSurface === 'NaCl-old',
+    );
+    expect(sharedFinding).toBeDefined();
+    expect(sharedFinding?.suggestedForm).toBeNull();
+
+    // Undetermined document still protects regional English terms, while skipping preferred-form abbreviation checks
+    const undetOut = await runTerminologyQaCheck({
+      snapshot,
+      text: 'Hb levels were measured before haemoglobin was defined.',
+      format: 'txt',
+      language: 'undetermined',
+      section: 'results',
+      side: 'single',
+      segmentId: null,
+      maxFindings: 500,
+    });
+    expect(undetOut.protectedCoverage.status).toBe('complete');
+    expect(undetOut.protectedSpans.length).toBe(1);
+    expect(undetOut.findings.some((f) => f.kind === 'abbreviation-used-before-expansion')).toBe(
+      false,
+    );
+
+    // Fail-closed cap: when regional English protected expressions exceed maxProtectedExpressions,
+    // coverage becomes incomplete and replacement suggestions are suppressed fail-closed.
+    const cappedOut = await runTerminologyQaCheck({
+      snapshot,
+      text: 'Observed red pigment and haemoglobin.',
+      format: 'txt',
+      language: 'en',
+      section: 'results',
+      side: 'single',
+      segmentId: null,
+      maxFindings: 500,
+      protectedCoverageLimits: { maxProtectedExpressions: 1 },
+    });
+    expect(cappedOut.protectedCoverage.status).toBe('incomplete');
+    expect(cappedOut.incomplete).toBe(true);
+    const cappedNonPref = cappedOut.findings.find(
+      (f) => f.kind === 'nonpreferred-variant-use' && f.observedSurface === 'red pigment',
+    );
+    expect(cappedNonPref).toBeDefined();
+    expect(cappedNonPref?.suggestedForm).toBeNull();
+  });
 });

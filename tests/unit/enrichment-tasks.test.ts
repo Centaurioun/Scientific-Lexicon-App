@@ -230,5 +230,41 @@ describe('WP04 F2: Missing-field task discovery & bounded target selection', () 
     const sharedPlusGb = missingTr.items.find((i) => i.conceptId === 'c-shared-plus-gb');
     expect(sharedPlusGb?.eligibleKinds).toContain('missing-tr');
     expect(sharedPlusGb?.eligibleKinds).not.toContain('missing-en');
+
+    // Original regional tags are preserved verbatim on candidate expressions
+    const usOnly = missingTr.items.find((i) => i.conceptId === 'c-en-us-only');
+    expect(usOnly?.expressions[0]?.language).toEqual({ kind: 'language', tag: 'en-US' });
+    const gbOnly = missingTr.items.find((i) => i.conceptId === 'c-en-gb-only');
+    expect(gbOnly?.expressions[0]?.language).toEqual({ kind: 'language', tag: 'en-GB' });
+
+    // Undetermined language alongside en-GB keeps undetermined-language and missing-tr while omitting missing-en
+    const withUndetSnapshot: LibrarySnapshot = {
+      ...snapshot,
+      concepts: [
+        ...snapshot.concepts,
+        conceptFixture('c-gb-plus-undet', { revision: 1, createdAt: TS }),
+      ],
+      expressions: [
+        ...snapshot.expressions,
+        expressionFixture('e-gb-u1', 'c-gb-plus-undet', 'oedema', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-undet-u2', 'c-gb-plus-undet', 'odm-x', {
+          language: { kind: 'undetermined' },
+          createdAt: TS,
+        }),
+      ],
+      provenance: [
+        ...snapshot.provenance,
+        provenanceFixture('p-gb-u1', 'e-gb-u1', { createdAt: TS }),
+        provenanceFixture('p-undet-u2', 'e-undet-u2', { createdAt: TS }),
+      ],
+    };
+    const undetPage = discoverMissingFieldTasks(withUndetSnapshot, { taskKind: 'all' });
+    const gbPlusUndet = undetPage.items.find((i) => i.conceptId === 'c-gb-plus-undet');
+    expect(gbPlusUndet?.eligibleKinds).toContain('undetermined-language');
+    expect(gbPlusUndet?.eligibleKinds).toContain('missing-tr');
+    expect(gbPlusUndet?.eligibleKinds).not.toContain('missing-en');
   });
 });

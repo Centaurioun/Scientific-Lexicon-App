@@ -39,10 +39,31 @@ export function getExpressionsForLanguage(
 export function getUnambiguousPreferredForLanguage(
   conceptExprs: readonly Expression[],
   language: QaLanguage,
+  matchedExprs?: readonly Expression[],
 ): string | null {
-  const langExprs = getExpressionsForLanguage(conceptExprs, language).filter(
+  let langExprs = getExpressionsForLanguage(conceptExprs, language).filter(
     (e) => e.role === 'preferred',
   );
+  if (matchedExprs && matchedExprs.length > 0 && language === 'en') {
+    const matchedLangTags = new Set<string>();
+    for (const expr of matchedExprs) {
+      if (expr.language.kind === 'language') {
+        matchedLangTags.add(expr.language.tag);
+      }
+    }
+    const hasEnUs = matchedLangTags.has('en-US');
+    const hasEnGb = matchedLangTags.has('en-GB');
+    if (hasEnUs && hasEnGb) return null;
+    if (hasEnUs) {
+      langExprs = langExprs.filter(
+        (e) => e.language.kind === 'language' && e.language.tag === 'en-US',
+      );
+    } else if (hasEnGb) {
+      langExprs = langExprs.filter(
+        (e) => e.language.kind === 'language' && e.language.tag === 'en-GB',
+      );
+    }
+  }
   const unique = Array.from(new Set(langExprs.map((e) => e.text))).sort(compareCodeUnits);
   return unique.length === 1 ? unique[0] : null;
 }
@@ -603,10 +624,12 @@ export function runCrossSegmentVariantChecks(params: {
     const firstSurface = uses[0].surface;
     const secondary = uses.find((u) => u.surface !== firstSurface) ?? uses[0];
     const conceptExprs = exprsByConcept.get(cid) ?? [];
+    const secondaryExprIds = new Set(secondary.expressionIds);
+    const secondaryExprs = conceptExprs.filter((e) => secondaryExprIds.has(e.id));
     const preferredForm =
       secondary.protectedOverlap || !sink.isProtectedCoverageComplete()
         ? null
-        : getUnambiguousPreferredForLanguage(conceptExprs, lang);
+        : getUnambiguousPreferredForLanguage(conceptExprs, lang, secondaryExprs);
     const suggestedForm =
       preferredForm && preferredForm !== secondary.surface ? preferredForm : null;
 
