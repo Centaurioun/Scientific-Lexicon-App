@@ -869,7 +869,10 @@ export function buildCanonicalTargetApplicationReceipts(params: {
   readonly evaluations: readonly SharedReviewTargetEvaluation[];
   readonly batchGroups: readonly SharedReviewBatchGroup[];
   readonly status?: CanonicalApplicationReceiptStatus;
+  readonly appliedLibraryGeneration?: string;
   readonly appliedLibraryRevision?: number;
+  readonly committedOpIdsByBatchId?: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly reason?: string;
   readonly responseDigestsByTargetId?: ReadonlyMap<string, string>;
 }): readonly CanonicalTargetApplicationReceipt[] {
   const evalByTargetId = new Map<string, SharedReviewTargetEvaluation>();
@@ -878,14 +881,34 @@ export function buildCanonicalTargetApplicationReceipts(params: {
   }
 
   const status: CanonicalApplicationReceiptStatus = params.status ?? 'approved-pending-commit';
+  const isCommittedStatus = status === 'committed' || status === 'partial-commit';
   const receipts: CanonicalTargetApplicationReceipt[] = [];
 
   for (const group of params.batchGroups) {
     const batchId = group.batchPayload.batchId;
+    const committedOpSet = params.committedOpIdsByBatchId?.get(batchId);
+    const batchLibraryGeneration =
+      params.appliedLibraryGeneration ?? group.batchPayload.libraryGeneration;
+
     for (const targetId of group.targetIds) {
       const evaluation = evalByTargetId.get(targetId);
       const spec = group.targetOpSpecs?.[targetId];
-      const appliedProposalIds = spec?.proposalIds ?? [];
+      const plannedOpIds = spec?.opIds ?? [];
+      const boundCommittedOpIds = isCommittedStatus
+        ? committedOpSet
+          ? plannedOpIds.filter((opId) => committedOpSet.has(opId))
+          : [...plannedOpIds]
+        : undefined;
+
+      // Never emit a 'committed' receipt for a target with zero committed ops when op binding is enforced
+      if (isCommittedStatus && committedOpSet && (!boundCommittedOpIds || boundCommittedOpIds.length === 0)) {
+        continue;
+      }
+
+      const appliedProposalIds =
+        isCommittedStatus || status === 'approved-pending-commit' || status === 'staged'
+          ? (spec?.proposalIds ?? [])
+          : [];
       const proposalById = new Map(
         (evaluation?.fieldProposals ?? []).map((fp) => [fp.proposalId, fp]),
       );
@@ -894,10 +917,15 @@ export function buildCanonicalTargetApplicationReceipts(params: {
       for (const proposalId of appliedProposalIds) {
         const fp = proposalById.get(proposalId);
         if (!fp) continue;
+        const usedEditedValue =
+          fp.humanDecision === 'edit' ||
+          (fp.humanDecision === 'accept' &&
+            !fp.proposedValue?.trim() &&
+            Boolean(fp.editedValue?.trim()));
         fieldOrigins.push({
           proposalId,
           fieldKind: fp.fieldKind,
-          fieldOrigin: fp.humanDecision === 'edit' ? 'human-edited' : 'shared-ai-review',
+          fieldOrigin: usedEditedValue ? 'human-edited' : 'shared-ai-review',
         });
       }
 
@@ -909,10 +937,17 @@ export function buildCanonicalTargetApplicationReceipts(params: {
         targetId,
         status,
         batchId,
-        ...(params.appliedLibraryRevision !== undefined
+        ...(isCommittedStatus && batchLibraryGeneration
+          ? { appliedLibraryGeneration: batchLibraryGeneration }
+          : {}),
+        ...(isCommittedStatus && params.appliedLibraryRevision !== undefined
           ? { appliedLibraryRevision: params.appliedLibraryRevision }
           : {}),
+        ...(boundCommittedOpIds && boundCommittedOpIds.length > 0
+          ? { committedOpIds: boundCommittedOpIds }
+          : {}),
         appliedProposalIds: [...appliedProposalIds],
+        ...(params.reason ? { reason: params.reason } : {}),
         nonCanonicalSessionRecord: true,
         ...(evaluation
           ? {
@@ -928,6 +963,50 @@ export function buildCanonicalTargetApplicationReceipts(params: {
   }
 
   return receipts;
+}
+
+/**
+ * Binds non-canonical session `CanonicalTargetApplicationReceipt[]` for a Shared AI
+ * Terminology Review batch to the actual committed canonical operations, `libraryGeneration`,
+ * and `libraryRevision` returned by `applyChange`, or marks affected targets as
+ * `failed-or-cancelled` / `stale-revision` without revision/op claims when commit fails.
+ */
+export function finalizeCanonicalTargetApplicationReceiptsForBatchCommit(params: {
+  readonly evaluations: readonly SharedReviewTargetEvaluation[];
+  readonly batchGroup: SharedReviewBatchGroup;
+  readonly committedPayload?: ChangePayload;
+  readonly applyStatus: 'applied' | 'conflict' | 'rejected' | 'replay' | 'cancelled';
+  readonly appliedLibraryRevision?: number;
+  readonly reason?: string;
+  readonly responseDigestsByTargetId?: ReadonlyMap<string, string>;
+}): readonly CanonicalTargetApplicationReceipt[] {
+  if (params.applyStatus === 'applied') {
+    const payload = params.committedPayload ?? params.batchGroup.batchPayload;
+    const committedOpIdsByBatchId = new Map<string, ReadonlySet<string>>([
+      [params.batchGroup.batchPayload.batchId, new Set(payload.ops.map((op) => op.opId))],
+    ]);
+    return buildCanonicalTargetApplicationReceipts({
+      evaluations: params.evaluations,
+      batchGroups: [params.batchGroup],
+      status: 'committed',
+      appliedLibraryGeneration: payload.libraryGeneration,
+      appliedLibraryRevision: params.appliedLibraryRevision,
+      committedOpIdsByBatchId,
+      responseDigestsByTargetId: params.responseDigestsByTargetId,
+    });
+  }
+
+  const failedStatus: CanonicalApplicationReceiptStatus =
+    params.applyStatus === 'conflict' ? 'stale-revision' : 'failed-or-cancelled';
+  return buildCanonicalTargetApplicationReceipts({
+    evaluations: params.evaluations,
+    batchGroups: [params.batchGroup],
+    status: failedStatus,
+    reason:
+      params.reason ??
+      `Canonical batch ${params.batchGroup.batchPayload.batchId} did not commit (status: ${params.applyStatus}).`,
+    responseDigestsByTargetId: params.responseDigestsByTargetId,
+  });
 }
 
 /**

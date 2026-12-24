@@ -473,6 +473,9 @@ export function reconcileStagingPromotionWithCanonicalSnapshot(params: {
             committedLibraryRevision: canonicalVerification.committedRevision,
             committedAtIso: canonicalVerification.committedAtIso,
             recoveredFromCanonicalAudit: true,
+            nonCanonicalReceipt: true,
+            receiptPersistenceScope: 'persisted-staging-noncanonical',
+            fieldAttributionStatus: 'unavailable-after-recovery',
           },
         });
       }
@@ -612,7 +615,9 @@ export async function recoverPendingPromotionManifestFromSnapshot(params: {
       committedLibraryRevision: verification.committedRevision,
       committedAtIso: verification.committedAtIso,
       recoveredFromCanonicalAudit: true,
-      nonCanonicalSessionRecord: true,
+      nonCanonicalReceipt: true,
+      receiptPersistenceScope: 'persisted-staging-noncanonical',
+      fieldAttributionStatus: 'unavailable-after-recovery',
     };
 
     const rowOutcomesMap = new Map(Object.entries(attribution.verifiedRowOutcomes));
@@ -1477,12 +1482,21 @@ export async function executeStagingPromotionPlan(params: {
         snapshotBeforeCommit,
         rowIdByOpId,
       );
+      const committedOpIds = reconciledPayload.ops.map((o) => o.opId);
+      const committedOpIdSet = new Set(committedOpIds);
+      const promotedRowIdSet = new Set(batchPlan.rowIds);
+      const boundFieldAttributions = (batchPlan.fieldAttributions ?? []).filter(
+        (entry) =>
+          promotedRowIdSet.has(entry.rowId) &&
+          entry.opId !== undefined &&
+          committedOpIdSet.has(entry.opId),
+      );
       const receipt: StagingPromotionBatchReceipt = {
         promotionRunId: params.plan.promotionRunId,
         batchId: batchPlan.batchId,
         batchIndex: batchPlan.batchIndex,
         batchPayloadDigest: proposal.digest,
-        opIds: reconciledPayload.ops.map((o) => o.opId),
+        opIds: committedOpIds,
         expectedOps: expectedOps.map((spec) => ({
           opId: spec.opId,
           kind: spec.kind,
@@ -1493,12 +1507,16 @@ export async function executeStagingPromotionPlan(params: {
         promotedRowIds: batchPlan.rowIds,
         createdConceptIds: batchPlan.createdConceptIds,
         updatedConceptIds: batchPlan.updatedConceptIds,
-        committedLibraryGeneration: latestSnapshot.libraryGeneration,
+        committedLibraryGeneration: reconciledPayload.libraryGeneration,
         committedLibraryRevision: applyResult.revision,
         committedAtIso: nowIso,
-        nonCanonicalSessionRecord: true,
-        ...(batchPlan.fieldAttributions && batchPlan.fieldAttributions.length > 0
-          ? { fieldAttributions: batchPlan.fieldAttributions }
+        nonCanonicalReceipt: true,
+        receiptPersistenceScope: 'persisted-staging-noncanonical',
+        ...(boundFieldAttributions.length > 0
+          ? {
+              fieldAttributionStatus: 'recorded' as const,
+              fieldAttributions: boundFieldAttributions,
+            }
           : {}),
       };
 

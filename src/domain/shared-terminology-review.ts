@@ -193,7 +193,9 @@ export interface CanonicalTargetApplicationReceipt {
   readonly targetId: string;
   readonly status: CanonicalApplicationReceiptStatus;
   readonly batchId?: string;
+  readonly appliedLibraryGeneration?: string;
   readonly appliedLibraryRevision?: number;
+  readonly committedOpIds?: readonly string[];
   readonly appliedProposalIds: readonly string[];
   readonly reason?: string;
   /** Non-canonical session-only attribution metadata (never travels in Schema v2 backups). */

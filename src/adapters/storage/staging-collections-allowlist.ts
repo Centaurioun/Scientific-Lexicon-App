@@ -1239,15 +1239,49 @@ function validatePromotionReceiptsAllowlist(
         };
       }
       if (
-        rObj.nonCanonicalSessionRecord !== undefined &&
-        rObj.nonCanonicalSessionRecord !== true
+        rObj.nonCanonicalReceipt !== undefined &&
+        rObj.nonCanonicalReceipt !== true
       ) {
         return {
           ok: false,
           errorCode: 'VALIDATION_ERROR',
-          errorMessage: 'nonCanonicalSessionRecord must be true when present.',
+          errorMessage: 'nonCanonicalReceipt must be true when present.',
         };
       }
+      if (
+        rObj.receiptPersistenceScope !== undefined &&
+        rObj.receiptPersistenceScope !== 'persisted-staging-noncanonical'
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'receiptPersistenceScope must be "persisted-staging-noncanonical" when present.',
+        };
+      }
+      if (
+        rObj.fieldAttributionStatus !== undefined &&
+        rObj.fieldAttributionStatus !== 'recorded' &&
+        rObj.fieldAttributionStatus !== 'unavailable-after-recovery'
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage:
+            'fieldAttributionStatus must be "recorded" or "unavailable-after-recovery" when present.',
+        };
+      }
+      if (
+        rObj.fieldAttributionStatus === 'unavailable-after-recovery' &&
+        rObj.fieldAttributions !== undefined
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage:
+            'Promotion receipt with fieldAttributionStatus "unavailable-after-recovery" must not carry inferred fieldAttributions.',
+        };
+      }
+      const allowedOpIds = new Set(opIdsRes.data);
       let fieldAttributions: StagingPromotionFieldAttributionEntry[] | undefined;
       if (rObj.fieldAttributions !== undefined) {
         if (!Array.isArray(rObj.fieldAttributions) || rObj.fieldAttributions.length > 1250) {
@@ -1283,14 +1317,38 @@ function validatePromotionReceiptsAllowlist(
               errorMessage: 'Promotion receipt fieldAttributions entry has invalid rowId, targetConceptId, fieldKind, or fieldOrigin.',
             };
           }
+          if (aObj.opId !== undefined) {
+            if (!isNonEmptyString(aObj.opId, 160) || !allowedOpIds.has(aObj.opId)) {
+              return {
+                ok: false,
+                errorCode: 'VALIDATION_ERROR',
+                errorMessage:
+                  'Promotion receipt fieldAttributions opId must match a committed opId in receipt.opIds.',
+              };
+            }
+          }
           if (
             aObj.attributionKind !== undefined &&
-            aObj.attributionKind !== 'staging-ai-accepted'
+            aObj.attributionKind !== 'staging-ai-accepted' &&
+            aObj.attributionKind !== 'staging-ai-edited'
           ) {
             return {
               ok: false,
               errorCode: 'VALIDATION_ERROR',
-              errorMessage: 'Promotion receipt fieldAttributions attributionKind must be "staging-ai-accepted" when present.',
+              errorMessage:
+                'Promotion receipt fieldAttributions attributionKind must be "staging-ai-accepted" or "staging-ai-edited" when present.',
+            };
+          }
+          if (
+            (fieldOrigin === 'raw-import' && aObj.attributionKind !== undefined) ||
+            (fieldOrigin === 'staging-ai-accepted' && aObj.attributionKind === 'staging-ai-edited') ||
+            (fieldOrigin === 'human-edited' && aObj.attributionKind === 'staging-ai-accepted')
+          ) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage:
+                'Promotion receipt fieldAttributions attributionKind is inconsistent with fieldOrigin.',
             };
           }
           if (aObj.providerId !== undefined && !isNonEmptyString(aObj.providerId, 80)) {
@@ -1319,8 +1377,13 @@ function validatePromotionReceiptsAllowlist(
             targetConceptId: aObj.targetConceptId,
             fieldKind: aObj.fieldKind as ReviewFieldKind,
             fieldOrigin: fieldOrigin as StagingPromotionFieldOrigin,
+            ...(aObj.opId !== undefined ? { opId: aObj.opId } : {}),
             ...(aObj.attributionKind !== undefined
-              ? { attributionKind: aObj.attributionKind as 'staging-ai-accepted' }
+              ? {
+                  attributionKind: aObj.attributionKind as
+                    | 'staging-ai-accepted'
+                    | 'staging-ai-edited',
+                }
               : {}),
             ...(aObj.providerId !== undefined ? { providerId: aObj.providerId } : {}),
             ...(aObj.modelId !== undefined ? { modelId: aObj.modelId } : {}),
@@ -1349,8 +1412,18 @@ function validatePromotionReceiptsAllowlist(
         ...(rObj.recoveredFromCanonicalAudit !== undefined
           ? { recoveredFromCanonicalAudit: rObj.recoveredFromCanonicalAudit }
           : {}),
-        ...(rObj.nonCanonicalSessionRecord === true
-          ? { nonCanonicalSessionRecord: true }
+        ...(rObj.nonCanonicalReceipt === true
+          ? { nonCanonicalReceipt: true }
+          : {}),
+        ...(rObj.receiptPersistenceScope === 'persisted-staging-noncanonical'
+          ? { receiptPersistenceScope: 'persisted-staging-noncanonical' }
+          : {}),
+        ...(rObj.fieldAttributionStatus !== undefined
+          ? {
+              fieldAttributionStatus: rObj.fieldAttributionStatus as
+                | 'recorded'
+                | 'unavailable-after-recovery',
+            }
           : {}),
         ...(fieldAttributions ? { fieldAttributions } : {}),
       });

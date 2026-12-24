@@ -1424,6 +1424,7 @@ export type {
 export {
   buildCanonicalTargetApplicationReceipts,
   computeSharedReviewResponseDigest,
+  finalizeCanonicalTargetApplicationReceiptsForBatchCommit,
   planSharedReviewCanonicalApplication,
 } from './shared-terminology-review/canonical-planning';
 

@@ -166,19 +166,30 @@ export function resolveHumanSelectedFieldWithOrigin(params: {
         return {
           value: edited,
           fieldOrigin: 'human-edited',
-          attributionKind: 'staging-ai-accepted',
+          attributionKind: 'staging-ai-edited',
           providerId: params.evaluation.providerId,
           modelId: params.evaluation.modelId,
           proposalId: fp.proposalId,
         };
       }
       if (fp.humanDecision === 'accept') {
-        const aiProposed = fp.proposedValue?.trim() || fp.editedValue?.trim() || null;
+        const aiProposed = fp.proposedValue?.trim() || null;
         if (aiProposed) {
           return {
             value: aiProposed,
             fieldOrigin: 'staging-ai-accepted',
             attributionKind: 'staging-ai-accepted',
+            providerId: params.evaluation.providerId,
+            modelId: params.evaluation.modelId,
+            proposalId: fp.proposalId,
+          };
+        }
+        const editedFallback = fp.editedValue?.trim() || null;
+        if (editedFallback) {
+          return {
+            value: editedFallback,
+            fieldOrigin: 'human-edited',
+            attributionKind: 'staging-ai-edited',
             providerId: params.evaluation.providerId,
             modelId: params.evaluation.modelId,
             proposalId: fp.proposalId,

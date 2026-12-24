@@ -14,6 +14,7 @@ import type {
   StagingExpectedCanonicalOpSpec,
   StagingFieldValues,
   StagingPersistenceMode,
+  StagingPromotionAttributionKind,
   StagingPromotionBatchReceipt,
   StagingPromotionFieldAttributionEntry,
   StagingPromotionFieldOrigin,
@@ -24,7 +25,7 @@ import type {
 export interface ResolvedHumanSelectedField {
   readonly value: string | null;
   readonly fieldOrigin: StagingPromotionFieldOrigin | null;
-  readonly attributionKind: 'staging-ai-accepted' | null;
+  readonly attributionKind: StagingPromotionAttributionKind | null;
   readonly providerId: string | null;
   readonly modelId: string | null;
   readonly proposalId: string | null;

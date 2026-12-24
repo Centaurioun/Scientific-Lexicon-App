@@ -10,6 +10,7 @@ import {
   validateAndGroundDiscoverAiReviewResponse,
 } from '@/application/discover-ai-review';
 import type { ReviewGroup } from '@/application/review-groups';
+import { createBackup } from '@/application/exchange';
 import {
   applyBulkFieldDecisionsByKind,
   areFieldProposalsDecisionCompatible,
@@ -18,6 +19,7 @@ import {
   computeSharedReviewResponseDigest,
   computeTargetCoverageSignature,
   detectPromptInjectionAttempt,
+  finalizeCanonicalTargetApplicationReceiptsForBatchCommit,
   markEvaluationsApplicationStatus,
   planSharedReviewCanonicalApplication,
   reconcileSharedReviewBatchAgainstSnapshot,
@@ -27,6 +29,7 @@ import {
   SharedReviewAsyncEvaluationGuard,
   verifyProtectedScientificNotation,
 } from '@/application/shared-terminology-review';
+import { validateAnyBackup } from '@/domain/backup';
 import {
   digest,
   evaluateChangeOnSnapshot,
@@ -1446,7 +1449,7 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
       modelId: 'gemini-2.5-pro',
     });
 
-    // Accept EN + TR as proposed by AI, edit Abbreviation manually
+    // Accept EN + TR as proposed by AI, edit Abbreviation manually, and test accept-fallback on subject-field
     evaluations = evaluations.map((ev) => {
       let next = ev;
       for (const fp of next.fieldProposals) {
@@ -1456,7 +1459,19 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
           next = setFieldProposalDecision(next, fp.proposalId, 'edit', 'GBM');
         }
       }
-      return next;
+      return {
+        ...next,
+        fieldProposals: next.fieldProposals.map((fp) =>
+          fp.fieldKind === 'subject-field'
+            ? {
+                ...fp,
+                proposedValue: null,
+                editedValue: 'Oral Pathology',
+                humanDecision: 'accept',
+              }
+            : fp,
+        ),
+      };
     });
 
     const appPlan = planSharedReviewCanonicalApplication({
@@ -1467,6 +1482,9 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
 
     expect(appPlan.targetApplicationReceipts).toHaveLength(1);
     const plannedReceipt = appPlan.targetApplicationReceipts![0]!;
+    expect(plannedReceipt.status).toBe('approved-pending-commit');
+    expect(plannedReceipt.appliedLibraryRevision).toBeUndefined();
+    expect(plannedReceipt.committedOpIds).toBeUndefined();
     expect(plannedReceipt.nonCanonicalSessionRecord).toBe(true);
     expect(plannedReceipt.attributionKind).toBe('shared-ai-review');
     expect(plannedReceipt.providerId).toBe('gemini');
@@ -1490,6 +1508,10 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
           fieldKind: 'abbreviation',
           fieldOrigin: 'human-edited',
         }),
+        expect.objectContaining({
+          fieldKind: 'subject-field',
+          fieldOrigin: 'human-edited',
+        }),
       ]),
     );
     // Raw prompt / rationale text must never be stored in the non-canonical receipt
@@ -1497,7 +1519,26 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
       'RAW_PROMPT_SENTINEL_DO_NOT_LOG_IN_RECEIPT',
     );
 
-    // Commit canonical batch and verify canonical Provenance remains unchanged (source: null, externalRef: null)
+    // Failed/conflicted batch finalizer must emit failed-or-cancelled / stale-revision with NO revision or committedOpIds
+    const failedReceipts = finalizeCanonicalTargetApplicationReceiptsForBatchCommit({
+      evaluations,
+      batchGroup: appPlan.batchGroups[0]!,
+      applyStatus: 'conflict',
+      reason: 'Concurrent library revision conflict.',
+    });
+    expect(failedReceipts).toHaveLength(1);
+    expect(failedReceipts[0]).toMatchObject({
+      targetId: 'grp-1',
+      status: 'stale-revision',
+      batchId: appPlan.changeBatches[0]!.batchId,
+      appliedProposalIds: [],
+      reason: 'Concurrent library revision conflict.',
+      nonCanonicalSessionRecord: true,
+    });
+    expect(failedReceipts[0]!.appliedLibraryRevision).toBeUndefined();
+    expect(failedReceipts[0]!.committedOpIds).toBeUndefined();
+
+    // Commit canonical batch and bind receipts to actual committed ops, generation, and revision
     const batch = appPlan.changeBatches[0]!;
     const evalRes = evaluateChangeOnSnapshot(
       baseSnapshot,
@@ -1511,10 +1552,11 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
         expect(prov.source).toBeNull();
         expect(prov.externalRef).toBeNull();
       }
-      const committedReceipts = buildCanonicalTargetApplicationReceipts({
+      const committedReceipts = finalizeCanonicalTargetApplicationReceiptsForBatchCommit({
         evaluations,
-        batchGroups: appPlan.batchGroups,
-        status: 'committed',
+        batchGroup: appPlan.batchGroups[0]!,
+        committedPayload: batch,
+        applyStatus: 'applied',
         appliedLibraryRevision: evalRes.nextRevision,
       });
       expect(committedReceipts).toHaveLength(1);
@@ -1522,12 +1564,23 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
         targetId: 'grp-1',
         status: 'committed',
         batchId: batch.batchId,
+        appliedLibraryGeneration: batch.libraryGeneration,
         appliedLibraryRevision: evalRes.nextRevision,
+        committedOpIds: batch.ops.map((o) => o.opId),
         nonCanonicalSessionRecord: true,
         attributionKind: 'shared-ai-review',
         providerId: 'gemini',
         modelId: 'gemini-2.5-pro',
       });
+
+      // Portable backup export/restore preserves canonical Provenance and excludes non-canonical session receipts
+      const backup = await createBackup(evalRes.nextSnapshot);
+      const backupJson = JSON.stringify(backup);
+      expect(backupJson).not.toContain('nonCanonicalSessionRecord');
+      expect(backupJson).not.toContain('shared-ai-review');
+      expect(backupJson).not.toContain(plannedReceipt.responseDigest!);
+      const validated = await validateAnyBackup(backup);
+      expect(validated.version).toBe(2);
     }
   });
 });
