@@ -36,6 +36,7 @@ import {
   type ValidatedEmbeddingRecord,
 } from '../domain/semantic-embeddings';
 import type { ReviewGroup } from './review-groups';
+import { turkishComparisonKey } from './turkish-tokenizer';
 
 /**
  * FC-B06A (FC06 Part A) — Partitioned In-Memory Scoped Index & Hybrid Retrieval Engine
@@ -800,12 +801,38 @@ export async function buildStructuredEmbeddingInputsFromCandidates(
 
 const TURKISH_CHAR_RE = /[İıĞğŞşÜüÖöÇç]/;
 
+/**
+ * NFC-first English case folding with Turkish-safe dotted capital İ -> i (1:1 without U+0307 expansion).
+ */
+function foldEnglishWithTurkishSafeDottedI(text: string): string {
+  return text.normalize('NFC').replace(/İ/g, 'i').toLowerCase();
+}
+
 function foldScientificCaseForAdvisory(text: string, languageHint: string): string {
-  const useTurkishLocale =
-    languageHint === 'tr' ||
-    languageHint === 'mixed' ||
-    TURKISH_CHAR_RE.test(text);
-  return useTurkishLocale ? text.toLocaleLowerCase('tr') : text.toLowerCase();
+  const nfc = text.normalize('NFC');
+  const useTurkishLocale = languageHint === 'tr' || TURKISH_CHAR_RE.test(nfc);
+  return useTurkishLocale
+    ? turkishComparisonKey(nfc)
+    : foldEnglishWithTurkishSafeDottedI(nfc);
+}
+
+/**
+ * Returns aligned case-folded comparison keys for advisory matching.
+ *
+ * For `'mixed'` bilingual candidates, evaluates both NFC English folding (with Turkish-safe
+ * `İ -> i`) and NFC Turkish folding (`turkishComparisonKey`) so lowercase English scientific
+ * queries (e.g. `il-6`, `igg`, `ig`, `ifn-γ`, `ic50`, `insulin`) match without breaking Turkish
+ * `I/ı` and `İ/i` lookup. Accepted precision tradeoff: on `'mixed'` candidates, an ASCII `I`
+ * in a Turkish surface can also match lowercase `i` via the English key.
+ */
+function foldScientificCaseKeysForAdvisory(
+  text: string,
+  languageHint: string,
+): readonly string[] {
+  if (languageHint === 'mixed') {
+    return [foldEnglishWithTurkishSafeDottedI(text), turkishComparisonKey(text)];
+  }
+  return [foldScientificCaseForAdvisory(text, languageHint)];
 }
 
 export type ExactMatchTier =
@@ -852,7 +879,7 @@ export function evaluateExactMatchTier(
     };
   }
 
-  const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, languageHint);
+  const queryKeys = foldScientificCaseKeysForAdvisory(trimmedQuery, languageHint);
   let bestTier: ExactMatchTier = 'none';
   let bestPriority = 0;
   let bestSurface: string | null = null;
@@ -861,20 +888,18 @@ export function evaluateExactMatchTier(
     const candidate = rawSurface.trim();
     if (!candidate) continue;
 
+    const candidateKeys = foldScientificCaseKeysForAdvisory(candidate, languageHint);
+
     let tier: ExactMatchTier = 'none';
     if (candidate === trimmedQuery) {
       tier = 'exact-case-unicode';
-    } else if (
-      foldScientificCaseForAdvisory(candidate, languageHint) === foldedQuery
-    ) {
+    } else if (candidateKeys.some((ck, idx) => ck === queryKeys[idx])) {
       tier = 'case-insensitive-scientific';
     } else if (candidate.startsWith(trimmedQuery)) {
       tier = 'exact-prefix';
     } else if (candidate.includes(trimmedQuery)) {
       tier = 'exact-substring';
-    } else if (
-      foldScientificCaseForAdvisory(candidate, languageHint).includes(foldedQuery)
-    ) {
+    } else if (candidateKeys.some((ck, idx) => ck.includes(queryKeys[idx]!))) {
       tier = 'case-insensitive-substring';
     }
 
@@ -895,14 +920,8 @@ export function evaluateExactMatchTier(
   };
 }
 
-function normalizeForTrigrams(surface: string, languageHint: string): string {
-  const trimmed = surface.trim().replace(/\s+/g, ' ');
-  if (!trimmed) return '';
-  return foldScientificCaseForAdvisory(trimmed, languageHint);
-}
-
-function buildCharTrigrams(text: string, languageHint: string): Set<string> {
-  const padded = `  ${normalizeForTrigrams(text, languageHint)}  `;
+function buildCharTrigramsFromNormalized(normalized: string): Set<string> {
+  const padded = `  ${normalized}  `;
   const grams = new Set<string>();
   for (let i = 0; i <= padded.length - 3; i++) {
     grams.add(padded.slice(i, i + 3));
@@ -910,18 +929,12 @@ function buildCharTrigrams(text: string, languageHint: string): Set<string> {
   return grams;
 }
 
-export function computeDeterministicLexicalSimilarity(
-  a: string,
-  b: string,
-  languageHint: string = 'undetermined',
-): number {
-  const normA = normalizeForTrigrams(a, languageHint);
-  const normB = normalizeForTrigrams(b, languageHint);
+function computeTrigramJaccardFromNormalized(normA: string, normB: string): number {
   if (!normA || !normB) return 0;
   if (normA === normB) return 1;
 
-  const gramsA = buildCharTrigrams(normA, languageHint);
-  const gramsB = buildCharTrigrams(normB, languageHint);
+  const gramsA = buildCharTrigramsFromNormalized(normA);
+  const gramsB = buildCharTrigramsFromNormalized(normB);
   if (gramsA.size === 0 || gramsB.size === 0) return 0;
 
   let intersection = 0;
@@ -930,6 +943,29 @@ export function computeDeterministicLexicalSimilarity(
   }
   const union = gramsA.size + gramsB.size - intersection;
   return union > 0 ? intersection / union : 0;
+}
+
+export function computeDeterministicLexicalSimilarity(
+  a: string,
+  b: string,
+  languageHint: string = 'undetermined',
+): number {
+  const cleanA = a.trim().replace(/\s+/g, ' ');
+  const cleanB = b.trim().replace(/\s+/g, ' ');
+  if (!cleanA || !cleanB) return 0;
+
+  const keysA = foldScientificCaseKeysForAdvisory(cleanA, languageHint);
+  const keysB = foldScientificCaseKeysForAdvisory(cleanB, languageHint);
+
+  let maxScore = 0;
+  for (let i = 0; i < keysA.length; i++) {
+    const score = computeTrigramJaccardFromNormalized(keysA[i]!, keysB[i]!);
+    if (score > maxScore) {
+      maxScore = score;
+      if (maxScore === 1) return 1;
+    }
+  }
+  return maxScore;
 }
 
 export type DenseVectorOmissionReason =
@@ -1271,14 +1307,18 @@ export function retrieveHybridMatches(
     }
 
     if (includeContextLexicalFields) {
-      const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, cand.language);
+      const queryKeys = foldScientificCaseKeysForAdvisory(trimmedQuery, cand.language);
+      const hasQueryKey = queryKeys.some((k) => k.length > 0);
       const domainTrimmed = cand.domainContext.trim();
-      if (domainTrimmed.length > 0 && foldedQuery.length > 0) {
-        const foldedDomain = foldScientificCaseForAdvisory(domainTrimmed, cand.language);
+      if (domainTrimmed.length > 0 && hasQueryKey) {
+        const domainKeys = foldScientificCaseKeysForAdvisory(domainTrimmed, cand.language);
+        const domainIncludes = domainKeys.some(
+          (dk, idx) => queryKeys[idx]!.length > 0 && dk.includes(queryKeys[idx]!),
+        );
         const rawDomainScore =
           computeDeterministicLexicalSimilarity(trimmedQuery, domainTrimmed, cand.language) *
           0.85;
-        const domainScore = foldedDomain.includes(foldedQuery)
+        const domainScore = domainIncludes
           ? Math.max(rawDomainScore, 0.62)
           : rawDomainScore;
         if (domainScore > bestLexScore) {
@@ -1291,12 +1331,15 @@ export function retrieveHybridMatches(
       }
 
       const defTrimmed = cand.definitionText.trim();
-      if (defTrimmed.length > 0 && foldedQuery.length > 0) {
-        const foldedDef = foldScientificCaseForAdvisory(defTrimmed, cand.language);
+      if (defTrimmed.length > 0 && hasQueryKey) {
+        const defKeys = foldScientificCaseKeysForAdvisory(defTrimmed, cand.language);
+        const defIncludes = defKeys.some(
+          (dk, idx) => queryKeys[idx]!.length > 0 && dk.includes(queryKeys[idx]!),
+        );
         const rawDefScore =
           computeDeterministicLexicalSimilarity(trimmedQuery, defTrimmed, cand.language) *
           0.8;
-        const defScore = foldedDef.includes(foldedQuery)
+        const defScore = defIncludes
           ? Math.max(rawDefScore, 0.55)
           : rawDefScore;
         if (defScore > bestLexScore) {
