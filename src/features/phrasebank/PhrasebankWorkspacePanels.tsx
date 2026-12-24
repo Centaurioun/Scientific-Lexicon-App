@@ -278,6 +278,7 @@ export function PhrasebankCanonicalLookup({
   canonicalLookupMatches,
   onRefreshLexicon,
   refreshingLexicon = false,
+  refreshError = null,
 }: {
   canonicalSnapshot: LibrarySnapshot | null;
   canonicalLookupQuery: string;
@@ -285,6 +286,7 @@ export function PhrasebankCanonicalLookup({
   canonicalLookupMatches: readonly Expression[];
   onRefreshLexicon?: () => void;
   refreshingLexicon?: boolean;
+  refreshError?: { readonly detail: string | null } | null;
 }) {
   const {t}=useUiLocale();
   return (
@@ -308,6 +310,19 @@ export function PhrasebankCanonicalLookup({
             </button>
           )}
         </div>
+        {refreshError && (
+          <div
+            className="banner banner-warning small"
+            role="alert"
+            data-testid="pb-lexicon-refresh-error"
+            style={{ marginBottom: 0 }}
+          >
+            {canonicalSnapshot
+              ? t('lexicon.refreshErrorStale').replace('{rev}', String(canonicalSnapshot.libraryRevision))
+              : t('lexicon.refreshErrorUnavailable')}
+            {refreshError.detail ? ` (${refreshError.detail})` : ''}
+          </div>
+        )}
         <p className="muted small" style={{ margin: 0 }}>
           {t('closure.pb.lookupBody').replace('{scope}', () => canonicalSnapshot ? t('closure.pb.lookupCounts').replace('{concepts}', String(canonicalSnapshot.concepts.length)).replace('{expressions}', String(canonicalSnapshot.expressions.length)) : t('closure.pb.unavailable'))}
         </p>

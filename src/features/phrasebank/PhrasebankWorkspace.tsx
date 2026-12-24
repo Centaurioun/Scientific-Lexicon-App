@@ -102,6 +102,9 @@ export function PhrasebankWorkspace() {
   const [canonicalSnapshot, setCanonicalSnapshot] = useState<LibrarySnapshot | null>(null);
   const [canonicalLookupQuery, setCanonicalLookupQuery] = useState('');
   const [refreshingLibrary, setRefreshingLibrary] = useState(false);
+  const [canonicalRefreshError, setCanonicalRefreshError] = useState<{
+    readonly detail: string | null;
+  } | null>(null);
   const libraryRefresherRef = useRef<ReadOnlyLibraryRefresher | null>(null);
 
   // Tab navigation
@@ -210,9 +213,14 @@ export function PhrasebankWorkspace() {
 
     const refresher = new ReadOnlyLibraryRefresher({
       getRepository: getBrowserLibraryRepository,
-      onSnapshot: setCanonicalSnapshot,
-      onError: () => {
-        // Read-only lookup degrades gracefully if IndexedDB is unavailable
+      onSnapshot: (loaded) => {
+        setCanonicalSnapshot(loaded);
+        setCanonicalRefreshError(null);
+      },
+      onError: (err) => {
+        const detail =
+          err instanceof Error && err.message.trim().length > 0 ? err.message.trim() : null;
+        setCanonicalRefreshError({ detail });
       },
       onLoadingChange: setRefreshingLibrary,
     });
@@ -1344,6 +1352,7 @@ export function PhrasebankWorkspace() {
                 canonicalLookupMatches={canonicalLookupMatches}
                 onRefreshLexicon={() => void libraryRefresherRef.current?.refresh()}
                 refreshingLexicon={refreshingLibrary}
+                refreshError={canonicalRefreshError}
               />
             </aside>
           </div>

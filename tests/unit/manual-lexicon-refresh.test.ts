@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ReadOnlyLibraryRefresher } from '@/application/read-only-library-refresh';
 import type { LibraryRepository } from '@/domain/repository';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { PhrasebankSessionController } from '@/features/phrasebank/phrasebank-controller';
 import { translate } from '@/features/ui-locale/locale-catalog';
 import { TurkishSessionController } from '@/features/turkish/turkish-controller';
 import { WritingQaSessionController } from '@/features/writing-qa/writing-qa-controller';
@@ -214,10 +215,165 @@ describe('Manual read-only lexicon refresh', () => {
     expect(controller.getState().result).toBeNull();
   });
 
-  it('provides localized English and Turkish labels for manual lexicon refresh', () => {
+  it('invalidates stale results on canonical generation change even when revision and count match', async () => {
+    let current = makeSnapshot(4, 'gen-1');
+    const { repo } = createStubRepository(async () => current);
+    const qaController = new WritingQaSessionController();
+    const trController = new TurkishSessionController();
+
+    const refresher = new ReadOnlyLibraryRefresher({
+      getRepository: () => repo,
+      onSnapshot: (snap) => {
+        qaController.setCanonicalSnapshot(snap);
+        trController.setCanonicalSnapshot(snap);
+      },
+    });
+
+    await refresher.refresh();
+    qaController.setSingleText('Unsaved English draft before canonical restore.');
+    const qaFirst = await qaController.runAudit();
+    expect(qaFirst?.libraryRevision).toBe(4);
+
+    trController.setText('Geri yükleme öncesi kaydedilmemiş Türkçe taslak.');
+    const trFirst = await trController.runAnalysis();
+    expect(trFirst?.libraryRevision).toBe(4);
+
+    // Simulate backup restore/import in another tab: same revision & expression count, new generation
+    current = makeSnapshot(4, 'gen-2');
+    await refresher.refresh();
+
+    expect(qaController.getState().canonicalSnapshot?.libraryGeneration).toBe('gen-2');
+    expect(qaController.getState().canonicalSnapshot?.libraryRevision).toBe(4);
+    expect(qaController.getState().result).toBeNull();
+    expect(qaController.getState().singleText).toBe('Unsaved English draft before canonical restore.');
+
+    expect(trController.getState().canonicalSnapshot?.libraryGeneration).toBe('gen-2');
+    expect(trController.getState().canonicalSnapshot?.libraryRevision).toBe(4);
+    expect(trController.getState().result).toBeNull();
+    expect(trController.getState().text).toBe('Geri yükleme öncesi kaydedilmemiş Türkçe taslak.');
+  });
+
+  it('aborts in-flight Writing QA and Turkish analyses on refresh so stale provenance never commits', async () => {
+    let current = makeSnapshot(1, 'gen-1');
+    const { repo } = createStubRepository(async () => current);
+    const qaController = new WritingQaSessionController();
+    const trController = new TurkishSessionController();
+
+    const refresher = new ReadOnlyLibraryRefresher({
+      getRepository: () => repo,
+      onSnapshot: (snap) => {
+        qaController.setCanonicalSnapshot(snap);
+        trController.setCanonicalSnapshot(snap);
+      },
+    });
+
+    await refresher.refresh();
+    qaController.setSingleText('Draft manuscript undergoing in-flight QA audit.');
+    trController.setText('Devam eden Türkçe analiz sırasındaki taslak metin.');
+
+    const inFlightQa = qaController.runAudit();
+    const inFlightTr = trController.runAnalysis();
+
+    // Refresh completes while both analyses are still in flight
+    current = makeSnapshot(5, 'gen-2');
+    await refresher.refresh();
+
+    expect(await inFlightQa).toBeNull();
+    expect(qaController.getState().status).toBe('idle');
+    expect(qaController.getState().result).toBeNull();
+    expect(qaController.getState().singleText).toBe('Draft manuscript undergoing in-flight QA audit.');
+
+    expect(await inFlightTr).toBeNull();
+    expect(trController.getState().status).toBe('idle');
+    expect(trController.getState().result).toBeNull();
+    expect(trController.getState().text).toBe('Devam eden Türkçe analiz sırasındaki taslak metin.');
+
+    // Re-running after refresh records the refreshed revision provenance
+    const freshQa = await qaController.runAudit();
+    expect(freshQa?.libraryRevision).toBe(5);
+    expect(qaController.getState().result?.libraryRevision).toBe(5);
+
+    const freshTr = await trController.runAnalysis();
+    expect(freshTr?.libraryRevision).toBe(5);
+    expect(trController.getState().result?.libraryRevision).toBe(5);
+  });
+
+  it('surfaces Phrasebank refresh failure/staleness status while preserving snapshot and drafts, then clears on recovery', async () => {
+    let shouldFail = false;
+    let current = makeSnapshot(3, 'gen-1');
+    const { repo, applySpy } = createStubRepository(async () => {
+      if (shouldFail) throw new Error('IndexedDB read blocked');
+      return current;
+    });
+
+    const pbController = new PhrasebankSessionController();
+    const uiState: {
+      canonicalSnapshot: LibrarySnapshot | null;
+      refreshError: { readonly detail: string | null } | null;
+    } = {
+      canonicalSnapshot: null,
+      refreshError: null,
+    };
+
+    const refresher = new ReadOnlyLibraryRefresher({
+      getRepository: () => repo,
+      onSnapshot: (loaded) => {
+        uiState.canonicalSnapshot = loaded;
+        uiState.refreshError = null;
+      },
+      onError: (err) => {
+        const detail =
+          err instanceof Error && err.message.trim().length > 0 ? err.message.trim() : null;
+        uiState.refreshError = { detail };
+      },
+    });
+
+    await refresher.refresh();
+    expect(uiState.canonicalSnapshot?.libraryRevision).toBe(3);
+    expect(uiState.refreshError).toBeNull();
+
+    // Create an unsaved Phrasebank proposal in RAM
+    const proposal = await pbController.proposeCreatePhrase({
+      kind: 'phrase',
+      rhetoricalFunction: 'general-hedging',
+      section: 'general',
+      register: 'formal-academic',
+      grammaticalPattern: '',
+      usageRestrictions: '',
+      equivalenceKind: 'unpaired',
+      firstVariantText: 'These findings suggest that',
+      firstVariantLanguage: { kind: 'language', tag: 'en' },
+      firstVariantRole: 'preferred',
+    });
+    expect(proposal).not.toBeNull();
+    expect(pbController.getState().pendingProposal).not.toBeNull();
+
+    // Failed manual refresh keeps previous snapshot & Phrasebank draft intact and reports error/staleness
+    shouldFail = true;
+    await refresher.refresh();
+    expect(uiState.canonicalSnapshot?.libraryRevision).toBe(3);
+    expect(uiState.refreshError).toEqual({ detail: 'IndexedDB read blocked' });
+    expect(pbController.getState().pendingProposal?.digest).toBe(proposal?.digest);
+
+    // Subsequent successful refresh updates snapshot, clears error, and still preserves drafts
+    shouldFail = false;
+    current = makeSnapshot(6, 'gen-1');
+    await refresher.refresh();
+    expect(uiState.canonicalSnapshot?.libraryRevision).toBe(6);
+    expect(uiState.refreshError).toBeNull();
+    expect(pbController.getState().pendingProposal?.digest).toBe(proposal?.digest);
+    expect(applySpy).not.toHaveBeenCalled();
+  });
+
+  it('provides localized English and Turkish labels for manual lexicon refresh and failure status', () => {
     expect(translate('en', 'lexicon.refresh')).toBe('Refresh Lexicon');
     expect(translate('en', 'lexicon.refreshing')).toBe('Refreshing Lexicon…');
+    expect(translate('en', 'lexicon.refreshErrorStale')).toContain('Rev {rev}');
+    expect(translate('en', 'lexicon.refreshErrorUnavailable')).toContain('unsaved drafts are preserved');
+
     expect(translate('tr', 'lexicon.refresh')).toBe('Terim Sözlüğünü Yenile');
     expect(translate('tr', 'lexicon.refreshing')).toBe('Sözlük Yenileniyor…');
+    expect(translate('tr', 'lexicon.refreshErrorStale')).toContain('Rev {rev}');
+    expect(translate('tr', 'lexicon.refreshErrorUnavailable')).toContain('taslaklarınız korundu');
   });
 });
