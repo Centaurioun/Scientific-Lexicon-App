@@ -9,6 +9,7 @@ import {
   type Expression,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import { formatProvenanceDisplay } from './provenance-display';
 
 interface ExpressionListProps {
   viewMode: 'concepts' | 'expressions';
@@ -54,6 +55,37 @@ export function ExpressionList({
     list.push(prov);
     provenanceByExpr.set(prov.expressionId, list);
   }
+
+  const provenanceLabels = {
+    retainedSource: t('lexicon.retainedSource'),
+    row: t('lexicon.provenance.row'),
+    packet: t('lexicon.provenance.packet'),
+    task: t('lexicon.provenance.task'),
+  };
+
+  const renderProvenanceItem = (prov: (typeof snapshot.provenance)[number]) => {
+    const display = formatProvenanceDisplay(prov, docsById, provenanceLabels);
+    return (
+      <div
+        key={prov.id}
+        className="small muted"
+        data-testid="expression-provenance-item"
+        style={{ overflowWrap: 'anywhere' }}
+      >
+        <div>
+          {t(`provenance.${prov.kind}`)}
+          {display.sourceSummary ? ` · ${display.sourceSummary}` : ''}
+          {display.externalRefSummary ? ` · ${display.externalRefSummary}` : ''}
+          {!display.hasAnySource ? ` · ${t('lexicon.noRetainedSource')}` : ''}
+        </div>
+        {display.sourceQuote && (
+          <div data-testid="expression-provenance-quote" style={{ fontStyle: 'italic' }}>
+            “{display.sourceQuote}”
+          </div>
+        )}
+      </div>
+    );
+  };
 
   if (filteredExpressions.length === 0) {
     return (
@@ -116,17 +148,7 @@ export function ExpressionList({
                           <span className="tag tag-amber">{t('expressionList.unasserted')}</span>
                         )}
                       </div>
-                      {exprProv.map((prov) => {
-                        const doc = prov.source ? docsById.get(prov.source.documentId) : null;
-                        return (
-                          <div key={prov.id} className="small muted">
-                            {prov.kind}
-                            {prov.source
-                              ? ` · retained "${doc?.title ?? prov.source.documentId.slice(0, 8)}" [${prov.source.start}, ${prov.source.end})`
-                              : ' · no retained source'}
-                          </div>
-                        );
-                      })}
+                      {exprProv.map(renderProvenanceItem)}
                     </div>
                   </td>
                   <td>
@@ -312,19 +334,7 @@ export function ExpressionList({
                                 <span className="tag tag-amber">{t('expressionList.unasserted')}</span>
                               )}
                             </div>
-                            {exprProv.map((prov) => {
-                              const doc = prov.source
-                                ? docsById.get(prov.source.documentId)
-                                : null;
-                              return (
-                                <div key={prov.id} className="small muted">
-                                  {prov.kind}
-                                  {prov.source
-                                    ? ` · "${doc?.title ?? prov.source.documentId.slice(0, 8)}" [${prov.source.start}, ${prov.source.end})`
-                                    : ' · no retained source'}
-                                </div>
-                              );
-                            })}
+                            {exprProv.map(renderProvenanceItem)}
                           </div>
                         </td>
                         <td>

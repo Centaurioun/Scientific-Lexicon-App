@@ -41,7 +41,8 @@ test('reviewed concept metadata, lexical policy, evidence and Decision Memory pe
   await expect(page.getByText('Change prepared for review. Nothing is applied until approval.', { exact:true })).toHaveCount(0);
   await expect(page.getByTestId('library-revision')).toContainText('Rev 3');
   await page.getByRole('button', { name: 'Approve and save' }).click();
-  await expect(page.getByText(/Synthetic review fixture/)).toBeVisible();
+  await expect(inspector.getByTestId('inspector-evidence-item')).toContainText('Synthetic review fixture');
+  await expect(page.getByText(/Synthetic review fixture/).first()).toBeVisible();
 
   await page.getByLabel('Enable scoped advisory lookup and recording for this session').check();
   await page.getByLabel('Observed surface').fill('scaffold');
