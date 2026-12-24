@@ -135,6 +135,8 @@ export function buildLocalModelLaunchEnv(baseEnv, config) {
     TERMFORGE_LOCAL_MODEL_BIND_HOST: config.bindHost,
     TERMFORGE_LOCAL_MODEL_BIND_PORT: config.bindPort,
     TERMFORGE_LOCAL_SIWC_ENABLED: 'true',
+    TERMFORGE_ALLOW_AI_STUDIO_PREVIEW_ORIGINS: 'false',
+    TERMFORGE_ALLOWED_DEV_ORIGINS: '',
   };
   if (config.modelDir) {
     nextEnv.TERMFORGE_LOCAL_MODEL_DIR = config.modelDir;
