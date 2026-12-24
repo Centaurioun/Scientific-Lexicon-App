@@ -18,6 +18,7 @@
 - [S1b — Extraction and Review](superpowers/plans/2026-11-26-s1b-extraction-review.md)
 - [S1c — Export and Recovery](superpowers/plans/2026-11-26-s1c-export-recovery.md)
 - [Engineering Decision Workflow](decisions/ENGINEERING-DECISION-WORKFLOW.md)
+- [Bilingual Retrieval & Lookup Case-Folding Tradeoff](decisions/BILINGUAL-RETRIEVAL-CASE-FOLDING-TRADEOFF.md) — accepted status-quo limitations, workarounds, and revisit triggers for `'mixed'` locale folding and `İ`/NFD lookup.
 
 The linked baseline, contract, plans and workflow are copied verbatim from the approved source snapshot. The WP01 file combines the three plans into one sequential handoff while preserving all task acceptance criteria and execution order.
 
