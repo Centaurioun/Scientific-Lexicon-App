@@ -506,6 +506,10 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
             &bull; <strong>{t('closure.backup.bundle')}<code>termforge-workspace-bundle</code> v1):</strong>{' '}
             {t('closure.backup.bundleBody')}
           </div>
+          <div>
+            &bull; <strong>{t('closure.backup.excludedPersistent')}</strong>{' '}
+            {t('closure.backup.excludedPersistentBody')}
+          </div>
           <div className="muted">
             &bull; <strong>{t('closure.backup.excluded')}</strong> {t('closure.backup.excludedBody')}
           </div>
@@ -651,6 +655,9 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
                 <p className="small muted">
                   {formatRecoveryCounts(t, recoveryLossCounts(validatedRestore.snapshot))}
                 </p>
+                <div className="banner banner-warning small" data-testid="destructive-recovery-exclusions-note">
+                  {t('closure.backup.destructiveExclusions')}
+                </div>
                 <button
                   type="button"
                   className="btn"
@@ -728,6 +735,9 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
               {t('backup.resetBody')}
             </p>
             <p className="small muted">{formatRecoveryCounts(t, recoveryLossCounts(snapshot))}</p>
+            <div className="banner banner-warning small" data-testid="destructive-reset-exclusions-note">
+              {t('closure.backup.destructiveExclusions')}
+            </div>
             <button
               type="button"
               className="btn"
