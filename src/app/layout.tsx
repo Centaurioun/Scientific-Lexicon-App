@@ -10,7 +10,10 @@ import { SemanticIndexProvider } from '@/features/semantic-index/SemanticIndexPr
 import { isTrustedLoopbackHostEnabled } from '@/server/local-model/loopback-guard';
 
 export const metadata: Metadata = {
-  title: 'TermForge — Scientific Lexicon',
+  title: {
+    default: 'TermForge — Scientific Lexicon',
+    template: '%s — TermForge',
+  },
   description: 'Private, local-first scientific terminology workspace.',
 };
 

@@ -1011,9 +1011,9 @@ export function PhrasebankWorkspace() {
                       <span className="status-label">
                         {t('closure26.context.title')} (FC-B08B)
                       </span>
-                      <h3 style={{ margin: '0.15rem 0 0' }}>
+                      <h2 style={{ margin: '0.15rem 0 0' }}>
                         {t('closure26.context.ranked').replace('{matched}', String(contextualReport.phraseMatches.length)).replace('{eligible}', String(contextualReport.totalEligiblePhrases)).replace('{rules}', String(contextualReport.ruleMatches.length)).replace('{total}', String(contextualReport.totalEligibleRules))}
-                      </h3>
+                      </h2>
                     </div>
                     <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
                       <span

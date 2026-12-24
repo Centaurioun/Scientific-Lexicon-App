@@ -348,7 +348,7 @@ export function DiscoverInspector({
         data-testid="discover-contextual-inspector"
       >
         <p className="status-label">{t('discover.b03.selectedTerm')}</p>
-        <h3 style={{ margin: 0 }}>{t('discover.b03.candidateOccurrenceInspector')}</h3>
+        <h2 style={{ margin: 0 }}>{t('discover.b03.candidateOccurrenceInspector')}</h2>
         <p className="muted small" style={{ margin: 0 }}>
           {t('discover.b03.selectAReviewGroupOrOccurrence')}
         </p>
@@ -375,9 +375,9 @@ export function DiscoverInspector({
             flexWrap: 'wrap',
           }}
         >
-          <h3 style={{ margin: 0, fontSize: '1.08rem', wordBreak: 'break-word' }}>
+          <h2 style={{ margin: 0, fontSize: '1.08rem', wordBreak: 'break-word' }}>
             {activeSurface}
-          </h3>
+          </h2>
           <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
             {activeMatchingConcepts.length > 0 && (
               <span

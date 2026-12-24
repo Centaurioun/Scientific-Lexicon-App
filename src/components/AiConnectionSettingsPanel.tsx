@@ -59,9 +59,9 @@ export function AiConnectionSettingsPanel({
           <p className="status-label" style={{ margin: 0 }}>
             {section === 'local' ? t('ai.localLabel') : t('ai.label')}
           </p>
-          <h4 style={{ margin: '0.2rem 0 0.2rem' }}>
+          <h3 style={{ margin: '0.2rem 0 0.2rem' }}>
             {section === 'local' ? t('ai.localTitle') : section === 'external' ? t('ai.externalTitle') : t('ai.allTitle')}
-          </h4>
+          </h3>
         </div>
         {showExternal && <div className="row-inline" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
           <button
