@@ -28,6 +28,7 @@ import {
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import {
+  buildGlobalSearchSnapshotIndex,
   DEFAULT_GLOBAL_SEARCH_PAGE_SIZE,
   executeGlobalSearch,
   sanitizeGlobalSearchQuery,
@@ -523,6 +524,14 @@ export function GlobalSearchProvider({
     return ephemeralQueryVector.record;
   }, [compatibleDocumentScope,currentIndexVersion,currentSourceGeneration,ephemeralQueryVector,semanticAvailable,semanticOptIn,trimmedQuery]);
 
+  const snapshotIndex = useMemo(() => {
+    if (!liveSources.librarySnapshot) return null;
+    return buildGlobalSearchSnapshotIndex(
+      liveSources.librarySnapshot,
+      includeArchived,
+    );
+  }, [includeArchived, liveSources.librarySnapshot]);
+
   const response = useMemo<GlobalSearchResponse>(() => {
     return executeGlobalSearch({
       query,
@@ -530,6 +539,7 @@ export function GlobalSearchProvider({
       category,
       includeArchived,
       limit: pageLimit,
+      snapshotIndex,
       semanticEnabled: Boolean(
         semanticOptIn && activeQueryEmbedding && compatibleDocumentScope,
       ),
@@ -547,6 +557,7 @@ export function GlobalSearchProvider({
     query,
     semanticIndex?.index,
     semanticOptIn,
+    snapshotIndex,
   ]);
 
   const setQuery = useCallback((next: string) => {

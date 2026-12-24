@@ -50,6 +50,7 @@ import {
   type GlobalSearchInventorySources,
 } from '@/features/global-search/global-search-types';
 import {
+  buildGlobalSearchSnapshotIndex,
   DEFAULT_GLOBAL_SEARCH_PAGE_SIZE,
   executeGlobalSearch,
   MAX_GLOBAL_SEARCH_QUERY_LENGTH,
@@ -65,7 +66,7 @@ import { InMemoryDerivedSemanticIndexStore } from '@/adapters/storage/derived-se
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
 import { SemanticIndexProvider } from '@/features/semantic-index/SemanticIndexProvider';
-import { conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
+import { assertionFixture, conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 
 vi.mock('next/navigation', () => ({
   usePathname: () => '/library',
@@ -1098,5 +1099,216 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     expect(html).toContain('No search history stored');
     expect(html).toContain('Enter a scientific term');
     expect(html).not.toContain('nav:route:');
+  });
+
+  it('preserves archivedExcludedCount, protectedForm, ranking, pagination, and invalidation parity with memoized GlobalSearchSnapshotIndex', () => {
+    const base = makeSyntheticLibrarySnapshot();
+    const mergedConcept = conceptFixture('concept-merged-source', {
+      labels: [{ text: 'merged legacy assay', language: { kind: 'language', tag: 'en' } }],
+      lifecycleStatus: 'merged',
+      mergedIntoConceptId: 'concept-p53-lower',
+    });
+    const mergedActiveExpr = expressionFixture(
+      'expr-merged-active',
+      mergedConcept.id,
+      'merged legacy assay',
+      { lifecycleStatus: 'active' },
+    );
+    const mergedArchivedExpr = expressionFixture(
+      'expr-merged-archived',
+      mergedConcept.id,
+      'merged archived assay',
+      { lifecycleStatus: 'archived' },
+    );
+    const archivedConcept = conceptFixture('concept-archived-parent', {
+      labels: [{ text: 'archived parent assay', language: { kind: 'language', tag: 'en' } }],
+      lifecycleStatus: 'archived',
+    });
+    const activeExprUnderArchivedParent = expressionFixture(
+      'expr-active-under-archived',
+      archivedConcept.id,
+      'active child under archived parent',
+      { lifecycleStatus: 'active' },
+    );
+    const deprecatedExprUnderActiveParent = expressionFixture(
+      'expr-deprecated-under-active',
+      'concept-p53-lower',
+      'p53 deprecated alias',
+      { lifecycleStatus: 'deprecated' },
+    );
+    const orphanActiveExpr = expressionFixture(
+      'expr-orphan-active',
+      'concept-does-not-exist',
+      'orphan active surface',
+      { lifecycleStatus: 'active' },
+    );
+    const orphanArchivedExpr = expressionFixture(
+      'expr-orphan-archived',
+      'concept-does-not-exist',
+      'orphan archived surface',
+      { lifecycleStatus: 'archived' },
+    );
+
+    const activeAssertion = assertionFixture('assert-p53-active', 'expr-p53-lower', 'p53', 1, TS);
+    const revokedAssertion = {
+      ...assertionFixture('assert-p53-revoked', 'expr-p53-upper', 'P53', 1, TS),
+      status: 'revoked' as const,
+      revokedAt: TS,
+    };
+    const mismatchedAssertion = assertionFixture(
+      'assert-cd4-mismatch',
+      'expr-cd4-plus',
+      'CD4-old',
+      1,
+      TS,
+    );
+
+    const extraConcepts = Array.from({ length: 12 }, (_, idx) =>
+      conceptFixture(`concept-page-${idx}`, {
+        labels: [{ text: `p53 paged marker ${idx}`, language: { kind: 'language', tag: 'en' } }],
+        subjectFields: ['Molecular Oncology'],
+      }),
+    );
+    const extraExprs = extraConcepts.map((c, idx) =>
+      expressionFixture(`expr-page-${idx}`, c.id, `p53 paged marker ${idx}`),
+    );
+
+    const snapshotA: LibrarySnapshot = {
+      ...base,
+      concepts: [...base.concepts, mergedConcept, archivedConcept, ...extraConcepts],
+      expressions: [
+        ...base.expressions,
+        mergedActiveExpr,
+        mergedArchivedExpr,
+        activeExprUnderArchivedParent,
+        deprecatedExprUnderActiveParent,
+        orphanActiveExpr,
+        orphanArchivedExpr,
+        ...extraExprs,
+      ],
+      assertions: [activeAssertion, revokedAssertion, mismatchedAssertion],
+    };
+
+    const expectedArchivedExcluded =
+      buildRetrievalCandidatesFromLibrarySnapshot(snapshotA, {
+        includeArchived: true,
+        mode: 'concept',
+      }).length +
+      buildRetrievalCandidatesFromLibrarySnapshot(snapshotA, {
+        includeArchived: true,
+        mode: 'expression',
+      }).length -
+      (buildRetrievalCandidatesFromLibrarySnapshot(snapshotA, {
+        includeArchived: false,
+        mode: 'concept',
+      }).length +
+        buildRetrievalCandidatesFromLibrarySnapshot(snapshotA, {
+          includeArchived: false,
+          mode: 'expression',
+        }).length);
+
+    const indexActive = buildGlobalSearchSnapshotIndex(snapshotA, false);
+    const indexWithArchived = buildGlobalSearchSnapshotIndex(snapshotA, true);
+    expect(indexActive.archivedExcludedCount).toBe(expectedArchivedExcluded);
+    expect(indexWithArchived.archivedExcludedCount).toBe(0);
+
+    const sourcesA: GlobalSearchInventorySources = {
+      librarySnapshot: snapshotA,
+      phrasebankRecord: null,
+      activeRun: null,
+      discoverGroups: [],
+      discoverEpoch: 0,
+      sharedSource: null,
+      sharedTarget: null,
+    };
+
+    // Exact parity between unindexed and indexed execution across pagination limits
+    const unindexedPage = executeGlobalSearch({
+      query: 'p53',
+      sources: sourcesA,
+      includeArchived: false,
+      limit: 5,
+    });
+    const indexedPage = executeGlobalSearch({
+      query: 'p53',
+      sources: sourcesA,
+      includeArchived: false,
+      limit: 5,
+      snapshotIndex: indexActive,
+    });
+    expect(indexedPage).toEqual(unindexedPage);
+    expect(indexedPage.items.length).toBe(5);
+    expect(indexedPage.totalMatchedCount).toBeGreaterThan(5);
+    expect(indexedPage.hasMore).toBe(true);
+    expect(indexedPage.categoryCounts.lexicon).toBe(indexedPage.totalMatchedCount);
+    expect(indexedPage.archivedExcludedCount).toBe(expectedArchivedExcluded);
+
+    // Full page parity and protectedForm verification
+    const fullIndexed = executeGlobalSearch({
+      query: 'p53',
+      sources: sourcesA,
+      includeArchived: false,
+      limit: 100,
+      snapshotIndex: indexActive,
+    });
+    expect(fullIndexed.items.length).toBe(fullIndexed.totalMatchedCount);
+    expect(fullIndexed.hasMore).toBe(false);
+    expect(
+      fullIndexed.items.find(
+        (i) => i.recordKind === 'lexicon-expression' && i.intent.kind === 'lexicon-expression' && i.intent.expressionId === 'expr-p53-lower',
+      )?.protectedForm,
+    ).toBe(true);
+    expect(
+      fullIndexed.items.find(
+        (i) => i.recordKind === 'lexicon-expression' && i.intent.kind === 'lexicon-expression' && i.intent.expressionId === 'expr-p53-upper',
+      )?.protectedForm,
+    ).toBe(false);
+
+    // Invalidation: mismatched includeArchived flag must ignore stale snapshotIndex
+    const archivedWithStaleIndex = executeGlobalSearch({
+      query: 'archived parent assay',
+      sources: sourcesA,
+      includeArchived: true,
+      snapshotIndex: indexActive,
+    });
+    const archivedDirect = executeGlobalSearch({
+      query: 'archived parent assay',
+      sources: sourcesA,
+      includeArchived: true,
+    });
+    expect(archivedWithStaleIndex).toEqual(archivedDirect);
+    expect(archivedWithStaleIndex.archivedExcludedCount).toBe(0);
+    expect(
+      archivedWithStaleIndex.items.some(
+        (i) => i.intent.kind === 'lexicon-concept' && i.intent.conceptId === 'concept-archived-parent',
+      ),
+    ).toBe(true);
+
+    // Invalidation: mismatched snapshot reference must ignore stale snapshotIndex
+    const uniqueConcept = conceptFixture('concept-fresh-snap', {
+      labels: [{ text: 'unique fresh thermostable marker', language: { kind: 'language', tag: 'en' } }],
+    });
+    const uniqueExpr = expressionFixture(
+      'expr-fresh-snap',
+      uniqueConcept.id,
+      'unique fresh thermostable marker',
+    );
+    const snapshotB: LibrarySnapshot = {
+      ...snapshotA,
+      libraryRevision: snapshotA.libraryRevision + 1,
+      concepts: [...snapshotA.concepts, uniqueConcept],
+      expressions: [...snapshotA.expressions, uniqueExpr],
+    };
+    const sourcesB: GlobalSearchInventorySources = {
+      ...sourcesA,
+      librarySnapshot: snapshotB,
+    };
+    const freshResult = executeGlobalSearch({
+      query: 'unique fresh thermostable marker',
+      sources: sourcesB,
+      includeArchived: false,
+      snapshotIndex: indexActive, // stale index from snapshotA
+    });
+    expect(freshResult.items.some((i) => i.title === 'unique fresh thermostable marker')).toBe(true);
   });
 });

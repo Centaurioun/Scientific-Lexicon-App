@@ -7,6 +7,7 @@ import {
   buildRetrievalCandidatesFromPhrasebank,
   buildRetrievalCandidatesFromReviewGroups,
   buildStructuredEmbeddingInputsFromCandidates,
+  computeDeterministicLexicalSimilarity,
   DEFAULT_RRF_K,
   evaluateExactMatchTier,
   retrieveHybridMatches,
@@ -24,7 +25,7 @@ import {
   PINNED_EMBEDDING_REVISION,
 } from '@/domain/local-model-manifest';
 import type { PhraseEditorialWorkspaceSnapshot } from '@/domain/phrasebank';
-import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { createEmptySnapshot, isExpressionProtected, type LibrarySnapshot } from '@/domain/schema';
 import {
   areEmbeddingSpacesCompatible,
   areStorageScopesIdentical,
@@ -47,7 +48,7 @@ import {
   type EmbeddingTaskProfile,
   type ValidatedEmbeddingRecord,
 } from '@/domain/semantic-embeddings';
-import { conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
+import { assertionFixture, conceptFixture, expressionFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-12-03T12:00:00.000Z';
 const REAL_FETCH = globalThis.fetch;
@@ -1118,5 +1119,139 @@ describe('FC-B06A Unified local embedding contract and hybrid retrieval', () => 
     expect(statusBody.embeddings.disabledByPolicy).toBe(true);
     expect(statusBody.embeddings.configured).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('matches isExpressionProtected parity for active, revoked, non-text, and value-mismatched assertions in concept and expression modes', () => {
+    const cProtected = conceptFixture('c-prot', {
+      labels: [{ text: 'Protected Term', language: { kind: 'language', tag: 'en' } }],
+    });
+    const cRevoked = conceptFixture('c-rev', {
+      labels: [{ text: 'Revoked Term', language: { kind: 'language', tag: 'en' } }],
+    });
+    const cMismatch = conceptFixture('c-mis', {
+      labels: [{ text: 'Mismatched Term', language: { kind: 'language', tag: 'en' } }],
+    });
+    const cNonText = conceptFixture('c-nontext', {
+      labels: [{ text: 'NonText Term', language: { kind: 'language', tag: 'en' } }],
+    });
+
+    const eProtected = expressionFixture('e-prot', cProtected.id, 'Protected Term');
+    const eRevoked = expressionFixture('e-rev', cRevoked.id, 'Revoked Term');
+    const eMismatch = expressionFixture('e-mis', cMismatch.id, 'Mismatched Term');
+    const eNonText = expressionFixture('e-nontext', cNonText.id, 'NonText Term');
+
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      concepts: [cProtected, cRevoked, cMismatch, cNonText],
+      expressions: [eProtected, eRevoked, eMismatch, eNonText],
+      assertions: [
+        assertionFixture('a-prot-stale', eProtected.id, 'Old Protected Term', 1, TS),
+        assertionFixture('a-prot-match', eProtected.id, 'Protected Term', 2, TS),
+        {
+          ...assertionFixture('a-rev', eRevoked.id, 'Revoked Term', 1, TS),
+          status: 'revoked',
+          revokedAt: TS,
+        },
+        assertionFixture('a-mis', eMismatch.id, 'Different Surface', 1, TS),
+        {
+          ...assertionFixture('a-nontext', eNonText.id, 'NonText Term', 1, TS),
+          field: 'language' as unknown as 'text',
+        },
+      ],
+    };
+
+    const exprCandidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
+      mode: 'expression',
+    });
+    for (const expr of snapshot.expressions) {
+      const cand = exprCandidates.find((c) => c.itemId === expr.id);
+      expect(cand?.protectedForm).toBe(isExpressionProtected(expr, snapshot.assertions));
+    }
+
+    const conceptCandidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
+      mode: 'concept',
+    });
+    expect(conceptCandidates.find((c) => c.itemId === cProtected.id)?.protectedForm).toBe(true);
+    expect(conceptCandidates.find((c) => c.itemId === cRevoked.id)?.protectedForm).toBe(false);
+    expect(conceptCandidates.find((c) => c.itemId === cMismatch.id)?.protectedForm).toBe(false);
+    expect(conceptCandidates.find((c) => c.itemId === cNonText.id)?.protectedForm).toBe(false);
+  });
+
+  it('preserves exact lexical similarity scores across languages and context fields with cached per-language query trigrams', () => {
+    const cTr = conceptFixture('c-tr-imm', {
+      labels: [{ text: 'İmmünoloji', language: { kind: 'language', tag: 'tr' } }],
+      subjectFields: ['Işık Mikroskopisi'],
+      definitions: [
+        {
+          id: 'def-tr-imm',
+          text: 'Bağışıklık sistemi ve immün yanıtları inceleyen bilim dalı.',
+          language: { kind: 'language', tag: 'tr' },
+          evidenceIds: [],
+        },
+      ],
+    });
+    const eTr = expressionFixture('e-tr-imm', cTr.id, 'İmmünoloji', {
+      language: { kind: 'language', tag: 'tr' },
+    });
+    const cEn = conceptFixture('c-en-osm', {
+      labels: [{ text: 'osmotic stress', language: { kind: 'language', tag: 'en' } }],
+      subjectFields: ['Plant Physiology'],
+      definitions: [
+        {
+          id: 'def-en-osm',
+          text: 'Hypertonic salinity gradient response in plant cells.',
+          language: { kind: 'language', tag: 'en' },
+          evidenceIds: [],
+        },
+      ],
+    });
+    const eEn = expressionFixture('e-en-osm', cEn.id, 'osmotic stress', {
+      language: { kind: 'language', tag: 'en' },
+    });
+
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      concepts: [cTr, cEn],
+      expressions: [eTr, eEn],
+    };
+    const candidates = buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
+      mode: 'concept',
+    });
+
+    // Turkish dotted-I / dotless-i query
+    const trQuery = 'immünoloji';
+    const trHybrid = retrieveHybridMatches({
+      query: trQuery,
+      candidates,
+      includeContextLexicalFields: true,
+    });
+    const trHit = trHybrid.results.find((r) => r.itemId === cTr.id);
+    expect(trHit).toBeDefined();
+    expect(trHit?.lexicalScore).toBe(
+      Number(computeDeterministicLexicalSimilarity(trQuery, 'İmmünoloji', 'tr').toFixed(6)),
+    );
+
+    // Multi-space query against English surface and context fields
+    const spacedQuery = 'osmotic   stress';
+    const spacedHybrid = retrieveHybridMatches({
+      query: spacedQuery,
+      candidates,
+      includeContextLexicalFields: true,
+    });
+    const enHit = spacedHybrid.results.find((r) => r.itemId === cEn.id);
+    expect(enHit).toBeDefined();
+    expect(enHit?.lexicalScore).toBe(
+      Number(computeDeterministicLexicalSimilarity(spacedQuery, 'osmotic stress', 'en').toFixed(6)),
+    );
+
+    // Domain context substring boost parity
+    const domainHybrid = retrieveHybridMatches({
+      query: 'ışık mikroskopisi',
+      candidates,
+      includeContextLexicalFields: true,
+    });
+    const domainHit = domainHybrid.results.find((r) => r.itemId === cTr.id);
+    expect(domainHit?.matchedField).toBe('domain');
+    expect(domainHit?.lexicalScore).toBeGreaterThanOrEqual(0.62);
   });
 });
