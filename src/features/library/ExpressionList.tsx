@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { LangText } from '@/components/LangText';
 
 import {
   formatLanguageUse,
@@ -87,7 +88,9 @@ export function ExpressionList({
               return (
                 <tr key={expr.id} data-testid="expression-row">
                   <td>
-                    <div style={{ fontWeight: 700 }}>{expr.text}</div>
+                    <LangText as="div" language={expr.language} style={{ fontWeight: 700 }}>
+                      {expr.text}
+                    </LangText>
                     <div className="mono muted small">
                       {expr.id.slice(0, 8)} · r{expr.revision}
                     </div>
@@ -294,7 +297,9 @@ export function ExpressionList({
                     return (
                       <tr key={expr.id} data-testid="expression-row">
                         <td>
-                          <div style={{ fontWeight: 700 }}>{expr.text}</div>
+                          <LangText as="div" language={expr.language} style={{ fontWeight: 700 }}>
+                            {expr.text}
+                          </LangText>
                           <div className="mono muted small">r{expr.revision}</div>
                         </td>
                         <td>

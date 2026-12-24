@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { LangText } from '@/components/LangText';
 import { QaTestFileInput } from './QaTestFileInput';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 import type { QaLanguage } from '@/domain/writing-qa';
@@ -711,8 +712,13 @@ export function BilingualAlignmentPanel({
                       <span className="tag">{t('alignment.stsAdvisory')}</span>
                     </div>
                     <div className="small muted" style={{ marginTop: '0.2rem' }}>
-                      <span>{t('alignment.src')} &ldquo;{suggestion.sourcePreview}&rdquo;</span> ·{' '}
-                      <span>{t('alignment.tgt')} &ldquo;{suggestion.targetPreview}&rdquo;</span>
+                      <span>
+                        {t('alignment.src')} &ldquo;<LangText language={sourceLanguage}>{suggestion.sourcePreview}</LangText>&rdquo;
+                      </span>{' '}
+                      ·{' '}
+                      <span>
+                        {t('alignment.tgt')} &ldquo;<LangText language={targetLanguage}>{suggestion.targetPreview}</LangText>&rdquo;
+                      </span>
                     </div>
                   </div>
                   <button
@@ -839,24 +845,40 @@ export function BilingualAlignmentPanel({
                 </div>
 
                 <div className="form-grid">
-                  <div className="alignment-passage stack-xs">
-                    <strong className="small">{t('alignment.sourcePassage')}</strong>
-                    <div className="source-context-box reading-passage">
-                    {item.sourceIds
+                  {(() => {
+                    const sourcePassageText = item.sourceIds
                       .map((id) => source.find((part) => part.id === id)?.text)
                       .filter(Boolean)
-                      .join('\n\n') || t('alignment.unmatched-source-segment')}
-                    </div>
-                  </div>
-                  <div className="alignment-passage stack-xs">
-                    <strong className="small">{t('alignment.targetPassage')}</strong>
-                    <div className="source-context-box reading-passage">
-                    {item.targetIds
+                      .join('\n\n');
+                    const targetPassageText = item.targetIds
                       .map((id) => target.find((part) => part.id === id)?.text)
                       .filter(Boolean)
-                      .join('\n\n') || t('alignment.unmatched-target-segment')}
-                    </div>
-                  </div>
+                      .join('\n\n');
+                    return (
+                      <>
+                        <div className="alignment-passage stack-xs">
+                          <strong className="small">{t('alignment.sourcePassage')}</strong>
+                          <LangText
+                            as="div"
+                            language={sourcePassageText ? sourceLanguage : undefined}
+                            className="source-context-box reading-passage"
+                          >
+                            {sourcePassageText || t('alignment.unmatched-source-segment')}
+                          </LangText>
+                        </div>
+                        <div className="alignment-passage stack-xs">
+                          <strong className="small">{t('alignment.targetPassage')}</strong>
+                          <LangText
+                            as="div"
+                            language={targetPassageText ? targetLanguage : undefined}
+                            className="source-context-box reading-passage"
+                          >
+                            {targetPassageText || t('alignment.unmatched-target-segment')}
+                          </LangText>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
 
                 <div className="row-inline">

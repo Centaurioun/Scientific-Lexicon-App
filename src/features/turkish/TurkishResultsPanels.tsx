@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { LangText } from '@/components/LangText';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 import { createTurkishResultPresenter } from './turkish-result-copy';
 
@@ -319,13 +320,16 @@ export function TurkishResultsSection({
                       onClick={() => onSelectSpanKey(item.spanKey)}
                     >
                       <td>
-                        <button
+                        <LangText
+                          as="button"
+                          language="tr"
+                          uiLocale={locale}
                           type="button"
                           className="btn btn-sm btn-subtle mono"
                           onClick={() => onSelectSpanKey(item.spanKey)}
                         >
                           {item.surface}
-                        </button>
+                        </LangText>
                       </td>
                       <td>
                         <div className="stack-sm" style={{ alignItems: 'flex-start' }}>
@@ -367,7 +371,9 @@ export function TurkishResultsSection({
               <tbody>
                 {result.exactMatches.map((m) => (
                   <tr key={m.id} onClick={() => onSelectSpanKey(`${m.start}:${m.end}`)}>
-                    <td className="mono">{m.surface}</td>
+                    <td className="mono">
+                      <LangText language="tr" uiLocale={locale}>{m.surface}</LangText>
+                    </td>
                     <td className="mono small">{m.conceptIds.join(', ')}</td>
                     <td className="small">{m.languageLabels.join(', ')}</td>
                     <td className="mono small">
@@ -401,11 +407,17 @@ export function TurkishResultsSection({
               <tbody>
                 {result.morphologyHypotheses.map((h) => (
                   <tr key={h.id} onClick={() => onSelectSpanKey(`${h.start}:${h.end}`)}>
-                    <td className="mono">{h.surface}</td>
+                    <td className="mono">
+                      <LangText language="tr" uiLocale={locale}>{h.surface}</LangText>
+                    </td>
                     <td className="small">
-                      {h.analyses
-                        .map((a) => `${a.baseText} (+${a.suffixChain.join('-')})`)
-                        .join(' · ')}
+                      {h.analyses.map((a, idx) => (
+                        <span key={`${a.baseText}-${a.ruleId}-${idx}`}>
+                          {idx > 0 ? ' · ' : null}
+                          <LangText language="tr" uiLocale={locale}>{a.baseText}</LangText>
+                          {` (+${a.suffixChain.join('-')})`}
+                        </span>
+                      ))}
                     </td>
                     <td className="mono small">
                       {h.analyses.map((a) => `${a.ruleId} [${translate(locale, `trResult.harmony.${a.harmonyCheck}`)}]`).join('; ')}
@@ -443,7 +455,9 @@ export function TurkishResultsSection({
               <tbody>
                 {result.unknownCandidates.slice(0, 100).map((u) => (
                   <tr key={u.id} onClick={() => onSelectSpanKey(`${u.start}:${u.end}`)}>
-                    <td className="mono">{u.surface}</td>
+                    <td className="mono">
+                      <LangText language="tr" uiLocale={locale}>{u.surface}</LangText>
+                    </td>
                     <td className="mono small">{u.tokenCount}</td>
                     <td className="mono small">{u.occurrenceCountInDoc}×</td>
                     <td className="small">
