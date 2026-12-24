@@ -247,25 +247,30 @@ describe('WP04 F2: Missing-field task discovery & bounded target selection', () 
     const gbOnly = missingEnPage.items.find((i) => i.conceptId === 'c-gb-only');
     expect(gbOnly?.eligibleKinds).toContain('missing-en');
     expect(gbOnly?.missingLanguages).toContain('en');
+    expect(gbOnly?.regionalEnglishTags).toEqual(['en-GB']);
     expect(gbOnly?.regionalEnglishWarning).toMatch(/en-GB/);
     expect(gbOnly?.regionalEnglishWarning).toMatch(/regional-English/i);
 
     const usAndTr = missingEnPage.items.find((i) => i.conceptId === 'c-us-and-tr');
     expect(usAndTr?.eligibleKinds).toContain('missing-en');
     expect(usAndTr?.eligibleKinds).not.toContain('missing-tr');
+    expect(usAndTr?.regionalEnglishTags).toEqual(['en-US']);
     expect(usAndTr?.regionalEnglishWarning).toMatch(/en-US/);
 
     const bothRegional = missingEnPage.items.find((i) => i.conceptId === 'c-both-regional');
+    expect(bothRegional?.regionalEnglishTags).toEqual(['en-GB', 'en-US']);
     expect(bothRegional?.regionalEnglishWarning).toMatch(/en-GB, en-US/);
 
     const trOnly = missingEnPage.items.find((i) => i.conceptId === 'c-tr-only');
     expect(trOnly?.eligibleKinds).toContain('missing-en');
+    expect(trOnly?.regionalEnglishTags).toEqual([]);
     expect(trOnly?.regionalEnglishWarning).toBeNull();
 
     // Concept with strict 'en' + 'en-GB' is not missing-en and gets no regionalEnglishWarning
     const allPage = discoverMissingFieldTasks(snapshot, { taskKind: 'all' });
     const strictEnAndGb = allPage.items.find((i) => i.conceptId === 'c-strict-en-and-gb');
     expect(strictEnAndGb?.eligibleKinds).not.toContain('missing-en');
+    expect(strictEnAndGb?.regionalEnglishTags).toEqual(['en-GB']);
     expect(strictEnAndGb?.regionalEnglishWarning).toBeNull();
   });
 });

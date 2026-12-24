@@ -244,5 +244,12 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     await expect(warning).toContainText('en-GB');
     await expect(warning).toContainText(/regional-English/i);
     await expect(page.getByTestId('enrichment-regional-en-warning-c-tr-only')).toHaveCount(0);
+
+    // Switching UI locale to Turkish localizes the advisory warning text while preserving the en-GB tag
+    await page.getByTestId('ui-locale-tr').click();
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('en-GB');
+    await expect(warning).toContainText(/Bölgesel İngilizce kapsam uyarısı/i);
+    await page.getByTestId('ui-locale-en').click();
   });
 });

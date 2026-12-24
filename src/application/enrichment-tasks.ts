@@ -39,6 +39,7 @@ export interface EnrichmentTaskCandidate {
   readonly hasProtectedExpression: boolean;
   readonly homonymSiblingCount: number;
   readonly uncertaintyNotice: string;
+  readonly regionalEnglishTags: readonly ('en-GB' | 'en-US')[];
   readonly regionalEnglishWarning: string | null;
 }
 
@@ -211,16 +212,16 @@ export function discoverMissingFieldTasks(
       new Set(
         expressions
           .filter(
-            (e) =>
+            (e): e is ScopedConceptExpression & {
+              readonly language: { readonly kind: 'language'; readonly tag: 'en-GB' | 'en-US' };
+            } =>
               languageMatchesFilter(e.language, 'en') &&
               e.language.kind === 'language' &&
-              e.language.tag !== 'en',
+              (e.language.tag === 'en-GB' || e.language.tag === 'en-US'),
           )
-          .map((e) => (e.language.kind === 'language' ? e.language.tag : '')),
+          .map((e) => e.language.tag),
       ),
-    )
-      .filter((tag) => tag.length > 0)
-      .sort(compareCodeUnits);
+    ).sort(compareCodeUnits) as ('en-GB' | 'en-US')[];
 
     const regionalEnglishWarning =
       eligibleKinds.includes('missing-en') && regionalEnTags.length > 0
@@ -236,6 +237,7 @@ export function discoverMissingFieldTasks(
       hasProtectedExpression,
       homonymSiblingCount: siblingConcepts.size,
       uncertaintyNotice: ABSENCE_UNCERTAINTY_NOTICE,
+      regionalEnglishTags: regionalEnTags,
       regionalEnglishWarning,
     });
   }
