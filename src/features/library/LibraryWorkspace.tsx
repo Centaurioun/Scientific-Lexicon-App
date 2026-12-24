@@ -5,6 +5,7 @@ import { presentStorageNotice } from '@/features/ui-locale/controller-notice-cop
 import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ToggleButton } from '@/components/ToggleButton';
 import { buildExpectedCanonicalOpSpecs } from '@/domain/canonical-audit-ownership';
 import type { PersistedTargetExpectedOpSpec } from '@/domain/review-inbox-persistence';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
@@ -864,9 +865,9 @@ export function LibraryWorkspace() {
             >
               {t('lexicon.b03.refreshSavedTerminology')}
             </button>
-            <button
-              type="button"
-              className={viewMode === 'ai-review' ? 'btn btn-primary' : 'btn'}
+            <ToggleButton
+              pressed={viewMode === 'ai-review'}
+              className="btn"
               data-testid="lexicon-open-ai-review-btn"
               disabled={storageUnavailable || applying}
               onClick={() =>
@@ -881,7 +882,7 @@ export function LibraryWorkspace() {
             >
               {locale === 'tr' ? 'AI ile İncele' : 'Review with AI'}
               {selectedConceptIds.size > 0 ? ` (${selectedConceptIds.size})` : ''}
-            </button>
+            </ToggleButton>
             <button
               type="button"
               className="btn btn-primary"

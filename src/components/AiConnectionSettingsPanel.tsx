@@ -11,11 +11,13 @@ import { LocalChatgptConnectionCard } from '@/components/LocalChatgptConnectionC
 
 
 export interface AiConnectionSettingsPanelProps {
+  readonly id?: string;
   readonly compact?: boolean;
   readonly section?: 'all' | 'local' | 'external';
 }
 
 export function AiConnectionSettingsPanel({
+  id,
   compact = false,
   section = 'all',
 }: AiConnectionSettingsPanelProps) {
@@ -42,6 +44,7 @@ export function AiConnectionSettingsPanel({
 
   return (
     <div
+      id={id}
       data-testid="ai-connection-settings-panel"
       style={{
         padding: compact ? '0.85rem' : '1rem',

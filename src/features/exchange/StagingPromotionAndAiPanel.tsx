@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DisclosureButton } from '@/components/DisclosureButton';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   computeAiReviewConsentKey,
@@ -1573,14 +1574,15 @@ export function StagingPromotionAndAiPanel({
               </option>
             </select>
 
-            <button
-              type="button"
+            <DisclosureButton
+              expanded={showManualExchange || providerId === 'manual-packet'}
+              controlsId="staging-ai-manual-exchange"
               className="btn btn-sm btn-subtle"
               data-testid="staging-ai-manual-toggle-btn"
               onClick={() => setShowManualExchange((v) => !v)}
             >
               {tr ? 'Manuel Paket Dışa/İçe Aktar' : 'Manual Packet Exchange'}
-            </button>
+            </DisclosureButton>
 
             {ramEvaluationsByRowId.size > 0 && (
               <button
@@ -1637,8 +1639,9 @@ export function StagingPromotionAndAiPanel({
               </label>
 
               <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
+                <DisclosureButton
+                  expanded={Boolean(showPacketInspector && activePlan && inspectedPacketItem)}
+                  controlsId="staging-ai-packet-inspector"
                   className="btn btn-sm"
                   data-testid="staging-ai-toggle-payload-btn"
                   disabled={!activePlan || activePlan.packets.length === 0}
@@ -1651,7 +1654,7 @@ export function StagingPromotionAndAiPanel({
                     : tr
                       ? 'Tam Gönderim Paketini İncele'
                       : 'Inspect Exact Outbound Payload'}
-                </button>
+                </DisclosureButton>
 
                 <button
                   type="button"
@@ -1798,7 +1801,11 @@ export function StagingPromotionAndAiPanel({
             )}
 
             {showPacketInspector && activePlan && inspectedPacketItem && (
-              <div className="stack-xs" data-testid="staging-ai-packet-inspector">
+              <div
+                id="staging-ai-packet-inspector"
+                className="stack-xs"
+                data-testid="staging-ai-packet-inspector"
+              >
                 <div
                   className="row-inline"
                   style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}
@@ -1849,6 +1856,7 @@ export function StagingPromotionAndAiPanel({
         {/* Manual Offline Packet Export / Response Import */}
         {(showManualExchange || providerId === 'manual-packet') && (
           <div
+            id="staging-ai-manual-exchange"
             className="collapsible-drawer stack-sm"
             data-testid="staging-ai-manual-exchange"
           >

@@ -5,6 +5,7 @@ import type { DiscoverAiReviewPacketV1 } from '@/domain/discover-ai-review';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 
 export interface DiscoverAiReviewPacketInspectorProps {
+  readonly id?: string;
   readonly activePacket: DiscoverAiReviewPacketV1 | null;
   readonly packetPlan: DiscoverAiMultiPacketPlan | null;
   readonly safeInspectedIdx: number;
@@ -16,6 +17,7 @@ export interface DiscoverAiReviewPacketInspectorProps {
 }
 
 export function DiscoverAiReviewPacketInspector({
+  id = 'ai-review-packet-inspector',
   activePacket,
   packetPlan,
   safeInspectedIdx,
@@ -27,6 +29,7 @@ export function DiscoverAiReviewPacketInspector({
 }: DiscoverAiReviewPacketInspectorProps) {
   return (
     <div
+      id={id}
       data-testid="ai-review-packet-inspector"
       style={{
         display: 'grid',
