@@ -355,53 +355,56 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                 </tr>
               </thead>
               <tbody>
-                {homonymsPage.items.map((item) => {
-                  const nonActiveExprStatuses = item.expressionLifecycleStatuses.filter(
-                    (status) => status !== 'active'
-                  );
-                  return (
-                    <tr key={item.surface}>
-                      <td className="mono">
-                        <strong>{item.surface}</strong>
-                      </td>
-                      <td>
-                        {item.conceptIds.length} {t('bundle.concepts')} ({item.expressionCount} {t('qa.expressions')})
-                      </td>
-                      <td>
-                        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.25rem' }}>
-                          <span className="tag tag-teal">{t('quality.nonErrorHomonym')}</span>
-                          {nonActiveExprStatuses.map((status) => (
-                            <span key={status} className="tag tag-amber" data-testid="quality-lifecycle-badge">
-                              {t(`lifecycle.${status}`)}
-                            </span>
-                          ))}
-                        </div>
-                      </td>
-                      <td>
-                        <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
-                          {item.conceptIds.map((cid) => {
-                            const conceptStatus = item.conceptLifecycleStatuses[cid];
-                            return (
-                              <span key={cid} className="row-inline" style={{ gap: '0.25rem' }}>
-                                <Link
-                                  href={`/library?concept=${encodeURIComponent(cid)}`}
-                                  className="btn btn-sm mono"
+                {homonymsPage.items.map((item) => (
+                  <tr key={item.surface}>
+                    <td className="mono">
+                      <strong>{item.surface}</strong>
+                    </td>
+                    <td>
+                      {item.conceptIds.length} {t('bundle.concepts')} ({item.expressionCount} {t('qa.expressions')})
+                    </td>
+                    <td>
+                      <span className="tag tag-teal">{t('quality.nonErrorHomonym')}</span>
+                    </td>
+                    <td>
+                      <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
+                        {item.conceptIds.map((cid) => {
+                          const conceptStatus = item.conceptLifecycleStatuses[cid];
+                          const nonActiveConceptExprs = item.expressions.filter(
+                            (expr) => expr.conceptId === cid && expr.lifecycleStatus !== 'active'
+                          );
+                          return (
+                            <span key={cid} className="row-inline" style={{ flexWrap: 'wrap', gap: '0.25rem' }}>
+                              <Link
+                                href={`/library?concept=${encodeURIComponent(cid)}`}
+                                className="btn btn-sm mono"
+                              >
+                                {cid.slice(0, 8)} →
+                              </Link>
+                              {conceptStatus && conceptStatus !== 'active' && (
+                                <span className="tag tag-amber" data-testid="quality-lifecycle-badge">
+                                  {t(`lifecycle.${conceptStatus}`)}
+                                </span>
+                              )}
+                              {nonActiveConceptExprs.map((expr) => (
+                                <span
+                                  key={expr.expressionId}
+                                  className="row-inline mono small"
+                                  style={{ gap: '0.2rem' }}
                                 >
-                                  {cid.slice(0, 8)} →
-                                </Link>
-                                {conceptStatus && conceptStatus !== 'active' && (
+                                  <span>{expr.expressionId.slice(0, 8)}</span>
                                   <span className="tag tag-amber" data-testid="quality-lifecycle-badge">
-                                    {t(`lifecycle.${conceptStatus}`)}
+                                    {t(`lifecycle.${expr.lifecycleStatus}`)}
                                   </span>
-                                )}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
+                                </span>
+                              ))}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           )}
@@ -500,7 +503,16 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                         )}
                       </div>
                     </td>
-                    <td className="mono">{item.conceptId.slice(0, 8)}</td>
+                    <td className="mono">
+                      <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
+                        <span>{item.conceptId.slice(0, 8)}</span>
+                        {item.conceptLifecycleStatus !== 'active' && (
+                          <span className="tag tag-amber" data-testid="quality-lifecycle-badge">
+                            {t(`lifecycle.${item.conceptLifecycleStatus}`)}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="mono">
                       <strong>{item.text}</strong>
                     </td>
@@ -563,7 +575,16 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                         )}
                       </div>
                     </td>
-                    <td className="mono">{item.conceptId.slice(0, 8)}</td>
+                    <td className="mono">
+                      <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.35rem' }}>
+                        <span>{item.conceptId.slice(0, 8)}</span>
+                        {item.conceptLifecycleStatus !== 'active' && (
+                          <span className="tag tag-amber" data-testid="quality-lifecycle-badge">
+                            {t(`lifecycle.${item.conceptLifecycleStatus}`)}
+                          </span>
+                        )}
+                      </div>
+                    </td>
                     <td className="mono">
                       <strong>{item.text}</strong>
                     </td>
@@ -573,6 +594,22 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                         {item.assertionStatus === 'revoked' && (
                           <span className="tag tag-danger" data-testid="quality-assertion-status-badge">
                             {t('quality.assertionStatus.revoked')}
+                          </span>
+                        )}
+                        {!item.isEffectivelyProtected && (
+                          <span
+                            className={
+                              item.effectiveProtectionStatus === 'stale-value'
+                                ? 'tag tag-danger'
+                                : 'tag tag-amber'
+                            }
+                            data-testid="quality-effective-protection-badge"
+                          >
+                            {item.effectiveProtectionStatus === 'stale-value'
+                              ? t('quality.protectionStatus.staleValue')
+                              : item.effectiveProtectionStatus === 'revoked'
+                                ? t('quality.protectionStatus.revoked')
+                                : t('quality.protectionStatus.inactiveRecord')}
                           </span>
                         )}
                       </div>

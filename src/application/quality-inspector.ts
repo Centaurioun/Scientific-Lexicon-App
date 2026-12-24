@@ -1,5 +1,8 @@
 import {
   compareCodeUnits,
+  isConceptActive,
+  isExpressionActive,
+  isExpressionProtected,
   parseLibrarySnapshot,
   type AssertionStatus,
   type ConceptLifecycleStatus,
@@ -42,14 +45,22 @@ export interface ExactSameConceptDuplicateItem {
   expressionLifecycleStatuses: Record<string, ExpressionLifecycleStatus>;
 }
 
+export interface HomonymGroupExpressionItem {
+  expressionId: string;
+  conceptId: string;
+  lifecycleStatus: ExpressionLifecycleStatus;
+  conceptLifecycleStatus: ConceptLifecycleStatus;
+}
+
 export interface HomonymGroupItem {
   surface: string;
   conceptIds: string[];
+  expressionIds: string[];
   expressionCount: number;
   isError: false;
-  lifecycleStatus: ConceptLifecycleStatus;
   conceptLifecycleStatuses: Record<string, ConceptLifecycleStatus>;
-  expressionLifecycleStatuses: ExpressionLifecycleStatus[];
+  expressionLifecycleStatuses: Record<string, ExpressionLifecycleStatus>;
+  expressions: HomonymGroupExpressionItem[];
 }
 
 export interface ConceptCoverageItem {
@@ -71,8 +82,15 @@ export interface ExpressionAdvisoryItem {
   language: QualityLanguageCategory;
   role: ExpressionRole;
   lifecycleStatus: ExpressionLifecycleStatus;
+  conceptLifecycleStatus: ConceptLifecycleStatus;
   flags: ExpressionAdvisoryFlag[];
 }
+
+export type EffectiveProtectionStatus =
+  | 'effective'
+  | 'revoked'
+  | 'stale-value'
+  | 'inactive-record';
 
 export interface ProtectedExpressionItem {
   expressionId: string;
@@ -82,7 +100,11 @@ export interface ProtectedExpressionItem {
   actor: string;
   assertedAt: string;
   lifecycleStatus: ExpressionLifecycleStatus;
+  conceptLifecycleStatus: ConceptLifecycleStatus;
   assertionStatus: AssertionStatus;
+  assertionValueMatchesText: boolean;
+  isEffectivelyProtected: boolean;
+  effectiveProtectionStatus: EffectiveProtectionStatus;
 }
 
 export interface ReferentialIntegrityStatus {
@@ -173,8 +195,8 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     string,
     {
       conceptIds: Set<string>;
+      expressionIds: string[];
       expressionCount: number;
-      expressionLifecycleStatuses: Set<ExpressionLifecycleStatus>;
     }
   >();
 
@@ -206,13 +228,13 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     const existingSurface = surfaceToConcepts.get(expr.text);
     if (existingSurface) {
       existingSurface.conceptIds.add(expr.conceptId);
+      existingSurface.expressionIds.push(expr.id);
       existingSurface.expressionCount += 1;
-      existingSurface.expressionLifecycleStatuses.add(expr.lifecycleStatus);
     } else {
       surfaceToConcepts.set(expr.text, {
         conceptIds: new Set([expr.conceptId]),
+        expressionIds: [expr.id],
         expressionCount: 1,
-        expressionLifecycleStatuses: new Set([expr.lifecycleStatus]),
       });
     }
 
@@ -242,6 +264,7 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
         language: langKey,
         role: expr.role,
         lifecycleStatus: expr.lifecycleStatus,
+        conceptLifecycleStatus: conceptById.get(expr.conceptId)?.lifecycleStatus ?? 'active',
         flags: advFlags,
       });
     }
@@ -279,27 +302,38 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     if (group.conceptIds.size > 1) {
       const sortedConceptIds = [...group.conceptIds].sort(compareCodeUnits);
       const conceptLifecycleStatuses: Record<string, ConceptLifecycleStatus> = {};
-      let hasActiveConcept = false;
       for (const cid of sortedConceptIds) {
-        const status = conceptById.get(cid)?.lifecycleStatus ?? 'active';
-        conceptLifecycleStatuses[cid] = status;
-        if (status === 'active') {
-          hasActiveConcept = true;
-        }
+        conceptLifecycleStatuses[cid] = conceptById.get(cid)?.lifecycleStatus ?? 'active';
       }
-      const lifecycleStatus: ConceptLifecycleStatus = hasActiveConcept
-        ? 'active'
-        : conceptLifecycleStatuses[sortedConceptIds[0]] ?? 'archived';
+      const sortedExpressionIds = [...group.expressionIds].sort(compareCodeUnits);
+      const expressionLifecycleStatuses: Record<string, ExpressionLifecycleStatus> = {};
+      const expressions: HomonymGroupExpressionItem[] = [];
+      for (const eid of sortedExpressionIds) {
+        const expr = expressionById.get(eid);
+        const exprStatus: ExpressionLifecycleStatus = expr?.lifecycleStatus ?? 'active';
+        const conceptId = expr?.conceptId ?? '';
+        expressionLifecycleStatuses[eid] = exprStatus;
+        expressions.push({
+          expressionId: eid,
+          conceptId,
+          lifecycleStatus: exprStatus,
+          conceptLifecycleStatus: conceptLifecycleStatuses[conceptId] ?? 'active',
+        });
+      }
+      expressions.sort(
+        (a, b) =>
+          compareCodeUnits(a.conceptId, b.conceptId) ||
+          compareCodeUnits(a.expressionId, b.expressionId)
+      );
       homonymGroups.push({
         surface,
         conceptIds: sortedConceptIds,
+        expressionIds: sortedExpressionIds,
         expressionCount: group.expressionCount,
         isError: false,
-        lifecycleStatus,
         conceptLifecycleStatuses,
-        expressionLifecycleStatuses: [...group.expressionLifecycleStatuses].sort(
-          compareCodeUnits
-        ) as ExpressionLifecycleStatus[],
+        expressionLifecycleStatuses,
+        expressions,
       });
     }
   }
@@ -366,6 +400,24 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     if (assertion.kind === 'user-confirmed' && assertion.field === 'text') {
       const expr = expressionById.get(assertion.expressionId);
       if (expr) {
+        const parentConcept = conceptById.get(expr.conceptId);
+        const conceptLifecycleStatus: ConceptLifecycleStatus =
+          parentConcept?.lifecycleStatus ?? 'active';
+        const assertionValueMatchesText = assertion.value === expr.text;
+        const assertionProtectsExpression = isExpressionProtected(expr, [assertion]);
+        const recordIsActive =
+          isExpressionActive(expr) &&
+          (parentConcept ? isConceptActive(parentConcept) : true);
+        const isEffectivelyProtected = assertionProtectsExpression && recordIsActive;
+        const effectiveProtectionStatus: EffectiveProtectionStatus =
+          isEffectivelyProtected
+            ? 'effective'
+            : assertion.status === 'revoked'
+              ? 'revoked'
+              : !assertionValueMatchesText
+                ? 'stale-value'
+                : 'inactive-record';
+
         protectedExpressionItems.push({
           expressionId: expr.id,
           conceptId: expr.conceptId,
@@ -374,7 +426,11 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
           actor: assertion.actor,
           assertedAt: assertion.assertedAt,
           lifecycleStatus: expr.lifecycleStatus,
+          conceptLifecycleStatus,
           assertionStatus: assertion.status,
+          assertionValueMatchesText,
+          isEffectivelyProtected,
+          effectiveProtectionStatus,
         });
       }
     }
