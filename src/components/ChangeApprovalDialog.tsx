@@ -13,6 +13,28 @@ export interface BatchApprovalProgressSummary {
   readonly remainingBatches: number;
 }
 
+export interface ApprovalDialogFocusTargets {
+  readonly approveButton: HTMLButtonElement | null;
+  readonly partialCoverageCheckbox: HTMLInputElement | null;
+  readonly cancelButton: HTMLButtonElement | null;
+  readonly dialogContainer: HTMLElement | null;
+}
+
+export function resolveInitialApprovalDialogFocusTarget(
+  targets: ApprovalDialogFocusTargets,
+): HTMLElement | null {
+  if (targets.approveButton && !targets.approveButton.disabled) {
+    return targets.approveButton;
+  }
+  if (targets.partialCoverageCheckbox && !targets.partialCoverageCheckbox.disabled) {
+    return targets.partialCoverageCheckbox;
+  }
+  if (targets.cancelButton && !targets.cancelButton.disabled) {
+    return targets.cancelButton;
+  }
+  return targets.dialogContainer;
+}
+
 interface ChangeApprovalDialogProps {
   proposal: ProposedChange | null;
   busy: boolean;
@@ -33,6 +55,8 @@ export function ChangeApprovalDialog({
   const {t,locale}=useUiLocale();
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const approveButtonRef = useRef<HTMLButtonElement | null>(null);
+  const partialCoverageCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const [partialCoverageConfirmed, setPartialCoverageConfirmed] = useState(false);
@@ -46,7 +70,12 @@ export function ChangeApprovalDialog({
       wasOpenRef.current = true;
       previousFocusRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      approveButtonRef.current?.focus();
+      resolveInitialApprovalDialogFocusTarget({
+        approveButton: approveButtonRef.current,
+        partialCoverageCheckbox: partialCoverageCheckboxRef.current,
+        cancelButton: cancelButtonRef.current,
+        dialogContainer: dialogRef.current,
+      })?.focus();
     } else if (!proposal && wasOpenRef.current) {
       wasOpenRef.current = false;
       const target = previousFocusRef.current;
@@ -105,6 +134,7 @@ export function ChangeApprovalDialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby="approval-dialog-title"
+        tabIndex={-1}
       >
         <div>
           <p className="status-label">{t('approval.label')}</p>
@@ -157,6 +187,7 @@ export function ChangeApprovalDialog({
             </div>
             <label className="checkbox-row small">
               <input
+                ref={partialCoverageCheckboxRef}
                 type="checkbox"
                 data-testid="partial-coverage-confirm-checkbox"
                 checked={partialCoverageConfirmed}
@@ -214,7 +245,13 @@ export function ChangeApprovalDialog({
           >
             {busy?t('approval.saving'):t('approval.approve')}
           </button>
-          <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          <button
+            ref={cancelButtonRef}
+            type="button"
+            className="btn"
+            onClick={onCancel}
+            disabled={busy}
+          >
             {t('approval.cancel')}
           </button>
         </div>

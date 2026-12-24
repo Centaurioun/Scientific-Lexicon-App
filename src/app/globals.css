@@ -51,6 +51,11 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-padding-top: calc(var(--d-header-height) + 1rem);
+  scroll-padding-bottom: calc(var(--d-action-bar-height) + 1rem);
+}
+
 html,
 body {
   margin: 0;
@@ -1656,6 +1661,7 @@ footer {
   .discover-three-pane-grid > .discover-inspector-col { grid-column: 1 / -1; }
 }
 @media (max-width: 1099px) {
+  html { scroll-padding-top: 1rem; }
   .unified-app-header { position: relative; }
   .unified-rail .brand-group {
     align-items: center;
