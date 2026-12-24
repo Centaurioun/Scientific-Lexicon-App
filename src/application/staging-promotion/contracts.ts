@@ -1,7 +1,7 @@
 import type { CanonicalCandidateMatchEvidence, StagedRowReconciliationResult } from '../staging-reconciliation';
 import type { ChangePayload } from '@/domain/changes';
 import type { PreCommitBackupProof } from '@/domain/review-guard';
-import type { LibrarySnapshot } from '@/domain/schema';
+import type { LibrarySnapshot, StagedImportFieldOrigin } from '@/domain/schema';
 import type {
   FieldProposal,
   HumanSuitabilityDecision,
@@ -51,6 +51,13 @@ export interface FiveLayerRowInspectorView {
     readonly abbreviation: string | null;
     readonly subjectField: string | null;
     readonly definition: string | null;
+    readonly fieldOrigins: {
+      readonly enExpression: StagedImportFieldOrigin | null;
+      readonly trExpression: StagedImportFieldOrigin | null;
+      readonly abbreviation: StagedImportFieldOrigin | null;
+      readonly subjectField: StagedImportFieldOrigin | null;
+      readonly definition: StagedImportFieldOrigin | null;
+    };
     readonly decisionKind: StagedReconciliationDecisionKind;
     readonly suitabilityDecision: HumanSuitabilityDecision;
     readonly readiness:

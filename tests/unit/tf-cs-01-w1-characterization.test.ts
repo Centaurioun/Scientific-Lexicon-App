@@ -1233,6 +1233,7 @@ describe('CS-W1-E1 Independent Expected-Object Oracle (Non-Circular)', () => {
         rowIndex: row.rowNumber,
         rowId: row.rowId,
         reviewedAction: 'create-new-concept' as const,
+        fieldOrigin: 'raw-import' as const,
         sourceLabel: (src.sourceName || row.sourceName).slice(0, 512),
       };
 
