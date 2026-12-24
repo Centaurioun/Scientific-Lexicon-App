@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { formatExport, selectExportRows, type ExportSelection } from '@/application/exchange';
+import {
+  formatExport,
+  PRESENTATION_EXPORT_FORMAT,
+  PRESENTATION_EXPORT_VERSION,
+  selectExportRows,
+  summarizeExportProjection,
+  type ExportSelection,
+} from '@/application/exchange';
+import { digest, evaluateChangeOnSnapshot, parseChangePayload } from '@/domain/changes';
 import type { ExtractionRun } from '@/domain/extraction';
-import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import { createAssertionRecord, createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-26T12:00:00.000Z';
@@ -410,5 +418,382 @@ describe('deterministic presentation exports (C1)', () => {
       includeKnown: true,
     });
     expect(trRows.map((r) => r.text)).toEqual(['kök', 'kök hücre']);
+    expect(trRows.find((r) => r.text === 'kök')).toMatchObject({
+      language: 'tr',
+      lifecycleStatus: 'active',
+      role: 'alternative',
+    });
+  });
+
+  it('projects merged concepts with zero remaining expressions after mergeConcepts when includeInactive is enabled without inventing language translations', async () => {
+    const initial: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 1,
+      concepts: [
+        conceptFixture('c-target', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-source-unlabeled', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-source-labeled', {
+          labels: [{ language: { kind: 'language', tag: 'tr' }, text: 'eski kavram' }],
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      expressions: [
+        expressionFixture('e-target', 'c-target', 'target term', {
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-src-1', 'c-source-unlabeled', 'legacy alias', {
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-src-2', 'c-source-labeled', 'eski ifade', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+    };
+
+    const payload = parseChangePayload({
+      schemaVersion: 2,
+      batchId: 'batch-merge-export-test',
+      libraryGeneration: initial.libraryGeneration,
+      baseLibraryRevision: initial.libraryRevision,
+      ops: [
+        {
+          kind: 'mergeConcepts',
+          opId: 'op-merge-1',
+          sourceConceptId: 'c-source-unlabeled',
+          expectedSourceRevision: 0,
+          targetConceptId: 'c-target',
+          expectedTargetRevision: 0,
+          duplicateStrategy: 'keep-distinct',
+          acknowledgeProtectedImpact: false,
+        },
+        {
+          kind: 'mergeConcepts',
+          opId: 'op-merge-2',
+          sourceConceptId: 'c-source-labeled',
+          expectedSourceRevision: 0,
+          targetConceptId: 'c-target',
+          expectedTargetRevision: 1,
+          duplicateStrategy: 'keep-distinct',
+          acknowledgeProtectedImpact: false,
+        },
+      ],
+    });
+    const mergeOutcome = evaluateChangeOnSnapshot(initial, payload, {
+      batchId: payload.batchId,
+      libraryGeneration: payload.libraryGeneration,
+      digest: await digest(payload),
+      actor: 'local-user',
+      approvedAt: TS,
+    });
+    expect(mergeOutcome.kind).toBe('apply');
+    if (mergeOutcome.kind !== 'apply') return;
+    const mergedSnapshot = mergeOutcome.nextSnapshot;
+
+    // Confirm real mergeConcepts moved all expressions off merged source concepts
+    expect(
+      mergedSnapshot.expressions.filter((e) => e.conceptId === 'c-source-unlabeled'),
+    ).toHaveLength(0);
+    expect(
+      mergedSnapshot.expressions.filter((e) => e.conceptId === 'c-source-labeled'),
+    ).toHaveLength(0);
+
+    // Default active-only export excludes both merged concepts
+    const activeOnly = selectExportRows(mergedSnapshot, null, {
+      scope: 'library-concepts',
+      sort: 'alphabetical',
+      language: 'all',
+      includeKnown: true,
+    });
+    expect(activeOnly.map((r) => r.id)).toEqual(['c-target']);
+    expect(summarizeExportProjection(activeOnly).inactiveRowCount).toBe(0);
+
+    // Opt-in includeInactive: true under language='all' projects BOTH merged concepts
+    const allWithInactive = selectExportRows(mergedSnapshot, null, {
+      scope: 'library-concepts',
+      sort: 'alphabetical',
+      language: 'all',
+      includeKnown: true,
+      includeInactive: true,
+    });
+    expect(allWithInactive.find((r) => r.id === 'c-source-unlabeled')).toMatchObject({
+      conceptId: 'c-source-unlabeled',
+      text: 'c-source-unlabeled -> c-target',
+      language: 'undetermined',
+      lifecycleStatus: 'merged',
+      role: null,
+      state: 'unasserted',
+    });
+    expect(allWithInactive.find((r) => r.id === 'c-source-labeled')).toMatchObject({
+      conceptId: 'c-source-labeled',
+      text: 'eski kavram',
+      language: 'tr',
+      lifecycleStatus: 'merged',
+      role: null,
+      state: 'unasserted',
+    });
+    expect(summarizeExportProjection(allWithInactive)).toMatchObject({
+      totalRows: 3,
+      inactiveRowCount: 2,
+      mergedCount: 2,
+      archivedCount: 0,
+      deprecatedCount: 0,
+    });
+
+    // Under language='tr', labeled Turkish merged concept appears, unlabeled one is NOT fabricated
+    // ('eski ifade' on c-target sorts before 'eski kavram' on c-source-labeled)
+    const trWithInactive = selectExportRows(mergedSnapshot, null, {
+      scope: 'library-concepts',
+      sort: 'alphabetical',
+      language: 'tr',
+      includeKnown: true,
+      includeInactive: true,
+    });
+    expect(trWithInactive.map((r) => r.id)).toEqual(['c-target', 'c-source-labeled']);
+  });
+
+  it('handles historical run vs current snapshot parent/child lifecycle, regional tags, missing IDs, multi-match conflicts, and protection index equivalence', () => {
+    const edgeSnapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 7,
+      concepts: [
+        conceptFixture('c-active', { lifecycleStatus: 'active', createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-archived', { lifecycleStatus: 'archived', createdAt: TS, updatedAt: TS }),
+      ],
+      expressions: [
+        expressionFixture('e-active-under-archived', 'c-archived', 'stale active child', {
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          lifecycleStatus: 'active',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-en-us-1', 'c-active', 'tumor', {
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          lifecycleStatus: 'active',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-en-us-2', 'c-active', 'tumor', {
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'alternative',
+          lifecycleStatus: 'active',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-en-gb', 'c-active', 'tumour', {
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'orthographic',
+          lifecycleStatus: 'deprecated',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tr', 'c-active', 'tümör', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          lifecycleStatus: 'active',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      assertions: [
+        // Active matching text assertion -> protected
+        createAssertionRecord({
+          id: 'a-active',
+          expressionId: 'e-en-us-1',
+          value: 'tumor',
+          recordRevision: 0,
+          assertedAt: TS,
+          status: 'active',
+        }),
+        // Revoked assertion -> NOT protected
+        createAssertionRecord({
+          id: 'a-revoked',
+          expressionId: 'e-tr',
+          value: 'tümör',
+          recordRevision: 0,
+          assertedAt: TS,
+          status: 'revoked',
+          revokedAt: TS,
+          revocationReason: 'Re-review needed',
+        }),
+        // Active assertion with stale/mismatched text -> NOT protected
+        createAssertionRecord({
+          id: 'a-stale-val',
+          expressionId: 'e-en-us-2',
+          value: 'different spelling',
+          recordRevision: 0,
+          assertedAt: TS,
+          status: 'active',
+        }),
+      ],
+    };
+
+    // 1. Protection index equivalence in library-expressions
+    const activeExprs = selectExportRows(edgeSnapshot, null, {
+      scope: 'library-expressions',
+      sort: 'alphabetical',
+      language: 'all',
+      includeKnown: true,
+    });
+    expect(activeExprs.find((r) => r.id === 'e-en-us-1')?.state).toBe('user-confirmed');
+    expect(activeExprs.find((r) => r.id === 'e-tr')?.state).toBe('unasserted');
+    expect(activeExprs.find((r) => r.id === 'e-en-us-2')?.state).toBe('unasserted');
+    // Active child under archived parent is excluded by default
+    expect(activeExprs.find((r) => r.id === 'e-active-under-archived')).toBeUndefined();
+    // Projection summary has 0 inactive rows -> no false warning
+    expect(summarizeExportProjection(activeExprs).inactiveRowCount).toBe(0);
+
+    // Language filter excluding all inactive rows yields inactiveRowCount === 0 even when includeInactive: true
+    const trIncludeInactive = selectExportRows(edgeSnapshot, null, {
+      scope: 'library-expressions',
+      sort: 'alphabetical',
+      language: 'tr',
+      includeKnown: true,
+      includeInactive: true,
+    });
+    expect(summarizeExportProjection(trIncludeInactive).inactiveRowCount).toBe(0);
+
+    // 2. Historical current-run occurrences against updated snapshot
+    const historicalRun: ExtractionRun = {
+      id: 'run-hist',
+      text: 'stale active child tumor tumour-variant missing-one partial-missing cross-regional',
+      algorithmVersion: 's1-grammar-1+s1-boundary-v1',
+      libraryRevision: 2,
+      occurrences: [
+        {
+          id: 'occ:parent-archived',
+          start: 0,
+          end: 18,
+          surface: 'stale active child',
+          expressionIds: ['e-active-under-archived'],
+          conceptIds: ['c-archived'],
+          state: 'known-form',
+          resolvedConceptId: 'c-archived',
+        },
+        {
+          id: 'occ:same-regional',
+          start: 19,
+          end: 24,
+          surface: 'tumor',
+          expressionIds: ['e-en-us-1', 'e-en-us-2'],
+          conceptIds: ['c-active'],
+          state: 'ambiguous',
+          resolvedConceptId: null,
+        },
+        {
+          id: 'occ:mixed-regional-and-lifecycle',
+          start: 25,
+          end: 39,
+          surface: 'tumour-variant',
+          expressionIds: ['e-en-us-1', 'e-en-gb'],
+          conceptIds: ['c-active'],
+          state: 'ambiguous',
+          resolvedConceptId: null,
+        },
+        {
+          id: 'occ:single-missing',
+          start: 40,
+          end: 51,
+          surface: 'missing-one',
+          expressionIds: ['e-does-not-exist'],
+          conceptIds: ['c-deleted'],
+          state: 'known-form',
+          resolvedConceptId: 'c-deleted',
+        },
+        {
+          id: 'occ:partial-missing',
+          start: 52,
+          end: 67,
+          surface: 'partial-missing',
+          expressionIds: ['e-tr', 'e-does-not-exist'],
+          conceptIds: ['c-active', 'c-deleted'],
+          state: 'ambiguous',
+          resolvedConceptId: null,
+        },
+        {
+          id: 'occ:cross-regional-tr',
+          start: 68,
+          end: 82,
+          surface: 'cross-regional',
+          expressionIds: ['e-en-us-1', 'e-tr'],
+          conceptIds: ['c-active'],
+          state: 'ambiguous',
+          resolvedConceptId: null,
+        },
+      ],
+    };
+
+    const runRows = selectExportRows(edgeSnapshot, historicalRun, {
+      scope: 'current-run',
+      sort: 'alphabetical',
+      language: 'all',
+      includeKnown: true,
+    });
+
+    // Single-expression occurrence under archived parent inherits parent 'archived' lifecycle
+    expect(runRows.find((r) => r.text === 'stale active child')).toMatchObject({
+      language: 'en',
+      lifecycleStatus: 'archived',
+      role: 'preferred',
+    });
+    // Same regional tag (en-US + en-US) preserves 'en-US'; both active -> 'active'; differing roles -> null
+    expect(runRows.find((r) => r.text === 'tumor')).toMatchObject({
+      language: 'en-US',
+      lifecycleStatus: 'active',
+      role: null,
+    });
+    // Mixed English regional tags (en-US + en-GB) collapse to 'en'; mixed lifecycle (active + deprecated) -> null
+    expect(runRows.find((r) => r.text === 'tumour-variant')).toMatchObject({
+      language: 'en',
+      lifecycleStatus: null,
+      role: null,
+    });
+    // Missing expression IDs resolve truthfully to 'undetermined' and null metadata
+    expect(runRows.find((r) => r.text === 'missing-one')).toMatchObject({
+      language: 'undetermined',
+      lifecycleStatus: null,
+      role: null,
+    });
+    expect(runRows.find((r) => r.text === 'partial-missing')).toMatchObject({
+      language: 'undetermined',
+      lifecycleStatus: null,
+      role: null,
+    });
+    // Cross-language en-US + tr -> 'undetermined'
+    expect(runRows.find((r) => r.text === 'cross-regional')).toMatchObject({
+      language: 'undetermined',
+      lifecycleStatus: 'active',
+      role: 'preferred',
+    });
+
+    // Projection summary catches the archived parent row in current-run
+    expect(summarizeExportProjection(runRows)).toMatchObject({
+      totalRows: 6,
+      inactiveRowCount: 1,
+      archivedCount: 1,
+    });
+
+    // English filter includes en-US, en-US+en-GB ('en'), and archived-parent 'en', excludes missing & cross-language
+    const enRunRows = selectExportRows(edgeSnapshot, historicalRun, {
+      scope: 'current-run',
+      sort: 'alphabetical',
+      language: 'en',
+      includeKnown: true,
+    });
+    expect(enRunRows.map((r) => r.text)).toEqual(['stale active child', 'tumor', 'tumour-variant']);
+
+    // Verify exported format/version constants match JSON envelope
+    const jsonPayload = JSON.parse(formatExport(runRows, 'json'));
+    expect(jsonPayload.format).toBe(PRESENTATION_EXPORT_FORMAT);
+    expect(jsonPayload.version).toBe(PRESENTATION_EXPORT_VERSION);
   });
 });

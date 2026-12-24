@@ -6,6 +6,7 @@ import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   formatExport,
   selectExportRows,
+  summarizeExportProjection,
   type ExportFormat,
   type ExportLanguageFilter,
   type ExportScope,
@@ -161,6 +162,8 @@ export function ExportWorkspace() {
       includeInactive,
     });
   }, [snapshot, sessionRun, scope, sort, language, includeKnown, includeInactive]);
+
+  const projectionSummary = useMemo(() => summarizeExportProjection(rows), [rows]);
 
   const formattedPreview = useMemo(() => formatExport(rows, format), [rows, format]);
 
@@ -362,9 +365,15 @@ export function ExportWorkspace() {
               </label>
             )}
 
-            {scope !== 'current-run' && includeInactive && (
+            {projectionSummary.inactiveRowCount > 0 && (
               <div className="banner banner-warning" role="status" data-testid="export-inactive-warning">
-                {t('data.inactiveWarning')}
+                {t('data.inactiveWarning')}{' '}
+                ({projectionSummary.inactiveRowCount}{' '}
+                {locale === 'tr'
+                  ? 'etkin olmayan satır'
+                  : projectionSummary.inactiveRowCount === 1
+                    ? 'inactive row'
+                    : 'inactive rows'})
               </div>
             )}
 

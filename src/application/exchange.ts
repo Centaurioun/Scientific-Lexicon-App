@@ -4,9 +4,9 @@ import {
   formatLanguageUse,
   isConceptActive,
   isExpressionActive,
-  isExpressionProtected,
   languageMatchesFilter,
   languageUseEquals,
+  type Concept,
   type ConceptLifecycleStatus,
   type Expression,
   type ExpressionLifecycleStatus,
@@ -28,6 +28,17 @@ export {
   type AnyBackupEnvelope,
   type RestoreApproval,
 } from '@/domain/backup';
+
+/**
+ * Presentation export format/version policy:
+ * - Presentation exports are output-only human/editorial projections (never imported by restore).
+ * - JSON keeps `version: 1` with additive optional `role` and `lifecycleStatus` fields on each row
+ *   so existing v1 consumers and baseline contracts remain backward-compatible.
+ * - CSV, Markdown, and TXT append `role` and `lifecycleStatus` as trailing columns/fields while
+ *   preserving positions 1..6 (CSV/MD) and 1..5 (TXT) and all escaping/neutralization guarantees.
+ */
+export const PRESENTATION_EXPORT_FORMAT = 'termforge-export' as const;
+export const PRESENTATION_EXPORT_VERSION = 1 as const;
 
 export type ExportScope = 'library-concepts' | 'library-expressions' | 'current-run';
 export type ExportSort = 'alphabetical' | 'frequency';
@@ -55,6 +66,77 @@ export interface ExportRow {
   role?: ExpressionRole | null;
 }
 
+export interface ExportProjectionSummary {
+  totalRows: number;
+  inactiveRowCount: number;
+  archivedCount: number;
+  mergedCount: number;
+  deprecatedCount: number;
+}
+
+export function summarizeExportProjection(rows: readonly ExportRow[]): ExportProjectionSummary {
+  let archivedCount = 0;
+  let mergedCount = 0;
+  let deprecatedCount = 0;
+  for (const row of rows) {
+    if (row.lifecycleStatus === 'archived') {
+      archivedCount += 1;
+    } else if (row.lifecycleStatus === 'merged') {
+      mergedCount += 1;
+    } else if (row.lifecycleStatus === 'deprecated') {
+      deprecatedCount += 1;
+    }
+  }
+  return {
+    totalRows: rows.length,
+    inactiveRowCount: archivedCount + mergedCount + deprecatedCount,
+    archivedCount,
+    mergedCount,
+    deprecatedCount,
+  };
+}
+
+/**
+ * Pre-indexes active text verification assertions by expression ID in O(A) time,
+ * matching the exact 4-predicate semantics of `isExpressionProtected` (and PR #20's
+ * `buildActiveTextAssertionsByExpressionId` / `isExpressionProtectedByIndex`).
+ */
+function buildActiveTextAssertionIndex(
+  assertions: LibrarySnapshot['assertions'],
+): ReadonlyMap<string, ReadonlySet<string>> {
+  const index = new Map<string, Set<string>>();
+  for (const assertion of assertions) {
+    if (assertion.status !== 'active' || assertion.field !== 'text') {
+      continue;
+    }
+    let values = index.get(assertion.expressionId);
+    if (!values) {
+      values = new Set<string>();
+      index.set(assertion.expressionId, values);
+    }
+    values.add(assertion.value);
+  }
+  return index;
+}
+
+function isExpressionProtectedInIndex(
+  expression: Pick<Expression, 'id' | 'text'>,
+  activeTextAssertions: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  return activeTextAssertions.get(expression.id)?.has(expression.text) ?? false;
+}
+
+function effectiveExpressionLifecycleStatus(
+  expr: Expression,
+  conceptsById: ReadonlyMap<string, Concept>,
+): ExportLifecycleStatus {
+  const parentConcept = conceptsById.get(expr.conceptId);
+  if (isExpressionActive(expr) && parentConcept !== undefined && !isConceptActive(parentConcept)) {
+    return parentConcept.lifecycleStatus;
+  }
+  return expr.lifecycleStatus;
+}
+
 function compareDisplayExpression(a: Expression, b: Expression): number {
   const aActive = isExpressionActive(a) ? 0 : 1;
   const bActive = isExpressionActive(b) ? 0 : 1;
@@ -75,18 +157,75 @@ function resolveOccurrenceLanguage(
     return { kind: 'undetermined' };
   }
   let commonLanguage: LanguageUse | null = null;
+  let allExactEqual = true;
+  let allEnglish = true;
   for (const exprId of expressionIds) {
     const matchedExpr = expressionsById.get(exprId);
     if (!matchedExpr) {
       return { kind: 'undetermined' };
     }
+    if (!languageMatchesFilter(matchedExpr.language, 'en')) {
+      allEnglish = false;
+    }
     if (commonLanguage === null) {
       commonLanguage = matchedExpr.language;
     } else if (!languageUseEquals(commonLanguage, matchedExpr.language)) {
-      return { kind: 'undetermined' };
+      allExactEqual = false;
     }
   }
-  return commonLanguage ?? { kind: 'undetermined' };
+  if (commonLanguage !== null && allExactEqual) {
+    return commonLanguage;
+  }
+  if (allEnglish) {
+    return { kind: 'language', tag: 'en' };
+  }
+  return { kind: 'undetermined' };
+}
+
+function resolveOccurrenceLifecycleStatus(
+  expressionIds: readonly string[],
+  expressionsById: ReadonlyMap<string, Expression>,
+  conceptsById: ReadonlyMap<string, Concept>,
+): ExportLifecycleStatus | null {
+  if (expressionIds.length === 0) {
+    return null;
+  }
+  let commonStatus: ExportLifecycleStatus | null = null;
+  for (const exprId of expressionIds) {
+    const matchedExpr = expressionsById.get(exprId);
+    if (!matchedExpr) {
+      return null;
+    }
+    const status = effectiveExpressionLifecycleStatus(matchedExpr, conceptsById);
+    if (commonStatus === null) {
+      commonStatus = status;
+    } else if (commonStatus !== status) {
+      return null;
+    }
+  }
+  return commonStatus;
+}
+
+function resolveOccurrenceRole(
+  expressionIds: readonly string[],
+  expressionsById: ReadonlyMap<string, Expression>,
+): ExpressionRole | null {
+  if (expressionIds.length === 0) {
+    return null;
+  }
+  let commonRole: ExpressionRole | null = null;
+  for (const exprId of expressionIds) {
+    const matchedExpr = expressionsById.get(exprId);
+    if (!matchedExpr) {
+      return null;
+    }
+    if (commonRole === null) {
+      commonRole = matchedExpr.role;
+    } else if (commonRole !== matchedExpr.role) {
+      return null;
+    }
+  }
+  return commonRole;
 }
 
 function compareExportRows(a: ExportRow, b: ExportRow, sort: ExportSort): number {
@@ -140,6 +279,7 @@ export function selectExportRows(
   const conceptsById = new Map(snapshot.concepts.map((c) => [c.id, c]));
 
   if (selection.scope === 'library-concepts') {
+    const activeTextAssertions = buildActiveTextAssertionIndex(snapshot.assertions);
     for (const concept of snapshot.concepts) {
       if (!includeInactive && !isConceptActive(concept)) {
         continue;
@@ -154,6 +294,41 @@ export function selectExportRows(
         .sort(compareDisplayExpression);
 
       if (matchingForms.length === 0) {
+        // Inactive concepts (especially merged concepts whose expressions were moved to target.id)
+        // may have zero direct expressions left. Project them via matching labels or, under
+        // language='all', via a deterministic undetermined-language identifier without ever
+        // inventing missing EN/TR translations.
+        if (includeInactive && !isConceptActive(concept)) {
+          const matchingLabels = concept.labels
+            .filter((label) => languageMatchesFilter(label.language, selection.language))
+            .sort((a, b) => compareCodeUnits(a.text, b.text));
+          if (matchingLabels.length > 0) {
+            const label = matchingLabels[0];
+            rows.push({
+              id: concept.id,
+              conceptId: concept.id,
+              text: label.text,
+              language: formatLanguageUse(label.language),
+              frequency: retainedConceptFrequency(snapshot, concept.id),
+              state: 'unasserted',
+              lifecycleStatus: concept.lifecycleStatus,
+              role: null,
+            });
+          } else if (selection.language === 'all') {
+            rows.push({
+              id: concept.id,
+              conceptId: concept.id,
+              text: concept.mergedIntoConceptId
+                ? `${concept.id} -> ${concept.mergedIntoConceptId}`
+                : concept.id,
+              language: 'undetermined',
+              frequency: retainedConceptFrequency(snapshot, concept.id),
+              state: 'unasserted',
+              lifecycleStatus: concept.lifecycleStatus,
+              role: null,
+            });
+          }
+        }
         // Never invent missing EN/TR translations
         continue;
       }
@@ -168,12 +343,15 @@ export function selectExportRows(
         text: display.text,
         language: formatLanguageUse(display.language),
         frequency: retainedConceptFrequency(snapshot, concept.id),
-        state: isExpressionProtected(display, snapshot.assertions) ? 'user-confirmed' : 'unasserted',
+        state: isExpressionProtectedInIndex(display, activeTextAssertions)
+          ? 'user-confirmed'
+          : 'unasserted',
         lifecycleStatus,
         role: display.role,
       });
     }
   } else if (selection.scope === 'library-expressions') {
+    const activeTextAssertions = buildActiveTextAssertionIndex(snapshot.assertions);
     for (const expr of snapshot.expressions) {
       const parentConcept = conceptsById.get(expr.conceptId);
       const parentInactive = parentConcept !== undefined && !isConceptActive(parentConcept);
@@ -183,17 +361,16 @@ export function selectExportRows(
       if (!languageMatchesFilter(expr.language, selection.language)) {
         continue;
       }
-      const lifecycleStatus: ExportLifecycleStatus =
-        isExpressionActive(expr) && parentInactive && parentConcept
-          ? parentConcept.lifecycleStatus
-          : expr.lifecycleStatus;
+      const lifecycleStatus = effectiveExpressionLifecycleStatus(expr, conceptsById);
       rows.push({
         id: expr.id,
         conceptId: expr.conceptId,
         text: expr.text,
         language: formatLanguageUse(expr.language),
         frequency: retainedExpressionFrequency(snapshot, expr),
-        state: isExpressionProtected(expr, snapshot.assertions) ? 'user-confirmed' : 'unasserted',
+        state: isExpressionProtectedInIndex(expr, activeTextAssertions)
+          ? 'user-confirmed'
+          : 'unasserted',
         lifecycleStatus,
         role: expr.role,
       });
@@ -231,9 +408,6 @@ export function selectExportRows(
         continue;
       }
 
-      const singleMatchedExpr =
-        occ.expressionIds.length === 1 ? (expressionsById.get(occ.expressionIds[0]) ?? null) : null;
-
       const existing = groups.get(groupKey);
       if (existing) {
         existing.frequency += 1;
@@ -245,8 +419,12 @@ export function selectExportRows(
           languageUse,
           frequency: 1,
           state: occ.state,
-          lifecycleStatus: singleMatchedExpr ? singleMatchedExpr.lifecycleStatus : null,
-          role: singleMatchedExpr ? singleMatchedExpr.role : null,
+          lifecycleStatus: resolveOccurrenceLifecycleStatus(
+            occ.expressionIds,
+            expressionsById,
+            conceptsById,
+          ),
+          role: resolveOccurrenceRole(occ.expressionIds, expressionsById),
         });
       }
     }
@@ -344,8 +522,8 @@ export function formatExport(rows: readonly ExportRow[], format: ExportFormat): 
     case 'json':
       return JSON.stringify(
         {
-          format: 'termforge-export',
-          version: 1,
+          format: PRESENTATION_EXPORT_FORMAT,
+          version: PRESENTATION_EXPORT_VERSION,
           rows,
         },
         null,
