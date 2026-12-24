@@ -177,3 +177,46 @@ describe('WP04 F2: Missing-field task discovery & bounded target selection', () 
     expect(() => selectEnrichmentTargets(largeSnapshot, [], 'missing-tr')).toThrow(/at least one/i);
   });
 });
+
+describe('Strict en tag matching baseline characterization (en-GB / en-US)', () => {
+  it('queues missing-en for en-GB concepts and treats en-GB + shared concepts as pure-shared (suppressing missing-tr)', () => {
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 1,
+      concepts: [
+        conceptFixture('c-gb-only', { revision: 1, createdAt: TS }),
+        conceptFixture('c-gb-shared', { revision: 1, createdAt: TS }),
+      ],
+      expressions: [
+        expressionFixture('e-gb-1', 'c-gb-only', 'haemoglobin', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-gb-2', 'c-gb-shared', 'tumour', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-sh-2', 'c-gb-shared', 'TNM', {
+          language: { kind: 'shared' },
+          createdAt: TS,
+        }),
+      ],
+      assertions: [],
+      provenance: [
+        provenanceFixture('p-gb-1', 'e-gb-1', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-gb-2', 'e-gb-2', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-sh-2', 'e-sh-2', { kind: 'manual', createdAt: TS }),
+      ],
+    };
+
+    const page = discoverMissingFieldTasks(snapshot, { taskKind: 'all' });
+
+    const gbOnly = page.items.find((i) => i.conceptId === 'c-gb-only');
+    expect(gbOnly?.eligibleKinds).toContain('missing-en');
+    expect(gbOnly?.eligibleKinds).toContain('missing-tr');
+
+    const gbShared = page.items.find((i) => i.conceptId === 'c-gb-shared');
+    expect(gbShared?.eligibleKinds).not.toContain('missing-en');
+    expect(gbShared?.eligibleKinds).not.toContain('missing-tr');
+  });
+});
