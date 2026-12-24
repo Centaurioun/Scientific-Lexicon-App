@@ -61,6 +61,7 @@ export function ExpressionList({
     row: t('lexicon.provenance.row'),
     packet: t('lexicon.provenance.packet'),
     task: t('lexicon.provenance.task'),
+    digest: t('lexicon.provenance.digest'),
   };
 
   const renderProvenanceItem = (prov: (typeof snapshot.provenance)[number]) => {
@@ -78,10 +79,44 @@ export function ExpressionList({
           {display.externalRefSummary ? ` · ${display.externalRefSummary}` : ''}
           {!display.hasAnySource ? ` · ${t('lexicon.noRetainedSource')}` : ''}
         </div>
-        {display.sourceQuote && (
-          <div data-testid="expression-provenance-quote" style={{ fontStyle: 'italic' }}>
-            “{display.sourceQuote}”
+        {display.sourceExcerpt?.status === 'invalid-span' && (
+          <div data-testid="expression-provenance-invalid-span">
+            ⚠ {t('lexicon.provenance.invalidSpan')}
           </div>
+        )}
+        {display.sourceExcerpt?.status === 'valid' && (
+          <details data-testid="expression-provenance-excerpt-disclosure">
+            <summary>{t('lexicon.provenance.showSourceExcerpt')}</summary>
+            <div className="stack-xs" style={{ marginTop: '0.25rem' }}>
+              <div data-testid="expression-provenance-exact-span">
+                <span>{t('lexicon.provenance.exactSpan')}: </span>
+                <mark style={{ whiteSpace: 'pre-wrap' }}>
+                  {display.sourceExcerpt.exactSpan}
+                </mark>
+                {display.sourceExcerpt.exactSpanTruncated && (
+                  <span>… ({t('lexicon.provenance.truncated')})</span>
+                )}
+              </div>
+              {(display.sourceExcerpt.beforeContext.length > 0 ||
+                display.sourceExcerpt.afterContext.length > 0) && (
+                <div data-testid="expression-provenance-context">
+                  <span>{t('lexicon.provenance.surroundingContext')}: </span>
+                  <span>
+                    {display.sourceExcerpt.hasLeadingClip ? '…' : ''}
+                    {display.sourceExcerpt.beforeContext}
+                  </span>
+                  <mark style={{ whiteSpace: 'pre-wrap' }}>
+                    {display.sourceExcerpt.exactSpan}
+                  </mark>
+                  {display.sourceExcerpt.exactSpanTruncated && <span>…</span>}
+                  <span>
+                    {display.sourceExcerpt.afterContext}
+                    {display.sourceExcerpt.hasTrailingClip ? '…' : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+          </details>
         )}
       </div>
     );

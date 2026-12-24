@@ -59,6 +59,7 @@ export function FocusedConceptInspectionBanner({
     row: t('lexicon.provenance.row'),
     packet: t('lexicon.provenance.packet'),
     task: t('lexicon.provenance.task'),
+    digest: t('lexicon.provenance.digest'),
   };
   return (
     <section
@@ -154,10 +155,55 @@ export function FocusedConceptInspectionBanner({
                 {display.externalRefSummary ? ` · ${display.externalRefSummary}` : ''}
                 {!display.hasAnySource ? ` · ${t('lexicon.noRetainedSource')}` : ''}
               </p>
-              {display.sourceQuote && (
-                <p className="small muted" data-testid="inspector-provenance-quote" style={{ fontStyle: 'italic' }}>
-                  “{display.sourceQuote}”
+              {display.sourceExcerpt?.status === 'invalid-span' && (
+                <p className="small muted" data-testid="inspector-provenance-invalid-span">
+                  ⚠ {t('lexicon.provenance.invalidSpan')}
                 </p>
+              )}
+              {display.sourceExcerpt?.status === 'valid' && (
+                <details
+                  className="small"
+                  data-testid="inspector-provenance-excerpt-disclosure"
+                >
+                  <summary className="muted">
+                    {t('lexicon.provenance.showSourceExcerpt')}
+                  </summary>
+                  <div className="stack-xs" style={{ marginTop: '0.25rem' }}>
+                    <div data-testid="inspector-provenance-exact-span">
+                      <span className="muted">{t('lexicon.provenance.exactSpan')}: </span>
+                      <mark style={{ whiteSpace: 'pre-wrap' }}>
+                        {display.sourceExcerpt.exactSpan}
+                      </mark>
+                      {display.sourceExcerpt.exactSpanTruncated && (
+                        <span className="muted">
+                          … ({t('lexicon.provenance.truncated')})
+                        </span>
+                      )}
+                    </div>
+                    {(display.sourceExcerpt.beforeContext.length > 0 ||
+                      display.sourceExcerpt.afterContext.length > 0) && (
+                      <div
+                        className="muted"
+                        data-testid="inspector-provenance-context"
+                        style={{ overflowWrap: 'anywhere' }}
+                      >
+                        <span>{t('lexicon.provenance.surroundingContext')}: </span>
+                        <span>
+                          {display.sourceExcerpt.hasLeadingClip ? '…' : ''}
+                          {display.sourceExcerpt.beforeContext}
+                        </span>
+                        <mark style={{ whiteSpace: 'pre-wrap' }}>
+                          {display.sourceExcerpt.exactSpan}
+                        </mark>
+                        {display.sourceExcerpt.exactSpanTruncated && <span>…</span>}
+                        <span>
+                          {display.sourceExcerpt.afterContext}
+                          {display.sourceExcerpt.hasTrailingClip ? '…' : ''}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </details>
               )}
             </div>
           );

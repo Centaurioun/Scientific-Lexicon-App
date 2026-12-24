@@ -138,6 +138,19 @@ async function buildFixtureBackupBuffer(): Promise<Buffer> {
         revokedAt: TS,
         revocationReason: 'Prior assertion revoked during audit.',
       },
+      {
+        id: 'assertion-stale-value-1',
+        expressionId: 'expr-il6-en',
+        field: 'text',
+        value: 'IL-6 (outdated)',
+        recordRevision: 1,
+        kind: 'user-confirmed',
+        actor: 'local-user',
+        assertedAt: TS,
+        status: 'active',
+        revokedAt: null,
+        revocationReason: null,
+      },
     ],
     provenance: [
       {
@@ -319,11 +332,25 @@ test('Lexicon surfaces active assertion counts, structured provenance, bounded q
     'Synthetic Consensus Guideline · active',
   );
 
-  // Structured externalRef provenance and bounded retained-source quote
+  // Structured externalRef provenance and privacy-preserving retained-source excerpt disclosure
   await expect(inspector).toContainText('Periodontal Biomarkers Excerpt');
-  await expect(inspector.getByTestId('inspector-provenance-quote')).toContainText('…');
-  await expect(inspector.getByTestId('inspector-provenance-quote')).toContainText(
-    'elevated TNF-α concentrations',
+  const inspectorDisclosure = inspector.getByTestId('inspector-provenance-excerpt-disclosure');
+  await expect(inspectorDisclosure).toBeVisible();
+  // Collapsed by default so retained source text is not passively exposed on screen
+  await expect(inspectorDisclosure).not.toHaveAttribute('open', '');
+  await expect(inspector.getByTestId('inspector-provenance-exact-span')).toBeHidden();
+
+  // Expanding reveals verbatim exact span separated from surrounding context (no quotation marks)
+  await inspectorDisclosure.locator('summary').click();
+  await expect(inspector.getByTestId('inspector-provenance-exact-span')).toBeVisible();
+  await expect(inspector.getByTestId('inspector-provenance-exact-span').locator('mark')).toHaveText(
+    'TNF-α',
+  );
+  await expect(inspector.getByTestId('inspector-provenance-context')).toContainText(
+    'confirm that elevated',
+  );
+  await expect(inspector.getByTestId('inspector-provenance-context')).toContainText(
+    'concentrations correlate',
   );
   await expect(inspector).toContainText(
     'periodontology-terms.csv (CSV, row 3, create-new-concept)',
@@ -356,8 +383,14 @@ test('Lexicon surfaces active assertion counts, structured provenance, bounded q
   await expect(conceptCard).toContainText(
     'Offline Review Packet (packet packet-1, task task-aab)',
   );
-  await expect(conceptCard.getByTestId('expression-provenance-quote')).toContainText(
-    'elevated TNF-α concentrations',
+  const groupedDisclosure = conceptCard.getByTestId('expression-provenance-excerpt-disclosure');
+  await expect(groupedDisclosure).not.toHaveAttribute('open', '');
+  await groupedDisclosure.locator('summary').click();
+  await expect(conceptCard.getByTestId('expression-provenance-exact-span').locator('mark')).toHaveText(
+    'TNF-α',
+  );
+  await expect(conceptCard.getByTestId('expression-provenance-context')).toContainText(
+    'concentrations correlate',
   );
 
   // Flat Expressions tab view
@@ -368,8 +401,11 @@ test('Lexicon surfaces active assertion counts, structured provenance, bounded q
   await expect(page.locator('table.data-table')).toContainText(
     'Offline Review Packet (packet packet-1, task task-aab)',
   );
-  await expect(page.getByTestId('expression-provenance-quote')).toContainText(
-    'elevated TNF-α concentrations',
+  const flatDisclosure = page.getByTestId('expression-provenance-excerpt-disclosure');
+  await expect(flatDisclosure).not.toHaveAttribute('open', '');
+  await flatDisclosure.locator('summary').click();
+  await expect(page.getByTestId('expression-provenance-exact-span').locator('mark')).toHaveText(
+    'TNF-α',
   );
 
   if (process.env.CAPTURE_PROVENANCE_SCREENSHOTS === '1') {
@@ -377,6 +413,7 @@ test('Lexicon surfaces active assertion counts, structured provenance, bounded q
   }
 
   // Revoke active user assertion in CurationPanel -> userConfirmed drops from 1 to 0
+  // (stale value-mismatched active assertion on IL-6 remains excluded by isExpressionProtected)
   await page.getByRole('tab', { name: 'Concepts', exact: true }).click();
   await page.getByRole('combobox', { name: 'Concept', exact: true }).selectOption('concept-tnf');
   await page.getByRole('button', { name: /Revoke user assertion/i }).click();
@@ -384,15 +421,15 @@ test('Lexicon surfaces active assertion counts, structured provenance, bounded q
   await expect(page.getByTestId('library-revision')).toContainText('Rev 6');
   await expect(page.getByTestId('user-confirmed-count')).toHaveText('0');
 
-  // Verify revoked assertion is retained in canonical backup
+  // Verify all 3 historical assertions (2 revoked + 1 stale value-mismatched) are retained in canonical backup
   await page.getByRole('link', { name: 'Data Management', exact: true }).click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByTestId('data-task-backup').click();
   await page.getByRole('button', { name: /Download complete backup/i }).click();
   const downloadPath = await (await downloadPromise).path();
   const backup = JSON.parse(downloadPath ? await readFile(downloadPath, 'utf8') : '{}');
-  expect(backup.snapshot.assertions).toHaveLength(2);
+  expect(backup.snapshot.assertions).toHaveLength(3);
   expect(
-    backup.snapshot.assertions.every((a: { status: string }) => a.status === 'revoked'),
-  ).toBe(true);
+    backup.snapshot.assertions.filter((a: { status: string }) => a.status === 'revoked'),
+  ).toHaveLength(2);
 });
