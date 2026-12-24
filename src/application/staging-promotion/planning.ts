@@ -328,6 +328,13 @@ export function buildStagingPromotionPlan(params: {
       snapshot: params.snapshot,
     });
     const { layer5FinalSelected: finalSel } = inspector;
+    const getExpressionFieldOrigin = (
+      fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation',
+    ) => {
+      if (fieldKind === 'en-expression') return finalSel.fieldOrigins.enExpression ?? undefined;
+      if (fieldKind === 'tr-expression') return finalSel.fieldOrigins.trExpression ?? undefined;
+      return finalSel.fieldOrigins.abbreviation ?? undefined;
+    };
 
     if (finalSel.readiness === 'already-promoted') {
       alreadyPromotedRowIds.push(row.rowId);
@@ -510,6 +517,7 @@ export function buildStagingPromotionPlan(params: {
               sourceReceipt: src,
               row,
               reviewedAction: 'create-new-concept',
+              fieldOrigin: getExpressionFieldOrigin(primarySpec.fieldKind),
             }),
           }),
         },
@@ -604,6 +612,7 @@ export function buildStagingPromotionPlan(params: {
               sourceReceipt: src,
               row,
               reviewedAction: 'create-new-concept',
+              fieldOrigin: getExpressionFieldOrigin(sec.fieldKind),
             }),
           }),
         });
@@ -731,6 +740,7 @@ export function buildStagingPromotionPlan(params: {
               row,
               reviewedAction: 'link-existing-concept',
               targetConceptId: targetId,
+              fieldOrigin: getExpressionFieldOrigin(item.fieldKind),
             }),
           }),
         });

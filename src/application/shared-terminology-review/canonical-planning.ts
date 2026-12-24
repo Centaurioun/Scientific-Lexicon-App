@@ -1,4 +1,5 @@
 import {
+  canonicalJson,
   MAX_CHANGE_OPS_PER_BATCH,
   type ChangeOp,
   type ChangePayload,
@@ -15,12 +16,14 @@ import {
   type LanguageTag,
   type LanguageUse,
   type LibrarySnapshot,
+  type StructuredProvenanceRef,
 } from '../../domain/schema';
 import type {
   FieldProposal,
   SharedReviewFieldPreviewRow,
   SharedReviewTargetEvaluation,
 } from '../../domain/shared-terminology-review';
+import { sha256Utf8Sync } from '../../domain/staging-collections';
 import type { CurationCartItemDraft } from '../curation-cart';
 import type {
   PlannedOpRecord,
@@ -32,6 +35,51 @@ import type {
 
 function toLanguageUse(tag: LanguageTag): LanguageUse {
   return { kind: 'language', tag };
+}
+
+function sanitizeOpaqueProvenanceId(raw: string | undefined, fallback: string): string {
+  const cleaned = (raw ?? '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 256);
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function buildSharedAiReviewProvenanceRef(
+  evaluation: SharedReviewTargetEvaluation,
+  proposal: FieldProposal,
+): Extract<StructuredProvenanceRef, { readonly origin: 'shared-ai-review' }> {
+  const providerId = sanitizeOpaqueProvenanceId(evaluation.providerId, 'unknown-provider');
+  const modelId = sanitizeOpaqueProvenanceId(evaluation.modelId, 'unknown-model');
+  const responseDigest = sha256Utf8Sync(
+    canonicalJson({
+      schema: 'shared-ai-review-provenance.v1',
+      sourceKind: evaluation.identity.sourceKind,
+      targetId: evaluation.identity.targetId,
+      contentDigest: evaluation.identity.contentDigest,
+      providerId,
+      modelId,
+      objective: evaluation.objective ?? null,
+      recommendedAction: evaluation.recommendedAction,
+      proposal: {
+        proposalId: proposal.proposalId,
+        fieldKind: proposal.fieldKind,
+        languageTag: proposal.languageTag ?? null,
+        expressionRole: proposal.expressionRole ?? null,
+        proposedValue: proposal.proposedValue ?? null,
+        status: proposal.status,
+      },
+    }),
+  );
+
+  return {
+    origin: 'shared-ai-review',
+    providerId,
+    modelId,
+    responseDigest,
+    ...(evaluation.objective ? { objective: evaluation.objective } : {}),
+    sourceLabel: 'Shared AI terminology review',
+  };
 }
 
 function buildWorkingConceptPlanStates(
@@ -298,6 +346,7 @@ function planExistingConceptEnrichment(args: {
                 : 'reviewed-candidate',
             createdAt: nowIso,
             source: null,
+            externalRef: buildSharedAiReviewProvenanceRef(evaluation, exprItem.proposal),
           }),
         };
 
@@ -663,6 +712,7 @@ function planNewConceptCreation(args: {
           kind: 'reviewed-candidate',
           createdAt: nowIso,
           source: null,
+          externalRef: buildSharedAiReviewProvenanceRef(evaluation, primaryProposal),
         }),
       },
       targetId: evaluation.identity.targetId,
@@ -732,6 +782,7 @@ function planNewConceptCreation(args: {
             kind: 'reviewed-candidate',
             createdAt: nowIso,
             source: null,
+            externalRef: buildSharedAiReviewProvenanceRef(evaluation, sec.proposal),
           }),
         },
         targetId: evaluation.identity.targetId,

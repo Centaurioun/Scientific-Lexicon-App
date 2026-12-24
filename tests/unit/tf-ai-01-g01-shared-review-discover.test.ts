@@ -1389,4 +1389,197 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
       }
     }
   });
+
+  it('persists bounded shared-ai-review provenance refs without raw prompt or rationale text across addExpression and createConcept paths', async () => {
+    const existingConceptId = 'concept-existing-prov';
+    const baseSnap = makeEmptySnapshot('gen-prov', 1);
+    const snapshot: LibrarySnapshot = {
+      ...baseSnap,
+      concepts: [
+        createConceptRecord({
+          id: existingConceptId,
+          subjectFields: ['Periodontology'],
+          createdAt: '2026-12-08T00:00:00.000Z',
+          updatedAt: '2026-12-08T00:00:00.000Z',
+        }),
+      ],
+      expressions: [
+        createExpressionRecord({
+          id: 'expr-existing-prov',
+          conceptId: existingConceptId,
+          text: 'gingival biomarker 1',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: '2026-12-08T00:00:00.000Z',
+          updatedAt: '2026-12-08T00:00:00.000Z',
+        }),
+      ],
+    };
+
+    const rawPromptMarker = 'SECRET_RAW_PROMPT_EXCERPT_DO_NOT_PERSIST';
+    const rawRationaleMarker = 'MODEL_CHAIN_OF_THOUGHT_RATIONALE_DO_NOT_PERSIST';
+    const now = '2026-12-08T00:00:00.000Z';
+    const { run, groups } = makeSyntheticGroups(2);
+    const packetPlan = await buildDiscoverAiReviewPacketPlan({
+      run,
+      groups,
+      qualityByGroupKey: new Map(),
+      snapshot,
+      providerId: 'gemini',
+      reviewObjective: 'comprehensive',
+    });
+    const packet = packetPlan.packets[0]!.packet;
+    const response: DiscoverAiReviewResponseV1 = {
+      schemaVersion: DISCOVER_AI_REVIEW_SCHEMA_VERSION,
+      packetDigest: packet.packetDigest,
+      providerId: 'gemini',
+      modelId: 'gemini-2.5-flash',
+      generatedAtIso: now,
+      groupRecommendations: [
+        {
+          groupKey: groups[0]!.key,
+          recommendedAction: 'approve-link-existing',
+          suitabilityClassification: 'suitable',
+          suitabilityRationale: rawRationaleMarker,
+          targetConceptId: existingConceptId,
+          suggestedSurface: 'gingival biomarker 1',
+          suggestedTrExpression: 'dişeti biyobelirteci 1',
+          rationale: rawRationaleMarker,
+        },
+        {
+          groupKey: groups[1]!.key,
+          recommendedAction: 'approve-create-concept',
+          suitabilityClassification: 'suitable',
+          suitabilityRationale: rawRationaleMarker,
+          suggestedSurface: 'gingival biomarker 2',
+          suggestedEnExpression: 'gingival biomarker 2',
+          suggestedTrExpression: 'dişeti biyobelirteci 2',
+          suggestedAbbreviation: 'GB-2',
+          rationale: rawRationaleMarker,
+        },
+      ],
+      missingTerms: [],
+      relationProposals: [],
+    };
+
+    const validated = validateAndGroundDiscoverAiReviewResponse({
+      rawJsonText: JSON.stringify(response),
+      expectedPacket: packet,
+      groups,
+      run,
+      snapshot,
+    });
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) return;
+
+    const builtEvaluations = await buildSharedReviewEvaluationsFromDiscoverReview({
+      groundedGroups: validated.evaluated.groundedGroups,
+      packetGroupsByKey: new Map(),
+      run,
+      snapshot,
+      objective: 'comprehensive',
+      deepReview: false,
+      providerId: 'gemini',
+      modelId: 'gemini-2.5-flash',
+    });
+    const rawEvaluations = builtEvaluations.map((ev) => ({
+      ...ev,
+      contextSnippet: `${ev.contextSnippet} ${rawPromptMarker}`,
+      fieldProposals: ev.fieldProposals.map((fp) => ({
+        ...fp,
+        rationale: `${fp.rationale} ${rawRationaleMarker}`,
+        evidenceSnippet: rawPromptMarker,
+      })),
+    }));
+
+    // Accept TR on existing concept (path 1: addExpression on existing concept)
+    // and EN + TR + Abbreviation on new concept (paths 2 & 3: createConcept primary + secondary addExpression)
+    const decided = rawEvaluations.map((ev) => {
+      let next: (typeof builtEvaluations)[number] = ev;
+      for (const fp of ev.fieldProposals) {
+        if (
+          fp.fieldKind === 'concept-link' ||
+          fp.fieldKind === 'en-expression' ||
+          fp.fieldKind === 'tr-expression' ||
+          fp.fieldKind === 'abbreviation'
+        ) {
+          next = setFieldProposalDecision(next, fp.proposalId, 'accept');
+        }
+      }
+      return next;
+    });
+
+    const plan1 = planSharedReviewCanonicalApplication({
+      evaluations: decided,
+      snapshot,
+      run,
+      nowIso: now,
+    });
+    const plan2 = planSharedReviewCanonicalApplication({
+      evaluations: decided,
+      snapshot,
+      run,
+      nowIso: now,
+    });
+
+    expect(plan1.changeBatches).toHaveLength(1);
+    const batch = plan1.changeBatches[0]!;
+    const provOps = batch.ops.filter(
+      (op): op is Extract<(typeof batch.ops)[number], { kind: 'createConcept' | 'addExpression' }> =>
+        op.kind === 'createConcept' || op.kind === 'addExpression',
+    );
+    // 1 addExpression on existing concept + 1 createConcept primary + 2 secondary addExpressions
+    expect(provOps).toHaveLength(4);
+
+    for (const op of provOps) {
+      expect(op.provenance.source).toBeNull();
+      expect(op.provenance.externalRef).toMatchObject({
+        origin: 'shared-ai-review',
+        providerId: 'gemini',
+        modelId: 'gemini-2.5-flash',
+        objective: 'comprehensive',
+        sourceLabel: 'Shared AI terminology review',
+      });
+      if (op.provenance.externalRef?.origin !== 'shared-ai-review') {
+        throw new Error('Expected shared-ai-review externalRef');
+      }
+      expect(op.provenance.externalRef.responseDigest).toMatch(/^[0-9a-f]{64}$/);
+    }
+
+    // Deterministic responseDigest across repeated planning calls
+    const digests1 = provOps.map((op) =>
+      op.provenance.externalRef?.origin === 'shared-ai-review'
+        ? op.provenance.externalRef.responseDigest
+        : '',
+    );
+    const digests2 = plan2.changeBatches[0]!.ops
+      .filter(
+        (op): op is Extract<(typeof batch.ops)[number], { kind: 'createConcept' | 'addExpression' }> =>
+          op.kind === 'createConcept' || op.kind === 'addExpression',
+      )
+      .map((op) =>
+        op.provenance.externalRef?.origin === 'shared-ai-review'
+          ? op.provenance.externalRef.responseDigest
+          : '',
+      );
+    expect(digests1).toEqual(digests2);
+
+    // Apply through canonical v2 evaluator and verify zero prompt/rationale leakage
+    const evalRes = await evaluateChangeOnSnapshot(
+      snapshot,
+      batch,
+      await makeTestApproval(batch),
+    );
+    expect(evalRes.kind).toBe('apply');
+    if (evalRes.kind === 'apply') {
+      const serialized = JSON.stringify(evalRes.nextSnapshot);
+      expect(serialized).not.toContain(rawPromptMarker);
+      expect(serialized).not.toContain(rawRationaleMarker);
+      expect(
+        evalRes.nextSnapshot.provenance.every(
+          (p) => p.externalRef?.origin === 'shared-ai-review',
+        ),
+      ).toBe(true);
+    }
+  });
 });

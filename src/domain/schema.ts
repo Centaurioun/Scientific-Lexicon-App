@@ -244,6 +244,20 @@ export const ProvenanceSourceSchema = z
   .refine((source) => source.end > source.start, 'Provenance source span end must exceed start');
 export type ProvenanceSource = z.infer<typeof ProvenanceSourceSchema>;
 
+export const StagedImportFieldOriginSchema = z.enum([
+  'raw-import',
+  'ai-accepted',
+  'human-edited',
+]);
+export type StagedImportFieldOrigin = z.infer<typeof StagedImportFieldOriginSchema>;
+
+export const SharedAiReviewObjectiveSchema = z.enum([
+  'fill-missing',
+  'audit-existing',
+  'comprehensive',
+  'assessment-only',
+]);
+
 export const StructuredProvenanceRefSchema = z.discriminatedUnion('origin', [
   z
     .object({
@@ -255,6 +269,7 @@ export const StructuredProvenanceRefSchema = z.discriminatedUnion('origin', [
       rowId: OpaqueIdSchema.optional(),
       reviewedAction: z.enum(['create-new-concept', 'link-existing-concept', 'link-staged-group']).optional(),
       targetConceptId: OpaqueIdSchema.optional(),
+      fieldOrigin: StagedImportFieldOriginSchema.optional(),
       sourceLabel: BoundedShortTextSchema,
     })
     .strict(),
@@ -266,6 +281,16 @@ export const StructuredProvenanceRefSchema = z.discriminatedUnion('origin', [
       slotId: OpaqueIdSchema,
       responseDigest: Sha256HexSchema,
       suggestionId: OpaqueIdSchema,
+      sourceLabel: BoundedShortTextSchema,
+    })
+    .strict(),
+  z
+    .object({
+      origin: z.literal('shared-ai-review'),
+      providerId: OpaqueIdSchema,
+      modelId: OpaqueIdSchema,
+      responseDigest: Sha256HexSchema,
+      objective: SharedAiReviewObjectiveSchema.optional(),
       sourceLabel: BoundedShortTextSchema,
     })
     .strict(),
