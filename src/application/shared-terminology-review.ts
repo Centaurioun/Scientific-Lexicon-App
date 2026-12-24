@@ -7,6 +7,7 @@ import {
 import {
   matchesDecisionMemorySurface,
   normalizeDecisionMemoryKey,
+  resolveDecisionMemoryComparisonLanguage,
 } from '../domain/decision-memory';
 import type {
   DiscoverAiFieldProposalDto,
@@ -330,18 +331,23 @@ export function matchDecisionMemoryAdvisory(params: {
       const paramLangBase = params.languageTag.split('-')[0]?.toLowerCase();
       if (decLangBase && paramLangBase && decLangBase !== paramLangBase) continue;
     }
-    const comparisonLanguage = params.languageTag ?? dec.language;
-    if (!matchesDecisionMemorySurface(dec, trimmedSurface, comparisonLanguage)) continue;
+    const effectiveLanguage = resolveDecisionMemoryComparisonLanguage(
+      dec.language,
+      params.languageTag,
+    );
+    if (!matchesDecisionMemorySurface(dec, trimmedSurface, effectiveLanguage)) continue;
+    const trimmedDomainScope = dec.domainScope.trim();
+    const trimmedDomainLower = trimmedDomainScope.toLowerCase();
     if (
       params.subjectFields &&
       params.subjectFields.length > 0 &&
-      dec.domainScope &&
-      dec.domainScope.toLowerCase() !== 'general' &&
-      dec.domainScope.toLowerCase() !== 'all'
+      trimmedDomainScope &&
+      trimmedDomainLower !== 'general' &&
+      trimmedDomainLower !== 'all'
     ) {
-      const domainNormalized = normalizeDecisionMemoryKey(dec.domainScope, comparisonLanguage);
+      const domainNormalized = normalizeDecisionMemoryKey(trimmedDomainScope, effectiveLanguage);
       const hasOverlap = params.subjectFields.some(
-        (sf) => normalizeDecisionMemoryKey(sf, comparisonLanguage) === domainNormalized,
+        (sf) => normalizeDecisionMemoryKey(sf, effectiveLanguage) === domainNormalized,
       );
       if (!hasOverlap) continue;
     }
