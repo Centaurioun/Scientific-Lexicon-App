@@ -614,4 +614,61 @@ describe('FC-B09 §3: Workspace bundle capture authority, tamper rejection, and 
       parseAndValidateWorkspaceBundle('{"__proto__":{"polluted":true}}'),
     ).rejects.toThrow(/forbidden prototype/i);
   });
+
+  it('emits excludedOptionalPersistentStores, accepts legacy v1 bundles without it, and rejects tampered exclusion tuples', async () => {
+    const lex = createEmptySnapshot('gen-excluded-stores');
+    const bundle = await createWorkspaceBundleEnvelope({
+      lexiconSnapshot: lex,
+      phrasebankSnapshot: null,
+      exportedAt: TS,
+    });
+
+    expect(bundle.coverage.excludedSessionOnlyData).toEqual([
+      'temporary-document-session',
+      'ai-review-drafts',
+    ]);
+    expect(bundle.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
+    expect(bundle.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
+
+    // Legacy v1 bundle omitting excludedOptionalPersistentStores remains valid with original SHA-256
+    const legacyObj = JSON.parse(serializeWorkspaceBundleEnvelope(bundle)) as Record<string, unknown>;
+    const legacyCoverage = legacyObj.coverage as Record<string, unknown>;
+    delete legacyCoverage.excludedOptionalPersistentStores;
+    const { bundleDigest: _oldLegacyDigest, ...legacyUnsigned } = legacyObj;
+    legacyObj.bundleDigest = await digest(legacyUnsigned);
+
+    const validatedLegacy = await parseAndValidateWorkspaceBundle(JSON.stringify(legacyObj));
+    expect(validatedLegacy.bundleDigest).toBe(legacyObj.bundleDigest);
+    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toEqual([
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ]);
+    expect(validatedLegacy.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
+
+    // Tampered excludedOptionalPersistentStores (even with recomputed outer digest) is rejected
+    const tamperedCases: unknown[] = [
+      ['termforge-staging-v1'],
+      ['termforge-review-inbox-v1', 'termforge-staging-v1'],
+      ['termforge-staging-v1', 'termforge-review-inbox-v1', 'termforge-extra-v1'],
+      ['termforge-staging-v1', 'tampered-store'],
+      null,
+      'termforge-staging-v1',
+    ];
+    for (const tamperedValue of tamperedCases) {
+      const tamperedObj = JSON.parse(serializeWorkspaceBundleEnvelope(bundle)) as Record<
+        string,
+        unknown
+      >;
+      (tamperedObj.coverage as Record<string, unknown>).excludedOptionalPersistentStores =
+        tamperedValue;
+      const { bundleDigest: _oldTamperedDigest, ...tamperedUnsigned } = tamperedObj;
+      tamperedObj.bundleDigest = await digest(tamperedUnsigned);
+      await expect(
+        parseAndValidateWorkspaceBundle(JSON.stringify(tamperedObj)),
+      ).rejects.toThrow(/excludedOptionalPersistentStores/i);
+    }
+  });
 });

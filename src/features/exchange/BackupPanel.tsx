@@ -10,6 +10,10 @@ import {
   type BrowserStorageStatus,
 } from '@/adapters/storage/dexie-library';
 import {
+  getBrowserReviewInboxStore,
+  type ReviewInboxStorePort,
+} from '@/adapters/storage/review-inbox-store';
+import {
   createBackup,
   MAX_BACKUP_FILE_BYTES,
   parseBackupFileText,
@@ -73,6 +77,30 @@ function triggerUtf8Download(filename: string, content: string, mimeType: string
   anchor.click();
   anchor.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/**
+ * Non-blocking post-commit hygiene step executed outside the canonical Lexicon
+ * transaction after a successful restore, replace, or reset. Never blocks or
+ * rolls back canonical Lexicon recovery and never touches `termforge-staging-v1`.
+ */
+export async function purgeStaleReviewInboxForGeneration(
+  activeLibraryGeneration: string,
+  store: Pick<ReviewInboxStorePort, 'purgeWrongGeneration'> = getBrowserReviewInboxStore(),
+): Promise<void> {
+  try {
+    const purgeResult = await store.purgeWrongGeneration(activeLibraryGeneration);
+    if (!purgeResult.ok) {
+      console.warn(
+        `[TermForge] Non-blocking Review Inbox generation purge returned ${purgeResult.errorCode}: ${purgeResult.errorMessage}`,
+      );
+    }
+  } catch (error) {
+    console.warn(
+      '[TermForge] Non-blocking Review Inbox generation purge threw unexpectedly:',
+      error,
+    );
+  }
 }
 
 export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPanelProps) {
@@ -296,6 +324,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
           );
 
       if (result.status === 'applied' || result.status === 'replay') {
+        await purgeStaleReviewInboxForGeneration(result.generation);
         setValidatedRestore(null);
         setCurrentRecoveryBackup(null);
         setCurrentBackupAcknowledged(false);
@@ -379,6 +408,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
         }),
       );
       if (result.status === 'applied' || result.status === 'replay') {
+        await purgeStaleReviewInboxForGeneration(result.generation);
         setCurrentRecoveryBackup(null);
         setCurrentBackupAcknowledged(false);
         setTypedRecoveryConfirmation('');
@@ -505,6 +535,10 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
           <div>
             &bull; <strong>{t('closure.backup.bundle')}<code>termforge-workspace-bundle</code> v1):</strong>{' '}
             {t('closure.backup.bundleBody')}
+          </div>
+          <div>
+            &bull; <strong>{t('closure.backup.separateStores')}</strong>{' '}
+            {t('closure.backup.separateStoresBody')}
           </div>
           <div className="muted">
             &bull; <strong>{t('closure.backup.excluded')}</strong> {t('closure.backup.excludedBody')}
