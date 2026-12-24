@@ -2853,6 +2853,12 @@ const EN = {
   "audit28.ai.space": "Query vector space is incompatible with document scope; dense vector ignored.",
   "audit28.ai.fallback": "Dense retrieval could not be used; exact/lexical retrieval remains available.",
   "audit28.ai.partial": "Partial review coverage: {reviewed} of {total} candidate groups were reviewed ({pending} pending, {failed} failed, {cancelled} cancelled).",
+  "lexiconSync.refresh": "Refresh Lexicon",
+  "lexiconSync.refreshing": "Refreshing…",
+  "lexiconSync.qaUpdated": "Lexicon updated to Rev {revision} — your draft is preserved; re-run check to refresh findings.",
+  "lexiconSync.turkishUpdated": "Lexicon updated to Rev {revision} — your text is preserved; re-run analysis to refresh findings.",
+  "lexiconSync.phrasebankUpdated": "Lexicon updated to Rev {revision} — canonical lookup and protected-term previews now use the latest revision. Your Phrasebank draft is preserved.",
+  "lexiconSync.staleUnavailable": "Local canonical library is unavailable; the displayed lexicon snapshot may be stale. Your draft is preserved.",
 } as const;
 export type UiMessageKey = keyof typeof EN;
 const TR: Record<UiMessageKey, string> = {
@@ -5700,6 +5706,12 @@ const TR: Record<UiMessageKey, string> = {
   "audit28.ai.space": "Sorgu vektörü uzayı belge kapsamıyla uyumsuz; yoğun vektör kullanılmadı.",
   "audit28.ai.fallback": "Yoğun vektör araması kullanılamadı; tam ve sözcüksel arama kullanılabilir.",
   "audit28.ai.partial": "Kısmi inceleme kapsamı: {total} aday grubunun {reviewed} tanesi incelendi ({pending} bekliyor, {failed} başarısız, {cancelled} iptal edildi).",
+  "lexiconSync.refresh": "Sözlüğü Yenile",
+  "lexiconSync.refreshing": "Yenileniyor…",
+  "lexiconSync.qaUpdated": "Sözlük Rev {revision} sürümüne güncellendi — taslağınız korundu; bulguları yenilemek için kontrolü yeniden çalıştırın.",
+  "lexiconSync.turkishUpdated": "Sözlük Rev {revision} sürümüne güncellendi — metniniz korundu; bulguları yenilemek için analizi yeniden çalıştırın.",
+  "lexiconSync.phrasebankUpdated": "Sözlük Rev {revision} sürümüne güncellendi — kanonik arama ve korumalı terim önizlemeleri artık en güncel sürümü kullanıyor. Akademik İfadeler taslağınız korundu.",
+  "lexiconSync.staleUnavailable": "Yerel kanonik kütüphane kullanılamıyor; gösterilen sözlük anlık görüntüsü güncel olmayabilir. Taslağınız korundu.",
 };
 
 export const UI_MESSAGES = { en: EN, tr: TR } as const;

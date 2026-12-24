@@ -2,14 +2,12 @@
 
 import { ContextualHelp } from '@/components/ContextualHelp';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
-import { listLibrary } from '@/application/library';
 import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useCanonicalSnapshotSync } from '@/features/library/useCanonicalSnapshotSync';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
-import type { LibrarySnapshot } from '@/domain/schema';
 import {
   TURKISH_LIMITS,
   type TurkishAnalysisMode,
@@ -118,8 +116,7 @@ export function TurkishWorkspace() {
 
   const { locale,t:ui } = useUiLocale();
   const [state, setState] = useState<TurkishControllerState>(() => controller.getState());
-  const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
-  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [lexiconUpdatedRevision, setLexiconUpdatedRevision] = useState<number | null>(null);
 
   const [activeTab, setActiveTab] = useState<ResultTab>('combined');
   const [surfaceFilter, setSurfaceFilter] = useState('');
@@ -158,35 +155,35 @@ export function TurkishWorkspace() {
     };
   }, [controller]);
 
-  // Read-only browser IndexedDB snapshot load (ZERO writes!)
-  useEffect(() => {
-    let active = true;
-    const loadReadOnly = async () => {
-      try {
-        const repo = getBrowserLibraryRepository();
-        const loaded = await listLibrary(repo);
-        if (!active) return;
-        setBrowserSnapshot(loaded);
-        controller.setCanonicalSnapshot(loaded);
-        setLibraryError(null);
-      } catch (err) {
-        if (!active) return;
-        setLibraryError(
-          err instanceof Error ? err.message : 'Yerel IndexedDB kütüphanesi okunamadı.',
-        );
+  // Read-only browser IndexedDB snapshot sync (ZERO writes!)
+  const {
+    snapshot: browserSnapshot,
+    loading: libraryLoading,
+    error: libraryError,
+    stale: libraryStale,
+    refresh: refreshCanonicalSnapshot,
+  } = useCanonicalSnapshotSync({
+    defaultErrorMessage: 'Yerel IndexedDB kütüphanesi okunamadı.',
+    onSnapshot: ({ snapshot: loaded, changed }) => {
+      const prevState = controller.getState();
+      const hadSavedResultOrInFlight =
+        (prevState.result !== null || prevState.status === 'running') &&
+        !prevState.usingSyntheticDemoSnapshot;
+      controller.setCanonicalSnapshot(loaded);
+      if (changed && hadSavedResultOrInFlight) {
+        setLexiconUpdatedRevision(loaded.libraryRevision);
       }
-    };
-    void loadReadOnly();
-    return () => {
-      active = false;
-    };
-  }, [controller]);
+    },
+  });
 
   const digest = state.result?.inputDigest ?? null;
   useEffect(() => {
     setPage(1);
     setExportNotice(null);
     setExportError(null);
+    if (digest !== null) {
+      setLexiconUpdatedRevision(null);
+    }
   }, [digest]);
 
   const filteredCombined = useMemo(() => {
@@ -251,9 +248,30 @@ export function TurkishWorkspace() {
           <details><summary>{ui('shell.details')}</summary>G4 NOT READY · G5 NOT ESTABLISHED · tr-morph-v3</details>
         </div>
 
-        {libraryError && (
-          <div className="banner banner-error" role="alert">
-            <strong>IndexedDB:</strong> {libraryError}
+        {(libraryError || libraryStale) && (
+          <div className="banner banner-error" role="alert" data-testid="tr-lexicon-error-banner">
+            <strong>IndexedDB:</strong> {libraryError ?? ui('lexiconSync.staleUnavailable')}
+          </div>
+        )}
+
+        {lexiconUpdatedRevision !== null && (
+          <div
+            className="banner banner-info"
+            role="status"
+            data-testid="tr-lexicon-updated-banner"
+          >
+            <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+              <span>
+                {ui('lexiconSync.turkishUpdated').replace('{revision}', String(lexiconUpdatedRevision))}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setLexiconUpdatedRevision(null)}
+              >
+                {ui('qa.workspace.dismiss')}
+              </button>
+            </div>
           </div>
         )}
 
@@ -272,12 +290,28 @@ export function TurkishWorkspace() {
                     : ui('qa.savedTerms')}
                 </h2>
               </div>
-              <span className="tag tag-mono" data-testid="tr-expr-count-tag">
-                {state.canonicalSnapshot?state.canonicalSnapshot.expressions.length+' '+(locale==='tr'?'ifade':'expr'):ui('qa.unavailable')}
-              </span>
+              <div className="row-inline">
+                {browserSnapshot && (
+                  <span className="tag tag-mono" data-testid="tr-canonical-revision-tag">
+                    Rev {browserSnapshot.libraryRevision}
+                  </span>
+                )}
+                <span className="tag tag-mono" data-testid="tr-expr-count-tag">
+                  {state.canonicalSnapshot?state.canonicalSnapshot.expressions.length+' '+(locale==='tr'?'ifade':'expr'):ui('qa.unavailable')}
+                </span>
+              </div>
             </div>
 
-            <div className="row-inline">
+            <div className="row-inline" style={{ flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn"
+                data-testid="tr-refresh-lexicon-btn"
+                disabled={libraryLoading}
+                onClick={() => void refreshCanonicalSnapshot()}
+              >
+                {libraryLoading ? ui('lexiconSync.refreshing') : ui('lexiconSync.refresh')}
+              </button>
               {!state.usingSyntheticDemoSnapshot ? (
                 <button
                   type="button"
@@ -426,7 +460,10 @@ export function TurkishWorkspace() {
                   type="button"
                   className="btn btn-subtle"
                   data-testid="tr-clear-btn"
-                  onClick={() => controller.clearSession(browserSnapshot)}
+                  onClick={() => {
+                    setLexiconUpdatedRevision(null);
+                    controller.clearSession(browserSnapshot);
+                  }}
                 >
                   {t.clearBtn}
                 </button>
