@@ -1,5 +1,8 @@
 import {
   compareCodeUnits,
+  isConceptActive,
+  isExpressionActive,
+  isExpressionProtected,
   parseLibrarySnapshot,
   type ExpressionRole,
   type LibrarySnapshot,
@@ -78,10 +81,17 @@ export interface ReferentialIntegrityStatus {
   errorMessage: string | null;
 }
 
+export interface InspectLibraryQualityOptions {
+  includeInactive?: boolean;
+}
+
 export interface LibraryQualityReport {
   libraryRevision: number;
   totalConcepts: number;
   totalExpressions: number;
+  activeConcepts: number;
+  activeExpressions: number;
+  includeInactive: boolean;
   referentialIntegrity: ReferentialIntegrityStatus;
   exactSameConceptDuplicates: ExactSameConceptDuplicateItem[];
   homonymGroups: HomonymGroupItem[];
@@ -107,7 +117,12 @@ function getLanguageKey(
   return 'en';
 }
 
-export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityReport {
+export function inspectLibraryQuality(
+  rawSnapshot: unknown,
+  options: InspectLibraryQualityOptions = {}
+): LibraryQualityReport {
+  const includeInactive = options.includeInactive === true;
+
   let snapshot: LibrarySnapshot;
   try {
     snapshot = parseLibrarySnapshot(rawSnapshot);
@@ -123,6 +138,9 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
       libraryRevision: fallbackRev,
       totalConcepts: 0,
       totalExpressions: 0,
+      activeConcepts: 0,
+      activeExpressions: 0,
+      includeInactive,
       referentialIntegrity: {
         status: 'invalid-fail-closed',
         errorMessage:
@@ -138,9 +156,23 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     };
   }
 
-  // 1. Group expressions by conceptId and index exact duplicates / homonyms
+  const activeConceptsCount = snapshot.concepts.filter(isConceptActive).length;
+  const activeExpressionsCount = snapshot.expressions.filter(isExpressionActive).length;
+
+  const scopedConcepts = includeInactive
+    ? snapshot.concepts
+    : snapshot.concepts.filter(isConceptActive);
+  const scopedConceptIds = new Set(scopedConcepts.map((concept) => concept.id));
+
+  const scopedExpressions = includeInactive
+    ? snapshot.expressions
+    : snapshot.expressions.filter(
+        (expr) => isExpressionActive(expr) && scopedConceptIds.has(expr.conceptId)
+      );
+
+  // 1. Group scoped expressions by conceptId and index exact duplicates / homonyms
   const expressionsByConcept = new Map<string, LibrarySnapshot['expressions']>();
-  for (const concept of snapshot.concepts) {
+  for (const concept of scopedConcepts) {
     expressionsByConcept.set(concept.id, []);
   }
 
@@ -163,7 +195,7 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
   const expressionById = new Map<string, LibrarySnapshot['expressions'][number]>();
   const expressionAdvisoryItems: ExpressionAdvisoryItem[] = [];
 
-  for (const expr of snapshot.expressions) {
+  for (const expr of scopedExpressions) {
     expressionById.set(expr.id, expr);
     const list = expressionsByConcept.get(expr.conceptId);
     if (list) {
@@ -260,7 +292,7 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
   homonymGroups.sort((a, b) => compareCodeUnits(a.surface, b.surface));
 
   const conceptCoverageItems: ConceptCoverageItem[] = [];
-  for (const concept of snapshot.concepts) {
+  for (const concept of scopedConcepts) {
     const exprs = expressionsByConcept.get(concept.id) ?? [];
     let enCount = 0;
     let trCount = 0;
@@ -316,19 +348,18 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
 
   const protectedExpressionItems: ProtectedExpressionItem[] = [];
   for (const assertion of snapshot.assertions) {
-    if (assertion.kind === 'user-confirmed' && assertion.field === 'text') {
-      const expr = expressionById.get(assertion.expressionId);
-      if (expr) {
-        protectedExpressionItems.push({
-          expressionId: expr.id,
-          conceptId: expr.conceptId,
-          text: expr.text,
-          assertionId: assertion.id,
-          actor: assertion.actor,
-          assertedAt: assertion.assertedAt,
-        });
-      }
+    const expr = expressionById.get(assertion.expressionId);
+    if (!expr || !isExpressionProtected(expr, [assertion])) {
+      continue;
     }
+    protectedExpressionItems.push({
+      expressionId: expr.id,
+      conceptId: expr.conceptId,
+      text: expr.text,
+      assertionId: assertion.id,
+      actor: assertion.actor,
+      assertedAt: assertion.assertedAt,
+    });
   }
   protectedExpressionItems.sort((a, b) =>
     compareCodeUnits(a.expressionId, b.expressionId) ||
@@ -339,6 +370,9 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     libraryRevision: snapshot.libraryRevision,
     totalConcepts: snapshot.concepts.length,
     totalExpressions: snapshot.expressions.length,
+    activeConcepts: activeConceptsCount,
+    activeExpressions: activeExpressionsCount,
+    includeInactive,
     referentialIntegrity: {
       status: 'valid',
       errorMessage: null,

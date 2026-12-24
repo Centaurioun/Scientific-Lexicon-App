@@ -27,6 +27,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
   const {t}=useUiLocale();
   const [activeTab, setActiveTab] = useState<InspectorTab>('duplicates');
   const [searchFilter, setSearchFilter] = useState('');
+  const [includeInactive, setIncludeInactive] = useState(false);
   const [pageByTab, setPageByTab] = useState<Record<InspectorTab, number>>({
     duplicates: 1,
     homonyms: 1,
@@ -37,8 +38,8 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
 
   const report = useMemo(() => {
     if (!snapshot) return null;
-    return inspectLibraryQuality(snapshot);
-  }, [snapshot]);
+    return inspectLibraryQuality(snapshot, { includeInactive });
+  }, [snapshot, includeInactive]);
 
   const query = searchFilter.trim().toLowerCase();
 
@@ -164,6 +165,44 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
         <div className="banner banner-error" role="alert">
           <strong>{t('quality.invalid')}</strong>{' '}
           {report.referentialIntegrity.errorMessage}
+        </div>
+      )}
+
+      {report.referentialIntegrity.status === 'valid' && (
+        <div
+          className="row-inline"
+          style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}
+        >
+          <span className="muted small" data-testid="quality-scope-summary">
+            {(includeInactive ? t('quality.scopeWithHistory') : t('quality.scopeActive'))
+              .replace('{activeConcepts}', String(report.activeConcepts))
+              .replace('{totalConcepts}', String(report.totalConcepts))
+              .replace('{activeExpressions}', String(report.activeExpressions))
+              .replace('{totalExpressions}', String(report.totalExpressions))}
+          </span>
+          <label
+            htmlFor="quality-include-inactive"
+            className="row-inline small"
+            style={{ gap: '0.4rem', cursor: 'pointer' }}
+          >
+            <input
+              id="quality-include-inactive"
+              type="checkbox"
+              checked={includeInactive}
+              onChange={(event) => {
+                setIncludeInactive(event.target.checked);
+                setPageByTab({
+                  duplicates: 1,
+                  homonyms: 1,
+                  coverage: 1,
+                  advisories: 1,
+                  protected: 1,
+                });
+              }}
+              data-testid="quality-include-inactive-toggle"
+            />
+            {t('quality.includeInactive')}
+          </label>
         </div>
       )}
 
