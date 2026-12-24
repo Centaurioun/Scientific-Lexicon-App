@@ -61,6 +61,7 @@ export class BrowserLocalNlpEngine implements NlpEngine {
   private worker: Worker | null = null;
   private nextRequestId = 1;
   private readonly pending = new Map<number, PendingWorkerRequest>();
+  private readonly pendingFallbackCancels = new Set<() => void>();
   private fallbackPromise: Promise<NlpEngine> | null = null;
   private readonly fallbackLoader: () => Promise<NlpEngine>;
   private readonly requireWorkerAboveChars: number;
@@ -105,26 +106,50 @@ export class BrowserLocalNlpEngine implements NlpEngine {
   }
 
   private awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (!signal) {
-      return promise;
-    }
-    if (signal.aborted) {
+    if (signal?.aborted) {
       promise.catch(() => {});
       return Promise.reject(new DOMException('Analysis aborted', 'AbortError'));
     }
     return new Promise<T>((resolve, reject) => {
-      const onAbort = () => {
-        promise.catch(() => {});
-        reject(new DOMException('Analysis aborted', 'AbortError'));
+      let settled = false;
+      const cleanup = () => {
+        this.pendingFallbackCancels.delete(onTerminate);
+        if (signal && onAbort) {
+          signal.removeEventListener('abort', onAbort);
+        }
       };
-      signal.addEventListener('abort', onAbort, { once: true });
+      const onTerminate = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        promise.catch(() => {});
+        reject(new DOMException('Local NLP worker terminated.', 'AbortError'));
+      };
+      const onAbort = signal
+        ? () => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            promise.catch(() => {});
+            reject(new DOMException('Analysis aborted', 'AbortError'));
+          }
+        : undefined;
+
+      this.pendingFallbackCancels.add(onTerminate);
+      if (signal && onAbort) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
       promise.then(
         (value) => {
-          signal.removeEventListener('abort', onAbort);
+          if (settled) return;
+          settled = true;
+          cleanup();
           resolve(value);
         },
         (reason) => {
-          signal.removeEventListener('abort', onAbort);
+          if (settled) return;
+          settled = true;
+          cleanup();
           reject(reason);
         },
       );
@@ -291,6 +316,11 @@ export class BrowserLocalNlpEngine implements NlpEngine {
     for (const req of orphaned) {
       this.detachAbortListener(req);
       req.reject(new DOMException('Local NLP worker terminated.', 'AbortError'));
+    }
+    const fallbackCancels = Array.from(this.pendingFallbackCancels);
+    this.pendingFallbackCancels.clear();
+    for (const cancel of fallbackCancels) {
+      cancel();
     }
   }
 
