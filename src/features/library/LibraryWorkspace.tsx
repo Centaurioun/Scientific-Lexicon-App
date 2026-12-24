@@ -29,6 +29,7 @@ import {
 } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
+import { useRovingTablist } from '@/components/useRovingTablist';
 import type { ChangePayload, ProposedChange } from '@/domain/changes';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 import {
@@ -41,7 +42,7 @@ import {
 import { ConceptEditor, type EditorMode } from './ConceptEditor';
 import { ExpressionList } from './ExpressionList';
 import { ConceptRegister } from './ConceptRegister';
-import { LibraryMetrics, LibrarySearchToolbar, LibraryContextualResults, type LexiconPrimaryView } from './LibraryWorkspacePanels';
+import { LEXICON_PRIMARY_VIEWS, LibraryMetrics, LibrarySearchToolbar, LibraryContextualResults, type LexiconPrimaryView } from './LibraryWorkspacePanels';
 import { CurationPanel } from './CurationPanel';
 import { DuplicateReviewPanel } from './DuplicateReviewPanel';
 import { ConceptGraphPanel } from './ConceptGraphPanel';
@@ -74,6 +75,13 @@ export function LibraryWorkspace() {
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<LexiconPrimaryView>('concepts');
+  const viewTablist = useRovingTablist({
+    idPrefix: 'lexicon-view',
+    tabs: LEXICON_PRIMARY_VIEWS,
+    activeTab: viewMode,
+    onSelectTab: setViewMode,
+    sharedPanelId: 'lexicon-view-panel',
+  });
   const [detailedCards, setDetailedCards] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [lookupMode, setLookupMode] = useState<LookupMode>('substring');
@@ -943,7 +951,8 @@ export function LibraryWorkspace() {
                 searchQuery={searchQuery} setSearchQuery={setSearchQuery}
                 languageFilter={languageFilter} setLanguageFilter={setLanguageFilter}
                 roleFilter={roleFilter} setRoleFilter={setRoleFilter}
-                viewMode={viewMode} setViewMode={setViewMode}
+                getTabListProps={viewTablist.getTabListProps}
+                getTabProps={viewTablist.getTabProps}
                 storageUnavailable={storageUnavailable}
                 duplicateClusterCount={duplicateProjection?.clusters.length ?? 0}
                 relationCount={snapshot?.relations.length ?? 0}
@@ -962,6 +971,7 @@ export function LibraryWorkspace() {
         >
           <div className="stack-md">
             <section className="panel" aria-label={t('lexicon.records')}>
+              <div {...viewTablist.getTabPanelProps()}>
 
 
               {loading ? (
@@ -1169,6 +1179,7 @@ export function LibraryWorkspace() {
                   )}
                 </div>
               )}
+              </div>
             </section>
 
             {snapshot && (
