@@ -47,6 +47,61 @@ export type EditorMode =
   | { kind: 'edit-concept-metadata'; concept: Concept }
   | { kind: 'edit-expression-lexical-metadata'; expression: Expression };
 
+export type ConceptEditorInvalidField =
+  | 'text'
+  | 'homonymReason'
+  | 'labelsJson'
+  | 'definitionsJson';
+
+export const CONCEPT_EDITOR_FORM_ERROR_ID = 'editor-form-error';
+export const CONCEPT_EDITOR_METADATA_ERROR_ID = 'editor-metadata-error';
+
+export function parseConceptMetadataJsonFields(
+  labelsJson: string,
+  definitionsJson: string,
+):
+  | { ok: true; labels: ConceptLabel[]; definitions: ConceptDefinition[] }
+  | { ok: false; invalidField: 'labelsJson' | 'definitionsJson'; message: string } {
+  let labels: ConceptLabel[];
+  try {
+    labels = JSON.parse(labelsJson) as ConceptLabel[];
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'Invalid JSON.';
+    return {
+      ok: false,
+      invalidField: 'labelsJson',
+      message: `Invalid labels JSON: ${detail}`,
+    };
+  }
+  let definitions: ConceptDefinition[];
+  try {
+    definitions = JSON.parse(definitionsJson) as ConceptDefinition[];
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'Invalid JSON.';
+    return {
+      ok: false,
+      invalidField: 'definitionsJson',
+      message: `Invalid definitions JSON: ${detail}`,
+    };
+  }
+  return { ok: true, labels, definitions };
+}
+
+export function getConceptEditorFieldAriaProps(params: {
+  hasError: boolean;
+  invalidField: ConceptEditorInvalidField | null;
+  field: ConceptEditorInvalidField;
+  errorId: string;
+}): { 'aria-invalid'?: true; 'aria-describedby'?: string } {
+  if (!params.hasError || params.invalidField !== params.field) {
+    return {};
+  }
+  return {
+    'aria-invalid': true,
+    'aria-describedby': params.errorId,
+  };
+}
+
 interface ConceptEditorProps {
   mode: EditorMode;
   snapshot: LibrarySnapshot;
@@ -55,6 +110,10 @@ interface ConceptEditorProps {
   onPropose: (payload: ChangePayload) => Promise<void>;
   onValidationError: (message: string) => void;
   onSwitchToAddExpression?: (concept: Concept) => void;
+  initialValidationState?: {
+    message: string;
+    invalidField: ConceptEditorInvalidField;
+  } | null;
 }
 
 export function ConceptEditor({
@@ -65,6 +124,7 @@ export function ConceptEditor({
   onPropose,
   onValidationError,
   onSwitchToAddExpression,
+  initialValidationState = null,
 }: ConceptEditorProps) {
   const {locale,t}=useUiLocale();
   const initialText = mode.kind === 'edit-expression' ? mode.expression.text : '';
@@ -77,7 +137,12 @@ export function ConceptEditor({
   const [language, setLanguage] = useState<LanguageOptionValue>(initialLang);
   const [role, setRole] = useState<ExpressionRole>(initialRole);
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
-  const [localError, setLocalError] = useState<string | null>(null);
+  const [localError, setLocalError] = useState<string | null>(
+    initialValidationState?.message ?? null,
+  );
+  const [invalidField, setInvalidField] = useState<ConceptEditorInvalidField | null>(
+    initialValidationState?.invalidField ?? null,
+  );
   const conceptForMetadata = mode.kind === 'edit-concept-metadata' ? mode.concept : null;
   const expressionForMetadata = mode.kind === 'edit-expression-lexical-metadata' ? mode.expression : null;
   const [labelsJson, setLabelsJson] = useState(() => JSON.stringify(conceptForMetadata?.labels ?? [], null, 2));
@@ -90,6 +155,9 @@ export function ConceptEditor({
   const [blockedForms, setBlockedForms] = useState(() => (expressionForMetadata?.lexicalMetadata.blockedForms ?? []).join('\n'));
   const [lexicalNote, setLexicalNote] = useState(() => expressionForMetadata?.lexicalMetadata.note ?? '');
   const textInputRef = useRef<HTMLInputElement | null>(null);
+  const homonymReasonInputRef = useRef<HTMLInputElement | null>(null);
+  const labelsTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const definitionsTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const duplicatePreflight = useMemo(() => {
     if (
@@ -158,32 +226,48 @@ export function ConceptEditor({
     const submitMetadata = async (event: React.FormEvent) => {
       event.preventDefault();
       setLocalError(null);
+      setInvalidField(null);
       try {
-        const op = isConcept
-          ? {
-              kind: 'updateConceptMetadata' as const,
-              opId: crypto.randomUUID(),
-              conceptId: mode.concept.id,
-              expectedRevision: mode.concept.revision,
-              labels: JSON.parse(labelsJson) as ConceptLabel[],
-              subjectFields: subjectFields.split('\n').map((v) => v.trim()).filter(Boolean),
-              definitions: JSON.parse(definitionsJson) as ConceptDefinition[],
-              notes: conceptNotes,
-              domainProfileIds: domainProfileIds.split('\n').map((v) => v.trim()).filter(Boolean),
+        let op: ChangeOp;
+        if (isConcept) {
+          const parsed = parseConceptMetadataJsonFields(labelsJson, definitionsJson);
+          if (!parsed.ok) {
+            setLocalError(parsed.message);
+            setInvalidField(parsed.invalidField);
+            onValidationError(parsed.message);
+            if (parsed.invalidField === 'labelsJson') {
+              labelsTextareaRef.current?.focus();
+            } else {
+              definitionsTextareaRef.current?.focus();
             }
-          : {
-              kind: 'updateExpressionLexicalMetadata' as const,
-              opId: crypto.randomUUID(),
-              id: mode.expression.id,
-              expectedRevision: mode.expression.revision,
-              lexicalMetadata: {
-                classKind: lexicalClass,
-                allowlistedAlternates: alternateForms.split('\n').map((v) => v.trim()).filter(Boolean),
-                blockedForms: blockedForms.split('\n').map((v) => v.trim()).filter(Boolean),
-                note: lexicalNote,
-                policyRevision: mode.expression.lexicalMetadata.policyRevision,
-              },
-            };
+            return;
+          }
+          op = {
+            kind: 'updateConceptMetadata' as const,
+            opId: crypto.randomUUID(),
+            conceptId: mode.concept.id,
+            expectedRevision: mode.concept.revision,
+            labels: parsed.labels,
+            subjectFields: subjectFields.split('\n').map((v) => v.trim()).filter(Boolean),
+            definitions: parsed.definitions,
+            notes: conceptNotes,
+            domainProfileIds: domainProfileIds.split('\n').map((v) => v.trim()).filter(Boolean),
+          };
+        } else {
+          op = {
+            kind: 'updateExpressionLexicalMetadata' as const,
+            opId: crypto.randomUUID(),
+            id: mode.expression.id,
+            expectedRevision: mode.expression.revision,
+            lexicalMetadata: {
+              classKind: lexicalClass,
+              allowlistedAlternates: alternateForms.split('\n').map((v) => v.trim()).filter(Boolean),
+              blockedForms: blockedForms.split('\n').map((v) => v.trim()).filter(Boolean),
+              note: lexicalNote,
+              policyRevision: mode.expression.lexicalMetadata.policyRevision,
+            },
+          };
+        }
         await onPropose({
           schemaVersion: 2,
           libraryGeneration: snapshot.libraryGeneration,
@@ -197,16 +281,28 @@ export function ConceptEditor({
         onValidationError(msg);
       }
     };
+    const labelsAriaProps = getConceptEditorFieldAriaProps({
+      hasError: Boolean(localError),
+      invalidField,
+      field: 'labelsJson',
+      errorId: CONCEPT_EDITOR_METADATA_ERROR_ID,
+    });
+    const definitionsAriaProps = getConceptEditorFieldAriaProps({
+      hasError: Boolean(localError),
+      invalidField,
+      field: 'definitionsJson',
+      errorId: CONCEPT_EDITOR_METADATA_ERROR_ID,
+    });
     return (
       <section className="panel sticky-panel" aria-labelledby="metadata-editor-heading">
         <p className="status-label">{t('closure.editor.metadata')}</p>
         <h2 id="metadata-editor-heading">{isConcept ? t('editor.editConcept')+' '+mode.concept.id.slice(0,8) : t('editor.editLexical')+' “'+mode.expression.text+'”'}</h2>
-        {localError && <div className="banner banner-warning" role="alert">{presentScientificWorkflowError(locale,localError)}</div>}
+        {localError && <div id={CONCEPT_EDITOR_METADATA_ERROR_ID} className="banner banner-warning" role="alert">{presentScientificWorkflowError(locale,localError)}</div>}
         <form className="stack-md" onSubmit={(event) => void submitMetadata(event)}>
           {isConcept ? (
             <>
-              <label>{t('editor.labels')}<textarea className="input" rows={5} value={labelsJson} onChange={(e) => setLabelsJson(e.target.value)} disabled={disabled} /></label>
-              <label>{t('editor.definitions')}<textarea className="input" rows={7} value={definitionsJson} onChange={(e) => setDefinitionsJson(e.target.value)} disabled={disabled} /></label>
+              <label>{t('editor.labels')}<textarea ref={labelsTextareaRef} className="input" rows={5} value={labelsJson} onChange={(e) => setLabelsJson(e.target.value)} disabled={disabled} {...labelsAriaProps} /></label>
+              <label>{t('editor.definitions')}<textarea ref={definitionsTextareaRef} className="input" rows={7} value={definitionsJson} onChange={(e) => setDefinitionsJson(e.target.value)} disabled={disabled} {...definitionsAriaProps} /></label>
               <label>{t('editor.fields')}<textarea className="input" rows={3} value={subjectFields} onChange={(e) => setSubjectFields(e.target.value)} disabled={disabled} /></label>
               <label>{t('editor.profiles')}<textarea className="input" rows={2} value={domainProfileIds} onChange={(e) => setDomainProfileIds(e.target.value)} disabled={disabled} /></label>
               <label>{t('editor.notes')}<textarea className="input" rows={4} value={conceptNotes} onChange={(e) => setConceptNotes(e.target.value)} disabled={disabled} /></label>
@@ -229,10 +325,12 @@ export function ConceptEditor({
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setLocalError(null);
+    setInvalidField(null);
 
     if (text.trim().length === 0) {
       const msg = 'Expression text cannot be empty or whitespace-only.';
       setLocalError(msg);
+      setInvalidField('text');
       onValidationError(msg);
       textInputRef.current?.focus();
       return;
@@ -244,7 +342,9 @@ export function ConceptEditor({
     if (duplicatePreflight?.status === 'same-concept-exact-duplicate') {
       const msg = duplicatePreflight.message;
       setLocalError(msg);
+      setInvalidField('text');
       onValidationError(msg);
+      textInputRef.current?.focus();
       return;
     }
 
@@ -266,7 +366,9 @@ export function ConceptEditor({
           } else {
             const msg = `${duplicatePreflight.message} Link to the existing concept instead, or enter a distinct homonym override reason below.`;
             setLocalError(msg);
+            setInvalidField('homonymReason');
             onValidationError(msg);
+            homonymReasonInputRef.current?.focus();
             return;
           }
         }
@@ -377,6 +479,7 @@ export function ConceptEditor({
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Unable to construct change proposal.';
       setLocalError(msg);
+      setInvalidField('text');
       onValidationError(msg);
       textInputRef.current?.focus();
     }
@@ -461,6 +564,7 @@ export function ConceptEditor({
                 {t('editor.homonymReason')}
               </label>
               <input
+                ref={homonymReasonInputRef}
                 id="editor-homonym-override-reason"
                 type="text"
                 className="input"
@@ -469,6 +573,12 @@ export function ConceptEditor({
                 onChange={(e) => setHomonymOverrideReason(e.target.value)}
                 placeholder={t('closure.editor.homonym')}
                 disabled={disabled}
+                {...getConceptEditorFieldAriaProps({
+                  hasError: Boolean(localError),
+                  invalidField,
+                  field: 'homonymReason',
+                  errorId: CONCEPT_EDITOR_FORM_ERROR_ID,
+                })}
               />
             </div>
           )}
@@ -476,7 +586,7 @@ export function ConceptEditor({
       )}
 
       {localError && (
-        <div className="banner banner-error" role="alert">
+        <div id={CONCEPT_EDITOR_FORM_ERROR_ID} className="banner banner-error" role="alert">
           {presentScientificWorkflowError(locale,localError)}
         </div>
       )}
@@ -494,6 +604,12 @@ export function ConceptEditor({
             disabled={disabled}
             placeholder={t('closure.editor.example')}
             autoComplete="off"
+            {...getConceptEditorFieldAriaProps({
+              hasError: Boolean(localError),
+              invalidField,
+              field: 'text',
+              errorId: CONCEPT_EDITOR_FORM_ERROR_ID,
+            })}
           />
         </div>
 
