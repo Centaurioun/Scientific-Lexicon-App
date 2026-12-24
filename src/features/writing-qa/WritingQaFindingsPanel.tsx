@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { WorkspaceTabList, WorkspaceTabPanel } from '@/components/WorkspaceTabs';
 import { presentQaFindingRationale } from './qa-finding-copy';
 
 import type { Dispatch, SetStateAction } from 'react';
@@ -79,34 +80,35 @@ export function WritingQaFindingsPanel({
           </select>
         </div>
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-          <div className="tabs" role="tablist" aria-label={t('qa.findings.layout')}>
-            <button
-              type="button"
-              role="tab"
-              className="tab-btn"
-              aria-selected={findingsViewMode === 'grouped'}
-              data-testid="qa-findings-grouped-toggle"
-              onClick={() => setFindingsViewMode('grouped')}
-            >
-              {t('qa.findings.grouped')} ({groupedPageFindings.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              className="tab-btn"
-              aria-selected={findingsViewMode === 'table'}
-              data-testid="qa-findings-table-toggle"
-              onClick={() => setFindingsViewMode('table')}
-            >
-              {t('qa.findings.table')} ({pageFindings.length})
-            </button>
-          </div>
+          <WorkspaceTabList
+            idPrefix="qa-findings-layout"
+            ariaLabel={t('qa.findings.layout')}
+            activeValue={findingsViewMode}
+            onChange={setFindingsViewMode}
+            tabs={[
+              {
+                value: 'grouped',
+                label: `${t('qa.findings.grouped')} (${groupedPageFindings.length})`,
+                testId: 'qa-findings-grouped-toggle',
+              },
+              {
+                value: 'table',
+                label: `${t('qa.findings.table')} (${pageFindings.length})`,
+                testId: 'qa-findings-table-toggle',
+              },
+            ]}
+          />
           <span className="small muted">
             {t('qa.findings.pageSummary').replace('{shown}', String(pageFindings.length)).replace('{total}', String(filteredFindingCount)).replace('{page}', String(safePage)).replace('{pages}', String(totalPages))}
           </span>
         </div>
       </div>
-    
+
+      <WorkspaceTabPanel
+        idPrefix="qa-findings-layout"
+        value={findingsViewMode}
+        activeValue={findingsViewMode}
+      >
       {pageFindings.length === 0 ? (
         <div className="empty-state">
           <h3>{t('qa.findings.empty')}</h3>
@@ -308,6 +310,7 @@ export function WritingQaFindingsPanel({
           </table>
         </div>
       )}
+      </WorkspaceTabPanel>
     
       {totalPages > 1 && (
         <div className="row-inline" style={{ justifyContent: 'flex-end' }}>
