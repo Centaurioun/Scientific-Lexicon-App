@@ -1,5 +1,6 @@
 'use client';
 
+import { Fragment } from 'react';
 import type {
   DiscoverAiCoverageSummary,
   DiscoverAiReviewScopeSelection,
@@ -42,6 +43,44 @@ export function DiscoverAiReviewStatusView({
   locale,
   t,
 }: DiscoverAiReviewStatusViewProps) {
+  const safeTotal = Math.max(0, coverageSummary.totalEligibleGroups);
+  const safeReviewed = Math.min(safeTotal, Math.max(0, coverageSummary.reviewedCount));
+  const progressMax = Math.max(1, safeTotal);
+  const pendingTotal = coverageSummary.pendingCount + coverageSummary.runningCount;
+  const progressAriaLabel =
+    locale === 'tr' ? 'Yapay zekâ inceleme kapsamı' : 'AI review coverage';
+  const progressValueText = [
+    t('closure26.ai.reviewed').replace('{count}', String(coverageSummary.reviewedCount)),
+    t('closure26.ai.pending').replace('{count}', String(pendingTotal)),
+    t('closure26.ai.failed').replace('{count}', String(coverageSummary.failedCount)),
+    t('closure26.ai.excluded').replace(
+      '{count}',
+      String(coverageSummary.excludedOrCancelledCount),
+    ),
+    t('closure26.ai.scopeTotal').replace('{count}', String(safeTotal)),
+  ].join(', ');
+
+  const normalizePct = (pct: number): number =>
+    safeTotal > 0 && Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 0;
+
+  const visibleSegments = [
+    normalizePct(reviewedPct) > 0
+      ? { key: 'reviewed', pct: normalizePct(reviewedPct), backgroundColor: 'var(--d-primary)' }
+      : null,
+    normalizePct(pendingPct) > 0
+      ? { key: 'pending', pct: normalizePct(pendingPct), backgroundColor: '#54675D' }
+      : null,
+    normalizePct(failedPct) > 0
+      ? { key: 'failed', pct: normalizePct(failedPct), backgroundColor: 'var(--d-warning)' }
+      : null,
+    normalizePct(excludedPct) > 0
+      ? { key: 'excluded', pct: normalizePct(excludedPct), backgroundColor: '#475569' }
+      : null,
+  ].filter(
+    (segment): segment is { key: string; pct: number; backgroundColor: string } =>
+      segment !== null,
+  );
+
   return (
     <div
       data-testid="ai-review-coverage-bar"
@@ -92,7 +131,7 @@ export function DiscoverAiReviewStatusView({
           {t('closure26.ai.reviewed').replace('{count}', String(coverageSummary.reviewedCount))}
         </span>
         <span style={{ fontSize: '0.85rem', color: 'var(--d-text)' }}>
-          {t('closure26.ai.pending').replace('{count}', String(coverageSummary.pendingCount + coverageSummary.runningCount))}
+          {t('closure26.ai.pending').replace('{count}', String(pendingTotal))}
         </span>
         <span
           style={{
@@ -110,6 +149,12 @@ export function DiscoverAiReviewStatusView({
       </div>
 
       <div
+        role="progressbar"
+        aria-label={progressAriaLabel}
+        aria-valuemin={0}
+        aria-valuemax={progressMax}
+        aria-valuenow={safeReviewed}
+        aria-valuetext={progressValueText}
         style={{
           display: 'flex',
           height: '8px',
@@ -117,40 +162,32 @@ export function DiscoverAiReviewStatusView({
           borderRadius: '4px',
           overflow: 'hidden',
           backgroundColor: '#e2e8dc',
+          border: '1px solid #54675D',
         }}
       >
-        {reviewedPct > 0 && (
-          <div
-            style={{
-              width: `${reviewedPct}%`,
-              backgroundColor: 'var(--d-primary)',
-            }}
-          />
-        )}
-        {pendingPct > 0 && (
-          <div
-            style={{
-              width: `${pendingPct}%`,
-              backgroundColor: '#cbd5cb',
-            }}
-          />
-        )}
-        {failedPct > 0 && (
-          <div
-            style={{
-              width: `${failedPct}%`,
-              backgroundColor: 'var(--d-warning)',
-            }}
-          />
-        )}
-        {excludedPct > 0 && (
-          <div
-            style={{
-              width: `${excludedPct}%`,
-              backgroundColor: '#94a3b8',
-            }}
-          />
-        )}
+        {visibleSegments.map((segment, index) => (
+          <Fragment key={segment.key}>
+            {index > 0 && (
+              <div
+                aria-hidden="true"
+                data-segment-separator="true"
+                style={{
+                  width: '2px',
+                  flexShrink: 0,
+                  backgroundColor: '#FFFFFF',
+                }}
+              />
+            )}
+            <div
+              aria-hidden="true"
+              data-segment-kind={segment.key}
+              style={{
+                width: `${segment.pct}%`,
+                backgroundColor: segment.backgroundColor,
+              }}
+            />
+          </Fragment>
+        ))}
       </div>
 
       <div

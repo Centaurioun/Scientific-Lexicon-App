@@ -103,6 +103,16 @@ export function buildDisplaySegments(
   return segments;
 }
 
+export type OccurrenceStateLabelKey = 'source.known' | 'source.ambiguous' | 'source.new';
+
+export function labelKeyForOccurrenceState(
+  state: Occurrence['state'],
+): OccurrenceStateLabelKey {
+  if (state === 'known-form') return 'source.known';
+  if (state === 'ambiguous' || state === 'possible-new-form') return 'source.ambiguous';
+  return 'source.new';
+}
+
 export function classForOccurrenceState(
   state: Occurrence['state'],
   isActive: boolean,
