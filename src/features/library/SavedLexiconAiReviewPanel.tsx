@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   computeAiReviewConsentKey,
   extractOrderedTargetIdsFromPlan,
@@ -151,6 +151,9 @@ export function SavedLexiconAiReviewPanel({
   onProposeCanonicalBatches,
 }: SavedLexiconAiReviewPanelProps) {
   const { locale } = useUiLocale();
+  const packetSelectId = useId();
+  const packetJsonId = useId();
+  const manualResponseId = useId();
   const aiSession = useAiSession();
   const inbox = useOptionalReviewInbox();
 
@@ -1517,33 +1520,42 @@ export function SavedLexiconAiReviewPanel({
               >
                 <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}>
                   <span className="small">
-                    <strong>
-                      {locale === 'tr'
-                        ? 'Gönderilecek Tam Seri Hale Getirilmiş Paket'
-                        : 'Exact Serialized Outbound Packet'}
-                    </strong>{' '}
+                    <label htmlFor={packetJsonId}>
+                      <strong>
+                        {locale === 'tr'
+                          ? 'Gönderilecek Tam Seri Hale Getirilmiş Paket'
+                          : 'Exact Serialized Outbound Packet'}
+                      </strong>
+                    </label>{' '}
                     &middot; Plan <code className="mono">{activePlan.planDigest.slice(0, 12)}…</code> &middot;{' '}
                     Digest <code className="mono">{(inspectedPacketItem.serializedContentDigest ?? inspectedPacketItem.packet.packetDigest).slice(0, 12)}…</code> &middot;{' '}
                     {(inspectedPacketItem.byteLength / 1024).toFixed(1)} KiB
                   </span>
                   {activePlan.packets.length > 1 && (
-                    <select
-                      className="select"
-                      data-testid="saved-review-packet-inspector-select"
-                      value={safeInspectedPacketIdx}
-                      onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
-                    >
-                      {activePlan.packets.map((pkt, idx) => (
-                        <option key={pkt.packet.packetDigest} value={idx}>
-                          {locale === 'tr'
-                            ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} kavram)`
-                            : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} concepts)`}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="row-inline" style={{ gap: '0.35rem' }}>
+                      <label htmlFor={packetSelectId} className="small">
+                        {locale === 'tr' ? 'Paket:' : 'Packet:'}
+                      </label>
+                      <select
+                        id={packetSelectId}
+                        className="select"
+                        data-testid="saved-review-packet-inspector-select"
+                        value={safeInspectedPacketIdx}
+                        onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
+                      >
+                        {activePlan.packets.map((pkt, idx) => (
+                          <option key={pkt.packet.packetDigest} value={idx}>
+                            {locale === 'tr'
+                              ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} kavram)`
+                              : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} concepts)`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
                 </div>
                 <textarea
+                  id={packetJsonId}
                   readOnly
                   className="textarea mono"
                   data-testid="saved-review-packet-inspector-json"
@@ -1586,7 +1598,13 @@ export function SavedLexiconAiReviewPanel({
                 </span>
               )}
             </div>
+            <label htmlFor={manualResponseId} className="small" style={{ fontWeight: 600 }}>
+              {locale === 'tr'
+                ? 'Yapılandırılmış Yanıt JSON (DiscoverAiReviewResponseV1)'
+                : 'Structured Response JSON (DiscoverAiReviewResponseV1)'}
+            </label>
             <textarea
+              id={manualResponseId}
               className="textarea mono"
               rows={4}
               data-testid="saved-review-manual-response-input"
@@ -1888,6 +1906,11 @@ export function SavedLexiconAiReviewPanel({
                                           type="text"
                                           className="input"
                                           data-testid={`field-edit-input-${fp.proposalId}`}
+                                          aria-label={
+                                            locale === 'tr'
+                                              ? `${FIELD_LABELS[fp.fieldKind]?.[locale] ?? fp.fieldLabel} önerisini düzenle`
+                                              : `Edit ${FIELD_LABELS[fp.fieldKind]?.[locale] ?? fp.fieldLabel} proposal`
+                                          }
                                           value={editingDraftValue}
                                           onChange={(e) => setEditingDraftValue(e.target.value)}
                                         />

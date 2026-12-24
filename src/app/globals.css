@@ -423,7 +423,8 @@ h3 {
   flex: 1 1 14rem;
 }
 
-.field label {
+.field label,
+.field .field-label {
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--ink-secondary);
