@@ -7,6 +7,10 @@ import {
   type ExpressionRole,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import {
+  foldTurkishSafeCase,
+  turkishComparisonKey,
+} from './turkish-tokenizer';
 
 export type LookupMode = 'substring' | 'exact' | 'prefix' | 'case-insensitive-view';
 export type LibraryLanguageFilter = 'all' | 'en' | 'tr' | 'shared' | 'undetermined';
@@ -60,9 +64,9 @@ function matchesQueryByMode(expr: Expression, query: string, mode: LookupMode): 
       return expr.text.startsWith(query);
     case 'case-insensitive-view': {
       if (expr.language.kind === 'language' && expr.language.tag === 'tr') {
-        return expr.text.toLocaleLowerCase('tr').includes(query.toLocaleLowerCase('tr'));
+        return turkishComparisonKey(expr.text).includes(turkishComparisonKey(query));
       }
-      return expr.text.toLowerCase().includes(query.toLowerCase());
+      return foldTurkishSafeCase(expr.text).includes(foldTurkishSafeCase(query));
     }
   }
 }

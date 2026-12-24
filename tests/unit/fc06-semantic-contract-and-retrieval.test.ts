@@ -13,6 +13,10 @@ import {
   ScopedSemanticEmbeddingIndex,
 } from '@/application/hybrid-retrieval';
 import {
+  buildFilteredPhrasebankCandidates,
+  retrievePhrasebankContextualMatches,
+} from '@/application/phrasebank-discovery';
+import {
   retrieveLexiconSemanticClusterReport,
   retrieveLexiconSemanticClusters,
   retrieveSemanticMatchesForSurface,
@@ -1118,5 +1122,476 @@ describe('FC-B06A Unified local embedding contract and hybrid retrieval', () => 
     expect(statusBody.embeddings.disabledByPolicy).toBe(true);
     expect(statusBody.embeddings.configured).toBe(false);
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('preserves per-surface language tags on bilingual mixed concepts and phrasebank entries with NFC-first folding', () => {
+    const bilingualSnap: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 9,
+      concepts: [
+        {
+          ...conceptFixture('c-il6', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Immunology'],
+        },
+        {
+          ...conceptFixture('c-igg', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Immunology'],
+        },
+        {
+          ...conceptFixture('c-ig', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Immunology'],
+        },
+        {
+          ...conceptFixture('c-ifng', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Immunology'],
+        },
+        {
+          ...conceptFixture('c-ic50', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Pharmacology'],
+        },
+        {
+          ...conceptFixture('c-insulin', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Endocrinology'],
+        },
+        {
+          ...conceptFixture('c-tr-contrast', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Optics'],
+        },
+      ],
+      expressions: [
+        expressionFixture('e-il6-en', 'c-il6', 'IL-6', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-il6-tr', 'c-il6', 'İnterlökin-6', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-igg-en', 'c-igg', 'IgG', {
+          language: { kind: 'language', tag: 'en-US' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-igg-tr', 'c-igg', 'İmmünoglobulin G', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ig-en', 'c-ig', 'Ig', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ig-tr', 'c-ig', 'İmmünoglobulin', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ifng-en', 'c-ifng', 'IFN-γ', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ifng-tr', 'c-ifng', 'İnterferon gama', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ic50-en', 'c-ic50', 'IC50', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-ic50-tr', 'c-ic50', 'yarı maksimal inhibitör konsantrasyon', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-insulin-en', 'c-insulin', 'Insulin', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-insulin-tr', 'c-insulin', 'İnsülin', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-contrast-en', 'c-tr-contrast', 'Illumination', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-contrast-tr-ist', 'c-tr-contrast', 'İstanbul', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-contrast-tr-isik', 'c-tr-contrast', 'IŞIK', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+    };
+
+    const candidates = buildRetrievalCandidatesFromLibrarySnapshot(bilingualSnap);
+    const il6Candidate = candidates.find((c) => c.itemId === 'c-il6')!;
+    expect(il6Candidate.language).toBe('mixed');
+    expect(il6Candidate.primarySurface).toBe('IL-6');
+    expect(il6Candidate.primarySurfaceLanguage).toBe('en');
+    expect(il6Candidate.aliases).toEqual(['İnterlökin-6']);
+    expect(il6Candidate.aliasLanguages).toEqual(['tr']);
+
+    const igCandidate = candidates.find((c) => c.itemId === 'c-ig')!;
+    expect(igCandidate.language).toBe('mixed');
+    expect(igCandidate.primarySurfaceLanguage).toBe('en-GB');
+    expect(igCandidate.aliasLanguages).toEqual(['tr']);
+
+    // Lowercase English biomarker queries achieve case-insensitive-scientific tier and lexicalScore 1.0
+    const englishQueries: Array<readonly [string, string, string]> = [
+      ['il-6', 'c-il6', 'IL-6'],
+      ['igg', 'c-igg', 'IgG'],
+      ['ig', 'c-ig', 'Ig'],
+      ['ifn-γ', 'c-ifng', 'IFN-γ'],
+      ['ic50', 'c-ic50', 'IC50'],
+      ['insulin', 'c-insulin', 'Insulin'],
+    ];
+
+    for (const [query, expectedConceptId, expectedSurface] of englishQueries) {
+      const res = retrieveHybridMatches({ query, candidates });
+      const top = res.results[0];
+      expect(top, `Expected match for query "${query}"`).toBeDefined();
+      expect(top!.itemId).toBe(expectedConceptId);
+      expect(top!.matchedSurface).toBe(expectedSurface);
+      expect(top!.exactMatchTier).toBe('case-insensitive-scientific');
+      expect(top!.exactCaseMatched).toBe(false);
+      expect(top!.lexicalScore).toBe(1);
+    }
+
+    // Turkish surfaces on mixed concepts preserve dotted/dotless I contrast with zero false positives
+    const istRes = retrieveHybridMatches({ query: 'istanbul', candidates });
+    expect(istRes.results[0]!.itemId).toBe('c-tr-contrast');
+    expect(istRes.results[0]!.matchedSurface).toBe('İstanbul');
+    expect(istRes.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(istRes.results[0]!.lexicalScore).toBe(1);
+
+    const wrongDotlessIst = retrieveHybridMatches({ query: 'ıstanbul', candidates });
+    expect(wrongDotlessIst.results[0]?.exactMatchTier ?? 'none').not.toBe(
+      'case-insensitive-scientific',
+    );
+    expect(wrongDotlessIst.results[0]?.lexicalScore ?? 0).toBeLessThan(1);
+
+    const isikRes = retrieveHybridMatches({ query: 'ışık', candidates });
+    expect(isikRes.results[0]!.itemId).toBe('c-tr-contrast');
+    expect(isikRes.results[0]!.matchedSurface).toBe('IŞIK');
+    expect(isikRes.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(isikRes.results[0]!.lexicalScore).toBe(1);
+
+    const wrongDottedIsik = retrieveHybridMatches({ query: 'işik', candidates });
+    expect(wrongDottedIsik.results[0]?.exactMatchTier ?? 'none').not.toBe(
+      'case-insensitive-scientific',
+    );
+    expect(wrongDottedIsik.results[0]?.lexicalScore ?? 0).toBeLessThan(1);
+
+    // Raw UTF-16 exact vs NFC canonical-equivalent contract for Turkish İnsülin
+    const nfcExactRes = retrieveHybridMatches({ query: 'İnsülin', candidates });
+    const nfdExactRes = retrieveHybridMatches({ query: 'I\u0307nsu\u0308lin', candidates });
+    expect(nfcExactRes.results[0]!.exactMatchTier).toBe('exact-case-unicode');
+    expect(nfcExactRes.results[0]!.exactCaseMatched).toBe(true);
+    expect(nfdExactRes.results[0]!.itemId).toBe(nfcExactRes.results[0]!.itemId);
+    expect(nfdExactRes.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(nfdExactRes.results[0]!.exactCaseMatched).toBe(false);
+    expect(nfdExactRes.results[0]!.matchedSurface).toBe('İnsülin');
+    expect(nfdExactRes.results[0]!.lexicalScore).toBe(1);
+
+    const nfcLowerRes = retrieveHybridMatches({ query: 'insülin', candidates });
+    const nfdLowerRes = retrieveHybridMatches({ query: 'insu\u0308lin', candidates });
+    expect(nfcLowerRes.results[0]!.itemId).toBe('c-insulin');
+    expect(nfcLowerRes.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(nfcLowerRes.results[0]!.lexicalScore).toBe(1);
+    expect(nfdLowerRes.results[0]!.itemId).toBe(nfcLowerRes.results[0]!.itemId);
+    expect(nfdLowerRes.results[0]!.exactMatchTier).toBe(nfcLowerRes.results[0]!.exactMatchTier);
+    expect(nfdLowerRes.results[0]!.lexicalScore).toBe(nfcLowerRes.results[0]!.lexicalScore);
+
+    // Phrasebank mixed-language candidate preserves per-surface language tags and sets
+    const mixedPhrasebank: PhraseEditorialWorkspaceSnapshot = {
+      schemaVersion: 1,
+      workspaceRevision: 1,
+      phrases: [
+        {
+          id: 'p-il6',
+          revision: 1,
+          kind: 'phrase',
+          section: 'results',
+          rhetoricalFunction: 'results-finding',
+          register: 'formal-academic',
+          grammaticalPattern: 'IL-6 levels increased',
+          equivalenceKind: 'functional-equivalent',
+          relatedCanonicalConceptIds: [],
+          archived: false,
+          sourceMarker: 'user-authored',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'p-isil',
+          revision: 1,
+          kind: 'phrase',
+          section: 'methods',
+          rhetoricalFunction: 'methods-procedure',
+          register: 'formal-academic',
+          grammaticalPattern: 'ISIL etki',
+          equivalenceKind: 'functional-equivalent',
+          relatedCanonicalConceptIds: [],
+          archived: false,
+          sourceMarker: 'user-authored',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      variants: [
+        {
+          id: 'v-en',
+          phraseId: 'p-il6',
+          revision: 1,
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          text: 'IL-6 levels increased',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'v-tr',
+          phraseId: 'p-il6',
+          revision: 1,
+          language: { kind: 'language', tag: 'tr' },
+          role: 'alternative',
+          text: 'İnterlökin-6 düzeyleri arttı',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'v-isil-tr',
+          phraseId: 'p-isil',
+          revision: 1,
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          text: 'ISIL etki',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'v-isil-en',
+          phraseId: 'p-isil',
+          revision: 1,
+          language: { kind: 'language', tag: 'en' },
+          role: 'alternative',
+          text: 'Thermal effect',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      rules: [],
+      profiles: [],
+      appliedBatchIds: [],
+    };
+    const pbCandidates = buildRetrievalCandidatesFromPhrasebank(mixedPhrasebank);
+    expect(pbCandidates[0]!.language).toBe('mixed');
+    expect(pbCandidates[0]!.primarySurfaceLanguage).toBe('en');
+    expect(pbCandidates[0]!.primarySurfaceLanguages).toEqual(['en']);
+    expect(pbCandidates[0]!.aliasLanguages).toEqual(['tr']);
+    expect(pbCandidates[0]!.aliasLanguageSets).toEqual([['tr']]);
+    const pbRes = retrieveHybridMatches({
+      query: 'il-6 levels increased',
+      candidates: pbCandidates,
+    });
+    expect(pbRes.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(pbRes.results[0]!.lexicalScore).toBe(1);
+
+    // Filtered Phrasebank contextual candidates preserve per-surface provenance so 'ısıl' matches 'ISIL etki'
+    const filteredBundle = buildFilteredPhrasebankCandidates(mixedPhrasebank);
+    const isilFiltered = filteredBundle.phraseCandidates.find((c) => c.itemId === 'p-isil')!;
+    expect(isilFiltered.language).toBe('mixed');
+    expect(isilFiltered.primarySurfaceLanguage).toBe('tr');
+    expect(isilFiltered.primarySurfaceLanguages).toEqual(['tr']);
+    expect(isilFiltered.aliasLanguages).toEqual(['en']);
+    expect(isilFiltered.aliasLanguageSets).toEqual([['en']]);
+
+    const pbIsilReport = retrievePhrasebankContextualMatches({
+      query: 'ısıl',
+      workspace: mixedPhrasebank,
+    });
+    expect(pbIsilReport.phraseMatches.map((m) => m.phrase.id)).toContain('p-isil');
+    expect(pbIsilReport.phraseMatches[0]!.hit.matchedSurface).toBe('ISIL etki');
+    expect(pbIsilReport.phraseMatches[0]!.hit.exactMatchTier).toBe('case-insensitive-substring');
+
+    // Dotted 'isil' does not falsely match 'ISIL etki' because per-surface provenance is ['tr']
+    const pbWrongIsil = retrievePhrasebankContextualMatches({
+      query: 'isil',
+      workspace: mixedPhrasebank,
+    });
+    expect(
+      pbWrongIsil.phraseMatches.some(
+        (m) => m.phrase.id === 'p-isil' && m.hit.exactMatchTier !== 'none',
+      ),
+    ).toBe(false);
+
+    // Graceful fallback when callers pass custom RetrievalCandidateRecord without per-surface metadata:
+    // explicit symmetric ambiguity policy matches BOTH English ('IL-6' vs 'il-6') AND ASCII-only Turkish ('ISIL' vs 'ısıl')
+    const customMixedCandidate = {
+      recordKey: 'lexicon-concept:custom-mixed',
+      resultIdentityKey: 'lexicon-concept:custom-mixed',
+      itemId: 'custom-mixed',
+      kind: 'lexicon-concept' as const,
+      primarySurface: 'IL-6',
+      aliases: ['IŞIK', 'ISIL', 'İstanbul'],
+      language: 'mixed',
+      domainContext: 'Immunology',
+      definitionText: '',
+      lifecycleStatus: 'active' as const,
+      archived: false,
+      protectedForm: false,
+    };
+    const fallbackEn = retrieveHybridMatches({
+      query: 'il-6',
+      candidates: [customMixedCandidate],
+    });
+    expect(fallbackEn.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(fallbackEn.results[0]!.lexicalScore).toBe(1);
+
+    const fallbackTr = retrieveHybridMatches({
+      query: 'ışık',
+      candidates: [customMixedCandidate],
+    });
+    expect(fallbackTr.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(fallbackTr.results[0]!.lexicalScore).toBe(1);
+
+    // ASCII-only Turkish surface 'ISIL' on bare 'mixed' candidate matches 'ısıl' symmetrically
+    const fallbackAsciiTr = retrieveHybridMatches({
+      query: 'ısıl',
+      candidates: [customMixedCandidate],
+    });
+    expect(fallbackAsciiTr.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(fallbackAsciiTr.results[0]!.matchedSurface).toBe('ISIL');
+    expect(fallbackAsciiTr.results[0]!.lexicalScore).toBe(1);
+
+    // Turkish dotted/dotless mismatch still rejected on bare 'mixed' candidate
+    const fallbackWrongIst = retrieveHybridMatches({
+      query: 'ıstanbul',
+      candidates: [customMixedCandidate],
+    });
+    expect(fallbackWrongIst.results[0]?.exactMatchTier ?? 'none').not.toBe(
+      'case-insensitive-scientific',
+    );
+  });
+
+  it('preserves multi-language surface provenance sets, original matchedSurface, alias alignment, and embedding digest parity', async () => {
+    const nfdStored = 'I\u0307nsu\u0308lin';
+    const snap: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 10,
+      concepts: [
+        {
+          ...conceptFixture('c-dual-surface', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Physics'],
+        },
+        {
+          ...conceptFixture('c-nfd-surface', { createdAt: TS, updatedAt: TS }),
+          subjectFields: ['Endocrinology'],
+        },
+      ],
+      expressions: [
+        expressionFixture('e-dual-en', 'c-dual-surface', 'ISIL', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-dual-tr', 'c-dual-surface', 'ISIL', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-dual-alias-tr', 'c-dual-surface', 'IŞIK', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-dual-alias-en', 'c-dual-surface', 'IL-6', {
+          role: 'alternative',
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-nfd-tr', 'c-nfd-surface', nfdStored, {
+          language: { kind: 'language', tag: 'tr' },
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+    };
+
+    const candidates = buildRetrievalCandidatesFromLibrarySnapshot(snap);
+    const dualCand = candidates.find((c) => c.itemId === 'c-dual-surface')!;
+    expect(dualCand.language).toBe('mixed');
+    expect(dualCand.primarySurface).toBe('ISIL');
+    expect(dualCand.primarySurfaceLanguage).toBe('mixed');
+    expect(dualCand.primarySurfaceLanguages).toEqual(['en', 'tr']);
+    expect(dualCand.aliases).toEqual(['IŞIK', 'IL-6']);
+    expect(dualCand.aliasLanguages).toEqual(['tr', 'en']);
+    expect(dualCand.aliasLanguageSets).toEqual([['tr'], ['en']]);
+
+    // Same surface with ['en', 'tr'] provenance matches BOTH Turkish 'ısıl' and English 'isil'
+    const dualTrQuery = retrieveHybridMatches({ query: 'ısıl', candidates: [dualCand] });
+    expect(dualTrQuery.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(dualTrQuery.results[0]!.matchedSurface).toBe('ISIL');
+    expect(dualTrQuery.results[0]!.lexicalScore).toBe(1);
+
+    const dualEnQuery = retrieveHybridMatches({ query: 'isil', candidates: [dualCand] });
+    expect(dualEnQuery.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(dualEnQuery.results[0]!.matchedSurface).toBe('ISIL');
+    expect(dualEnQuery.results[0]!.lexicalScore).toBe(1);
+
+    // Original unmutated NFD matchedSurface is preserved when queried with NFC
+    const nfdCand = candidates.find((c) => c.itemId === 'c-nfd-surface')!;
+    const nfcAgainstNfd = retrieveHybridMatches({ query: 'İnsülin', candidates: [nfdCand] });
+    expect(nfcAgainstNfd.results[0]!.exactMatchTier).toBe('case-insensitive-scientific');
+    expect(nfcAgainstNfd.results[0]!.exactCaseMatched).toBe(false);
+    expect(nfcAgainstNfd.results[0]!.matchedSurface).toBe(nfdStored);
+    expect(nfcAgainstNfd.results[0]!.matchedSurface).not.toBe('İnsülin');
+
+    // Embedding digest parity: adding per-surface provenance fields must NOT alter v2 contentDigest
+    const strippedCandidates = candidates.map(
+      ({
+        primarySurfaceLanguage: _psl,
+        aliasLanguages: _al,
+        primarySurfaceLanguages: _psls,
+        aliasLanguageSets: _als,
+        ...rest
+      }) => rest,
+    );
+    const withProvenance = await buildStructuredEmbeddingInputsFromCandidates(candidates, {
+      sourceKind: 'browser-cache',
+      sourceGeneration: 1,
+    });
+    const withoutProvenance = await buildStructuredEmbeddingInputsFromCandidates(strippedCandidates, {
+      sourceKind: 'browser-cache',
+      sourceGeneration: 1,
+    });
+    expect(withProvenance.map((item) => item.contentDigest)).toEqual(
+      withoutProvenance.map((item) => item.contentDigest),
+    );
   });
 });

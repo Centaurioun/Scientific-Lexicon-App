@@ -111,6 +111,15 @@ export function turkishComparisonKey(input: string): string {
   return turkishSurfaceLowercase(input.normalize('NFC'));
 }
 
+/**
+ * Comparison-only NFC-first case folding for non-Turkish (`en`, `en-US`, `en-GB`, `shared`, `undetermined`)
+ * scientific surfaces: normalizes to NFC, maps `İ` (U+0130) to `i` without U+0307 expansion,
+ * and preserves ASCII `I` -> `i` (never turning English capital `I` into dotless `ı`).
+ */
+export function foldTurkishSafeCase(input: string): string {
+  return input.normalize('NFC').replace(/\u0130/g, 'i').toLowerCase();
+}
+
 export function parseTurkishDocument(
   text: string,
   format: TurkishDocumentFormat,
