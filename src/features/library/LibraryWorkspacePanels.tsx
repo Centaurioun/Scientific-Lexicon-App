@@ -8,7 +8,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { LibraryLanguageFilter, LookupMode } from '@/application/library';
 import type { TerminologyRetrievalReport } from '@/application/semantic-similarity';
 import { EXPRESSION_ROLES, type ExpressionRole, type LibrarySnapshot } from '@/domain/schema';
-import { countActiveAssertions } from './provenance-display';
+import { countProtectedActiveExpressions } from './provenance-display';
 
 export type LexiconPrimaryView = 'concepts' | 'expressions' | 'duplicates' | 'graph' | 'ai-review';
 
@@ -44,7 +44,7 @@ export function LibraryMetrics({ snapshot, duplicateClusterCount }: {
       </div>
       <div className="metric-chip">
         <span>{t('lexicon.b03.userConfirmed')}</span>
-        <strong data-testid="user-confirmed-count">{countActiveAssertions(snapshot.assertions)}</strong>
+        <strong data-testid="user-confirmed-count">{countProtectedActiveExpressions(snapshot)}</strong>
       </div>
       <div className="metric-chip">
         <span>{t('lexicon.b03.retainedSources')}</span>

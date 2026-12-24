@@ -11,7 +11,7 @@ import {
   type ConceptRelation,
   type Expression,
 } from '@/domain/schema';
-import { formatExternalProvenanceRef } from './provenance-display';
+import { formatProvenanceAttribution } from './provenance-display';
 
 export interface SelectedConceptDetails {
   readonly concept: Concept;
@@ -48,6 +48,14 @@ export function FocusedConceptInspectionBanner({
   const expressionIds = new Set(details.expressions.map(e => e.id));
   const sources = snapshot.provenance.filter(p => expressionIds.has(p.expressionId));
   const docsById = new Map(snapshot.documents.map(d => [d.id, d]));
+  const provenanceLabels = {
+    retainedSource: t('lexicon.retainedSource'),
+    externalAttribution: t('lexicon.externalAttribution'),
+    noRetainedSource: t('lexicon.noRetainedSource'),
+    row: t('lexicon.provenanceRow'),
+    packet: t('lexicon.provenancePacket'),
+    task: t('lexicon.provenanceTask'),
+  };
   return (
     <section
       className="panel stack-sm lexicon-concept-inspector"
@@ -108,11 +116,7 @@ export function FocusedConceptInspectionBanner({
       <div className="stack-xs">
         <h3>{t('lexicon.b03.sourceHistory')}</h3>
         {sources.length === 0 ? <p className="small muted">{t('lexicon.b03.noRecordedExpressionProvenance')}</p> : sources.map(prov => (
-          <p key={prov.id} className="small">{t(`provenance.${prov.kind}`)}{prov.source
-            ? ' · ' + t('lexicon.retainedSource') + ' ' + (docsById.get(prov.source.documentId)?.title ?? prov.source.documentId.slice(0, 8)) + ' [' + prov.source.start + ', ' + prov.source.end + ')'
-            : prov.externalRef
-              ? ' · ' + formatExternalProvenanceRef(prov.externalRef)
-              : ' · ' + t('lexicon.noRetainedSource')}</p>
+          <p key={prov.id} className="small">{t(`provenance.${prov.kind}`)} · {formatProvenanceAttribution(prov, docsById, provenanceLabels)}</p>
         ))}
         <p className="small muted">{details.relations.length} {t('lexicon.relationCountBody')}</p>
         <details><summary className="small">{t('lexicon.b03.recordDetails')}</summary><p className="small mono">{details.concept.id} · {t('lexicon.b03.revision')} {details.concept.revision}</p><p className="small muted">{t('lexicon.created')} {details.concept.createdAt} · {t('lexicon.updated')} {details.concept.updatedAt}</p></details>

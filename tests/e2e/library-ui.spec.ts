@@ -265,10 +265,10 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     await page.reload();
     await expect(page.getByTestId('user-confirmed-count')).toHaveText('0');
 
-    // 1. FocusedConceptInspectionBanner renders externalRef labels and retains No retained source for null/null
+    // 1. FocusedConceptInspectionBanner distinguishes External attribution from Retained source / No retained source
     await page.getByTestId('lexicon-concept-row').getByRole('button', { name: 'IL-6', exact: true }).click();
-    await expect(inspector).toContainText('synthetic-import.csv (CSV, row 4)');
-    await expect(inspector).toContainText('Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
+    await expect(inspector).toContainText('External attribution: synthetic-import.csv (CSV, row 4)');
+    await expect(inspector).toContainText('External attribution: Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
     await expect(inspector).toContainText('No retained source');
 
     // 2. ExpressionList concept-grouped view (Detailed view -> Concepts tab)
@@ -277,9 +277,9 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     const enrichedGroupedRow = page.getByTestId('expression-row').filter({ hasText: 'interlökin-6' });
     const manualGroupedRow = page.getByTestId('expression-row').filter({ hasText: 'IL-6' });
 
-    await expect(stagedGroupedRow).toContainText('synthetic-import.csv (CSV, row 4)');
+    await expect(stagedGroupedRow).toContainText('External attribution: synthetic-import.csv (CSV, row 4)');
     await expect(stagedGroupedRow).not.toContainText(/no retained source/i);
-    await expect(enrichedGroupedRow).toContainText('Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
+    await expect(enrichedGroupedRow).toContainText('External attribution: Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
     await expect(enrichedGroupedRow).not.toContainText(/no retained source/i);
     await expect(manualGroupedRow).toContainText('No retained source');
 
@@ -289,10 +289,20 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     const enrichedFlatRow = page.getByTestId('expression-row').filter({ hasText: 'interlökin-6' });
     const manualFlatRow = page.getByTestId('expression-row').filter({ hasText: 'IL-6' });
 
-    await expect(stagedFlatRow).toContainText('synthetic-import.csv (CSV, row 4)');
+    await expect(stagedFlatRow).toContainText('External attribution: synthetic-import.csv (CSV, row 4)');
     await expect(stagedFlatRow).not.toContainText(/no retained source/i);
-    await expect(enrichedFlatRow).toContainText('Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
+    await expect(enrichedFlatRow).toContainText('External attribution: Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
     await expect(enrichedFlatRow).not.toContainText(/no retained source/i);
     await expect(manualFlatRow).toContainText('No retained source');
+
+    // 4. Verify Turkish locale renders localized provenance labels
+    await page.evaluate(() => {
+      window.localStorage.setItem('termforge.ui-locale.v1', 'tr');
+    });
+    await page.reload();
+    await page.getByTestId('lexicon-concept-row').getByRole('button', { name: 'IL-6', exact: true }).click();
+    await expect(inspector).toContainText('Dış kaynak atfı: synthetic-import.csv (CSV, satır 4)');
+    await expect(inspector).toContainText('Dış kaynak atfı: Enrichment batch A (paket pkt-abcd, görev tsk-efgh)');
+    await expect(inspector).toContainText('Saklanan kaynak yok');
   });
 });
