@@ -635,3 +635,94 @@ describe('WP06 Q4 — Paired EN/TR translation consistency QA', () => {
     expect(engineAmbRes.findings[0]?.observedSurface).toBe('1,000 ↔ 1,000');
   });
 });
+
+describe('Strict en tag matching baseline characterization (en-GB / en-US)', () => {
+  it('emits bilingual-cannot-assess for en-GB target expressions and skips target-only checks when sourceLanguage is en', async () => {
+    const regionalSnapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 1,
+      concepts: [{ id: 'c-hb', revision: 0, createdAt: TS, updatedAt: TS }],
+      expressions: [
+        {
+          id: 'e-hb-gb',
+          conceptId: 'c-hb',
+          revision: 0,
+          text: 'haemoglobin',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-hb-tr',
+          conceptId: 'c-hb',
+          revision: 0,
+          text: 'hemoglobin',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    // TR -> EN: en-GB target expression is ignored by strict tag === 'en', yielding bilingual-cannot-assess
+    const trToEn = await runBilingualConsistencyQaCheck({
+      snapshot: regionalSnapshot,
+      format: 'txt',
+      sourceLanguage: 'tr',
+      targetLanguage: 'en',
+      segments: [
+        {
+          id: 'seg-tr-en',
+          section: 'results',
+          sourceText: 'Kanda hemoglobin düzeyi ölçüldü.',
+          targetText: 'Blood levels were measured.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 500,
+    });
+    expect(
+      trToEn.findings.some(
+        (f) => f.kind === 'bilingual-cannot-assess' && f.conceptIds.includes('c-hb'),
+      ),
+    ).toBe(true);
+    expect(
+      trToEn.findings.some(
+        (f) => f.kind === 'bilingual-missing-target-term' && f.conceptIds.includes('c-hb'),
+      ),
+    ).toBe(false);
+
+    // EN -> TR: target-only check skips concept because getExpressionsForLanguage('en') returns empty for en-GB
+    const enToTr = await runBilingualConsistencyQaCheck({
+      snapshot: regionalSnapshot,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments: [
+        {
+          id: 'seg-en-tr',
+          section: 'results',
+          sourceText: 'Blood levels were measured.',
+          targetText: 'Kanda hemoglobin düzeyi ölçüldü.',
+        },
+      ],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 500,
+    });
+    expect(
+      enToTr.findings.some(
+        (f) => f.kind === 'bilingual-target-only-term' && f.conceptIds.includes('c-hb'),
+      ),
+    ).toBe(false);
+  });
+});
