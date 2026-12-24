@@ -7,6 +7,8 @@ import type {
   LocalDiskInstallSourceKind,
   LocalHostAssetFetchResult,
   LocalHostBridgeStatus,
+  LocalHostManagedInstallProgress,
+  LocalHostProgressStreamOptions,
 } from './local-model-types';
 
 export type LocalBridgeFetchFn = (
@@ -25,6 +27,70 @@ function isValidDiskSourceKind(value: unknown): value is LocalDiskInstallSourceK
     value === 'portable-home-local-dir' ||
     value === 'managed-local-dir'
   );
+}
+
+const VALID_MANAGED_INSTALL_STATUSES = new Set<
+  LocalHostManagedInstallProgress['status']
+>([
+  'idle',
+  'downloading',
+  'validating',
+  'installed',
+  'repair-required',
+  'cancelled',
+  'error',
+]);
+
+function parseManagedInstallProgress(
+  raw: unknown,
+): LocalHostManagedInstallProgress | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const obj = raw as Record<string, unknown>;
+  const rawStatus = obj.status;
+  const status: LocalHostManagedInstallProgress['status'] =
+    typeof rawStatus === 'string' &&
+    VALID_MANAGED_INSTALL_STATUSES.has(
+      rawStatus as LocalHostManagedInstallProgress['status'],
+    )
+      ? (rawStatus as LocalHostManagedInstallProgress['status'])
+      : 'idle';
+
+  return {
+    status,
+    currentFilePath:
+      typeof obj.currentFilePath === 'string' ? obj.currentFilePath : null,
+    downloadedBytes: Number(obj.downloadedBytes ?? 0),
+    verifiedBytes: Number(obj.verifiedBytes ?? 0),
+    verifiedFiles: Array.isArray(obj.verifiedFiles)
+      ? obj.verifiedFiles.map(String)
+      : [],
+    missingOrInvalidFiles: Array.isArray(obj.missingOrInvalidFiles)
+      ? obj.missingOrInvalidFiles.map(String)
+      : [],
+    errorCode: typeof obj.errorCode === 'string' ? obj.errorCode : null,
+    errorMessage:
+      typeof obj.errorMessage === 'string' ? obj.errorMessage : null,
+  };
+}
+
+function parseSseDataFrame(
+  rawFrame: string,
+): LocalHostManagedInstallProgress | null {
+  const dataLines: string[] = [];
+  for (const line of rawFrame.split('\n')) {
+    if (!line || line.startsWith(':')) continue;
+    if (line.startsWith('data:')) {
+      const value = line.slice(5);
+      dataLines.push(value.startsWith(' ') ? value.slice(1) : value);
+    }
+  }
+  if (dataLines.length === 0) return null;
+  try {
+    const parsed = JSON.parse(dataLines.join('\n')) as unknown;
+    return parseManagedInstallProgress(parsed);
+  } catch {
+    return null;
+  }
 }
 
 function parseHostStatusPayload(raw: unknown): LocalHostBridgeStatus | null {
@@ -88,38 +154,7 @@ function parseHostStatusPayload(raw: unknown): LocalHostBridgeStatus | null {
       }
     : null;
 
-  const rawManagedInstall =
-    obj.managedInstall && typeof obj.managedInstall === 'object'
-      ? (obj.managedInstall as Record<string, unknown>)
-      : null;
-
-  const managedInstall = rawManagedInstall
-    ? {
-        status: (rawManagedInstall.status ?? 'idle') as NonNullable<
-          LocalHostBridgeStatus['managedInstall']
-        >['status'],
-        currentFilePath:
-          typeof rawManagedInstall.currentFilePath === 'string'
-            ? rawManagedInstall.currentFilePath
-            : null,
-        downloadedBytes: Number(rawManagedInstall.downloadedBytes ?? 0),
-        verifiedBytes: Number(rawManagedInstall.verifiedBytes ?? 0),
-        verifiedFiles: Array.isArray(rawManagedInstall.verifiedFiles)
-          ? rawManagedInstall.verifiedFiles.map(String)
-          : [],
-        missingOrInvalidFiles: Array.isArray(rawManagedInstall.missingOrInvalidFiles)
-          ? rawManagedInstall.missingOrInvalidFiles.map(String)
-          : [],
-        errorCode:
-          typeof rawManagedInstall.errorCode === 'string'
-            ? rawManagedInstall.errorCode
-            : null,
-        errorMessage:
-          typeof rawManagedInstall.errorMessage === 'string'
-            ? rawManagedInstall.errorMessage
-            : null,
-      }
-    : null;
+  const managedInstall = parseManagedInstallProgress(obj.managedInstall);
 
   return {
     loopbackHostEnabled: true,
@@ -264,6 +299,123 @@ export function createFetchLocalHostBridge(options?: {
       } catch {
         return null;
       }
+    },
+
+    subscribeManagedProgress(
+      streamOptions: LocalHostProgressStreamOptions,
+    ): () => void {
+      if (!isLoopback()) {
+        return () => {};
+      }
+
+      const controller = new AbortController();
+      const externalSignal = streamOptions.signal;
+      const onExternalAbort = () => {
+        controller.abort(externalSignal?.reason ?? 'ABORTED');
+      };
+
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort(externalSignal.reason ?? 'ABORTED');
+          return () => {};
+        }
+        externalSignal.addEventListener('abort', onExternalAbort, {
+          once: true,
+        });
+      }
+
+      const cleanupExternalSignal = () => {
+        externalSignal?.removeEventListener('abort', onExternalAbort);
+      };
+
+      void (async () => {
+        let reportedError = false;
+        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+        try {
+          const res = await getFetch()('/api/local-model/progress', {
+            method: 'GET',
+            credentials: 'same-origin',
+            redirect: 'error',
+            cache: 'no-store',
+            signal: controller.signal,
+            headers: {
+              accept: 'text/event-stream',
+              [LOCAL_MODEL_CUSTOM_HEADER]: LOCAL_MODEL_CUSTOM_HEADER_VALUE,
+            },
+          });
+
+          if (!res.ok) {
+            throw new Error(
+              `Local model progress stream rejected (HTTP ${res.status}).`,
+            );
+          }
+
+          if (!res.body || typeof res.body.getReader !== 'function') {
+            throw new Error(
+              'Local model progress stream response does not expose a readable stream.',
+            );
+          }
+
+          reader = res.body.getReader();
+          const decoder = new TextDecoder('utf-8');
+          let buffer = '';
+
+          const flushFrames = (finalFlush: boolean) => {
+            const normalized = buffer.replace(/\r\n/g, '\n');
+            const parts = normalized.split('\n\n');
+            buffer = finalFlush ? '' : (parts.pop() ?? '');
+            for (const frame of parts) {
+              if (controller.signal.aborted) return;
+              const progress = parseSseDataFrame(frame);
+              if (progress) {
+                streamOptions.onProgress(progress);
+              }
+            }
+          };
+
+          while (!controller.signal.aborted) {
+            const { done, value } = await reader.read();
+            if (done) {
+              buffer += decoder.decode();
+              flushFrames(true);
+              break;
+            }
+            if (!value || value.byteLength === 0) continue;
+            buffer += decoder.decode(value, { stream: true });
+            flushFrames(false);
+          }
+        } catch (err) {
+          if (!controller.signal.aborted) {
+            reportedError = true;
+            streamOptions.onError?.(
+              err instanceof Error
+                ? err
+                : new Error('Local model progress stream disconnected.'),
+            );
+          }
+        } finally {
+          if (reader) {
+            try {
+              if (controller.signal.aborted) {
+                await reader.cancel('UNSUBSCRIBED').catch(() => {});
+              }
+            } finally {
+              reader.releaseLock();
+            }
+          }
+          cleanupExternalSignal();
+          if (!controller.signal.aborted && !reportedError) {
+            streamOptions.onClose?.();
+          }
+        }
+      })();
+
+      return () => {
+        if (!controller.signal.aborted) {
+          controller.abort('UNSUBSCRIBED');
+        }
+        cleanupExternalSignal();
+      };
     },
   };
 }

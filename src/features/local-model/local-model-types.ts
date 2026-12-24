@@ -88,6 +88,13 @@ export type LocalHostAssetFetchResult =
       readonly errorMessage: string;
     };
 
+export interface LocalHostProgressStreamOptions {
+  readonly signal?: AbortSignal;
+  readonly onProgress: (progress: LocalHostManagedInstallProgress) => void;
+  readonly onError?: (error: Error) => void;
+  readonly onClose?: () => void;
+}
+
 /**
  * Restricted client bridge communicating ONLY with same-origin 127.0.0.1
  * local-model API routes when explicitly launched in loopback mode.
@@ -106,6 +113,9 @@ export interface LocalDirectorySourceBridge {
     action: 'install' | 'repair' | 'cancel' | 'clear',
     options?: { readonly confirmClear?: boolean; readonly signal?: AbortSignal },
   ): Promise<LocalHostBridgeStatus | null>;
+  subscribeManagedProgress?(
+    options: LocalHostProgressStreamOptions,
+  ): () => void;
 }
 
 export interface LocalModelInstallState {
