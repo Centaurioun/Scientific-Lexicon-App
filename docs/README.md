@@ -9,6 +9,7 @@
 - [Master Design owner approval record](decisions/MASTER-DESIGN-APPROVAL.md), [S1 plan index](superpowers/plans/README.md), and [S1 writing-plan review](evaluation/S1-WRITING-PLANS-REVIEW.md) provide planning provenance. The current WP01 authorization clarification supersedes their historical “pending approval” statements for this bounded work package.
 - [Historical G2 blocked review](qualification/G2-qualification-historical-blocked.md) — preserved as history; superseded by the current G2 acceptance.
 - [S0 independent verification](qualification/S0-VERIFICATION.md) and [controlled S0 npm lock](qualification/S0-package-lock.json) — evidence/reference only; the S0 probe implementation is not part of this application.
+- [Historical Baseline: Bilingual Retrieval & Lookup Case Folding](decisions/BILINGUAL-RETRIEVAL-CASE-FOLDING-TRADEOFF.md) — preserved baseline evidence for `'mixed'` locale folding and `İ`/NFD lookup defects (deferral not approved; superseded pending qualified owner decision on PR `#55` / `#57`).
 
 ## Approved requirements
 
