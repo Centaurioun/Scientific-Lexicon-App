@@ -196,6 +196,12 @@ describe('D9: Improved terminology lookup modes and homonym navigation', () => {
       'e-ins-undet',
     ]);
 
+    // Raw modes ('exact', 'prefix', 'substring') remain raw UTF-16 (no NFC normalization),
+    // whereas 'case-insensitive-view' applies NFC normalization before case folding.
+    expect(lookupExpressions(snapshot, { query: nfdQuery, mode: 'exact' })).toEqual([]);
+    expect(lookupExpressions(snapshot, { query: 'I\u0307ns', mode: 'prefix' })).toEqual([]);
+    expect(lookupExpressions(snapshot, { query: 'su\u0308lin', mode: 'substring' })).toEqual([]);
+
     // Stored canonical strings remain untouched
     expect(snapshot.expressions.find((e) => e.id === 'e-ins-shared')?.text).toBe('İnsülin');
     expect(snapshot.expressions.find((e) => e.id === 'e-ins-lower-tr')?.text).toBe('insülin');

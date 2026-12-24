@@ -1342,5 +1342,17 @@ describe('FC-B06A Unified local embedding contract and hybrid retrieval', () => 
     // Exact-case scientific priority remains strictly preserved
     expect(evaluateExactMatchTier('p53', ['P53'], 'mixed').tier).toBe('case-insensitive-scientific');
     expect(evaluateExactMatchTier('CD4+', ['CD4++'], 'mixed').tier).toBe('exact-prefix');
+
+    // Documented NFC tier boundary: raw tiers compare UTF-16 code units directly, while
+    // folded tiers normalize to NFC first.
+    expect(evaluateExactMatchTier('I\u0307nsülin', ['İnsülin'], 'mixed').tier).toBe(
+      'case-insensitive-scientific',
+    );
+    expect(evaluateExactMatchTier('I\u0307ns', ['İnsülin'], 'mixed').tier).toBe(
+      'case-insensitive-substring',
+    );
+    expect(evaluateExactMatchTier('nsu\u0308', ['İnsülin'], 'mixed').tier).toBe(
+      'case-insensitive-substring',
+    );
   });
 });

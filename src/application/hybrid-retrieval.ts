@@ -861,8 +861,19 @@ export interface ExactMatchEvaluation {
 
 /**
  * Evaluates scientific exact-match hierarchy strictly preserving case/symbols:
- * `p53` vs `P53` -> `'case-insensitive-scientific'` (never `'exact-case-unicode'`)
- * `CD4+` vs `CD4++` -> `'exact-prefix'` (never `'exact-case-unicode'`)
+ * - `p53` vs `P53` -> `'case-insensitive-scientific'` (never `'exact-case-unicode'`)
+ * - `CD4+` vs `CD4++` -> `'exact-prefix'` (never `'exact-case-unicode'`)
+ *
+ * Tier normalization boundary:
+ * - Raw UTF-16 tiers (`'exact-case-unicode'` priority 5, `'exact-prefix'` priority 3,
+ *   `'exact-substring'` priority 2) compare raw `candidate` and `trimmedQuery` without
+ *   NFC normalization so canonical code-unit identity remains strict.
+ * - Folded tiers (`'case-insensitive-scientific'` priority 4,
+ *   `'case-insensitive-substring'` priority 1) apply `.normalize('NFC')` before case
+ *   folding. Consequently, an NFD query against an NFC surface (e.g. `I\u0307nsülin`
+ *   vs `İnsülin`) resolves to `'case-insensitive-scientific'` (not `'exact-case-unicode'`),
+ *   and an NFD prefix/substring (e.g. `I\u0307ns` vs `İnsülin`) resolves to
+ *   `'case-insensitive-substring'` (not `'exact-prefix'`/`'exact-substring'`).
  */
 export function evaluateExactMatchTier(
   query: string,

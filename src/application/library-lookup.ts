@@ -54,6 +54,16 @@ function foldEnglishCaseSafe(input: string): string {
   return input.normalize('NFC').replace(/İ/g, 'i').toLowerCase();
 }
 
+/**
+ * Matches an expression against a lookup query under the selected mode.
+ *
+ * Mode normalization boundary:
+ * - `'exact'`, `'prefix'`, and `'substring'` compare raw UTF-16 code units on
+ *   `expr.text` and `query` without NFC normalization or case folding.
+ * - `'case-insensitive-view'` applies `.normalize('NFC')` before language-aware
+ *   case folding (`turkishComparisonKey` for `'tr'`; Turkish-safe `İ -> i` English
+ *   folding for `'en'`, `'shared'`, and `'undetermined'`).
+ */
 function matchesQueryByMode(expr: Expression, query: string, mode: LookupMode): boolean {
   if (query.length === 0) return true;
   switch (mode) {
