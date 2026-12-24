@@ -300,13 +300,18 @@ export function TurkishResultsSection({
 
           <div className="table-wrap">
             <table className="data-table">
+              <caption className="sr-only">
+                {locale === 'tr'
+                  ? 'Tüm Türkçe analiz geçişleri'
+                  : 'All Turkish analysis occurrences'}
+              </caption>
               <thead>
                 <tr>
-                  <th>{locale === 'tr' ? 'Yüzey' : 'Surface'}</th>
-                  <th>{locale === 'tr' ? 'Katman' : 'Layer'}</th>
-                  <th>{locale === 'tr' ? 'UTF-16 Aralık' : 'Span'}</th>
-                  <th>{locale === 'tr' ? 'Sıklık' : 'Freq'}</th>
-                  <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Yüzey' : 'Surface'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Katman' : 'Layer'}</th>
+                  <th scope="col">{locale === 'tr' ? 'UTF-16 Aralık' : 'Span'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Sıklık' : 'Freq'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -355,13 +360,18 @@ export function TurkishResultsSection({
         <div className="panel">
           <div className="table-wrap">
             <table className="data-table">
+              <caption className="sr-only">
+                {locale === 'tr'
+                  ? 'Tam terim sözlüğü eşleşmeleri'
+                  : 'Exact lexicon matches'}
+              </caption>
               <thead>
                 <tr>
-                  <th>{locale === 'tr' ? 'Yüzey' : 'Surface'}</th>
-                  <th>{locale === 'tr' ? 'Kavram(lar)' : 'Concept(s)'}</th>
-                  <th>{locale === 'tr' ? 'Diller' : 'Languages'}</th>
-                  <th>UTF-16</th>
-                  <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Yüzey' : 'Surface'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Kavram(lar)' : 'Concept(s)'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Diller' : 'Languages'}</th>
+                  <th scope="col">UTF-16</th>
+                  <th scope="col">{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -386,16 +396,21 @@ export function TurkishResultsSection({
         <div className="panel">
           <div className="table-wrap">
             <table className="data-table">
+              <caption className="sr-only">
+                {locale === 'tr'
+                  ? 'Türkçe biçimbilim kök ve ek analizleri'
+                  : 'Turkish morphology base and suffix analyses'}
+              </caption>
               <thead>
                 <tr>
-                  <th>{locale === 'tr' ? 'Gözlenen Yüzey' : 'Observed Surface'}</th>
-                  <th>
+                  <th scope="col">{locale === 'tr' ? 'Gözlenen Yüzey' : 'Observed Surface'}</th>
+                  <th scope="col">
                     {locale === 'tr'
                       ? 'Aday Kök & Ek Zinciri'
                       : 'Candidate Base & Suffix Chain'}
                   </th>
-                  <th>{locale === 'tr' ? 'Uyum Kuralı' : 'Harmony Rule'}</th>
-                  <th>{locale === 'tr' ? 'Çakışma' : 'Overlap'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Uyum Kuralı' : 'Harmony Rule'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Çakışma' : 'Overlap'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -431,13 +446,18 @@ export function TurkishResultsSection({
         <div className="panel">
           <div className="table-wrap">
             <table className="data-table">
+              <caption className="sr-only">
+                {locale === 'tr'
+                  ? 'Bilinmeyen Türkçe terim adayları'
+                  : 'Unknown Turkish term candidates'}
+              </caption>
               <thead>
                 <tr>
-                  <th>{locale === 'tr' ? 'Aday Yüzey' : 'Candidate Surface'}</th>
-                  <th>{locale === 'tr' ? 'Belirteç' : 'Tokens'}</th>
-                  <th>{locale === 'tr' ? 'Sıklık' : 'Freq'}</th>
-                  <th>{locale === 'tr' ? 'Sembol İçeriği' : 'Symbol Token'}</th>
-                  <th>{locale === 'tr' ? 'Açıklama' : 'Rationale'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Aday Yüzey' : 'Candidate Surface'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Belirteç' : 'Tokens'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Sıklık' : 'Freq'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Sembol İçeriği' : 'Symbol Token'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Açıklama' : 'Rationale'}</th>
                 </tr>
               </thead>
               <tbody>
@@ -514,12 +534,17 @@ export function TurkishResultsSection({
           <h3>{locale === 'tr' ? 'Aşama Kapsamı' : 'Stage Coverage'}</h3>
           <div className="table-wrap">
             <table className="data-table">
+              <caption className="sr-only">
+                {locale === 'tr'
+                  ? 'Türkçe analiz aşama kapsamı'
+                  : 'Turkish analysis stage coverage'}
+              </caption>
               <thead>
                 <tr>
-                  <th>{locale === 'tr' ? 'Aşama' : 'Stage'}</th>
-                  <th>{locale === 'tr' ? 'Durum' : 'Status'}</th>
-                  <th>{locale === 'tr' ? 'Öğe' : 'Items'}</th>
-                  <th>{locale === 'tr' ? 'Özet' : 'Summary'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Aşama' : 'Stage'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Durum' : 'Status'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Öğe' : 'Items'}</th>
+                  <th scope="col">{locale === 'tr' ? 'Özet' : 'Summary'}</th>
                 </tr>
               </thead>
               <tbody>
