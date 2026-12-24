@@ -68,14 +68,15 @@ export function ExpressionList({
     return (
       <div className="table-wrap">
         <table className="data-table">
+          <caption className="sr-only">{t('table.caption.lexiconExpressions')}</caption>
           <thead>
             <tr>
-              <th>{t('expressionList.expression')}</th>
-              <th>{t('expressionList.language')}</th>
-              <th>{t('expressionList.role')}</th>
-              <th>{t('expressionList.concept')}</th>
-              <th>{t('expressionList.status')}</th>
-              <th>{t('expressionList.actions')}</th>
+              <th scope="col">{t('expressionList.expression')}</th>
+              <th scope="col">{t('expressionList.language')}</th>
+              <th scope="col">{t('expressionList.role')}</th>
+              <th scope="col">{t('expressionList.concept')}</th>
+              <th scope="col">{t('expressionList.status')}</th>
+              <th scope="col">{t('expressionList.actions')}</th>
             </tr>
           </thead>
           <tbody>
@@ -276,13 +277,14 @@ export function ExpressionList({
 
             <div className="table-wrap">
               <table className="data-table">
+                <caption className="sr-only">{t('table.caption.conceptExpressions')}</caption>
                 <thead>
                   <tr>
-                    <th>{t('expressionList.form')}</th>
-                    <th>{t('expressionList.language')}</th>
-                    <th>{t('expressionList.role')}</th>
-                    <th>{t('expressionList.verification')}</th>
-                    <th>{t('expressionList.actions')}</th>
+                    <th scope="col">{t('expressionList.form')}</th>
+                    <th scope="col">{t('expressionList.language')}</th>
+                    <th scope="col">{t('expressionList.role')}</th>
+                    <th scope="col">{t('expressionList.verification')}</th>
+                    <th scope="col">{t('expressionList.actions')}</th>
                   </tr>
                 </thead>
                 <tbody>

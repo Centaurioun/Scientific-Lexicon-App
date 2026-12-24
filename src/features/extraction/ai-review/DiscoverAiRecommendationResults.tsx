@@ -107,13 +107,14 @@ export function DiscoverAiRecommendationResults({
             border: '1px solid var(--d-border)',
           }}
         >
+          <caption className="sr-only">{t('table.caption.aiReviewRecommendations')}</caption>
           <thead>
             <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.approve')}</th>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.candidate')}</th>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.recommend')}</th>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.target')}</th>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.grounding')}</th>
+              <th scope="col" style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.approve')}</th>
+              <th scope="col" style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.candidate')}</th>
+              <th scope="col" style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.recommend')}</th>
+              <th scope="col" style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.target')}</th>
+              <th scope="col" style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.grounding')}</th>
             </tr>
           </thead>
           <tbody>

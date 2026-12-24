@@ -51,14 +51,15 @@ export function EnrichmentComparisonView({
 
       <div className="table-wrap">
         <table className="data-table">
+          <caption className="sr-only">{t('table.caption.enrichmentComparison')}</caption>
           <thead>
             <tr>
-              <th>{t('review.selectProposal')}</th>
-              <th>{t('review.targetConcept')}</th>
-              <th>{t('review.proposedExpression')}</th>
-              <th>{t('review.slotVotes')}</th>
-              <th>{t('review.evidenceValidity')}</th>
-              <th>{t('review.claimedDetails')}</th>
+              <th scope="col">{t('review.selectProposal')}</th>
+              <th scope="col">{t('review.targetConcept')}</th>
+              <th scope="col">{t('review.proposedExpression')}</th>
+              <th scope="col">{t('review.slotVotes')}</th>
+              <th scope="col">{t('review.evidenceValidity')}</th>
+              <th scope="col">{t('review.claimedDetails')}</th>
             </tr>
           </thead>
           <tbody>

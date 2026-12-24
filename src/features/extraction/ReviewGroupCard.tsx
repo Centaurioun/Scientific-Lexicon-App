@@ -265,12 +265,13 @@ export function ReviewSubgroupTable({
 
       <div className="table-wrap" style={{ overflowX: 'auto' }}>
         <table className="data-table" style={{ tableLayout: 'auto', width: '100%' }}>
+          <caption className="sr-only">{t('table.caption.reviewGroupOccurrences')}</caption>
           <thead>
             <tr>
-              <th style={{ width: '34%' }}>{t('groups.span')}</th>
-              <th style={{ width: '18%' }}>{t('groups.state')}</th>
-              <th style={{ width: '22%' }}>{t('groups.links')}</th>
-              <th style={{ width: '26%' }}>{t('groups.actions')}</th>
+              <th scope="col" style={{ width: '34%' }}>{t('groups.span')}</th>
+              <th scope="col" style={{ width: '18%' }}>{t('groups.state')}</th>
+              <th scope="col" style={{ width: '22%' }}>{t('groups.links')}</th>
+              <th scope="col" style={{ width: '26%' }}>{t('groups.actions')}</th>
             </tr>
           </thead>
           <tbody>{occSlice.items.map(renderOccurrenceRow)}</tbody>

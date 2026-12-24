@@ -939,12 +939,13 @@ export function CandidateTable({
       />
       <div className="table-wrap">
         <table className="data-table">
+          <caption className="sr-only">{t('table.caption.candidateOccurrences')}</caption>
           <thead>
             <tr>
-              <th>{t('candidates.surface')}</th>
-              <th>{t('candidates.state')}</th>
-              <th>{t('candidates.links')}</th>
-              <th>{t('candidates.actions')}</th>
+              <th scope="col">{t('candidates.surface')}</th>
+              <th scope="col">{t('candidates.state')}</th>
+              <th scope="col">{t('candidates.links')}</th>
+              <th scope="col">{t('candidates.actions')}</th>
             </tr>
           </thead>
           <tbody>{flatSlice.items.map(renderOccurrenceRow)}</tbody>
