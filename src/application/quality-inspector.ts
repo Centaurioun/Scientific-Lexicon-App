@@ -1,6 +1,9 @@
 import {
   compareCodeUnits,
   parseLibrarySnapshot,
+  type AssertionStatus,
+  type ConceptLifecycleStatus,
+  type ExpressionLifecycleStatus,
   type ExpressionRole,
   type LibrarySnapshot,
 } from '@/domain/schema';
@@ -35,6 +38,8 @@ export interface ExactSameConceptDuplicateItem {
   language: QualityLanguageCategory;
   role: ExpressionRole;
   expressionIds: string[];
+  lifecycleStatus: ConceptLifecycleStatus;
+  expressionLifecycleStatuses: Record<string, ExpressionLifecycleStatus>;
 }
 
 export interface HomonymGroupItem {
@@ -42,10 +47,14 @@ export interface HomonymGroupItem {
   conceptIds: string[];
   expressionCount: number;
   isError: false;
+  lifecycleStatus: ConceptLifecycleStatus;
+  conceptLifecycleStatuses: Record<string, ConceptLifecycleStatus>;
+  expressionLifecycleStatuses: ExpressionLifecycleStatus[];
 }
 
 export interface ConceptCoverageItem {
   conceptId: string;
+  lifecycleStatus: ConceptLifecycleStatus;
   expressionCount: number;
   enCount: number;
   trCount: number;
@@ -61,6 +70,7 @@ export interface ExpressionAdvisoryItem {
   text: string;
   language: QualityLanguageCategory;
   role: ExpressionRole;
+  lifecycleStatus: ExpressionLifecycleStatus;
   flags: ExpressionAdvisoryFlag[];
 }
 
@@ -71,6 +81,8 @@ export interface ProtectedExpressionItem {
   assertionId: string;
   actor: string;
   assertedAt: string;
+  lifecycleStatus: ExpressionLifecycleStatus;
+  assertionStatus: AssertionStatus;
 }
 
 export interface ReferentialIntegrityStatus {
@@ -139,8 +151,10 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
   }
 
   // 1. Group expressions by conceptId and index exact duplicates / homonyms
+  const conceptById = new Map<string, LibrarySnapshot['concepts'][number]>();
   const expressionsByConcept = new Map<string, LibrarySnapshot['expressions']>();
   for (const concept of snapshot.concepts) {
+    conceptById.set(concept.id, concept);
     expressionsByConcept.set(concept.id, []);
   }
 
@@ -157,7 +171,11 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
 
   const surfaceToConcepts = new Map<
     string,
-    { conceptIds: Set<string>; expressionCount: number }
+    {
+      conceptIds: Set<string>;
+      expressionCount: number;
+      expressionLifecycleStatuses: Set<ExpressionLifecycleStatus>;
+    }
   >();
 
   const expressionById = new Map<string, LibrarySnapshot['expressions'][number]>();
@@ -189,10 +207,12 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     if (existingSurface) {
       existingSurface.conceptIds.add(expr.conceptId);
       existingSurface.expressionCount += 1;
+      existingSurface.expressionLifecycleStatuses.add(expr.lifecycleStatus);
     } else {
       surfaceToConcepts.set(expr.text, {
         conceptIds: new Set([expr.conceptId]),
         expressionCount: 1,
+        expressionLifecycleStatuses: new Set([expr.lifecycleStatus]),
       });
     }
 
@@ -221,6 +241,7 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
         text: expr.text,
         language: langKey,
         role: expr.role,
+        lifecycleStatus: expr.lifecycleStatus,
         flags: advFlags,
       });
     }
@@ -229,12 +250,19 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
   const exactSameConceptDuplicates: ExactSameConceptDuplicateItem[] = [];
   for (const entry of sameConceptTupleMap.values()) {
     if (entry.expressionIds.length > 1) {
+      const sortedExpressionIds = [...entry.expressionIds].sort(compareCodeUnits);
+      const expressionLifecycleStatuses: Record<string, ExpressionLifecycleStatus> = {};
+      for (const id of sortedExpressionIds) {
+        expressionLifecycleStatuses[id] = expressionById.get(id)?.lifecycleStatus ?? 'active';
+      }
       exactSameConceptDuplicates.push({
         conceptId: entry.conceptId,
         text: entry.text,
         language: entry.language,
         role: entry.role,
-        expressionIds: [...entry.expressionIds].sort(compareCodeUnits),
+        expressionIds: sortedExpressionIds,
+        lifecycleStatus: conceptById.get(entry.conceptId)?.lifecycleStatus ?? 'active',
+        expressionLifecycleStatuses,
       });
     }
   }
@@ -249,11 +277,29 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
   const homonymGroups: HomonymGroupItem[] = [];
   for (const [surface, group] of surfaceToConcepts.entries()) {
     if (group.conceptIds.size > 1) {
+      const sortedConceptIds = [...group.conceptIds].sort(compareCodeUnits);
+      const conceptLifecycleStatuses: Record<string, ConceptLifecycleStatus> = {};
+      let hasActiveConcept = false;
+      for (const cid of sortedConceptIds) {
+        const status = conceptById.get(cid)?.lifecycleStatus ?? 'active';
+        conceptLifecycleStatuses[cid] = status;
+        if (status === 'active') {
+          hasActiveConcept = true;
+        }
+      }
+      const lifecycleStatus: ConceptLifecycleStatus = hasActiveConcept
+        ? 'active'
+        : conceptLifecycleStatuses[sortedConceptIds[0]] ?? 'archived';
       homonymGroups.push({
         surface,
-        conceptIds: [...group.conceptIds].sort(compareCodeUnits),
+        conceptIds: sortedConceptIds,
         expressionCount: group.expressionCount,
         isError: false,
+        lifecycleStatus,
+        conceptLifecycleStatuses,
+        expressionLifecycleStatuses: [...group.expressionLifecycleStatuses].sort(
+          compareCodeUnits
+        ) as ExpressionLifecycleStatus[],
       });
     }
   }
@@ -300,6 +346,7 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
     if (flags.length > 0) {
       conceptCoverageItems.push({
         conceptId: concept.id,
+        lifecycleStatus: concept.lifecycleStatus,
         expressionCount: exprs.length,
         enCount,
         trCount,
@@ -326,6 +373,8 @@ export function inspectLibraryQuality(rawSnapshot: unknown): LibraryQualityRepor
           assertionId: assertion.id,
           actor: assertion.actor,
           assertedAt: assertion.assertedAt,
+          lifecycleStatus: expr.lifecycleStatus,
+          assertionStatus: assertion.status,
         });
       }
     }

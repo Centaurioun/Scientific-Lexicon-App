@@ -155,4 +155,159 @@ describe('WP03 E7: Read-only quality and maintenance inspector', () => {
     expect(page1.totalPages).toBe(50);
     expect(page1.currentPage).toBe(1);
   });
+
+  it('propagates lifecycleStatus on every report item and assertionStatus on protected items without altering existing default counts', () => {
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 12,
+      concepts: [
+        conceptFixture('c-active', { revision: 2, createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-archived', {
+          revision: 1,
+          lifecycleStatus: 'archived',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        conceptFixture('c-merged', {
+          revision: 1,
+          lifecycleStatus: 'merged',
+          mergedIntoConceptId: 'c-active',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      expressions: [
+        // Active concept with an active expression + deprecated exact duplicate + active/revoked assertions
+        expressionFixture('e-active-1', 'c-active', 'PD', {
+          revision: 1,
+          role: 'abbreviation',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-deprecated-dup', 'c-active', 'PD', {
+          revision: 1,
+          role: 'abbreviation',
+          lifecycleStatus: 'deprecated',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-active-pref', 'c-active', 'probing depth', {
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        // Archived concept with archived duplicate expressions + homonym 'PD' + advisory flag
+        expressionFixture('e-arch-1', 'c-archived', 'PD', {
+          role: 'unspecified',
+          lifecycleStatus: 'archived',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-arch-2', 'c-archived', 'PD', {
+          role: 'unspecified',
+          lifecycleStatus: 'archived',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        // Merged concept with deprecated expression carrying advisory flag
+        expressionFixture('e-merged-1', 'c-merged', '=legacy', {
+          language: { kind: 'undetermined' },
+          role: 'unspecified',
+          lifecycleStatus: 'deprecated',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      assertions: [
+        assertionFixture('a-active', 'e-active-1', 'PD', 1, TS),
+        {
+          ...assertionFixture('a-revoked', 'e-deprecated-dup', 'PD', 1, TS),
+          status: 'revoked',
+          revokedAt: TS,
+          revocationReason: 'Superseded during curation',
+        },
+        {
+          ...assertionFixture('a-arch-revoked', 'e-arch-1', 'PD', 0, TS),
+          status: 'revoked',
+          revokedAt: TS,
+          revocationReason: 'Archived expression',
+        },
+      ],
+      provenance: [
+        provenanceFixture('p-1', 'e-active-1', { createdAt: TS }),
+        provenanceFixture('p-2', 'e-deprecated-dup', { createdAt: TS }),
+        provenanceFixture('p-3', 'e-active-pref', { createdAt: TS }),
+        provenanceFixture('p-4', 'e-arch-1', { createdAt: TS }),
+        provenanceFixture('p-5', 'e-arch-2', { createdAt: TS }),
+        provenanceFixture('p-6', 'e-merged-1', { createdAt: TS }),
+      ],
+    };
+
+    const report = inspectLibraryQuality(snapshot);
+    expect(report.referentialIntegrity.status).toBe('valid');
+
+    // 1. Exact same-concept duplicates preserve counts and expose concept + expression lifecycle statuses
+    expect(report.exactSameConceptDuplicates).toHaveLength(2);
+    const activeDup = report.exactSameConceptDuplicates.find((i) => i.conceptId === 'c-active');
+    expect(activeDup).toMatchObject({
+      conceptId: 'c-active',
+      lifecycleStatus: 'active',
+      expressionIds: ['e-active-1', 'e-deprecated-dup'],
+      expressionLifecycleStatuses: {
+        'e-active-1': 'active',
+        'e-deprecated-dup': 'deprecated',
+      },
+    });
+    const archivedDup = report.exactSameConceptDuplicates.find((i) => i.conceptId === 'c-archived');
+    expect(archivedDup).toMatchObject({
+      conceptId: 'c-archived',
+      lifecycleStatus: 'archived',
+      expressionIds: ['e-arch-1', 'e-arch-2'],
+      expressionLifecycleStatuses: {
+        'e-arch-1': 'archived',
+        'e-arch-2': 'archived',
+      },
+    });
+
+    // 2. Homonym groups expose group lifecycleStatus, per-concept lifecycle statuses, and expression statuses
+    expect(report.homonymGroups).toHaveLength(1);
+    expect(report.homonymGroups[0]).toMatchObject({
+      surface: 'PD',
+      conceptIds: ['c-active', 'c-archived'],
+      lifecycleStatus: 'active',
+      conceptLifecycleStatuses: {
+        'c-active': 'active',
+        'c-archived': 'archived',
+      },
+      expressionLifecycleStatuses: ['active', 'archived', 'deprecated'],
+    });
+
+    // 3. Concept coverage items propagate concept lifecycleStatus (active, archived, merged)
+    expect(report.conceptCoverageItems).toHaveLength(3);
+    expect(report.conceptCoverageItems.find((i) => i.conceptId === 'c-active')?.lifecycleStatus).toBe('active');
+    expect(report.conceptCoverageItems.find((i) => i.conceptId === 'c-archived')?.lifecycleStatus).toBe('archived');
+    expect(report.conceptCoverageItems.find((i) => i.conceptId === 'c-merged')?.lifecycleStatus).toBe('merged');
+
+    // 4. Expression advisory items propagate expression lifecycleStatus
+    expect(report.expressionAdvisoryItems.find((i) => i.expressionId === 'e-arch-1')?.lifecycleStatus).toBe('archived');
+    expect(report.expressionAdvisoryItems.find((i) => i.expressionId === 'e-merged-1')?.lifecycleStatus).toBe('deprecated');
+
+    // 5. Protected expression items keep revoked assertions in default count and propagate both lifecycleStatus and assertionStatus
+    expect(report.protectedExpressionItems).toHaveLength(3);
+    expect(report.protectedExpressionItems.find((i) => i.assertionId === 'a-active')).toMatchObject({
+      expressionId: 'e-active-1',
+      lifecycleStatus: 'active',
+      assertionStatus: 'active',
+    });
+    expect(report.protectedExpressionItems.find((i) => i.assertionId === 'a-revoked')).toMatchObject({
+      expressionId: 'e-deprecated-dup',
+      lifecycleStatus: 'deprecated',
+      assertionStatus: 'revoked',
+    });
+    expect(report.protectedExpressionItems.find((i) => i.assertionId === 'a-arch-revoked')).toMatchObject({
+      expressionId: 'e-arch-1',
+      lifecycleStatus: 'archived',
+      assertionStatus: 'revoked',
+    });
+  });
 });
