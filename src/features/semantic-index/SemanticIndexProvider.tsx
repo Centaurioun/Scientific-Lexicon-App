@@ -90,6 +90,7 @@ export function SemanticIndexProvider({
       coordinatorRef.current = new SemanticIndexCoordinator({
         readCanonicalLexicon: () => repo.snapshot(),
         readCanonicalPhrasebank: () => repo.readPhrasebankWorkspace(),
+        readCanonicalRevisions: () => repo.readCanonicalRevisions(),
         getRuntimeState: () => runtimeStateRef.current,
         getInstallState: () => installStateRef.current,
         embedTextBatch: (inputs, taskProfile, signal) =>
