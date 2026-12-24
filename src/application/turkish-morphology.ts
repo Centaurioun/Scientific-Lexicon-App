@@ -1,6 +1,9 @@
 import {
   AHOCORASICK_TABLE_ADAPTER_VERSION,
   AhoCorasickRegisteredMatcher,
+  compileIndex,
+  executeCompiledSearch,
+  type CompiledIndex,
 } from '@/adapters/matching/registered-matcher';
 import { findContainingSectionIndex, type ParsedDocument } from '@/domain/document-input';
 import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/processing-limits';
@@ -8,11 +11,11 @@ import {
   compareCodeUnits,
   activeCanonicalExpressions,
   formatLanguageUse,
-  isExpressionProtected,
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
 } from '@/domain/schema';
+import { buildProtectedExpressionIdSet } from './writing-qa-terminology';
 import {
   compareTurkishSpans,
   TURKISH_LIMITS,
@@ -855,7 +858,7 @@ export function selectBoundedTurkishExpressions(
 
 function buildMorphologyIndex(
   expressions: readonly Expression[],
-  assertions: LibrarySnapshot['assertions'],
+  protectedExprIds: ReadonlySet<string>,
   policyVersion: TurkishMorphologyPolicyVersion,
 ): Map<string, IndexedMorphBase[]> {
   const index = new Map<string, IndexedMorphBase[]>();
@@ -871,7 +874,7 @@ function buildMorphologyIndex(
 
   for (const expr of expressions) {
     if (expr.language.kind !== 'language' || expr.language.tag !== 'tr') continue;
-    const isProtected = isExpressionProtected(expr, assertions);
+    const isProtected = protectedExprIds.has(expr.id);
     // In legacy tr-morph-v1, protected expressions were skipped; in tr-morph-v2, protected
     // Turkish expressions participate in read-only morphology recognition with protectedByAssertion=true.
     if (!isModern && isProtected) continue;
@@ -979,6 +982,63 @@ function resolveTokenSentenceAndSection(
   return { sectionIndex: secIdx >= 0 ? secIdx : 0, sentenceId: 0 };
 }
 
+export interface TurkishMorphologyContext {
+  readonly mode: TurkishAnalysisMode;
+  readonly includeEnglishExactInMixed: boolean;
+  readonly includeMorphologyHypotheses: boolean;
+  readonly morphologyPolicyVersion: TurkishMorphologyPolicyVersion;
+  readonly selected: readonly Expression[];
+  readonly excludedCount: number;
+  readonly exprById: ReadonlyMap<string, Expression>;
+  readonly protectedExprIds: ReadonlySet<string>;
+  readonly compiledIndex: CompiledIndex | null;
+  readonly morphIndex: ReadonlyMap<string, readonly IndexedMorphBase[]>;
+}
+
+export function prepareTurkishMorphologyContext(input: {
+  readonly snapshot: LibrarySnapshot;
+  readonly mode: TurkishAnalysisMode;
+  readonly includeMorphologyHypotheses: boolean;
+  readonly includeEnglishExactInMixed: boolean;
+  readonly morphologyPolicyVersion?: TurkishMorphologyPolicyVersion;
+  readonly selectedExpressionIds?: readonly string[] | null;
+  readonly protectedExprIds?: ReadonlySet<string>;
+}): TurkishMorphologyContext {
+  const policyVersion: TurkishMorphologyPolicyVersion =
+    input.morphologyPolicyVersion ?? TURKISH_MORPHOLOGY_POLICY_VERSION;
+  const { selected, excludedCount } = selectBoundedTurkishExpressions(
+    input.snapshot,
+    input.mode,
+    input.includeEnglishExactInMixed,
+    input.selectedExpressionIds,
+  );
+
+  const exprById = new Map<string, Expression>();
+  for (const expr of selected) {
+    exprById.set(expr.id, expr);
+  }
+
+  const protectedExprIds =
+    input.protectedExprIds ?? buildProtectedExpressionIdSet(selected, input.snapshot.assertions);
+  const compiledIndex = selected.length > 0 ? compileIndex(selected) : null;
+  const morphIndex = input.includeMorphologyHypotheses
+    ? buildMorphologyIndex(selected, protectedExprIds, policyVersion)
+    : new Map<string, IndexedMorphBase[]>();
+
+  return {
+    mode: input.mode,
+    includeEnglishExactInMixed: input.includeEnglishExactInMixed,
+    includeMorphologyHypotheses: input.includeMorphologyHypotheses,
+    morphologyPolicyVersion: policyVersion,
+    selected,
+    excludedCount,
+    exprById,
+    protectedExprIds,
+    compiledIndex,
+    morphIndex,
+  };
+}
+
 export interface AnalyzeTurkishMorphologyInput {
   readonly snapshot: LibrarySnapshot;
   readonly parsedDocument: ParsedDocument;
@@ -990,6 +1050,7 @@ export interface AnalyzeTurkishMorphologyInput {
   readonly selectedExpressionIds?: readonly string[] | null;
   readonly maxOccurrences: number;
   readonly occurrenceTracker?: OccurrenceLimitTracker;
+  readonly precomputedContext?: TurkishMorphologyContext;
   readonly signal?: AbortSignal;
 }
 
@@ -1016,21 +1077,36 @@ export async function analyzeTurkishMorphologyAndExact(
     input.morphologyPolicyVersion ?? TURKISH_MORPHOLOGY_POLICY_VERSION;
   const isV2 = policyVersion !== TURKISH_MORPHOLOGY_POLICY_V1;
 
-  const { selected, excludedCount } = selectBoundedTurkishExpressions(
-    input.snapshot,
-    input.mode,
-    input.includeEnglishExactInMixed,
-    input.selectedExpressionIds,
-  );
+  const precomputed = input.precomputedContext;
+  let selected: readonly Expression[];
+  let excludedCount: number;
+  let exprById: ReadonlyMap<string, Expression>;
+  let protectedExprIds: ReadonlySet<string>;
 
-  const exprById = new Map<string, Expression>();
-  for (const expr of selected) {
-    exprById.set(expr.id, expr);
+  if (precomputed) {
+    selected = precomputed.selected;
+    excludedCount = precomputed.excludedCount;
+    exprById = precomputed.exprById;
+    protectedExprIds = precomputed.protectedExprIds;
+  } else {
+    const selection = selectBoundedTurkishExpressions(
+      input.snapshot,
+      input.mode,
+      input.includeEnglishExactInMixed,
+      input.selectedExpressionIds,
+    );
+    selected = selection.selected;
+    excludedCount = selection.excludedCount;
+    const byId = new Map<string, Expression>();
+    for (const expr of selected) {
+      byId.set(expr.id, expr);
+    }
+    exprById = byId;
+    protectedExprIds = buildProtectedExpressionIdSet(selected, input.snapshot.assertions);
   }
 
   const tracker =
     input.occurrenceTracker ?? new OccurrenceLimitTracker(input.maxOccurrences);
-  const matcher = new AhoCorasickRegisteredMatcher();
   const unsupportedNotices: TurkishUnsupportedNotice[] = [];
 
   const pushUnsupported = (notice: TurkishUnsupportedNotice): void => {
@@ -1055,11 +1131,24 @@ export async function analyzeTurkishMorphologyAndExact(
 
   if (selected.length > 0 && input.parsedDocument.text.length > 0) {
     try {
-      occurrences = await matcher.match(input.parsedDocument.text, selected, {
-        parsedDocument: input.parsedDocument,
-        occurrenceTracker: tracker,
-        signal: input.signal,
-      });
+      if (precomputed?.compiledIndex) {
+        occurrences = await executeCompiledSearch(
+          input.parsedDocument.text,
+          precomputed.compiledIndex,
+          {
+            parsedDocument: input.parsedDocument,
+            occurrenceTracker: tracker,
+            signal: input.signal,
+          },
+        );
+      } else {
+        const matcher = new AhoCorasickRegisteredMatcher();
+        occurrences = await matcher.match(input.parsedDocument.text, selected, {
+          parsedDocument: input.parsedDocument,
+          occurrenceTracker: tracker,
+          signal: input.signal,
+        });
+      }
     } catch (err) {
       if (err instanceof OccurrenceLimitExceededError) {
         incomplete = true;
@@ -1078,9 +1167,7 @@ export async function analyzeTurkishMorphologyAndExact(
     const matchedExprs = occ.expressionIds
       .map((id) => exprById.get(id))
       .filter((e): e is Expression => e !== undefined);
-    const protectedByAssertion = matchedExprs.some((e) =>
-      isExpressionProtected(e, input.snapshot.assertions),
-    );
+    const protectedByAssertion = matchedExprs.some((e) => protectedExprIds.has(e.id));
     const languageLabels = Array.from(
       new Set(matchedExprs.map((e) => formatLanguageUse(e.language))),
     ).sort(compareCodeUnits);
@@ -1114,9 +1201,13 @@ export async function analyzeTurkishMorphologyAndExact(
   exactMatches.sort(compareTurkishSpans);
 
   const morphologyHypotheses: TurkishMorphologyHypothesis[] = [];
-  const morphIndex = input.includeMorphologyHypotheses
-    ? buildMorphologyIndex(selected, input.snapshot.assertions, policyVersion)
-    : new Map<string, IndexedMorphBase[]>();
+  const morphIndex = !input.includeMorphologyHypotheses
+    ? new Map<string, readonly IndexedMorphBase[]>()
+    : precomputed &&
+        precomputed.includeMorphologyHypotheses &&
+        precomputed.morphologyPolicyVersion === policyVersion
+      ? precomputed.morphIndex
+      : buildMorphologyIndex(selected, protectedExprIds, policyVersion);
 
   if (input.includeMorphologyHypotheses && morphIndex.size === 0) {
     pushUnsupported({

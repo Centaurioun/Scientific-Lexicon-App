@@ -1,7 +1,9 @@
+import type { TurkishMorphologyContext } from '../turkish-morphology';
 import {
   overlapsProtectedSpan,
   runTerminologyQaCheck,
   type ProtectedSpanRange,
+  type TerminologyQaContext,
 } from '../writing-qa-terminology';
 import {
   compareCodeUnits,
@@ -52,7 +54,10 @@ export async function runSegmentTerminologyStage(params: {
   readonly input: BilingualQaInput;
   readonly pair: SegmentParsedPair;
   readonly selected: readonly Expression[];
+  readonly selectedIdSet?: ReadonlySet<string>;
   readonly exprsByConcept: ExpressionIndexByConcept;
+  readonly terminologyContext?: TerminologyQaContext;
+  readonly turkishMorphologyContext?: TurkishMorphologyContext;
   readonly sink: BilingualFindingSink;
   readonly recordGlossary: (conceptId: string, surface: string, ambiguous: boolean) => void;
   readonly crossSegmentSourceUses: Map<string, CrossSegmentUse[]>;
@@ -62,12 +67,17 @@ export async function runSegmentTerminologyStage(params: {
     input,
     pair: { seg, sourceDoc, targetDoc },
     selected,
+    selectedIdSet,
     exprsByConcept,
+    terminologyContext,
+    turkishMorphologyContext,
     sink,
     recordGlossary,
     crossSegmentSourceUses,
     crossSegmentTargetUses,
   } = params;
+  const resolvedSelectedIdSet =
+    selectedIdSet ?? terminologyContext?.selectedIdSet ?? new Set(selected.map((e) => e.id));
 
   if (input.sourceLanguage === 'undetermined' || input.targetLanguage === 'undetermined') {
     sink.pushFinding(
@@ -114,6 +124,7 @@ export async function runSegmentTerminologyStage(params: {
     enableConsistency: false,
     enableEnglishAdvisoryMorphology:
       input.enableEnglishAdvisoryMorphology === true && input.sourceLanguage === 'en',
+    precomputedContext: terminologyContext,
     signal: input.signal,
   });
   if (srcOut.incomplete) {
@@ -136,6 +147,7 @@ export async function runSegmentTerminologyStage(params: {
     enableConsistency: false,
     enableEnglishAdvisoryMorphology:
       input.enableEnglishAdvisoryMorphology === true && input.targetLanguage === 'en',
+    precomputedContext: terminologyContext,
     signal: input.signal,
   });
   if (tgtOut.incomplete) {
@@ -226,6 +238,8 @@ export async function runSegmentTerminologyStage(params: {
         selectedExpressionIds: input.selectedExpressionIds,
         exactTargetSpanKeys: new Set(tgtOut.occurrences.map((o) => `${o.start}:${o.end}`)),
         maxFindings: input.maxFindings,
+        precomputedTurkishContext: turkishMorphologyContext,
+        protectedExprIds: terminologyContext?.protectedExprIds,
         signal: input.signal,
         recordGlossary,
         targetConceptIds,
@@ -242,6 +256,8 @@ export async function runSegmentTerminologyStage(params: {
         selectedExpressionIds: input.selectedExpressionIds,
         exactSourceSpanKeys: new Set(srcOut.occurrences.map((o) => `${o.start}:${o.end}`)),
         maxFindings: input.maxFindings,
+        precomputedTurkishContext: turkishMorphologyContext,
+        protectedExprIds: terminologyContext?.protectedExprIds,
         signal: input.signal,
         recordGlossary,
         sourceConceptIds,
@@ -382,8 +398,7 @@ export async function runSegmentTerminologyStage(params: {
     // B1-04: If any registered target-language expression for this concept was excluded from the
     // active scan scope (e.g. via selectedExpressionIds or the 1,000-expression cap), emit
     // bilingual-cannot-assess instead of a false bilingual-missing-target-term warning.
-    const selectedIdSet = new Set(selected.map((e) => e.id));
-    const hasExcludedTargetExpr = targetLangExprs.some((e) => !selectedIdSet.has(e.id));
+    const hasExcludedTargetExpr = targetLangExprs.some((e) => !resolvedSelectedIdSet.has(e.id));
     if (hasExcludedTargetExpr) {
       const ok = sink.pushFinding(
         parseQaFinding({
@@ -469,8 +484,7 @@ export async function runSegmentTerminologyStage(params: {
     if (sourceLangExprs.length === 0) continue;
 
     const isProt = overlapsProtectedSpan(occ.start, occ.end, tgtProtected);
-    const selectedIdSet = new Set(selected.map((e) => e.id));
-    const hasExcludedSourceExpr = sourceLangExprs.some((e) => !selectedIdSet.has(e.id));
+    const hasExcludedSourceExpr = sourceLangExprs.some((e) => !resolvedSelectedIdSet.has(e.id));
     if (hasExcludedSourceExpr) {
       const ok = sink.pushFinding(
         parseQaFinding({

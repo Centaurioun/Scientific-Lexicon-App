@@ -1,6 +1,36 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import * as registeredMatcher from '@/adapters/matching/registered-matcher';
+import {
+  analyzeTurkishMorphologyAndExact,
+  prepareTurkishMorphologyContext,
+} from '@/application/turkish-morphology';
+import { tokenizeTurkishDocument } from '@/application/turkish-tokenizer';
 import { runBilingualConsistencyQaCheck } from '@/application/writing-qa-bilingual';
+import {
+  buildScopedGlossary,
+  runCrossSegmentVariantChecks,
+  runSegmentTerminologyStage,
+} from '@/application/writing-qa-bilingual/terminology-stages';
+import type {
+  BilingualFindingSink,
+  CrossSegmentUse,
+  GlossaryObservedInfo,
+} from '@/application/writing-qa-bilingual/contracts';
+import {
+  parseQaDocument,
+  prepareTerminologyQaContext,
+  runTerminologyQaCheck,
+  selectBoundedCanonicalExpressions,
+} from '@/application/writing-qa-terminology';
+import {
+  activeCanonicalExpressions,
+  isExpressionProtected,
+  type Expression,
+} from '@/domain/schema';
+import { compareQaFindings, type QaFinding } from '@/domain/writing-qa';
 import { legacySnapshotFixtureAsV2 } from '../fixtures/canonical-v2';
+
+vi.mock('@/adapters/matching/registered-matcher', { spy: true });
 
 const TS = '2026-11-30T12:00:00.000Z';
 
@@ -633,5 +663,389 @@ describe('WP06 Q4 — Paired EN/TR translation consistency QA', () => {
     expect(surfaceCov?.findingCount).toBe(1);
     expect(surfaceCov?.summary).toContain('1 localized EN/TR');
     expect(engineAmbRes.findings[0]?.observedSurface).toBe('1,000 ↔ 1,000');
+  });
+
+  it('produces identical findings, scopedGlossary, and protectedCoverageComplete between precompiled and standalone runs (including EN and TR morphology modes)', async () => {
+    const base = buildBilingualSnapshot();
+    const snapshot = {
+      ...base,
+      assertions: [
+        {
+          id: 'a-perio-en-active',
+          expressionId: 'e-perio-en',
+          field: 'text' as const,
+          value: 'periodontal ligament',
+          recordRevision: 0,
+          kind: 'user-confirmed' as const,
+          actor: 'local-user' as const,
+          assertedAt: TS,
+          status: 'active' as const,
+          revokedAt: null,
+          revocationReason: null,
+        },
+        {
+          id: 'a-perio-tr-active',
+          expressionId: 'e-perio-tr-pref',
+          field: 'text' as const,
+          value: 'periodontal bağ',
+          recordRevision: 0,
+          kind: 'user-confirmed' as const,
+          actor: 'local-user' as const,
+          assertedAt: TS,
+          status: 'active' as const,
+          revokedAt: null,
+          revocationReason: null,
+        },
+        {
+          id: 'a-enamel-revoked',
+          expressionId: 'e-enamel-en',
+          field: 'text' as const,
+          value: 'dental enamel',
+          recordRevision: 0,
+          kind: 'user-confirmed' as const,
+          actor: 'local-user' as const,
+          assertedAt: TS,
+          status: 'revoked' as const,
+          revokedAt: TS,
+          revocationReason: 'revoked in test',
+        },
+        {
+          id: 'a-enamel-mismatch',
+          expressionId: 'e-enamel-tr',
+          field: 'text' as const,
+          value: 'eski metin',
+          recordRevision: 0,
+          kind: 'user-confirmed' as const,
+          actor: 'local-user' as const,
+          assertedAt: TS,
+          status: 'active' as const,
+          revokedAt: null,
+          revocationReason: null,
+        },
+      ],
+    };
+
+    // 1. Standalone vs precompiled runTerminologyQaCheck (EN + TR, morphology, subset, over-cap fail-closed)
+    const termCtx = prepareTerminologyQaContext({ snapshot });
+    for (const [text, language, side, enableEnMorph] of [
+      ['Periodontal ligaments and dental enamel were analyzed.', 'en' as const, 'source' as const, true],
+      ['Bu çalışmada periodontal bağ ve diş minesi incelendi.', 'tr' as const, 'target' as const, false],
+      ['', 'en' as const, 'source' as const, true],
+    ] as const) {
+      const standalone = await runTerminologyQaCheck({
+        snapshot,
+        text,
+        format: 'txt',
+        language,
+        section: 'methods',
+        side,
+        segmentId: 'seg-parity',
+        maxFindings: 200,
+        enableEnglishAdvisoryMorphology: enableEnMorph,
+      });
+      const precompiled = await runTerminologyQaCheck({
+        snapshot,
+        text,
+        format: 'txt',
+        language,
+        section: 'methods',
+        side,
+        segmentId: 'seg-parity',
+        maxFindings: 200,
+        enableEnglishAdvisoryMorphology: enableEnMorph,
+        precomputedContext: termCtx,
+      });
+      expect(precompiled).toEqual(standalone);
+    }
+
+    // Fail-closed protected expression cap parity
+    const overCapStandalone = await runTerminologyQaCheck({
+      snapshot,
+      text: 'periodontal ligament',
+      format: 'txt',
+      language: 'en',
+      section: 'methods',
+      side: 'source',
+      segmentId: 'seg-cap',
+      maxFindings: 200,
+      protectedCoverageLimits: { maxProtectedExpressions: 0 },
+    });
+    const overCapPrecompiled = await runTerminologyQaCheck({
+      snapshot,
+      text: 'periodontal ligament',
+      format: 'txt',
+      language: 'en',
+      section: 'methods',
+      side: 'source',
+      segmentId: 'seg-cap',
+      maxFindings: 200,
+      protectedCoverageLimits: { maxProtectedExpressions: 0 },
+      precomputedContext: termCtx,
+    });
+    expect(overCapPrecompiled).toEqual(overCapStandalone);
+    expect(overCapPrecompiled.protectedCoverage.status).toBe('incomplete');
+
+    // 2. Standalone vs precompiled analyzeTurkishMorphologyAndExact
+    const trDoc = parseQaDocument(
+      'Bu çalışmada periodontal bağın ve diş minesinde değişiklik saptandı.',
+      'txt',
+    );
+    const trTokens = tokenizeTurkishDocument(trDoc).tokens;
+    const trCtx = prepareTurkishMorphologyContext({
+      snapshot,
+      mode: 'tr',
+      includeMorphologyHypotheses: true,
+      includeEnglishExactInMixed: false,
+    });
+    const trStandalone = await analyzeTurkishMorphologyAndExact({
+      snapshot,
+      parsedDocument: trDoc,
+      tokens: trTokens,
+      mode: 'tr',
+      includeMorphologyHypotheses: true,
+      includeEnglishExactInMixed: false,
+      maxOccurrences: 200,
+    });
+    const trPrecompiled = await analyzeTurkishMorphologyAndExact({
+      snapshot,
+      parsedDocument: trDoc,
+      tokens: trTokens,
+      mode: 'tr',
+      includeMorphologyHypotheses: true,
+      includeEnglishExactInMixed: false,
+      maxOccurrences: 200,
+      precomputedContext: trCtx,
+    });
+    expect(trPrecompiled).toEqual(trStandalone);
+
+    // 3. Full bilingual audit (precompiled) vs standalone per-segment execution without precompiled contexts
+    const segments = [
+      {
+        id: 'p-1',
+        section: 'methods' as const,
+        sourceText: 'The periodontal ligament and dental enamel were evaluated.',
+        targetText: 'Bu çalışmada periodontal bağın ve diş minesi değerlendirildi.',
+      },
+      {
+        id: 'p-2',
+        section: 'results' as const,
+        sourceText: 'Periodontal ligaments showed plaque without synthetic scaffold.',
+        targetText: 'Örneklerde diş eti bağı incelendi.',
+      },
+      {
+        id: 'p-3',
+        section: 'discussion' as const,
+        sourceText: '',
+        targetText: '',
+      },
+    ];
+
+    const bilingualInput = {
+      snapshot,
+      format: 'txt' as const,
+      sourceLanguage: 'en' as const,
+      targetLanguage: 'tr' as const,
+      segments,
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      enableTurkishMorphologyAdvisories: true,
+      enableEnglishAdvisoryMorphology: true,
+      maxFindings: 500,
+    };
+
+    const precompiledBilingual = await runBilingualConsistencyQaCheck(bilingualInput);
+
+    // Re-run via standalone per-segment stages (omitting precompiled contexts)
+    const { selected } = selectBoundedCanonicalExpressions(snapshot, null);
+    const exprsByConcept = new Map<string, Expression[]>();
+    const protectedExprIds = new Set<string>();
+    for (const expr of activeCanonicalExpressions(snapshot)) {
+      const list = exprsByConcept.get(expr.conceptId) ?? [];
+      list.push(expr);
+      exprsByConcept.set(expr.conceptId, list);
+      if (isExpressionProtected(expr, snapshot.assertions)) {
+        protectedExprIds.add(expr.id);
+      }
+    }
+
+    const standaloneFindings: QaFinding[] = [];
+    let standaloneIncomplete = false;
+    let standaloneIncompleteReason: string | null = null;
+    let standaloneProtectedCoverageComplete = true;
+    const standaloneSink: BilingualFindingSink = {
+      pushFinding: (candidate) => {
+        if (standaloneFindings.length >= bilingualInput.maxFindings) {
+          standaloneIncomplete = true;
+          return false;
+        }
+        standaloneFindings.push(candidate);
+        return true;
+      },
+      markIncomplete: (reason) => {
+        standaloneIncomplete = true;
+        standaloneIncompleteReason = reason;
+      },
+      isIncomplete: () => standaloneIncomplete,
+      getRemainingBudget: () => Math.max(1, bilingualInput.maxFindings - standaloneFindings.length),
+      isProtectedCoverageComplete: () => standaloneProtectedCoverageComplete,
+      markProtectedCoverageIncomplete: () => {
+        standaloneProtectedCoverageComplete = false;
+      },
+    };
+    const glossaryObserved = new Map<string, GlossaryObservedInfo>();
+    const crossSegmentSourceUses = new Map<string, CrossSegmentUse[]>();
+    const crossSegmentTargetUses = new Map<string, CrossSegmentUse[]>();
+    const recordGlossary = (conceptId: string, surface: string, ambiguous: boolean) => {
+      const entry = glossaryObserved.get(conceptId) ?? {
+        surfaces: new Set<string>(),
+        count: 0,
+        ambiguous: false,
+      };
+      entry.surfaces.add(surface);
+      entry.count += 1;
+      if (ambiguous) entry.ambiguous = true;
+      glossaryObserved.set(conceptId, entry);
+    };
+
+    for (const seg of segments) {
+      if (standaloneIncomplete) break;
+      await runSegmentTerminologyStage({
+        input: bilingualInput,
+        pair: {
+          seg,
+          sourceDoc: parseQaDocument(seg.sourceText, 'txt'),
+          targetDoc: parseQaDocument(seg.targetText, 'txt'),
+        },
+        selected,
+        exprsByConcept,
+        sink: standaloneSink,
+        recordGlossary,
+        crossSegmentSourceUses,
+        crossSegmentTargetUses,
+      });
+    }
+    if (!standaloneIncomplete) {
+      runCrossSegmentVariantChecks({
+        usesByConcept: crossSegmentSourceUses,
+        side: 'source',
+        lang: 'en',
+        exprsByConcept,
+        sink: standaloneSink,
+      });
+      runCrossSegmentVariantChecks({
+        usesByConcept: crossSegmentTargetUses,
+        side: 'target',
+        lang: 'tr',
+        exprsByConcept,
+        sink: standaloneSink,
+      });
+    }
+    standaloneFindings.sort(compareQaFindings);
+    const standaloneGlossary = buildScopedGlossary({
+      glossaryObserved,
+      exprsByConcept,
+      protectedExprIds,
+    });
+
+    expect(precompiledBilingual.findings).toEqual(standaloneFindings);
+    expect(precompiledBilingual.scopedGlossary).toEqual(standaloneGlossary);
+    expect(precompiledBilingual.protectedCoverageComplete).toBe(
+      standaloneProtectedCoverageComplete,
+    );
+    expect(precompiledBilingual.incomplete).toBe(standaloneIncomplete);
+    expect(precompiledBilingual.incompleteReason).toBe(standaloneIncompleteReason);
+  });
+
+  it('compiles Aho-Corasick indexes O(1) times across multi-segment bilingual audits', async () => {
+    const base = buildBilingualSnapshot();
+    const snapshot = {
+      ...base,
+      assertions: [
+        {
+          id: 'a-perio-en',
+          expressionId: 'e-perio-en',
+          field: 'text' as const,
+          value: 'periodontal ligament',
+          recordRevision: 0,
+          kind: 'user-confirmed' as const,
+          actor: 'local-user' as const,
+          assertedAt: TS,
+          status: 'active' as const,
+          revokedAt: null,
+          revocationReason: null,
+        },
+        {
+          id: 'a-perio-tr',
+          expressionId: 'e-perio-tr-pref',
+          field: 'text' as const,
+          value: 'periodontal bağ',
+          recordRevision: 0,
+          kind: 'user-confirmed' as const,
+          actor: 'local-user' as const,
+          assertedAt: TS,
+          status: 'active' as const,
+          revokedAt: null,
+          revocationReason: null,
+        },
+      ],
+    };
+
+    const makeSegments = (count: number) =>
+      Array.from({ length: count }, (_, idx) => ({
+        id: `seg-${idx + 1}`,
+        section: 'methods' as const,
+        sourceText: `Segment ${idx + 1}: periodontal ligament and dental enamel were measured.`,
+        targetText: `Bölüm ${idx + 1}: periodontal bağın ve diş minesi ölçüldü.`,
+      }));
+
+    const compileSpy = vi.mocked(registeredMatcher.compileIndex);
+    const fallbackMatchSpy = vi.spyOn(
+      registeredMatcher.AhoCorasickRegisteredMatcher.prototype,
+      'match',
+    );
+
+    try {
+      compileSpy.mockClear();
+      fallbackMatchSpy.mockClear();
+      await runBilingualConsistencyQaCheck({
+        snapshot,
+        format: 'txt',
+        sourceLanguage: 'en',
+        targetLanguage: 'tr',
+        segments: makeSegments(2),
+        enableBilingualTerminology: true,
+        enableSurfaceChecks: true,
+        enableTurkishMorphologyAdvisories: true,
+        enableEnglishAdvisoryMorphology: true,
+        maxFindings: 500,
+      });
+      const compilesFor2Segments = compileSpy.mock.calls.length;
+      const fallbackMatchesFor2Segments = fallbackMatchSpy.mock.calls.length;
+
+      compileSpy.mockClear();
+      fallbackMatchSpy.mockClear();
+      await runBilingualConsistencyQaCheck({
+        snapshot,
+        format: 'txt',
+        sourceLanguage: 'en',
+        targetLanguage: 'tr',
+        segments: makeSegments(10),
+        enableBilingualTerminology: true,
+        enableSurfaceChecks: true,
+        enableTurkishMorphologyAdvisories: true,
+        enableEnglishAdvisoryMorphology: true,
+        maxFindings: 500,
+      });
+      const compilesFor10Segments = compileSpy.mock.calls.length;
+      const fallbackMatchesFor10Segments = fallbackMatchSpy.mock.calls.length;
+
+      // Exact O(1) compilation: 1 selected + 1 EN protected + 1 TR protected + 1 TR morphology = 4
+      expect(fallbackMatchesFor2Segments).toBe(0);
+      expect(fallbackMatchesFor10Segments).toBe(0);
+      expect(compilesFor2Segments).toBe(4);
+      expect(compilesFor10Segments).toBe(compilesFor2Segments);
+    } finally {
+      fallbackMatchSpy.mockRestore();
+    }
   });
 });

@@ -2,6 +2,9 @@ import { parseMarkdownDocument } from '@/adapters/documents/markdown';
 import {
   AHOCORASICK_TABLE_ADAPTER_VERSION,
   AhoCorasickRegisteredMatcher,
+  compileIndex,
+  executeCompiledSearch,
+  type CompiledIndex,
 } from '@/adapters/matching/registered-matcher';
 import { analyzeEnglishAdvisoryInflections } from '@/application/english-advisory-morphology';
 import {
@@ -16,10 +19,10 @@ import {
   activeCanonicalExpressions,
   compareCodeUnits,
   formatLanguageUse,
-  isExpressionProtected,
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
+  type VerificationAssertion,
 } from '@/domain/schema';
 import {
   compareQaFindings,
@@ -54,6 +57,56 @@ export interface SelectedExpressionsResult {
   readonly excludedExpressionCount: number;
 }
 
+export interface CompiledProtectedLanguageIndex {
+  readonly expressionCount: number;
+  readonly overCap: boolean;
+  readonly maxProtectedExpressions: number;
+  readonly getCompiledIndex: () => CompiledIndex | null;
+}
+
+export interface TerminologyQaContext {
+  readonly selected: readonly Expression[];
+  readonly excludedExpressionCount: number;
+  readonly selectedIdSet: ReadonlySet<string>;
+  readonly exprById: ReadonlyMap<string, Expression>;
+  readonly exprsByConcept: ReadonlyMap<string, readonly Expression[]>;
+  readonly protectedExprIds: ReadonlySet<string>;
+  readonly selectedCompiledIndex: CompiledIndex | null;
+  readonly getProtectedLanguageIndex: (
+    language: QaLanguage,
+    maxProtectedExpressions: number,
+  ) => CompiledProtectedLanguageIndex;
+}
+
+/**
+ * Indexes active `text` assertions in O(E + A) with exact semantic equivalence to
+ * `isExpressionProtected(expr, assertions)`.
+ */
+export function buildProtectedExpressionIdSet(
+  expressions: readonly Expression[],
+  assertions: readonly VerificationAssertion[],
+): Set<string> {
+  const activeTextByExprId = new Map<string, Set<string>>();
+  for (const assertion of assertions) {
+    if (assertion.status !== 'active' || assertion.field !== 'text') continue;
+    let values = activeTextByExprId.get(assertion.expressionId);
+    if (!values) {
+      values = new Set<string>();
+      activeTextByExprId.set(assertion.expressionId, values);
+    }
+    values.add(assertion.value);
+  }
+
+  const protectedIds = new Set<string>();
+  for (const expr of expressions) {
+    const values = activeTextByExprId.get(expr.id);
+    if (values && values.has(expr.text)) {
+      protectedIds.add(expr.id);
+    }
+  }
+  return protectedIds;
+}
+
 export function parseQaDocument(
   text: string,
   format: QaDocumentFormat,
@@ -81,13 +134,15 @@ export function parseQaDocument(
   });
 }
 
-export function selectBoundedCanonicalExpressions(
-  snapshot: LibrarySnapshot,
+function selectBoundedCanonicalExpressionsFromActive(
+  activeExpressions: readonly Expression[],
+  assertions: readonly VerificationAssertion[],
   selectedExpressionIds?: readonly string[] | null,
+  precomputedProtectedExprIds?: ReadonlySet<string>,
 ): SelectedExpressionsResult {
   if (selectedExpressionIds && selectedExpressionIds.length > 0) {
     const allowed = new Set(selectedExpressionIds);
-    const pool = activeCanonicalExpressions(snapshot)
+    const pool = activeExpressions
       .filter((e) => allowed.has(e.id))
       .sort((a, b) => compareCodeUnits(a.id, b.id));
     if (pool.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
@@ -102,7 +157,7 @@ export function selectBoundedCanonicalExpressions(
     };
   }
 
-  const allSorted = activeCanonicalExpressions(snapshot).sort((a, b) => compareCodeUnits(a.id, b.id));
+  const allSorted = [...activeExpressions].sort((a, b) => compareCodeUnits(a.id, b.id));
   if (allSorted.length <= WRITING_QA_LIMITS.maxSelectedExpressions) {
     return {
       selected: allSorted,
@@ -113,13 +168,15 @@ export function selectBoundedCanonicalExpressions(
   // B1-04: Concept-coherent selection when the library exceeds maxSelectedExpressions.
   // Prioritize concepts that have active user-confirmed expressions first, then remaining concepts
   // in deterministic code-unit order, keeping each concept's EN/TR/sibling expressions together.
+  const protectedExprIds =
+    precomputedProtectedExprIds ?? buildProtectedExpressionIdSet(allSorted, assertions);
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedConceptIds = new Set<string>();
   for (const expr of allSorted) {
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push(expr);
     exprsByConcept.set(expr.conceptId, list);
-    if (isExpressionProtected(expr, snapshot.assertions)) {
+    if (protectedExprIds.has(expr.id)) {
       protectedConceptIds.add(expr.conceptId);
     }
   }
@@ -148,6 +205,103 @@ export function selectBoundedCanonicalExpressions(
   return {
     selected,
     excludedExpressionCount: allSorted.length - selected.length,
+  };
+}
+
+export function selectBoundedCanonicalExpressions(
+  snapshot: LibrarySnapshot,
+  selectedExpressionIds?: readonly string[] | null,
+): SelectedExpressionsResult {
+  return selectBoundedCanonicalExpressionsFromActive(
+    activeCanonicalExpressions(snapshot),
+    snapshot.assertions,
+    selectedExpressionIds,
+  );
+}
+
+export function prepareTerminologyQaContext(input: {
+  readonly snapshot: LibrarySnapshot;
+  readonly selectedExpressionIds?: readonly string[] | null;
+}): TerminologyQaContext {
+  const activeExpressions = activeCanonicalExpressions(input.snapshot);
+  const protectedExprIds = buildProtectedExpressionIdSet(
+    activeExpressions,
+    input.snapshot.assertions,
+  );
+  const { selected, excludedExpressionCount } = selectBoundedCanonicalExpressionsFromActive(
+    activeExpressions,
+    input.snapshot.assertions,
+    input.selectedExpressionIds,
+    protectedExprIds,
+  );
+
+  const selectedIdSet = new Set<string>();
+  for (const expr of selected) {
+    selectedIdSet.add(expr.id);
+  }
+
+  const exprById = new Map<string, Expression>();
+  const exprsByConcept = new Map<string, Expression[]>();
+  const allProtectedSorted: Expression[] = [];
+
+  for (const expr of activeExpressions) {
+    exprById.set(expr.id, expr);
+    const bucket = exprsByConcept.get(expr.conceptId);
+    if (bucket) {
+      bucket.push(expr);
+    } else {
+      exprsByConcept.set(expr.conceptId, [expr]);
+    }
+    if (protectedExprIds.has(expr.id)) {
+      allProtectedSorted.push(expr);
+    }
+  }
+  allProtectedSorted.sort((a, b) => compareCodeUnits(a.id, b.id));
+
+  const selectedCompiledIndex = selected.length > 0 ? compileIndex(selected) : null;
+  const protectedIndexCache = new Map<string, CompiledProtectedLanguageIndex>();
+
+  const getProtectedLanguageIndex = (
+    language: QaLanguage,
+    maxProtectedExpressions: number,
+  ): CompiledProtectedLanguageIndex => {
+    const cacheKey = `${language}:${maxProtectedExpressions}`;
+    const cached = protectedIndexCache.get(cacheKey);
+    if (cached) return cached;
+
+    const filtered = allProtectedSorted.filter((expr) =>
+      protectedExpressionRelevantToLanguage(expr, language),
+    );
+    const overCap = filtered.length > maxProtectedExpressions;
+    let compiled: CompiledIndex | null = null;
+    let didCompile = false;
+
+    const entry: CompiledProtectedLanguageIndex = {
+      expressionCount: filtered.length,
+      overCap,
+      maxProtectedExpressions,
+      getCompiledIndex: () => {
+        if (overCap || filtered.length === 0) return null;
+        if (!didCompile) {
+          compiled = compileIndex(filtered);
+          didCompile = true;
+        }
+        return compiled;
+      },
+    };
+    protectedIndexCache.set(cacheKey, entry);
+    return entry;
+  };
+
+  return {
+    selected,
+    excludedExpressionCount,
+    selectedIdSet,
+    exprById,
+    exprsByConcept,
+    protectedExprIds,
+    selectedCompiledIndex,
+    getProtectedLanguageIndex,
   };
 }
 
@@ -192,6 +346,7 @@ export async function scanProtectedCanonicalCoverage(input: {
   readonly parsedDocument: ParsedDocument;
   readonly language: QaLanguage;
   readonly limits?: Partial<ProtectedCoverageLimits>;
+  readonly precomputedContext?: TerminologyQaContext;
   readonly signal?: AbortSignal;
 }): Promise<ProtectedCoverageScanResult> {
   if (input.signal?.aborted) {
@@ -216,10 +371,91 @@ export async function scanProtectedCanonicalCoverage(input: {
     };
   }
 
-  const protectedExpressions = activeCanonicalExpressions(input.snapshot)
+  if (input.precomputedContext) {
+    const langIndex = input.precomputedContext.getProtectedLanguageIndex(
+      input.language,
+      maxProtectedExpressions,
+    );
+    if (langIndex.overCap) {
+      return {
+        status: 'incomplete',
+        protectedExpressionCount: langIndex.expressionCount,
+        protectedSpanCount: 0,
+        maxProtectedExpressions,
+        maxProtectedSpanOccurrences,
+        reason: `Active user-confirmed protected expressions (${langIndex.expressionCount.toLocaleString('en-US')}) exceed bounded protected-guard budget (${maxProtectedExpressions.toLocaleString('en-US')}); replacement suggestions are suppressed fail-closed.`,
+        protectedSpans: [],
+      };
+    }
+
+    if (langIndex.expressionCount === 0 || input.text.length === 0) {
+      return {
+        status: 'complete',
+        protectedExpressionCount: langIndex.expressionCount,
+        protectedSpanCount: 0,
+        maxProtectedExpressions,
+        maxProtectedSpanOccurrences,
+        reason: null,
+        protectedSpans: [],
+      };
+    }
+
+    const compiledIndex = langIndex.getCompiledIndex();
+    if (!compiledIndex) {
+      return {
+        status: 'complete',
+        protectedExpressionCount: langIndex.expressionCount,
+        protectedSpanCount: 0,
+        maxProtectedExpressions,
+        maxProtectedSpanOccurrences,
+        reason: null,
+        protectedSpans: [],
+      };
+    }
+
+    const tracker = new OccurrenceLimitTracker(maxProtectedSpanOccurrences);
+    try {
+      const occs = await executeCompiledSearch(input.text, compiledIndex, {
+        parsedDocument: input.parsedDocument,
+        occurrenceTracker: tracker,
+        signal: input.signal,
+      });
+      const protectedSpans: ProtectedSpanRange[] = occs.map((occ) => ({
+        start: occ.start,
+        end: occ.end,
+        expressionIds: [...occ.expressionIds].sort(compareCodeUnits),
+      }));
+      return {
+        status: 'complete',
+        protectedExpressionCount: langIndex.expressionCount,
+        protectedSpanCount: protectedSpans.length,
+        maxProtectedExpressions,
+        maxProtectedSpanOccurrences,
+        reason: null,
+        protectedSpans,
+      };
+    } catch (err) {
+      if (err instanceof OccurrenceLimitExceededError) {
+        return {
+          status: 'incomplete',
+          protectedExpressionCount: langIndex.expressionCount,
+          protectedSpanCount: 0,
+          maxProtectedExpressions,
+          maxProtectedSpanOccurrences,
+          reason: `Protected expression occurrence scan exceeded bounded limit (${maxProtectedSpanOccurrences.toLocaleString('en-US')} spans); replacement suggestions are suppressed fail-closed.`,
+          protectedSpans: [],
+        };
+      }
+      throw err;
+    }
+  }
+
+  const activeExpressions = activeCanonicalExpressions(input.snapshot);
+  const protectedIds = buildProtectedExpressionIdSet(activeExpressions, input.snapshot.assertions);
+  const protectedExpressions = activeExpressions
     .filter(
       (expr) =>
-        isExpressionProtected(expr, input.snapshot!.assertions) &&
+        protectedIds.has(expr.id) &&
         protectedExpressionRelevantToLanguage(expr, input.language),
     )
     .sort((a, b) => compareCodeUnits(a.id, b.id));
@@ -363,6 +599,7 @@ export interface TerminologyQaInput {
   /** B1-06: Opt-in advisory English plural and sentence-initial capitalization recognition (disabled by default). */
   readonly enableEnglishAdvisoryMorphology?: boolean;
   readonly precomputedProtectedCoverage?: ProtectedCoverageScanResult;
+  readonly precomputedContext?: TerminologyQaContext;
   readonly protectedCoverageLimits?: Partial<ProtectedCoverageLimits>;
   readonly signal?: AbortSignal;
 }
@@ -390,10 +627,50 @@ export async function runTerminologyQaCheck(
   }
 
   const parsedDocument = input.parsedDocument ?? parseQaDocument(input.text, input.format);
-  const { selected, excludedExpressionCount } = selectBoundedCanonicalExpressions(
-    input.snapshot,
-    input.selectedExpressionIds,
-  );
+  const ctx = input.precomputedContext;
+
+  let selected: readonly Expression[];
+  let excludedExpressionCount: number;
+  let exprById: ReadonlyMap<string, Expression>;
+  let exprsByConcept: ReadonlyMap<string, readonly Expression[]>;
+  let protectedExprIds: ReadonlySet<string>;
+
+  if (ctx) {
+    selected = ctx.selected;
+    excludedExpressionCount = ctx.excludedExpressionCount;
+    exprById = ctx.exprById;
+    exprsByConcept = ctx.exprsByConcept;
+    protectedExprIds = ctx.protectedExprIds;
+  } else {
+    const activeExpressions = activeCanonicalExpressions(input.snapshot);
+    const computedProtectedIds = buildProtectedExpressionIdSet(
+      activeExpressions,
+      input.snapshot.assertions,
+    );
+    const selection = selectBoundedCanonicalExpressionsFromActive(
+      activeExpressions,
+      input.snapshot.assertions,
+      input.selectedExpressionIds,
+      computedProtectedIds,
+    );
+    selected = selection.selected;
+    excludedExpressionCount = selection.excludedExpressionCount;
+
+    const byId = new Map<string, Expression>();
+    const byConcept = new Map<string, Expression[]>();
+    for (const expr of activeExpressions) {
+      byId.set(expr.id, expr);
+      const bucket = byConcept.get(expr.conceptId);
+      if (bucket) {
+        bucket.push(expr);
+      } else {
+        byConcept.set(expr.conceptId, [expr]);
+      }
+    }
+    exprById = byId;
+    exprsByConcept = byConcept;
+    protectedExprIds = computedProtectedIds;
+  }
 
   const protectedCoverage =
     input.precomputedProtectedCoverage ??
@@ -403,24 +680,10 @@ export async function runTerminologyQaCheck(
       parsedDocument,
       language: input.language,
       limits: input.protectedCoverageLimits,
+      precomputedContext: ctx,
       signal: input.signal,
     }));
 
-  const exprById = new Map<string, Expression>();
-  const exprsByConcept = new Map<string, Expression[]>();
-  const protectedExprIds = new Set<string>();
-
-  for (const expr of activeCanonicalExpressions(input.snapshot)) {
-    exprById.set(expr.id, expr);
-    const bucket = exprsByConcept.get(expr.conceptId) ?? [];
-    bucket.push(expr);
-    exprsByConcept.set(expr.conceptId, bucket);
-    if (isExpressionProtected(expr, input.snapshot.assertions)) {
-      protectedExprIds.add(expr.id);
-    }
-  }
-
-  const matcher = new AhoCorasickRegisteredMatcher();
   const occurrenceLimit = Math.min(
     WRITING_QA_LIMITS.hardMaxFindings,
     Math.max(input.maxFindings, WRITING_QA_LIMITS.defaultMaxFindings),
@@ -433,11 +696,20 @@ export async function runTerminologyQaCheck(
 
   if (selected.length > 0 && input.text.length > 0) {
     try {
-      occurrences = await matcher.match(input.text, selected, {
-        parsedDocument,
-        occurrenceTracker: tracker,
-        signal: input.signal,
-      });
+      if (ctx?.selectedCompiledIndex) {
+        occurrences = await executeCompiledSearch(input.text, ctx.selectedCompiledIndex, {
+          parsedDocument,
+          occurrenceTracker: tracker,
+          signal: input.signal,
+        });
+      } else {
+        const matcher = new AhoCorasickRegisteredMatcher();
+        occurrences = await matcher.match(input.text, selected, {
+          parsedDocument,
+          occurrenceTracker: tracker,
+          signal: input.signal,
+        });
+      }
     } catch (err) {
       if (err instanceof OccurrenceLimitExceededError) {
         incomplete = true;
