@@ -1,7 +1,8 @@
 'use client';
 
 import type { SharedReviewCanonicalApplicationPlan } from '@/application/shared-terminology-review';
-import type { UiLocale } from '@/features/ui-locale/locale-catalog';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
+import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 import { SHARED_REVIEW_FIELD_KIND_LABELS } from './SharedReviewTargetTable';
 
 export interface SharedReviewApplicationBarProps {
@@ -121,14 +122,18 @@ export function SharedReviewApplicationBar({
                 : 'No accepted or edited field proposals yet.'}
             </span>
           ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <DataTable
+              caption={translate(locale, 'tableCaption.extractionSharedReviewPreview')}
+              className=""
+              style={{ width: '100%', borderCollapse: 'collapse' }}
+            >
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--d-border)' }}>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>Target</th>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>Field</th>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>Before</th>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>After</th>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>Operation</th>
+                  <DataTableHeaderCell style={{ padding: '0.25rem 0.4rem' }}>Target</DataTableHeaderCell>
+                  <DataTableHeaderCell style={{ padding: '0.25rem 0.4rem' }}>Field</DataTableHeaderCell>
+                  <DataTableHeaderCell style={{ padding: '0.25rem 0.4rem' }}>Before</DataTableHeaderCell>
+                  <DataTableHeaderCell style={{ padding: '0.25rem 0.4rem' }}>After</DataTableHeaderCell>
+                  <DataTableHeaderCell style={{ padding: '0.25rem 0.4rem' }}>Operation</DataTableHeaderCell>
                 </tr>
               </thead>
               <tbody>
@@ -155,7 +160,7 @@ export function SharedReviewApplicationBar({
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </DataTable>
           )}
         </div>
       )}

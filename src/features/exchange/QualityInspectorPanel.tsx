@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import Link from 'next/link';
@@ -273,15 +274,18 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               <p>{t('quality.emptyDuplicates')}</p>
             </div>
           ) : (
-            <table className="data-table" data-testid="quality-table-duplicates">
+            <DataTable
+              caption={t('tableCaption.qualityDuplicates')}
+              data-testid="quality-table-duplicates"
+            >
               <thead>
                 <tr>
-                  <th>{t('quality.conceptId')}</th>
-                  <th>{t('quality.exactSurface')}</th>
-                  <th>{t('quality.language')}</th>
-                  <th>{t('quality.role')}</th>
-                  <th>{t('quality.dupIds')}</th>
-                  <th>{t('quality.action')}</th>
+                  <DataTableHeaderCell>{t('quality.conceptId')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.exactSurface')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.language')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.role')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.dupIds')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.action')}</DataTableHeaderCell>
                 </tr>
               </thead>
               <tbody>
@@ -305,7 +309,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </DataTable>
           )}
         </div>
       )}
@@ -317,13 +321,16 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               <p>{t('quality.emptyHomonyms')}</p>
             </div>
           ) : (
-            <table className="data-table" data-testid="quality-table-homonyms">
+            <DataTable
+              caption={t('tableCaption.qualityHomonyms')}
+              data-testid="quality-table-homonyms"
+            >
               <thead>
                 <tr>
-                  <th>{t('quality.sharedSurface')}</th>
-                  <th>{t('quality.distinctConcepts')}</th>
-                  <th>{t('quality.classification')}</th>
-                  <th>{t('quality.inspectConcepts')}</th>
+                  <DataTableHeaderCell>{t('quality.sharedSurface')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.distinctConcepts')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.classification')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.inspectConcepts')}</DataTableHeaderCell>
                 </tr>
               </thead>
               <tbody>
@@ -354,7 +361,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </DataTable>
           )}
         </div>
       )}
@@ -366,15 +373,18 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               <p>{t('quality.emptyCoverage')}</p>
             </div>
           ) : (
-            <table className="data-table" data-testid="quality-table-coverage">
+            <DataTable
+              caption={t('tableCaption.qualityCoverage')}
+              data-testid="quality-table-coverage"
+            >
               <thead>
                 <tr>
-                  <th>{t('quality.conceptId')}</th>
-                  <th>{t('quality.expressions')}</th>
-                  <th>{t('quality.langCoverage')}</th>
-                  <th>{t('quality.preferred')}</th>
-                  <th>{t('quality.coverageFlags')}</th>
-                  <th>{t('quality.action')}</th>
+                  <DataTableHeaderCell>{t('quality.conceptId')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.expressions')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.langCoverage')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.preferred')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.coverageFlags')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.action')}</DataTableHeaderCell>
                 </tr>
               </thead>
               <tbody>
@@ -406,7 +416,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </DataTable>
           )}
         </div>
       )}
@@ -418,15 +428,18 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               <p>{t('quality.emptyAdvisories')}</p>
             </div>
           ) : (
-            <table className="data-table" data-testid="quality-table-advisories">
+            <DataTable
+              caption={t('tableCaption.qualityAdvisories')}
+              data-testid="quality-table-advisories"
+            >
               <thead>
                 <tr>
-                  <th>{t('quality.expressionId')}</th>
-                  <th>{t('quality.conceptId')}</th>
-                  <th>{t('quality.literalText')}</th>
-                  <th>{t('quality.langRole')}</th>
-                  <th>{t('quality.advisoryFlags')}</th>
-                  <th>{t('quality.action')}</th>
+                  <DataTableHeaderCell>{t('quality.expressionId')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.conceptId')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.literalText')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.langRole')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.advisoryFlags')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.action')}</DataTableHeaderCell>
                 </tr>
               </thead>
               <tbody>
@@ -460,7 +473,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </DataTable>
           )}
         </div>
       )}
@@ -472,15 +485,18 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               <p>{t('quality.emptyProtected')}</p>
             </div>
           ) : (
-            <table className="data-table" data-testid="quality-table-protected">
+            <DataTable
+              caption={t('tableCaption.qualityProtected')}
+              data-testid="quality-table-protected"
+            >
               <thead>
                 <tr>
-                  <th>{t('quality.expressionId')}</th>
-                  <th>{t('quality.conceptId')}</th>
-                  <th>{t('quality.protectedText')}</th>
-                  <th>{t('quality.assertionId')}</th>
-                  <th>{t('quality.assertedAt')}</th>
-                  <th>{t('quality.action')}</th>
+                  <DataTableHeaderCell>{t('quality.expressionId')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.conceptId')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.protectedText')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.assertionId')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.assertedAt')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('quality.action')}</DataTableHeaderCell>
                 </tr>
               </thead>
               <tbody>
@@ -504,7 +520,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </DataTable>
           )}
         </div>
       )}

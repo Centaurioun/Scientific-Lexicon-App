@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentDataIntakeError, presentDataNotice, presentStagingBlockingReason, presentStagingClassification, presentStagingFlag, presentStagingIssue, presentStagingIssueLabel, presentFixtureName } from './data-intake-copy';
 
@@ -813,18 +814,21 @@ export function DataOperationsPanel({
               />
             </div>
 
-            <div className="table-wrap">
-              <table className="data-table" data-testid="staging-review-table">
-                <thead>
-                  <tr>
-                    <th>{t('import.row')}</th>
-                    <th>{t('import.raw')}</th>
-                    <th>{t('import.langRole')}</th>
-                    <th>{t('import.group')}</th>
-                    <th>{t('import.flags')}</th>
-                    <th>{t('import.decision')}</th>
-                  </tr>
-                </thead>
+            <DataTable
+              wrapped
+              caption={t('tableCaption.stagingReview')}
+              data-testid="staging-review-table"
+            >
+              <thead>
+                <tr>
+                  <DataTableHeaderCell>{t('import.row')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('import.raw')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('import.langRole')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('import.group')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('import.flags')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('import.decision')}</DataTableHeaderCell>
+                </tr>
+              </thead>
                 <tbody>
                   {pageRows.map((item) => {
                     const { row } = item;
@@ -1004,8 +1008,7 @@ export function DataOperationsPanel({
                     );
                   })}
                 </tbody>
-              </table>
-            </div>
+            </DataTable>
 
             {totalPages > 1 && (
               <div

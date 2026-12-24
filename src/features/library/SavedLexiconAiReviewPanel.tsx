@@ -63,6 +63,7 @@ import {
   type AiReviewLedgerState,
   type AiReviewLiveIdentity,
 } from '@/features/extraction/ai-review-controller';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useOptionalReviewInbox } from '@/features/review-inbox/ReviewInboxProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { SavedReviewScopeView } from './views/SavedReviewScopeView';
@@ -150,7 +151,7 @@ export function SavedLexiconAiReviewPanel({
   onReturnToRegister,
   onProposeCanonicalBatches,
 }: SavedLexiconAiReviewPanelProps) {
-  const { locale } = useUiLocale();
+  const { locale, t } = useUiLocale();
   const aiSession = useAiSession();
   const inbox = useOptionalReviewInbox();
 
@@ -1690,28 +1691,26 @@ export function SavedLexiconAiReviewPanel({
                 ? 'Kanonik Önce/Sonra Önizlemesi (Henüz Kaydedilmedi)'
                 : 'Canonical Before/After Preview (Not Yet Committed)'}
             </strong>
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>{locale === 'tr' ? 'Kavram' : 'Concept'}</th>
-                    <th>{locale === 'tr' ? 'Alan' : 'Field'}</th>
-                    <th>{locale === 'tr' ? 'Önce' : 'Before'}</th>
-                    <th>{locale === 'tr' ? 'Sonra' : 'After'}</th>
+            <DataTable wrapped caption={t('tableCaption.libraryAiReviewPreview')}>
+              <thead>
+                <tr>
+                  <DataTableHeaderCell>{locale === 'tr' ? 'Kavram' : 'Concept'}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{locale === 'tr' ? 'Alan' : 'Field'}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{locale === 'tr' ? 'Önce' : 'Before'}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{locale === 'tr' ? 'Sonra' : 'After'}</DataTableHeaderCell>
+                </tr>
+              </thead>
+              <tbody>
+                {canonicalPlan.previewRows.slice(0, 50).map((row) => (
+                  <tr key={row.proposalId}>
+                    <td>{row.displaySurface}</td>
+                    <td>{row.fieldLabel}</td>
+                    <td className="muted">{row.beforeValue ?? '—'}</td>
+                    <td><strong>{row.afterValue}</strong></td>
                   </tr>
-                </thead>
-                <tbody>
-                  {canonicalPlan.previewRows.slice(0, 50).map((row) => (
-                    <tr key={row.proposalId}>
-                      <td>{row.displaySurface}</td>
-                      <td>{row.fieldLabel}</td>
-                      <td className="muted">{row.beforeValue ?? '—'}</td>
-                      <td><strong>{row.afterValue}</strong></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                ))}
+              </tbody>
+            </DataTable>
           </div>
         )}
 
@@ -1851,17 +1850,16 @@ export function SavedLexiconAiReviewPanel({
                       )}
 
                       {/* Field-Level Proposals Table */}
-                      <div className="table-wrap">
-                        <table className="data-table">
-                          <thead>
-                            <tr>
-                              <th>{locale === 'tr' ? 'Alan' : 'Field'}</th>
-                              <th>{locale === 'tr' ? 'Mevcut' : 'Current'}</th>
-                              <th>{locale === 'tr' ? 'Öneri / Durum' : 'Proposal / Status'}</th>
-                              <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
-                              <th>{locale === 'tr' ? 'Karar' : 'Decision'}</th>
-                            </tr>
-                          </thead>
+                      <DataTable wrapped caption={t('tableCaption.libraryAiReviewProposals')}>
+                        <thead>
+                          <tr>
+                            <DataTableHeaderCell>{locale === 'tr' ? 'Alan' : 'Field'}</DataTableHeaderCell>
+                            <DataTableHeaderCell>{locale === 'tr' ? 'Mevcut' : 'Current'}</DataTableHeaderCell>
+                            <DataTableHeaderCell>{locale === 'tr' ? 'Öneri / Durum' : 'Proposal / Status'}</DataTableHeaderCell>
+                            <DataTableHeaderCell>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</DataTableHeaderCell>
+                            <DataTableHeaderCell>{locale === 'tr' ? 'Karar' : 'Decision'}</DataTableHeaderCell>
+                          </tr>
+                        </thead>
                           <tbody>
                             {ev.fieldProposals.map((fp) => {
                               const isEditing = editingProposalId === fp.proposalId;
@@ -2023,8 +2021,7 @@ export function SavedLexiconAiReviewPanel({
                               );
                             })}
                           </tbody>
-                        </table>
-                      </div>
+                      </DataTable>
                     </>
                   )}
                 </article>

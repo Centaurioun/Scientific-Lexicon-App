@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import {
   buildConceptGraphProjection,
@@ -657,7 +658,9 @@ export function ConceptGraphPanel({
           </div>
         ) : (
           <div style={{ overflowX: 'auto' }}>
-            <table
+            <DataTable
+              caption={t('tableCaption.libraryConceptGraphEdges')}
+              className=""
               data-testid="concept-graph-accessible-table"
               style={{
                 width: '100%',
@@ -668,11 +671,11 @@ export function ConceptGraphPanel({
             >
               <thead>
                 <tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.from')}</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.kind')}</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.to')}</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.status')}</th>
-                  <th style={{ padding: '0.45rem 0.6rem' }}>{t('graph.actions')}</th>
+                  <DataTableHeaderCell style={{ padding: '0.45rem 0.6rem' }}>{t('graph.from')}</DataTableHeaderCell>
+                  <DataTableHeaderCell style={{ padding: '0.45rem 0.6rem' }}>{t('graph.kind')}</DataTableHeaderCell>
+                  <DataTableHeaderCell style={{ padding: '0.45rem 0.6rem' }}>{t('graph.to')}</DataTableHeaderCell>
+                  <DataTableHeaderCell style={{ padding: '0.45rem 0.6rem' }}>{t('graph.status')}</DataTableHeaderCell>
+                  <DataTableHeaderCell style={{ padding: '0.45rem 0.6rem' }}>{t('graph.actions')}</DataTableHeaderCell>
                 </tr>
               </thead>
               <tbody>
@@ -764,7 +767,7 @@ export function ConceptGraphPanel({
                   );
                 })}
               </tbody>
-            </table>
+            </DataTable>
           </div>
         )}
       </div>

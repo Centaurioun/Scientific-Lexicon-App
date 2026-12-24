@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import Link from 'next/link';
@@ -937,19 +938,17 @@ export function CandidateTable({
         endIndex={flatSlice.endIndex}
         onPageChange={handleFlatPageChange}
       />
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>{t('candidates.surface')}</th>
-              <th>{t('candidates.state')}</th>
-              <th>{t('candidates.links')}</th>
-              <th>{t('candidates.actions')}</th>
-            </tr>
-          </thead>
-          <tbody>{flatSlice.items.map(renderOccurrenceRow)}</tbody>
-        </table>
-      </div>
+      <DataTable wrapped caption={t('tableCaption.extractionCandidateOccurrences')}>
+        <thead>
+          <tr>
+            <DataTableHeaderCell>{t('candidates.surface')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('candidates.state')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('candidates.links')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('candidates.actions')}</DataTableHeaderCell>
+          </tr>
+        </thead>
+        <tbody>{flatSlice.items.map(renderOccurrenceRow)}</tbody>
+      </DataTable>
       <PaginationBar
         testId="candidate-pagination-bottom"
         label="Candidate occurrences bottom pagination"

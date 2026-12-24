@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 import { createTurkishResultPresenter } from './turkish-result-copy';
 
@@ -298,169 +299,161 @@ export function TurkishResultsSection({
             </div>
           </div>
 
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{locale === 'tr' ? 'Yüzey' : 'Surface'}</th>
-                  <th>{locale === 'tr' ? 'Katman' : 'Layer'}</th>
-                  <th>{locale === 'tr' ? 'UTF-16 Aralık' : 'Span'}</th>
-                  <th>{locale === 'tr' ? 'Sıklık' : 'Freq'}</th>
-                  <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {pageItems.map((item) => {
-                  const badge = kindBadge(item.primaryKind, locale);
-                  return (
-                    <tr
-                      key={item.spanKey}
-                      className={selectedItem?.spanKey === item.spanKey ? 'row-selected' : undefined}
-                      onClick={() => onSelectSpanKey(item.spanKey)}
-                    >
-                      <td>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-subtle mono"
-                          onClick={() => onSelectSpanKey(item.spanKey)}
-                        >
-                          {item.surface}
-                        </button>
-                      </td>
-                      <td>
-                        <div className="stack-sm" style={{ alignItems: 'flex-start' }}>
-                          <span className={badge.cls}>{badge.label}</span>
-                          {item.ambiguous && (
-                            <span className="tag tag-amber">
-                              {locale === 'tr' ? 'Belirsiz' : 'Ambiguous'}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="mono small">
-                        [{item.start}, {item.end})
-                      </td>
-                      <td className="mono small">{item.occurrenceCountInDoc}×</td>
-                      <td className="small">{presenter.combined(item)}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <DataTable wrapped caption={translate(locale, 'tableCaption.turkishCombinedMatches')}>
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Yüzey' : 'Surface'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Katman' : 'Layer'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'UTF-16 Aralık' : 'Span'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Sıklık' : 'Freq'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</DataTableHeaderCell>
+              </tr>
+            </thead>
+            <tbody>
+              {pageItems.map((item) => {
+                const badge = kindBadge(item.primaryKind, locale);
+                return (
+                  <tr
+                    key={item.spanKey}
+                    className={selectedItem?.spanKey === item.spanKey ? 'row-selected' : undefined}
+                    onClick={() => onSelectSpanKey(item.spanKey)}
+                  >
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle mono"
+                        onClick={() => onSelectSpanKey(item.spanKey)}
+                      >
+                        {item.surface}
+                      </button>
+                    </td>
+                    <td>
+                      <div className="stack-sm" style={{ alignItems: 'flex-start' }}>
+                        <span className={badge.cls}>{badge.label}</span>
+                        {item.ambiguous && (
+                          <span className="tag tag-amber">
+                            {locale === 'tr' ? 'Belirsiz' : 'Ambiguous'}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="mono small">
+                      [{item.start}, {item.end})
+                    </td>
+                    <td className="mono small">{item.occurrenceCountInDoc}×</td>
+                    <td className="small">{presenter.combined(item)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </DataTable>
         </div>
       )}
 
       {activeTab === 'exact' && (
         <div className="panel">
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{locale === 'tr' ? 'Yüzey' : 'Surface'}</th>
-                  <th>{locale === 'tr' ? 'Kavram(lar)' : 'Concept(s)'}</th>
-                  <th>{locale === 'tr' ? 'Diller' : 'Languages'}</th>
-                  <th>UTF-16</th>
-                  <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
+          <DataTable wrapped caption={translate(locale, 'tableCaption.turkishExactMatches')}>
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Yüzey' : 'Surface'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Kavram(lar)' : 'Concept(s)'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Diller' : 'Languages'}</DataTableHeaderCell>
+                <DataTableHeaderCell>UTF-16</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</DataTableHeaderCell>
+              </tr>
+            </thead>
+            <tbody>
+              {result.exactMatches.map((m) => (
+                <tr key={m.id} onClick={() => onSelectSpanKey(`${m.start}:${m.end}`)}>
+                  <td className="mono">{m.surface}</td>
+                  <td className="mono small">{m.conceptIds.join(', ')}</td>
+                  <td className="small">{m.languageLabels.join(', ')}</td>
+                  <td className="mono small">
+                    [{m.start}, {m.end})
+                  </td>
+                  <td className="small">{presenter.exact(m)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {result.exactMatches.map((m) => (
-                  <tr key={m.id} onClick={() => onSelectSpanKey(`${m.start}:${m.end}`)}>
-                    <td className="mono">{m.surface}</td>
-                    <td className="mono small">{m.conceptIds.join(', ')}</td>
-                    <td className="small">{m.languageLabels.join(', ')}</td>
-                    <td className="mono small">
-                      [{m.start}, {m.end})
-                    </td>
-                    <td className="small">{presenter.exact(m)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </DataTable>
         </div>
       )}
 
       {activeTab === 'morphology' && (
         <div className="panel">
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{locale === 'tr' ? 'Gözlenen Yüzey' : 'Observed Surface'}</th>
-                  <th>
-                    {locale === 'tr'
-                      ? 'Aday Kök & Ek Zinciri'
-                      : 'Candidate Base & Suffix Chain'}
-                  </th>
-                  <th>{locale === 'tr' ? 'Uyum Kuralı' : 'Harmony Rule'}</th>
-                  <th>{locale === 'tr' ? 'Çakışma' : 'Overlap'}</th>
+          <DataTable wrapped caption={translate(locale, 'tableCaption.turkishMorphologyHypotheses')}>
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Gözlenen Yüzey' : 'Observed Surface'}</DataTableHeaderCell>
+                <DataTableHeaderCell>
+                  {locale === 'tr'
+                    ? 'Aday Kök & Ek Zinciri'
+                    : 'Candidate Base & Suffix Chain'}
+                </DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Uyum Kuralı' : 'Harmony Rule'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Çakışma' : 'Overlap'}</DataTableHeaderCell>
+              </tr>
+            </thead>
+            <tbody>
+              {result.morphologyHypotheses.map((h) => (
+                <tr key={h.id} onClick={() => onSelectSpanKey(`${h.start}:${h.end}`)}>
+                  <td className="mono">{h.surface}</td>
+                  <td className="small">
+                    {h.analyses
+                      .map((a) => `${a.baseText} (+${a.suffixChain.join('-')})`)
+                      .join(' · ')}
+                  </td>
+                  <td className="mono small">
+                    {h.analyses.map((a) => `${a.ruleId} [${translate(locale, `trResult.harmony.${a.harmonyCheck}`)}]`).join('; ')}
+                  </td>
+                  <td className="small">
+                    {h.exactRegisteredOverlap
+                      ? locale === 'tr'
+                        ? 'Kesin kayıtla çakışıyor'
+                        : 'Overlaps exact registered match'
+                      : locale === 'tr'
+                        ? 'Yalnızca hipotez'
+                        : 'Hypothesis only'}
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {result.morphologyHypotheses.map((h) => (
-                  <tr key={h.id} onClick={() => onSelectSpanKey(`${h.start}:${h.end}`)}>
-                    <td className="mono">{h.surface}</td>
-                    <td className="small">
-                      {h.analyses
-                        .map((a) => `${a.baseText} (+${a.suffixChain.join('-')})`)
-                        .join(' · ')}
-                    </td>
-                    <td className="mono small">
-                      {h.analyses.map((a) => `${a.ruleId} [${translate(locale, `trResult.harmony.${a.harmonyCheck}`)}]`).join('; ')}
-                    </td>
-                    <td className="small">
-                      {h.exactRegisteredOverlap
-                        ? locale === 'tr'
-                          ? 'Kesin kayıtla çakışıyor'
-                          : 'Overlaps exact registered match'
-                        : locale === 'tr'
-                          ? 'Yalnızca hipotez'
-                          : 'Hypothesis only'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </DataTable>
         </div>
       )}
 
       {activeTab === 'unknown' && (
         <div className="panel">
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{locale === 'tr' ? 'Aday Yüzey' : 'Candidate Surface'}</th>
-                  <th>{locale === 'tr' ? 'Belirteç' : 'Tokens'}</th>
-                  <th>{locale === 'tr' ? 'Sıklık' : 'Freq'}</th>
-                  <th>{locale === 'tr' ? 'Sembol İçeriği' : 'Symbol Token'}</th>
-                  <th>{locale === 'tr' ? 'Açıklama' : 'Rationale'}</th>
+          <DataTable wrapped caption={translate(locale, 'tableCaption.turkishUnknownCandidates')}>
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Aday Yüzey' : 'Candidate Surface'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Belirteç' : 'Tokens'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Sıklık' : 'Freq'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Sembol İçeriği' : 'Symbol Token'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Açıklama' : 'Rationale'}</DataTableHeaderCell>
+              </tr>
+            </thead>
+            <tbody>
+              {result.unknownCandidates.slice(0, 100).map((u) => (
+                <tr key={u.id} onClick={() => onSelectSpanKey(`${u.start}:${u.end}`)}>
+                  <td className="mono">{u.surface}</td>
+                  <td className="mono small">{u.tokenCount}</td>
+                  <td className="mono small">{u.occurrenceCountInDoc}×</td>
+                  <td className="small">
+                    {u.containsSymbolOrCodeToken
+                      ? locale === 'tr'
+                        ? 'Evet'
+                        : 'Yes'
+                      : locale === 'tr'
+                        ? 'Hayır'
+                        : 'No'}
+                  </td>
+                  <td className="small">{presenter.unknown(u)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {result.unknownCandidates.slice(0, 100).map((u) => (
-                  <tr key={u.id} onClick={() => onSelectSpanKey(`${u.start}:${u.end}`)}>
-                    <td className="mono">{u.surface}</td>
-                    <td className="mono small">{u.tokenCount}</td>
-                    <td className="mono small">{u.occurrenceCountInDoc}×</td>
-                    <td className="small">
-                      {u.containsSymbolOrCodeToken
-                        ? locale === 'tr'
-                          ? 'Evet'
-                          : 'Yes'
-                        : locale === 'tr'
-                          ? 'Hayır'
-                          : 'No'}
-                    </td>
-                    <td className="small">{presenter.unknown(u)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </DataTable>
         </div>
       )}
 
@@ -512,28 +505,26 @@ export function TurkishResultsSection({
       {activeTab === 'coverage' && (
         <div className="panel stack-md">
           <h3>{locale === 'tr' ? 'Aşama Kapsamı' : 'Stage Coverage'}</h3>
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{locale === 'tr' ? 'Aşama' : 'Stage'}</th>
-                  <th>{locale === 'tr' ? 'Durum' : 'Status'}</th>
-                  <th>{locale === 'tr' ? 'Öğe' : 'Items'}</th>
-                  <th>{locale === 'tr' ? 'Özet' : 'Summary'}</th>
+          <DataTable wrapped caption={translate(locale, 'tableCaption.turkishStageCoverage')}>
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Aşama' : 'Stage'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Durum' : 'Status'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Öğe' : 'Items'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{locale === 'tr' ? 'Özet' : 'Summary'}</DataTableHeaderCell>
+              </tr>
+            </thead>
+            <tbody>
+              {result.coverage.map((c) => (
+                <tr key={c.stage}>
+                  <td className="mono small">{translate(locale, `trResult.stage.${c.stage}`)}</td>
+                  <td className="mono small">{translate(locale, `trResult.status.${c.status}`)}</td>
+                  <td className="mono small">{c.itemCount}</td>
+                  <td className="small">{presenter.coverage(c)}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {result.coverage.map((c) => (
-                  <tr key={c.stage}>
-                    <td className="mono small">{translate(locale, `trResult.stage.${c.stage}`)}</td>
-                    <td className="mono small">{translate(locale, `trResult.status.${c.status}`)}</td>
-                    <td className="mono small">{c.itemCount}</td>
-                    <td className="small">{presenter.coverage(c)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </DataTable>
 
           {result.unsupportedNotices.length > 0 && (
             <>
