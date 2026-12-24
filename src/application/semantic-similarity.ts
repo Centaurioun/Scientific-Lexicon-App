@@ -1,6 +1,7 @@
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type ConceptLifecycleStatus,
   type Expression,
   type ExpressionRole,
@@ -247,6 +248,7 @@ export function buildFilteredTerminologyCandidates(params: {
     exprsByConcept.set(expr.conceptId, list);
   }
 
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(params.snapshot.assertions);
   const candidates: HybridRetrievalCandidate[] = [];
   for (const concept of params.snapshot.concepts) {
     if (!includeArchived && concept.lifecycleStatus !== 'active') continue;
@@ -275,7 +277,7 @@ export function buildFilteredTerminologyCandidates(params: {
           : 'undetermined';
 
     const protectedForm = matchingExprs.some((e) =>
-      isExpressionProtected(e, params.snapshot.assertions),
+      isExpressionProtectedByIndex(e, activeTextAssertions),
     );
     const definitionText = concept.definitions.map((d) => d.text).join(' ');
     const recordKey = formatEmbeddingRecordKey('lexicon-concept', concept.id);

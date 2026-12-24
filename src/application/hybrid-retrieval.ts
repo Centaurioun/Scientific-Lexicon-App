@@ -1,6 +1,7 @@
 import {
-  isExpressionProtected,
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
+  isExpressionProtectedByIndex,
   type Concept,
   type Expression,
   type LanguageUse,
@@ -425,6 +426,7 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
     exprsByConcept.set(expr.conceptId, list);
   }
 
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
   const out: RetrievalCandidateRecord[] = [];
 
   if (mode === 'expression') {
@@ -453,7 +455,7 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
         definitionText,
         lifecycleStatus: isActive ? 'active' : 'archived',
         archived: !isActive,
-        protectedForm: isExpressionProtected(expr, snapshot.assertions),
+        protectedForm: isExpressionProtectedByIndex(expr, activeTextAssertions),
         freshness: {
           libraryGeneration: snapshot.libraryGeneration,
           libraryRevision: snapshot.libraryRevision,
@@ -491,7 +493,7 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
     const domainContext = concept.subjectFields.join(', ') || 'General';
     const definitionText = concept.definitions.map((d) => d.text).join(' ');
     const protectedForm = exprs.some((e) =>
-      isExpressionProtected(e, snapshot.assertions),
+      isExpressionProtectedByIndex(e, activeTextAssertions),
     );
     const recordKey = formatEmbeddingRecordKey('lexicon-concept', concept.id);
 
