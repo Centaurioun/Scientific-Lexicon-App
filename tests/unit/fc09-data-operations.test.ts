@@ -600,7 +600,7 @@ describe('FC-B09 §3: Workspace bundle capture authority, tamper rejection, and 
       exportedAt: TS,
     });
 
-    // 1. Legacy v1 bundle omitting excludedOptionalPersistentStores preserves SHA-256 verification
+    // 1. Legacy v1 bundle omitting excludedOptionalPersistentStores preserves exact payload & SHA-256 digest across parse -> serialize -> reparse
     const legacy = JSON.parse(serializeWorkspaceBundleEnvelope(bundle)) as Record<string, unknown>;
     const legacyCoverage = legacy.coverage as Record<string, unknown>;
     delete legacyCoverage.excludedOptionalPersistentStores;
@@ -613,13 +613,47 @@ describe('FC-B09 §3: Workspace bundle capture authority, tamper rejection, and 
       'temporary-document-session',
       'ai-review-drafts',
     ]);
-    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toEqual([
+    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toBeUndefined();
+    expect(
+      Object.prototype.hasOwnProperty.call(
+        validatedLegacy.coverage,
+        'excludedOptionalPersistentStores',
+      ),
+    ).toBe(false);
+    expect(validatedLegacy.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
+
+    const reparsedLegacy = await parseAndValidateWorkspaceBundle(
+      serializeWorkspaceBundleEnvelope(validatedLegacy),
+    );
+    expect(reparsedLegacy.bundleDigest).toBe(legacy.bundleDigest);
+    expect(reparsedLegacy.coverage.excludedOptionalPersistentStores).toBeUndefined();
+
+    // 2. New v1 bundle preserves exact parse -> serialize -> reparse round-trip and older-reader top-level key & raw-payload digest contract
+    const rawNew = serializeWorkspaceBundleEnvelope(bundle);
+    const parsedNew = await parseAndValidateWorkspaceBundle(rawNew);
+    const reparsedNew = await parseAndValidateWorkspaceBundle(
+      serializeWorkspaceBundleEnvelope(parsedNew),
+    );
+    expect(reparsedNew.bundleDigest).toBe(bundle.bundleDigest);
+    expect(reparsedNew.coverage.excludedOptionalPersistentStores).toEqual([
       'termforge-staging-v1',
       'termforge-review-inbox-v1',
     ]);
-    expect(validatedLegacy.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
+    const rawObj = JSON.parse(rawNew) as Record<string, unknown>;
+    expect(Object.keys(rawObj).sort()).toEqual([
+      'bundleDigest',
+      'coverage',
+      'exportedAt',
+      'format',
+      'lexiconBackup',
+      'phrasebankBackup',
+      'restorePolicy',
+      'version',
+    ]);
+    const { bundleDigest: rawDigest, ...rawUnsigned } = rawObj;
+    expect(await digest(rawUnsigned)).toBe(rawDigest);
 
-    // 2. Tampered excludedOptionalPersistentStores with recomputed outer digest fails closed
+    // 3. Tampered excludedOptionalPersistentStores with recomputed outer digest fails closed
     for (const tamperedValue of [
       ['termforge-staging-v1'],
       ['termforge-review-inbox-v1', 'termforge-staging-v1'],

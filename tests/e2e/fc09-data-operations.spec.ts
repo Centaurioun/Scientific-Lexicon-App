@@ -88,6 +88,11 @@ test.describe('FC-B09: Controlled synthetic multi-batch import and independent w
     expect(bundleText).toContain('"termforge-review-inbox-v1"');
 
     await page.getByTestId('data-task-restore').click();
+    const resetExclusions = page.getByTestId('destructive-reset-exclusions-note');
+    await expect(resetExclusions).toBeVisible();
+    await expect(resetExclusions).toContainText('termforge-staging-v1');
+    await expect(resetExclusions).toContainText('termforge-review-inbox-v1');
+    await expect(resetExclusions).toContainText('read-only receipt JSON export only');
     await page.getByTestId('workspace-bundle-file-input').setInputFiles({
       name: 'fc09-verified-bundle.json',
       mimeType: 'application/json',

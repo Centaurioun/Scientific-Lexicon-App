@@ -655,6 +655,9 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
                 <p className="small muted">
                   {formatRecoveryCounts(t, recoveryLossCounts(validatedRestore.snapshot))}
                 </p>
+                <div className="banner banner-warning small" data-testid="destructive-recovery-exclusions-note">
+                  {t('closure.backup.destructiveExclusions')}
+                </div>
                 <button
                   type="button"
                   className="btn"
@@ -732,6 +735,9 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
               {t('backup.resetBody')}
             </p>
             <p className="small muted">{formatRecoveryCounts(t, recoveryLossCounts(snapshot))}</p>
+            <div className="banner banner-warning small" data-testid="destructive-reset-exclusions-note">
+              {t('closure.backup.destructiveExclusions')}
+            </div>
             <button
               type="button"
               className="btn"

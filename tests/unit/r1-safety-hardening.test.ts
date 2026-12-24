@@ -109,17 +109,19 @@ describe('R1 (H01): Workspace bundle consistency, error handling, validation, an
     ]);
     expect(validated.restorePolicy.combinedCrossStoreDestructiveRestoreEnabled).toBe(false);
 
-    // Legacy v1 bundle omitting excludedOptionalPersistentStores remains valid with original SHA-256 digest
+    // Legacy v1 bundle omitting excludedOptionalPersistentStores remains valid with original SHA-256 digest across parse -> serialize -> reparse
     const legacy = JSON.parse(raw) as Record<string, unknown>;
     delete (legacy.coverage as Record<string, unknown>).excludedOptionalPersistentStores;
     const { bundleDigest: _legacyDigest, ...legacyUnsigned } = legacy;
     legacy.bundleDigest = await digest(legacyUnsigned);
     const validatedLegacy = await parseAndValidateWorkspaceBundle(JSON.stringify(legacy));
     expect(validatedLegacy.bundleDigest).toBe(legacy.bundleDigest);
-    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toEqual([
-      'termforge-staging-v1',
-      'termforge-review-inbox-v1',
-    ]);
+    expect(validatedLegacy.coverage.excludedOptionalPersistentStores).toBeUndefined();
+    const reparsedLegacy = await parseAndValidateWorkspaceBundle(
+      serializeWorkspaceBundleEnvelope(validatedLegacy),
+    );
+    expect(reparsedLegacy.bundleDigest).toBe(legacy.bundleDigest);
+    expect(reparsedLegacy.coverage.excludedOptionalPersistentStores).toBeUndefined();
 
     // Tampered excludedOptionalPersistentStores fails closed even when outer digest is recomputed
     const tamperedStores = JSON.parse(raw) as Record<string, unknown>;

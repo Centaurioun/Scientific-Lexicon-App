@@ -35,7 +35,7 @@ export interface WorkspaceBundleEnvelopeV1 {
       'temporary-document-session',
       'ai-review-drafts',
     ];
-    readonly excludedOptionalPersistentStores: readonly [
+    readonly excludedOptionalPersistentStores?: readonly [
       'termforge-staging-v1',
       'termforge-review-inbox-v1',
     ];
@@ -291,8 +291,9 @@ export async function captureConsistentWorkspaceBundle(
 
 /**
  * H01: Bounded, strict workspace bundle parser & validator.
- * Independently verifies envelope digest, Lexicon canonical backup digest/schema,
- * optional Phrasebank portable digest/schema, coverage metadata, and fail-closed
+ * Independently verifies the outer SHA-256 integrity digest (not an authenticated
+ * cryptographic signature), Lexicon canonical backup digest/schema, optional
+ * Phrasebank portable digest/schema, coverage metadata, and fail-closed
  * cross-store restore policy.
  */
 export async function parseAndValidateWorkspaceBundle(
@@ -393,7 +394,11 @@ export async function parseAndValidateWorkspaceBundle(
     throw new Error('Workspace bundle coverage manifest is malformed or incomplete.');
   }
 
-  if (Object.prototype.hasOwnProperty.call(coverage, 'excludedOptionalPersistentStores')) {
+  const hasExcludedOptionalPersistentStores = Object.prototype.hasOwnProperty.call(
+    coverage,
+    'excludedOptionalPersistentStores',
+  );
+  if (hasExcludedOptionalPersistentStores) {
     const excludedPersistent = coverage.excludedOptionalPersistentStores;
     if (
       !Array.isArray(excludedPersistent) ||
@@ -459,10 +464,14 @@ export async function parseAndValidateWorkspaceBundle(
       phrasebankIncluded: validatedPhrasebank !== null,
       phrasebankDigest: validatedPhrasebank ? validatedPhrasebank.digest : null,
       excludedSessionOnlyData: ['temporary-document-session', 'ai-review-drafts'],
-      excludedOptionalPersistentStores: [
-        'termforge-staging-v1',
-        'termforge-review-inbox-v1',
-      ],
+      ...(hasExcludedOptionalPersistentStores
+        ? {
+            excludedOptionalPersistentStores: [
+              'termforge-staging-v1',
+              'termforge-review-inbox-v1',
+            ] as const,
+          }
+        : {}),
     },
     restorePolicy: {
       combinedCrossStoreDestructiveRestoreEnabled: false,
