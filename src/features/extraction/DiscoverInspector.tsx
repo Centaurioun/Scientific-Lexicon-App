@@ -348,7 +348,7 @@ export function DiscoverInspector({
         data-testid="discover-contextual-inspector"
       >
         <p className="status-label">{t('discover.b03.selectedTerm')}</p>
-        <h2 style={{ margin: 0 }}>{t('discover.b03.candidateOccurrenceInspector')}</h2>
+        <h2 style={{ margin: 0, fontSize: '1rem', letterSpacing: '-0.015em' }}>{t('discover.b03.candidateOccurrenceInspector')}</h2>
         <p className="muted small" style={{ margin: 0 }}>
           {t('discover.b03.selectAReviewGroupOrOccurrence')}
         </p>

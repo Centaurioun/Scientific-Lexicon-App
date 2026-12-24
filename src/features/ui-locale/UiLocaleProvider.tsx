@@ -5,12 +5,16 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import {
   DEFAULT_UI_LOCALE,
   UI_LOCALE_STORAGE_KEY,
-  getWorkspaceDestination,
   normalizeUiLocale,
   translate,
   type UiLocale,
   type UiMessageKey,
 } from './locale-catalog';
+import {
+  ERROR_BOUNDARY_DATASET_KEY,
+  formatWorkspaceTitle,
+  observeDocumentTitle,
+} from './document-title';
 
 interface UiLocaleContextValue {
   readonly locale: UiLocale;
@@ -37,10 +41,12 @@ export function UiLocaleProvider({ children }: { readonly children: ReactNode })
 
   useEffect(() => {
     document.documentElement.lang = locale;
-    const destination = getWorkspaceDestination(pathname ?? '');
-    if (destination) {
-      document.title = `${translate(locale, destination.labelKey)} — TermForge`;
-    }
+    return observeDocumentTitle(document, () => {
+      if (document.documentElement.dataset[ERROR_BOUNDARY_DATASET_KEY] === 'true') {
+        return null;
+      }
+      return formatWorkspaceTitle(locale, pathname);
+    });
   }, [locale, pathname]);
 
   const setLocale = useCallback((next: UiLocale) => {

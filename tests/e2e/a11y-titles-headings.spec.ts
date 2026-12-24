@@ -115,6 +115,46 @@ test.describe('Accessibility: locale-aware route titles and heading outlines', (
     expect(trTitles.size).toBe(WORKSPACE_DESTINATIONS.length);
   });
 
+  test('navigating between workspaces and reloading while Turkish is active retains localized titles', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+
+    await page.goto('/');
+    await page.getByTestId('ui-locale-tr').click();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'tr');
+    await expect(page).toHaveTitle(`${translate('tr', 'nav.home')} — TermForge`);
+
+    // Client-side navigation across all remaining 8 routes via workspace navigation rail
+    const nav = page.getByTestId('workspace-navigation-rail');
+    for (const destination of WORKSPACE_DESTINATIONS) {
+      if (destination.href === '/') continue;
+      const expectedTr = `${translate('tr', destination.labelKey)} — TermForge`;
+      await nav.locator(`a[href="${destination.href}"]`).click();
+      await page.waitForURL((url) => url.pathname === destination.href);
+      await expect(page.locator('html')).toHaveAttribute('lang', 'tr');
+      await expect(page).toHaveTitle(expectedTr);
+      // Allow any delayed Next.js metadata reconciliation to settle and verify title remains localized
+      await page.waitForTimeout(150);
+      await expect(page).toHaveTitle(expectedTr);
+    }
+
+    // Reload /settings while Turkish is active (directly guards against Next.js static metadata race)
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'tr');
+    await expect(page).toHaveTitle(`${translate('tr', 'nav.settings')} — TermForge`);
+    await page.waitForTimeout(150);
+    await expect(page).toHaveTitle(`${translate('tr', 'nav.settings')} — TermForge`);
+
+    // Navigate to /library and reload while Turkish is active
+    await nav.locator('a[href="/library"]').click();
+    await page.waitForURL((url) => url.pathname === '/library');
+    await expect(page).toHaveTitle(`${translate('tr', 'nav.lexicon')} — TermForge`);
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'tr');
+    await expect(page).toHaveTitle(`${translate('tr', 'nav.lexicon')} — TermForge`);
+  });
+
   test('empty states and interactive panels preserve unbroken heading order on desktop and mobile', async ({
     browser,
   }) => {
