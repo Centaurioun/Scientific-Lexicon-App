@@ -10,12 +10,19 @@ import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/p
 import {
   compareCodeUnits,
   activeCanonicalExpressions,
+  buildProtectedExpressionIdSet,
   formatLanguageUse,
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
 } from '@/domain/schema';
-import { buildProtectedExpressionIdSet } from './writing-qa-terminology';
+import {
+  assertSnapshotContextBindingMatches,
+  canonicalizeSelectedExpressionIds,
+  createSnapshotContextBinding,
+  PrecomputedContextMismatchError,
+  type SnapshotContextBinding,
+} from './writing-qa-terminology';
 import {
   compareTurkishSpans,
   TURKISH_LIMITS,
@@ -983,6 +990,8 @@ function resolveTokenSentenceAndSection(
 }
 
 export interface TurkishMorphologyContext {
+  readonly libraryGeneration: string;
+  readonly libraryRevision: number;
   readonly mode: TurkishAnalysisMode;
   readonly includeEnglishExactInMixed: boolean;
   readonly includeMorphologyHypotheses: boolean;
@@ -995,6 +1004,60 @@ export interface TurkishMorphologyContext {
   readonly morphIndex: ReadonlyMap<string, readonly IndexedMorphBase[]>;
 }
 
+interface TurkishMorphologyContextBinding {
+  readonly snapshot: SnapshotContextBinding;
+  readonly selectionKey: string;
+  readonly mode: TurkishAnalysisMode;
+  readonly includeEnglishExactInMixed: boolean;
+  readonly includeMorphologyHypotheses: boolean;
+  readonly morphologyPolicyVersion: TurkishMorphologyPolicyVersion;
+}
+
+const turkishMorphologyContextBindings = new WeakMap<
+  TurkishMorphologyContext,
+  TurkishMorphologyContextBinding
+>();
+
+function assertTurkishMorphologyContextMatches(
+  ctx: TurkishMorphologyContext,
+  input: AnalyzeTurkishMorphologyInput,
+  policyVersion: TurkishMorphologyPolicyVersion,
+): void {
+  const binding = turkishMorphologyContextBindings.get(ctx);
+  if (!binding) {
+    throw new PrecomputedContextMismatchError(
+      'Unrecognized TurkishMorphologyContext: precomputed context must be created by prepareTurkishMorphologyContext.',
+    );
+  }
+  assertSnapshotContextBindingMatches(binding.snapshot, input.snapshot, 'TurkishMorphologyContext');
+  const expectedSelectionKey = canonicalizeSelectedExpressionIds(input.selectedExpressionIds);
+  if (binding.selectionKey !== expectedSelectionKey) {
+    throw new PrecomputedContextMismatchError(
+      'TurkishMorphologyContext selectedExpressionIds do not match the requested selection.',
+    );
+  }
+  if (binding.mode !== input.mode) {
+    throw new PrecomputedContextMismatchError(
+      `TurkishMorphologyContext mode mismatch (context="${binding.mode}", requested="${input.mode}").`,
+    );
+  }
+  if (binding.includeEnglishExactInMixed !== input.includeEnglishExactInMixed) {
+    throw new PrecomputedContextMismatchError(
+      `TurkishMorphologyContext includeEnglishExactInMixed mismatch (context=${binding.includeEnglishExactInMixed}, requested=${input.includeEnglishExactInMixed}).`,
+    );
+  }
+  if (binding.includeMorphologyHypotheses !== input.includeMorphologyHypotheses) {
+    throw new PrecomputedContextMismatchError(
+      `TurkishMorphologyContext includeMorphologyHypotheses mismatch (context=${binding.includeMorphologyHypotheses}, requested=${input.includeMorphologyHypotheses}).`,
+    );
+  }
+  if (binding.morphologyPolicyVersion !== policyVersion) {
+    throw new PrecomputedContextMismatchError(
+      `TurkishMorphologyContext morphologyPolicyVersion mismatch (context="${binding.morphologyPolicyVersion}", requested="${policyVersion}").`,
+    );
+  }
+}
+
 export function prepareTurkishMorphologyContext(input: {
   readonly snapshot: LibrarySnapshot;
   readonly mode: TurkishAnalysisMode;
@@ -1002,7 +1065,6 @@ export function prepareTurkishMorphologyContext(input: {
   readonly includeEnglishExactInMixed: boolean;
   readonly morphologyPolicyVersion?: TurkishMorphologyPolicyVersion;
   readonly selectedExpressionIds?: readonly string[] | null;
-  readonly protectedExprIds?: ReadonlySet<string>;
 }): TurkishMorphologyContext {
   const policyVersion: TurkishMorphologyPolicyVersion =
     input.morphologyPolicyVersion ?? TURKISH_MORPHOLOGY_POLICY_VERSION;
@@ -1018,14 +1080,15 @@ export function prepareTurkishMorphologyContext(input: {
     exprById.set(expr.id, expr);
   }
 
-  const protectedExprIds =
-    input.protectedExprIds ?? buildProtectedExpressionIdSet(selected, input.snapshot.assertions);
+  const protectedExprIds = buildProtectedExpressionIdSet(selected, input.snapshot.assertions);
   const compiledIndex = selected.length > 0 ? compileIndex(selected) : null;
   const morphIndex = input.includeMorphologyHypotheses
     ? buildMorphologyIndex(selected, protectedExprIds, policyVersion)
     : new Map<string, IndexedMorphBase[]>();
 
-  return {
+  const context: TurkishMorphologyContext = {
+    libraryGeneration: input.snapshot.libraryGeneration,
+    libraryRevision: input.snapshot.libraryRevision,
     mode: input.mode,
     includeEnglishExactInMixed: input.includeEnglishExactInMixed,
     includeMorphologyHypotheses: input.includeMorphologyHypotheses,
@@ -1037,6 +1100,15 @@ export function prepareTurkishMorphologyContext(input: {
     compiledIndex,
     morphIndex,
   };
+  turkishMorphologyContextBindings.set(context, {
+    snapshot: createSnapshotContextBinding(input.snapshot),
+    selectionKey: canonicalizeSelectedExpressionIds(input.selectedExpressionIds),
+    mode: input.mode,
+    includeEnglishExactInMixed: input.includeEnglishExactInMixed,
+    includeMorphologyHypotheses: input.includeMorphologyHypotheses,
+    morphologyPolicyVersion: policyVersion,
+  });
+  return context;
 }
 
 export interface AnalyzeTurkishMorphologyInput {
@@ -1084,6 +1156,7 @@ export async function analyzeTurkishMorphologyAndExact(
   let protectedExprIds: ReadonlySet<string>;
 
   if (precomputed) {
+    assertTurkishMorphologyContextMatches(precomputed, input, policyVersion);
     selected = precomputed.selected;
     excludedCount = precomputed.excludedCount;
     exprById = precomputed.exprById;

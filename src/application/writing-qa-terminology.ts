@@ -17,8 +17,10 @@ import { checkScientificBoundary } from '@/domain/extraction';
 import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/processing-limits';
 import {
   activeCanonicalExpressions,
+  buildProtectedExpressionIdSet,
   compareCodeUnits,
   formatLanguageUse,
+  languageMatchesFilter,
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
@@ -64,7 +66,81 @@ export interface CompiledProtectedLanguageIndex {
   readonly getCompiledIndex: () => CompiledIndex | null;
 }
 
+export class PrecomputedContextMismatchError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'PrecomputedContextMismatchError';
+  }
+}
+
+export interface SnapshotContextBinding {
+  readonly snapshotRef: LibrarySnapshot;
+  readonly libraryGeneration: string;
+  readonly libraryRevision: number;
+  readonly conceptsRef: LibrarySnapshot['concepts'];
+  readonly expressionsRef: LibrarySnapshot['expressions'];
+  readonly assertionsRef: LibrarySnapshot['assertions'];
+  readonly conceptsLength: number;
+  readonly expressionsLength: number;
+  readonly assertionsLength: number;
+}
+
+export function createSnapshotContextBinding(snapshot: LibrarySnapshot): SnapshotContextBinding {
+  return {
+    snapshotRef: snapshot,
+    libraryGeneration: snapshot.libraryGeneration,
+    libraryRevision: snapshot.libraryRevision,
+    conceptsRef: snapshot.concepts,
+    expressionsRef: snapshot.expressions,
+    assertionsRef: snapshot.assertions,
+    conceptsLength: snapshot.concepts.length,
+    expressionsLength: snapshot.expressions.length,
+    assertionsLength: snapshot.assertions.length,
+  };
+}
+
+export function assertSnapshotContextBindingMatches(
+  binding: SnapshotContextBinding,
+  snapshot: LibrarySnapshot,
+  contextLabel: string,
+): void {
+  if (binding.libraryGeneration !== snapshot.libraryGeneration) {
+    throw new PrecomputedContextMismatchError(
+      `${contextLabel} libraryGeneration mismatch (context="${binding.libraryGeneration}", snapshot="${snapshot.libraryGeneration}").`,
+    );
+  }
+  if (binding.libraryRevision !== snapshot.libraryRevision) {
+    throw new PrecomputedContextMismatchError(
+      `${contextLabel} libraryRevision mismatch (context=${binding.libraryRevision}, snapshot=${snapshot.libraryRevision}).`,
+    );
+  }
+  if (
+    binding.snapshotRef !== snapshot ||
+    binding.conceptsRef !== snapshot.concepts ||
+    binding.expressionsRef !== snapshot.expressions ||
+    binding.assertionsRef !== snapshot.assertions ||
+    binding.conceptsLength !== snapshot.concepts.length ||
+    binding.expressionsLength !== snapshot.expressions.length ||
+    binding.assertionsLength !== snapshot.assertions.length
+  ) {
+    throw new PrecomputedContextMismatchError(
+      `${contextLabel} snapshot identity or collection references do not match the supplied LibrarySnapshot.`,
+    );
+  }
+}
+
+export function canonicalizeSelectedExpressionIds(
+  selectedExpressionIds?: readonly string[] | null,
+): string {
+  if (!selectedExpressionIds || selectedExpressionIds.length === 0) {
+    return '';
+  }
+  return JSON.stringify(Array.from(new Set(selectedExpressionIds)).sort(compareCodeUnits));
+}
+
 export interface TerminologyQaContext {
+  readonly libraryGeneration: string;
+  readonly libraryRevision: number;
   readonly selected: readonly Expression[];
   readonly excludedExpressionCount: number;
   readonly selectedIdSet: ReadonlySet<string>;
@@ -78,33 +154,39 @@ export interface TerminologyQaContext {
   ) => CompiledProtectedLanguageIndex;
 }
 
-/**
- * Indexes active `text` assertions in O(E + A) with exact semantic equivalence to
- * `isExpressionProtected(expr, assertions)`.
- */
-export function buildProtectedExpressionIdSet(
-  expressions: readonly Expression[],
-  assertions: readonly VerificationAssertion[],
-): Set<string> {
-  const activeTextByExprId = new Map<string, Set<string>>();
-  for (const assertion of assertions) {
-    if (assertion.status !== 'active' || assertion.field !== 'text') continue;
-    let values = activeTextByExprId.get(assertion.expressionId);
-    if (!values) {
-      values = new Set<string>();
-      activeTextByExprId.set(assertion.expressionId, values);
-    }
-    values.add(assertion.value);
-  }
+interface TerminologyQaContextBinding {
+  readonly snapshot: SnapshotContextBinding;
+  readonly selectionKey: string;
+}
 
-  const protectedIds = new Set<string>();
-  for (const expr of expressions) {
-    const values = activeTextByExprId.get(expr.id);
-    if (values && values.has(expr.text)) {
-      protectedIds.add(expr.id);
+const terminologyQaContextBindings = new WeakMap<
+  TerminologyQaContext,
+  TerminologyQaContextBinding
+>();
+
+function assertTerminologyQaContextMatches(
+  ctx: TerminologyQaContext,
+  snapshot: LibrarySnapshot,
+  options: {
+    readonly validateSelection: boolean;
+    readonly selectedExpressionIds?: readonly string[] | null;
+  },
+): void {
+  const binding = terminologyQaContextBindings.get(ctx);
+  if (!binding) {
+    throw new PrecomputedContextMismatchError(
+      'Unrecognized TerminologyQaContext: precomputed context must be created by prepareTerminologyQaContext.',
+    );
+  }
+  assertSnapshotContextBindingMatches(binding.snapshot, snapshot, 'TerminologyQaContext');
+  if (options.validateSelection) {
+    const expectedKey = canonicalizeSelectedExpressionIds(options.selectedExpressionIds);
+    if (binding.selectionKey !== expectedKey) {
+      throw new PrecomputedContextMismatchError(
+        'TerminologyQaContext selectedExpressionIds do not match the requested selection.',
+      );
     }
   }
-  return protectedIds;
 }
 
 export function parseQaDocument(
@@ -293,7 +375,9 @@ export function prepareTerminologyQaContext(input: {
     return entry;
   };
 
-  return {
+  const context: TerminologyQaContext = {
+    libraryGeneration: input.snapshot.libraryGeneration,
+    libraryRevision: input.snapshot.libraryRevision,
     selected,
     excludedExpressionCount,
     selectedIdSet,
@@ -303,6 +387,11 @@ export function prepareTerminologyQaContext(input: {
     selectedCompiledIndex,
     getProtectedLanguageIndex,
   };
+  terminologyQaContextBindings.set(context, {
+    snapshot: createSnapshotContextBinding(input.snapshot),
+    selectionKey: canonicalizeSelectedExpressionIds(input.selectedExpressionIds),
+  });
+  return context;
 }
 
 export function spansOverlap(aStart: number, aEnd: number, bStart: number, bEnd: number): boolean {
@@ -325,13 +414,13 @@ export function overlapsProtectedSpan(
 function expressionMatchesLanguage(expr: Expression, language: QaLanguage): boolean {
   if (expr.language.kind === 'shared') return true;
   if (language === 'undetermined') return false;
-  return expr.language.kind === 'language' && expr.language.tag === language;
+  return languageMatchesFilter(expr.language, language);
 }
 
 function protectedExpressionRelevantToLanguage(expr: Expression, language: QaLanguage): boolean {
   if (expr.language.kind === 'shared') return true;
   if (language === 'undetermined') return true;
-  return expr.language.kind === 'language' && expr.language.tag === language;
+  return languageMatchesFilter(expr.language, language);
 }
 
 /**
@@ -372,6 +461,9 @@ export async function scanProtectedCanonicalCoverage(input: {
   }
 
   if (input.precomputedContext) {
+    assertTerminologyQaContextMatches(input.precomputedContext, input.snapshot, {
+      validateSelection: false,
+    });
     const langIndex = input.precomputedContext.getProtectedLanguageIndex(
       input.language,
       maxProtectedExpressions,
@@ -530,12 +622,14 @@ function findUnambiguousPreferredForm(
   declaredLanguage: QaLanguage,
   observedSurface: string,
 ): string | null {
-  // Determine target language from the matched expression(s) if single-language, else declared language
-  const matchedLangTags = new Set<string>();
+  // Determine target language family from the matched expression(s) if single-language, else declared language
+  const matchedLangFamilies = new Set<'en' | 'tr'>();
   let hasShared = false;
   for (const expr of matchedExprs) {
-    if (expr.language.kind === 'language') {
-      matchedLangTags.add(expr.language.tag);
+    if (languageMatchesFilter(expr.language, 'en')) {
+      matchedLangFamilies.add('en');
+    } else if (languageMatchesFilter(expr.language, 'tr')) {
+      matchedLangFamilies.add('tr');
     } else if (expr.language.kind === 'shared') {
       hasShared = true;
     }
@@ -543,11 +637,11 @@ function findUnambiguousPreferredForm(
 
   const candidatePreferred = allConceptExprs.filter((expr) => {
     if (expr.role !== 'preferred') return false;
-    if (matchedLangTags.size === 1) {
-      const onlyTag = [...matchedLangTags][0];
-      return expr.language.kind === 'language' && expr.language.tag === onlyTag;
+    if (matchedLangFamilies.size === 1) {
+      const onlyFamily = [...matchedLangFamilies][0];
+      return languageMatchesFilter(expr.language, onlyFamily);
     }
-    if (hasShared && matchedLangTags.size === 0) {
+    if (hasShared && matchedLangFamilies.size === 0) {
       return expr.language.kind === 'shared';
     }
     return expressionMatchesLanguage(expr, declaredLanguage);
@@ -636,6 +730,10 @@ export async function runTerminologyQaCheck(
   let protectedExprIds: ReadonlySet<string>;
 
   if (ctx) {
+    assertTerminologyQaContextMatches(ctx, input.snapshot, {
+      validateSelection: true,
+      selectedExpressionIds: input.selectedExpressionIds,
+    });
     selected = ctx.selected;
     excludedExpressionCount = ctx.excludedExpressionCount;
     exprById = ctx.exprById;

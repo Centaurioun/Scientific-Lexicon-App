@@ -8,12 +8,12 @@ import {
   type TurkishToken,
 } from '../turkish-tokenizer';
 import {
-  buildProtectedExpressionIdSet,
   overlapsProtectedSpan,
   type ProtectedSpanRange,
 } from '../writing-qa-terminology';
 import type { ParsedDocument } from '../../domain/document-input';
 import {
+  buildProtectedExpressionIdSet,
   type Expression,
   type LibrarySnapshot,
 } from '../../domain/schema';

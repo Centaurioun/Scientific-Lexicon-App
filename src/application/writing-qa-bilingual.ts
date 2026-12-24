@@ -6,7 +6,6 @@ import {
   type TurkishMorphologyContext,
 } from '@/application/turkish-morphology';
 import {
-  buildProtectedExpressionIdSet,
   parseQaDocument,
   prepareTerminologyQaContext,
   selectBoundedCanonicalExpressions,
@@ -14,6 +13,7 @@ import {
 } from '@/application/writing-qa-terminology';
 import {
   activeCanonicalExpressions,
+  buildProtectedExpressionIdSet,
   type Expression,
 } from '@/domain/schema';
 import {
@@ -111,7 +111,6 @@ export async function runBilingualConsistencyQaCheck(
       includeMorphologyHypotheses: true,
       includeEnglishExactInMixed: false,
       selectedExpressionIds: input.selectedExpressionIds,
-      protectedExprIds,
     });
   }
 
