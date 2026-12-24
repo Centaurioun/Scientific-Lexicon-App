@@ -1018,17 +1018,64 @@ export function isExpressionActive(expression: Pick<Expression, 'lifecycleStatus
   return expression.lifecycleStatus === 'active';
 }
 
+const EXPRESSION_PROTECTION_INDEX_THRESHOLD = 32;
+
+const activeTextAssertionIndexCache = new WeakMap<
+  readonly VerificationAssertion[],
+  Map<string, Set<string>>
+>();
+
+function getActiveTextAssertionIndex(
+  assertions: readonly VerificationAssertion[],
+): Map<string, Set<string>> {
+  let index = activeTextAssertionIndexCache.get(assertions);
+  if (index) {
+    return index;
+  }
+
+  index = new Map<string, Set<string>>();
+  for (let i = 0; i < assertions.length; i += 1) {
+    const assertion = assertions[i];
+    if (assertion.status === 'active' && assertion.field === 'text') {
+      let values = index.get(assertion.expressionId);
+      if (!values) {
+        values = new Set<string>();
+        index.set(assertion.expressionId, values);
+      }
+      values.add(assertion.value);
+    }
+  }
+
+  activeTextAssertionIndexCache.set(assertions, index);
+  return index;
+}
+
+/**
+ * Returns true when `assertions` contains an active `'text'` verification
+ * assertion matching `expression.id` and `expression.text`.
+ *
+ * For arrays at or above {@link EXPRESSION_PROTECTION_INDEX_THRESHOLD}, an
+ * active-text index is memoized per `assertions` array reference in a module
+ * `WeakMap`. Callers must treat `assertions` arrays and assertion records as
+ * immutable once passed here; in-place array mutations (e.g., `.push()`) or
+ * in-place record field edits (e.g., changing `assertion.status`) will
+ * invalidate the cached index and produce stale results.
+ */
 export function isExpressionProtected(
   expression: Pick<Expression, 'id' | 'text'>,
   assertions: readonly VerificationAssertion[],
 ): boolean {
-  return assertions.some(
-    (assertion) =>
-      assertion.status === 'active' &&
-      assertion.expressionId === expression.id &&
-      assertion.field === 'text' &&
-      assertion.value === expression.text,
-  );
+  if (assertions.length < EXPRESSION_PROTECTION_INDEX_THRESHOLD) {
+    return assertions.some(
+      (assertion) =>
+        assertion.status === 'active' &&
+        assertion.expressionId === expression.id &&
+        assertion.field === 'text' &&
+        assertion.value === expression.text,
+    );
+  }
+
+  return getActiveTextAssertionIndex(assertions).get(expression.id)?.has(expression.text) ?? false;
 }
 
 export function resolveCurrentConceptId(
