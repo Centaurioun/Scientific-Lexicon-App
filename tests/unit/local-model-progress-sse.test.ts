@@ -31,7 +31,10 @@ import {
   type CacheResponseLike,
   type CacheStorageLike,
 } from '@/features/local-model/browser-model-cache';
-import { createFetchLocalHostBridge } from '@/features/local-model/local-host-bridge';
+import {
+  createFetchLocalHostBridge,
+  parseManagedInstallProgress,
+} from '@/features/local-model/local-host-bridge';
 import { LocalModelInstallationController } from '@/features/local-model/local-model-installer';
 import type {
   LocalHostBridgeStatus,
@@ -949,6 +952,559 @@ describe('Local model SSE progress stream & single idle status inspection', () =
 
       // 1 initial attempt + 2 bounded retries = 3 total stream attempts, then 1 fallback status check
       expect(subscribeAttempts).toBe(3);
+      expect(statusCalls).toBe(2);
+      expect(ctrl.getInstallState().status).toBe('files-installed');
+      ctrl.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds queued SSE snapshots under backpressure for slow clients while preserving terminal state delivery', async () => {
+    const { manifest, payloadsByPath } = await createSyntheticFixture();
+    const fakeHome = await makeTempDir('tf-backpressure-home-');
+    const appCacheRoot = await makeTempDir('tf-backpressure-cache-');
+
+    let releaseFirstChunk!: () => void;
+    const firstChunkGate = new Promise<void>((resolve) => {
+      releaseFirstChunk = resolve;
+    });
+
+    const installer = new ManagedLocalDiskInstaller({
+      manifest,
+      homedir: fakeHome,
+      env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      fetchFn: async (url) => {
+        const rel = url.slice(manifest.resolveBaseUrl.length + 1);
+        const bytes = payloadsByPath.get(rel)!.slice();
+        const stream = new ReadableStream<Uint8Array>({
+          async start(controller) {
+            if (rel === 'config.json') {
+              await firstChunkGate;
+            }
+            // Emit 1-byte chunks to generate many progress transitions (> maxQueueSize)
+            for (let i = 0; i < bytes.byteLength; i += 4) {
+              controller.enqueue(bytes.slice(i, Math.min(i + 4, bytes.byteLength)));
+            }
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-length': String(bytes.byteLength) },
+        });
+      },
+    });
+
+    let totalInstallerTransitions = 0;
+    const unsubCounter = installer.subscribe(() => {
+      totalInstallerTransitions += 1;
+    });
+
+    const installPromise = installer.startInstallOrRepair();
+    await waitForCondition(() => installer.getState().status === 'downloading');
+
+    // Open a slow client with a small bounded queue (maxQueueSize = 2) and DO NOT read yet
+    const slowRes = createManagedProgressStreamResponse(installer, undefined, {
+      maxQueueSize: 2,
+    });
+    expect(installer.getListenerCount()).toBe(2);
+
+    // Let the entire download run to completion while slowRes is unread (backpressured)
+    releaseFirstChunk();
+    const finalState = await installPromise;
+    expect(finalState.status).toBe('installed');
+    expect(totalInstallerTransitions).toBeGreaterThan(10);
+
+    // Listener must be detached immediately once terminal state is queued, even before slow client drains
+    expect(installer.getListenerCount()).toBe(1);
+    unsubCounter();
+    expect(installer.getListenerCount()).toBe(0);
+
+    // Now drain the slow client and verify bounded frame count and guaranteed terminal delivery
+    const reader = slowRes.body!.getReader();
+    const decoder = new TextDecoder();
+    const frames: ManagedDiskInstallState[] = [];
+    let raw = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      raw += decoder.decode(value, { stream: true });
+    }
+    raw += decoder.decode();
+    reader.releaseLock();
+
+    for (const part of raw.split('\n\n')) {
+      const dataLine = part
+        .split('\n')
+        .find((line) => line.startsWith('data:'));
+      if (dataLine) {
+        frames.push(JSON.parse(dataLine.slice(5).trim()) as ManagedDiskInstallState);
+      }
+    }
+
+    // At most 1 initial frame + 2 queued frames = 3 frames despite >10 installer transitions
+    expect(frames.length).toBeLessThanOrEqual(3);
+    expect(frames[0]?.status).toBe('downloading');
+    expect(frames[frames.length - 1]?.status).toBe('installed');
+  });
+
+  it('isolates fast, slow, and aborting concurrent SSE clients and enforces maxConcurrentStreams with 429', async () => {
+    const { manifest, payloadsByPath } = await createSyntheticFixture();
+    const fakeHome = await makeTempDir('tf-multi-home-');
+    const appCacheRoot = await makeTempDir('tf-multi-cache-');
+
+    let releaseDownload!: () => void;
+    const downloadGate = new Promise<void>((resolve) => {
+      releaseDownload = resolve;
+    });
+
+    const installer = new ManagedLocalDiskInstaller({
+      manifest,
+      homedir: fakeHome,
+      env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      fetchFn: async (url) => {
+        const rel = url.slice(manifest.resolveBaseUrl.length + 1);
+        const bytes = payloadsByPath.get(rel)!.slice();
+        if (rel === 'config.json') {
+          await downloadGate;
+        }
+        return new Response(bytes, { status: 200 });
+      },
+    });
+
+    const installPromise = installer.startInstallOrRepair();
+    await waitForCondition(() => installer.getState().status === 'downloading');
+
+    const fastRes = createManagedProgressStreamResponse(installer, undefined, {
+      maxQueueSize: 8,
+      maxConcurrentStreams: 3,
+    });
+    const slowRes = createManagedProgressStreamResponse(installer, undefined, {
+      maxQueueSize: 2,
+      maxConcurrentStreams: 3,
+    });
+    const abortController = new AbortController();
+    const abortingRes = createManagedProgressStreamResponse(
+      installer,
+      abortController.signal,
+      {
+        maxQueueSize: 4,
+        maxConcurrentStreams: 3,
+      },
+    );
+    expect(installer.getListenerCount()).toBe(3);
+
+    // 4th concurrent active client exceeds maxConcurrentStreams=3 -> HTTP 429 with no-store headers
+    const rejectedRes = createManagedProgressStreamResponse(installer, undefined, {
+      maxConcurrentStreams: 3,
+    });
+    expect(rejectedRes.status).toBe(429);
+    for (const [key, value] of Object.entries(LOCAL_MODEL_NO_STORE_HEADERS)) {
+      expect(rejectedRes.headers.get(key)).toBe(value);
+    }
+
+    // Start fast client reading immediately
+    const fastFramesPromise = fastRes.text();
+
+    // Abort 3rd client mid-download -> decrements listener count and closes immediately
+    abortController.abort('CLIENT_GONE');
+    expect(installer.getListenerCount()).toBe(2);
+    await abortingRes.text();
+
+    // Release download: fast client finishes without waiting on unread slow client
+    releaseDownload();
+    const [finalState, fastText] = await Promise.all([
+      installPromise,
+      fastFramesPromise,
+    ]);
+    expect(finalState.status).toBe('installed');
+    expect(fastText).toContain('"status":"installed"');
+    expect(installer.getListenerCount()).toBe(0);
+
+    // Slow client still receives terminal installed state when it drains later
+    const slowText = await slowRes.text();
+    expect(slowText).toContain('"status":"installed"');
+  });
+
+  it('closes server SSE streams cleanly on terminal cancelled and error states with zero leaked listeners', async () => {
+    const { manifest, payloadsByPath } = await createSyntheticFixture();
+
+    // 1. Error terminal state
+    {
+      const fakeHome = await makeTempDir('tf-term-err-home-');
+      const appCacheRoot = await makeTempDir('tf-term-err-cache-');
+      let releaseFail!: () => void;
+      const failGate = new Promise<void>((resolve) => {
+        releaseFail = resolve;
+      });
+
+      const installer = new ManagedLocalDiskInstaller({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+        fetchFn: async () => {
+          await failGate;
+          return new Response('Service Unavailable', { status: 503 });
+        },
+      });
+
+      const installPromise = installer.startInstallOrRepair();
+      await waitForCondition(() => installer.getState().status === 'downloading');
+
+      const streamRes = createManagedProgressStreamResponse(installer);
+      expect(installer.getListenerCount()).toBe(1);
+
+      releaseFail();
+      const [finalState, streamText] = await Promise.all([
+        installPromise,
+        streamRes.text(),
+      ]);
+      expect(finalState.status).toBe('error');
+      expect(streamText).toContain('"status":"error"');
+      expect(installer.getListenerCount()).toBe(0);
+    }
+
+    // 2. Cancelled terminal state
+    {
+      const fakeHome = await makeTempDir('tf-term-cancel-home-');
+      const appCacheRoot = await makeTempDir('tf-term-cancel-cache-');
+      const installer = new ManagedLocalDiskInstaller({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+        fetchFn: async (url, init) => {
+          const rel = url.slice(manifest.resolveBaseUrl.length + 1);
+          const bytes = payloadsByPath.get(rel)!.slice();
+          await new Promise<void>((resolve, reject) => {
+            init?.signal?.addEventListener(
+              'abort',
+              () => reject(new DOMException('Aborted', 'AbortError')),
+              { once: true },
+            );
+          });
+          return new Response(bytes, { status: 200 });
+        },
+      });
+
+      const installPromise = installer.startInstallOrRepair();
+      await waitForCondition(() => installer.getState().status === 'downloading');
+
+      const streamRes = createManagedProgressStreamResponse(installer);
+      expect(installer.getListenerCount()).toBe(1);
+
+      const cancelPromise = installer.cancel();
+      const [, cancelledState, streamText] = await Promise.all([
+        installPromise,
+        cancelPromise,
+        streamRes.text(),
+      ]);
+      expect(cancelledState.status).toBe('cancelled');
+      expect(installer.getState().status).toBe('cancelled');
+      expect(streamText).toContain('"status":"cancelled"');
+      expect(installer.getListenerCount()).toBe(0);
+    }
+  });
+
+  it('rejects malformed progress payloads in parseManagedInstallProgress and SSE stream instead of coercing values', async () => {
+    const validBase = {
+      status: 'downloading',
+      currentFilePath: 'config.json',
+      downloadedBytes: 100,
+      verifiedBytes: 50,
+      totalBytesRequired: 200,
+      verifiedFiles: ['config.json'],
+      missingOrInvalidFiles: ['README.md'],
+      errorCode: null,
+      errorMessage: null,
+    };
+
+    expect(parseManagedInstallProgress(validBase)).toEqual({
+      status: 'downloading',
+      currentFilePath: 'config.json',
+      downloadedBytes: 100,
+      verifiedBytes: 50,
+      verifiedFiles: ['config.json'],
+      missingOrInvalidFiles: ['README.md'],
+      errorCode: null,
+      errorMessage: null,
+    });
+
+    // Reject invalid/missing statuses (must NOT coerce to 'idle')
+    expect(parseManagedInstallProgress({ ...validBase, status: 'bogus' })).toBeNull();
+    expect(parseManagedInstallProgress({ ...validBase, status: '' })).toBeNull();
+    expect(parseManagedInstallProgress({ ...validBase, status: 42 })).toBeNull();
+    expect(parseManagedInstallProgress({ ...validBase, status: undefined })).toBeNull();
+
+    // Reject non-finite, negative, fractional, string, or missing numeric fields
+    for (const badNum of [NaN, Infinity, -Infinity, -1, 1.5, '100', null, undefined, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(
+        parseManagedInstallProgress({ ...validBase, downloadedBytes: badNum }),
+      ).toBeNull();
+      expect(
+        parseManagedInstallProgress({ ...validBase, verifiedBytes: badNum }),
+      ).toBeNull();
+    }
+    expect(
+      parseManagedInstallProgress({ ...validBase, verifiedBytes: 250, totalBytesRequired: 200 }),
+    ).toBeNull();
+
+    // Reject malformed arrays, nullable strings, and non-object roots
+    expect(parseManagedInstallProgress({ ...validBase, verifiedFiles: 'config.json' })).toBeNull();
+    expect(parseManagedInstallProgress({ ...validBase, verifiedFiles: [123] })).toBeNull();
+    expect(parseManagedInstallProgress({ ...validBase, missingOrInvalidFiles: null })).toBeNull();
+    expect(parseManagedInstallProgress({ ...validBase, currentFilePath: 123 })).toBeNull();
+    expect(parseManagedInstallProgress({ ...validBase, errorCode: {} })).toBeNull();
+    expect(parseManagedInstallProgress({ ...validBase, errorMessage: true })).toBeNull();
+    expect(parseManagedInstallProgress(null)).toBeNull();
+    expect(parseManagedInstallProgress([])).toBeNull();
+    expect(parseManagedInstallProgress('downloading')).toBeNull();
+
+    // Verify SSE bridge ignores comment frames and rejects malformed data frames via onError without calling onProgress
+    const enc = new TextEncoder();
+    const receivedProgress: LocalHostManagedInstallProgress[] = [];
+    const receivedErrors: Error[] = [];
+    let closedWithoutError = false;
+
+    const bridge = createFetchLocalHostBridge({
+      isLoopback: () => true,
+      fetchFn: async () => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(enc.encode(': keep-alive\n\n'));
+            controller.enqueue(
+              enc.encode(
+                `event: progress\ndata: ${JSON.stringify({
+                  ...validBase,
+                  status: 'corrupted-status',
+                })}\n\n`,
+              ),
+            );
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+        });
+      },
+    });
+
+    const unsubscribe = bridge.subscribeManagedProgress!({
+      onProgress: (p) => receivedProgress.push(p),
+      onError: (err) => receivedErrors.push(err),
+      onClose: () => {
+        closedWithoutError = true;
+      },
+    });
+
+    await waitForCondition(() => receivedErrors.length === 1);
+    expect(receivedProgress).toHaveLength(0);
+    expect(receivedErrors[0]?.message).toContain('Malformed');
+    expect(closedWithoutError).toBe(false);
+    unsubscribe();
+  });
+
+  it('enforces all loopback guard checks and LOCAL_MODEL_NO_STORE_HEADERS on 403 and 200 progress responses', async () => {
+    const prevMode = process.env.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE;
+    const prevHost = process.env.TERMFORGE_LOCAL_MODEL_BIND_HOST;
+    const prevPort = process.env.TERMFORGE_LOCAL_MODEL_BIND_PORT;
+    process.env.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE = 'true';
+    process.env.TERMFORGE_LOCAL_MODEL_BIND_HOST = '127.0.0.1';
+    process.env.TERMFORGE_LOCAL_MODEL_BIND_PORT = '3000';
+
+    try {
+      const rejectedCases: Array<{ readonly label: string; readonly headers: Record<string, string> }> = [
+        {
+          label: 'cross-site sec-fetch-site',
+          headers: {
+            host: '127.0.0.1:3000',
+            'sec-fetch-site': 'cross-site',
+            [LOCAL_MODEL_CUSTOM_HEADER]: LOCAL_MODEL_CUSTOM_HEADER_VALUE,
+          },
+        },
+        {
+          label: 'untrusted origin',
+          headers: {
+            host: '127.0.0.1:3000',
+            origin: 'https://evil.example',
+            'sec-fetch-site': 'same-origin',
+            [LOCAL_MODEL_CUSTOM_HEADER]: LOCAL_MODEL_CUSTOM_HEADER_VALUE,
+          },
+        },
+        {
+          label: 'forwarded proxy header',
+          headers: {
+            host: '127.0.0.1:3000',
+            forwarded: 'for=198.51.100.1;proto=https',
+            'sec-fetch-site': 'same-origin',
+            [LOCAL_MODEL_CUSTOM_HEADER]: LOCAL_MODEL_CUSTOM_HEADER_VALUE,
+          },
+        },
+      ];
+
+      for (const tc of rejectedCases) {
+        const res = await getProgressRoute(
+          new NextRequest('http://127.0.0.1:3000/api/local-model/progress', {
+            headers: new Headers(tc.headers),
+          }),
+        );
+        expect(res.status, tc.label).toBe(403);
+        for (const [key, value] of Object.entries(LOCAL_MODEL_NO_STORE_HEADERS)) {
+          expect(res.headers.get(key), `${tc.label} header ${key}`).toBe(value);
+        }
+      }
+
+      const okRes = await getProgressRoute(
+        new NextRequest('http://127.0.0.1:3000/api/local-model/progress', {
+          headers: new Headers({
+            host: '127.0.0.1:3000',
+            'sec-fetch-site': 'same-origin',
+            [LOCAL_MODEL_CUSTOM_HEADER]: LOCAL_MODEL_CUSTOM_HEADER_VALUE,
+          }),
+        }),
+      );
+      expect(okRes.status).toBe(200);
+      for (const [key, value] of Object.entries(LOCAL_MODEL_NO_STORE_HEADERS)) {
+        expect(okRes.headers.get(key), `200 header ${key}`).toBe(value);
+      }
+      expect(okRes.headers.get('content-type')).toBe(
+        'text/event-stream; charset=utf-8',
+      );
+      expect(okRes.headers.get('x-accel-buffering')).toBe('no');
+      await okRes.text();
+    } finally {
+      if (prevMode === undefined) delete process.env.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE;
+      else process.env.TERMFORGE_LOCAL_MODEL_LOOPBACK_MODE = prevMode;
+      if (prevHost === undefined) delete process.env.TERMFORGE_LOCAL_MODEL_BIND_HOST;
+      else process.env.TERMFORGE_LOCAL_MODEL_BIND_HOST = prevHost;
+      if (prevPort === undefined) delete process.env.TERMFORGE_LOCAL_MODEL_BIND_PORT;
+      else process.env.TERMFORGE_LOCAL_MODEL_BIND_PORT = prevPort;
+    }
+  });
+
+  it('recovers via SSE reconnect after a transient disconnect and reconciles once on terminal completion', async () => {
+    vi.useFakeTimers();
+    try {
+      const { manifest } = await createSyntheticFixture();
+      let subscribeAttempts = 0;
+      let statusCalls = 0;
+      let secondStreamOnProgress: ((p: LocalHostManagedInstallProgress) => void) | null = null;
+
+      const ctrl = new LocalModelInstallationController({
+        manifest,
+        cacheEnv: {
+          isSecureContext: true,
+          cacheStorage: new CountingCacheStorage(),
+          subtle: globalThis.crypto.subtle,
+        },
+        localHostBridge: {
+          isLoopbackContextSupported: () => true,
+          fetchStatus: async () => {
+            statusCalls += 1;
+            if (statusCalls === 1) {
+              return {
+                loopbackHostEnabled: true,
+                activeSource: null,
+                managedSource: null,
+                managedInstall: {
+                  status: 'downloading',
+                  currentFilePath: 'config.json',
+                  downloadedBytes: 10,
+                  verifiedBytes: 0,
+                  verifiedFiles: [],
+                  missingOrInvalidFiles: manifest.assets.map((a) => a.path),
+                  errorCode: null,
+                  errorMessage: null,
+                },
+              };
+            }
+            return {
+              loopbackHostEnabled: true,
+              activeSource: {
+                kind: 'managed-local-dir',
+                label: 'Managed local installation (TermForge app cache)',
+                readOnly: false,
+                verifiedFiles: manifest.assets.map((a) => a.path),
+                verifiedBytes: manifest.totalRequiredBytes,
+                totalBytesRequired: manifest.totalRequiredBytes,
+              },
+              managedSource: {
+                exists: true,
+                complete: true,
+                verifiedFiles: manifest.assets.map((a) => a.path),
+                missingOrInvalidFiles: [],
+                verifiedBytes: manifest.totalRequiredBytes,
+                errorCode: null,
+                errorMessage: null,
+              },
+              managedInstall: {
+                status: 'installed',
+                currentFilePath: null,
+                downloadedBytes: manifest.totalRequiredBytes,
+                verifiedBytes: manifest.totalRequiredBytes,
+                verifiedFiles: manifest.assets.map((a) => a.path),
+                missingOrInvalidFiles: [],
+                errorCode: null,
+                errorMessage: null,
+              },
+            };
+          },
+          fetchAssetBytes: async () => ({
+            ok: false,
+            errorCode: 'ASSET_MISSING',
+            errorMessage: 'Missing',
+          }),
+          subscribeManagedProgress: ({ onProgress, onClose }) => {
+            subscribeAttempts += 1;
+            if (subscribeAttempts === 1) {
+              // Simulate unexpected premature close on first connection
+              queueMicrotask(() => onClose?.());
+            } else {
+              secondStreamOnProgress = onProgress;
+            }
+            return () => {};
+          },
+        },
+      });
+
+      const initial = await ctrl.initializeCheck();
+      expect(initial.status).toBe('downloading');
+      expect(statusCalls).toBe(1);
+      expect(subscribeAttempts).toBe(1);
+
+      // Advance past first reconnect backoff (250ms)
+      await vi.advanceTimersByTimeAsync(300);
+      expect(subscribeAttempts).toBe(2);
+      expect(statusCalls).toBe(1);
+      expect(secondStreamOnProgress).not.toBeNull();
+
+      // Deliver active progress on reconnected stream (still zero extra status polls)
+      secondStreamOnProgress!({
+        status: 'validating',
+        currentFilePath: 'onnx/model_q4.onnx_data',
+        downloadedBytes: manifest.totalRequiredBytes,
+        verifiedBytes: 80,
+        verifiedFiles: ['config.json', 'onnx/model_q4.onnx'],
+        missingOrInvalidFiles: ['onnx/model_q4.onnx_data', 'README.md'],
+        errorCode: null,
+        errorMessage: null,
+      });
+      expect(ctrl.getInstallState().status).toBe('validating');
+      expect(statusCalls).toBe(1);
+
+      // Deliver terminal installed state -> triggers single reconciliation status call
+      secondStreamOnProgress!({
+        status: 'installed',
+        currentFilePath: null,
+        downloadedBytes: manifest.totalRequiredBytes,
+        verifiedBytes: manifest.totalRequiredBytes,
+        verifiedFiles: manifest.assets.map((a) => a.path),
+        missingOrInvalidFiles: [],
+        errorCode: null,
+        errorMessage: null,
+      });
+      await vi.advanceTimersByTimeAsync(50);
       expect(statusCalls).toBe(2);
       expect(ctrl.getInstallState().status).toBe('files-installed');
       ctrl.dispose();
