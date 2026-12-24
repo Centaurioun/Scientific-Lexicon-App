@@ -1,6 +1,7 @@
 import {
-  isExpressionProtected,
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
+  isExpressionProtectedByIndex,
   type Concept,
   type Expression,
   type LanguageUse,
@@ -417,6 +418,9 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
   const conceptsById = new Map<string, Concept>(
     snapshot.concepts.map((c) => [c.id, c]),
   );
+  const activeTextAssertionsByExpressionId =
+    buildActiveTextAssertionsByExpressionId(snapshot.assertions);
+
   const exprsByConcept = new Map<string, Expression[]>();
   for (const expr of snapshot.expressions) {
     if (!includeArchived && expr.lifecycleStatus !== 'active') continue;
@@ -453,7 +457,10 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
         definitionText,
         lifecycleStatus: isActive ? 'active' : 'archived',
         archived: !isActive,
-        protectedForm: isExpressionProtected(expr, snapshot.assertions),
+        protectedForm: isExpressionProtectedByIndex(
+          expr,
+          activeTextAssertionsByExpressionId,
+        ),
         freshness: {
           libraryGeneration: snapshot.libraryGeneration,
           libraryRevision: snapshot.libraryRevision,
@@ -490,8 +497,8 @@ export function buildRetrievalCandidatesFromLibrarySnapshot(
     const language = resolveCollectionLanguage(langSources);
     const domainContext = concept.subjectFields.join(', ') || 'General';
     const definitionText = concept.definitions.map((d) => d.text).join(' ');
-    const protectedForm = exprs.some((e) =>
-      isExpressionProtected(e, snapshot.assertions),
+    const protectedForm = exprs.some((expr) =>
+      isExpressionProtectedByIndex(expr, activeTextAssertionsByExpressionId),
     );
     const recordKey = formatEmbeddingRecordKey('lexicon-concept', concept.id);
 
@@ -901,13 +908,61 @@ function normalizeForTrigrams(surface: string, languageHint: string): string {
   return foldScientificCaseForAdvisory(trimmed, languageHint);
 }
 
-function buildCharTrigrams(text: string, languageHint: string): Set<string> {
-  const padded = `  ${normalizeForTrigrams(text, languageHint)}  `;
+function buildCharTrigramsFromNormalized(normalized: string): Set<string> {
+  const padded = `  ${normalized}  `;
   const grams = new Set<string>();
   for (let i = 0; i <= padded.length - 3; i++) {
     grams.add(padded.slice(i, i + 3));
   }
   return grams;
+}
+
+interface PreparedLexicalQuery {
+  readonly foldedQuery: string;
+  readonly normalizedQuery: string;
+  readonly queryGrams: ReadonlySet<string>;
+}
+
+function prepareLexicalQuery(
+  trimmedQuery: string,
+  languageHint: string,
+): PreparedLexicalQuery {
+  const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, languageHint);
+  const normalizedQuery = normalizeForTrigrams(trimmedQuery, languageHint);
+  const queryGrams = normalizedQuery
+    ? buildCharTrigramsFromNormalized(normalizedQuery)
+    : new Set<string>();
+  return { foldedQuery, normalizedQuery, queryGrams };
+}
+
+function computeLexicalSimilarityWithPreparedQueryNormalized(
+  preparedQuery: PreparedLexicalQuery,
+  normalizedTarget: string,
+): number {
+  const normA = preparedQuery.normalizedQuery;
+  if (!normA || !normalizedTarget) return 0;
+  if (normA === normalizedTarget) return 1;
+
+  const gramsA = preparedQuery.queryGrams;
+  const gramsB = buildCharTrigramsFromNormalized(normalizedTarget);
+  if (gramsA.size === 0 || gramsB.size === 0) return 0;
+
+  let intersection = 0;
+  for (const g of gramsA) {
+    if (gramsB.has(g)) intersection++;
+  }
+  const union = gramsA.size + gramsB.size - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+
+function computeLexicalSimilarityWithPreparedQuery(
+  preparedQuery: PreparedLexicalQuery,
+  target: string,
+  languageHint: string,
+): number {
+  if (!preparedQuery.normalizedQuery) return 0;
+  const normB = normalizeForTrigrams(target, languageHint);
+  return computeLexicalSimilarityWithPreparedQueryNormalized(preparedQuery, normB);
 }
 
 export function computeDeterministicLexicalSimilarity(
@@ -920,8 +975,8 @@ export function computeDeterministicLexicalSimilarity(
   if (!normA || !normB) return 0;
   if (normA === normB) return 1;
 
-  const gramsA = buildCharTrigrams(normA, languageHint);
-  const gramsB = buildCharTrigrams(normB, languageHint);
+  const gramsA = buildCharTrigramsFromNormalized(normA);
+  const gramsB = buildCharTrigramsFromNormalized(normB);
   if (gramsA.size === 0 || gramsB.size === 0) return 0;
 
   let intersection = 0;
@@ -1242,10 +1297,21 @@ export function retrieveHybridMatches(
     readonly matchedField: HybridMatchedField;
   }> = [];
 
+  const preparedQueryByLang = new Map<string, PreparedLexicalQuery>();
+  const getPreparedQuery = (languageHint: string): PreparedLexicalQuery => {
+    let prepared = preparedQueryByLang.get(languageHint);
+    if (!prepared) {
+      prepared = prepareLexicalQuery(trimmedQuery, languageHint);
+      preparedQueryByLang.set(languageHint, prepared);
+    }
+    return prepared;
+  };
+
   for (const cand of eligible) {
     const surfaces = [cand.primarySurface, ...cand.aliases];
     const exact = evaluateExactMatchTier(trimmedQuery, surfaces, cand.language);
     exactByKey.set(cand.resultIdentityKey, exact);
+    const preparedQuery = getPreparedQuery(cand.language);
 
     let bestLexScore = 0;
     let bestLexSurface = exact.matchedSurface ?? cand.primarySurface;
@@ -1256,8 +1322,8 @@ export function retrieveHybridMatches(
 
     for (let i = 0; i < surfaces.length; i++) {
       const s = surfaces[i]!;
-      const score = computeDeterministicLexicalSimilarity(
-        trimmedQuery,
+      const score = computeLexicalSimilarityWithPreparedQuery(
+        preparedQuery,
         s,
         cand.language,
       );
@@ -1271,13 +1337,15 @@ export function retrieveHybridMatches(
     }
 
     if (includeContextLexicalFields) {
-      const foldedQuery = foldScientificCaseForAdvisory(trimmedQuery, cand.language);
+      const foldedQuery = preparedQuery.foldedQuery;
       const domainTrimmed = cand.domainContext.trim();
       if (domainTrimmed.length > 0 && foldedQuery.length > 0) {
         const foldedDomain = foldScientificCaseForAdvisory(domainTrimmed, cand.language);
         const rawDomainScore =
-          computeDeterministicLexicalSimilarity(trimmedQuery, domainTrimmed, cand.language) *
-          0.85;
+          computeLexicalSimilarityWithPreparedQueryNormalized(
+            preparedQuery,
+            foldedDomain.replace(/\s+/g, ' '),
+          ) * 0.85;
         const domainScore = foldedDomain.includes(foldedQuery)
           ? Math.max(rawDomainScore, 0.62)
           : rawDomainScore;
@@ -1294,8 +1362,10 @@ export function retrieveHybridMatches(
       if (defTrimmed.length > 0 && foldedQuery.length > 0) {
         const foldedDef = foldScientificCaseForAdvisory(defTrimmed, cand.language);
         const rawDefScore =
-          computeDeterministicLexicalSimilarity(trimmedQuery, defTrimmed, cand.language) *
-          0.8;
+          computeLexicalSimilarityWithPreparedQueryNormalized(
+            preparedQuery,
+            foldedDef.replace(/\s+/g, ' '),
+          ) * 0.8;
         const defScore = foldedDef.includes(foldedQuery)
           ? Math.max(rawDefScore, 0.55)
           : rawDefScore;

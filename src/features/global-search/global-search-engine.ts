@@ -2,8 +2,10 @@ import {
   buildRetrievalCandidatesFromLibrarySnapshot,
   DEFAULT_RRF_K,
   retrieveHybridMatches,
+  type RetrievalCandidateRecord,
   type ScopedSemanticEmbeddingIndex,
 } from '@/application/hybrid-retrieval';
+import type { Concept, LibrarySnapshot } from '@/domain/schema';
 import { areEmbeddingSpacesCompatible, type EmbeddingIndexScopeKey, type ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 import {
   isAllowedWorkspaceRoute, SETTINGS_PANEL_KEYS,
@@ -65,6 +67,107 @@ export function resolveCollectionAvailability(
   };
 }
 
+export interface GlobalSearchSnapshotIndex {
+  readonly snapshot: LibrarySnapshot;
+  readonly libraryGeneration: string;
+  readonly libraryRevision: number;
+  readonly conceptsRef: LibrarySnapshot['concepts'];
+  readonly expressionsRef: LibrarySnapshot['expressions'];
+  readonly assertionsRef: LibrarySnapshot['assertions'];
+  readonly conceptCount: number;
+  readonly expressionCount: number;
+  readonly assertionCount: number;
+  readonly includeArchived: boolean;
+  readonly retrievalCandidates: readonly RetrievalCandidateRecord[];
+  readonly conceptsById: ReadonlyMap<string, Concept>;
+  readonly conceptArchivedById: ReadonlyMap<string, boolean>;
+  readonly expressionArchivedById: ReadonlyMap<string, boolean>;
+  readonly archivedExcludedCount: number;
+}
+
+export function isGlobalSearchSnapshotIndexValid(
+  index: GlobalSearchSnapshotIndex | null | undefined,
+  snapshot: LibrarySnapshot,
+  includeArchived: boolean,
+): index is GlobalSearchSnapshotIndex {
+  if (!index) return false;
+  return (
+    index.snapshot === snapshot &&
+    index.includeArchived === includeArchived &&
+    index.libraryGeneration === snapshot.libraryGeneration &&
+    index.libraryRevision === snapshot.libraryRevision &&
+    index.conceptsRef === snapshot.concepts &&
+    index.expressionsRef === snapshot.expressions &&
+    index.assertionsRef === snapshot.assertions &&
+    index.conceptCount === snapshot.concepts.length &&
+    index.expressionCount === snapshot.expressions.length &&
+    index.assertionCount === snapshot.assertions.length
+  );
+}
+
+export function buildGlobalSearchSnapshotIndex(
+  snapshot: LibrarySnapshot,
+  includeArchived: boolean = false,
+): GlobalSearchSnapshotIndex {
+  const retrievalCandidates: readonly RetrievalCandidateRecord[] = Object.freeze([
+    ...buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
+      includeArchived,
+      mode: 'concept',
+    }),
+    ...buildRetrievalCandidatesFromLibrarySnapshot(snapshot, {
+      includeArchived,
+      mode: 'expression',
+    }),
+  ]);
+
+  const conceptsById = new Map<string, Concept>();
+  const conceptArchivedById = new Map<string, boolean>();
+  let archivedExcludedCount = 0;
+
+  for (const concept of snapshot.concepts) {
+    conceptsById.set(concept.id, concept);
+    const isArchived = concept.lifecycleStatus !== 'active';
+    conceptArchivedById.set(concept.id, isArchived);
+    if (!includeArchived && concept.lifecycleStatus !== 'merged' && isArchived) {
+      archivedExcludedCount++;
+    }
+  }
+
+  const expressionArchivedById = new Map<string, boolean>();
+  for (const expr of snapshot.expressions) {
+    const parent = conceptsById.get(expr.conceptId);
+    const parentArchived = Boolean(conceptArchivedById.get(expr.conceptId));
+    const isArchived = expr.lifecycleStatus !== 'active' || parentArchived;
+    expressionArchivedById.set(expr.id, isArchived);
+    if (
+      !includeArchived &&
+      parent &&
+      parent.lifecycleStatus !== 'merged' &&
+      !(expr.lifecycleStatus === 'active' && parent.lifecycleStatus === 'active')
+    ) {
+      archivedExcludedCount++;
+    }
+  }
+
+  return Object.freeze({
+    snapshot,
+    libraryGeneration: snapshot.libraryGeneration,
+    libraryRevision: snapshot.libraryRevision,
+    conceptsRef: snapshot.concepts,
+    expressionsRef: snapshot.expressions,
+    assertionsRef: snapshot.assertions,
+    conceptCount: snapshot.concepts.length,
+    expressionCount: snapshot.expressions.length,
+    assertionCount: snapshot.assertions.length,
+    includeArchived,
+    retrievalCandidates,
+    conceptsById,
+    conceptArchivedById,
+    expressionArchivedById,
+    archivedExcludedCount,
+  });
+}
+
 export interface ExecuteGlobalSearchParams {
   readonly query: string;
   readonly sources: GlobalSearchInventorySources;
@@ -76,6 +179,7 @@ export interface ExecuteGlobalSearchParams {
   readonly documentScope?: EmbeddingIndexScopeKey;
   readonly queryEmbedding?: ValidatedEmbeddingRecord;
   readonly semanticEnabled?: boolean;
+  readonly snapshotIndex?: GlobalSearchSnapshotIndex | null;
 }
 
 
@@ -97,14 +201,20 @@ export function executeGlobalSearch(params: ExecuteGlobalSearchParams): GlobalSe
   if (!trimmedQuery || !snapshot || availability.lexicon === 'unavailable' ||
       (params.category && params.category !== 'all' && params.category !== 'lexicon')) return empty;
   const includeArchived = params.includeArchived ?? false;
-  const build = (archived: boolean) => [
-    ...buildRetrievalCandidatesFromLibrarySnapshot(snapshot,{includeArchived:archived,mode:'concept'}),
-    ...buildRetrievalCandidatesFromLibrarySnapshot(snapshot,{includeArchived:archived,mode:'expression'}),
-  ];
-  const retrievalCandidates = build(includeArchived);
-  const archivedExcludedCount = includeArchived ? 0 : build(true).length - retrievalCandidates.length;
-  const conceptArchivedById = new Map(snapshot.concepts.map(c=>[c.id,c.lifecycleStatus !== 'active']));
-  const expressionArchivedById = new Map(snapshot.expressions.map(x=>[x.id,x.lifecycleStatus !== 'active' || Boolean(conceptArchivedById.get(x.conceptId))]));
+  const snapshotIndex = isGlobalSearchSnapshotIndexValid(
+    params.snapshotIndex,
+    snapshot,
+    includeArchived,
+  )
+    ? params.snapshotIndex
+    : buildGlobalSearchSnapshotIndex(snapshot, includeArchived);
+  const {
+    retrievalCandidates,
+    conceptsById,
+    conceptArchivedById,
+    expressionArchivedById,
+    archivedExcludedCount,
+  } = snapshotIndex;
   const useDense = Boolean(params.semanticEnabled && params.queryEmbedding && params.embeddingIndex &&
     params.documentScope && params.documentScope.taskProfile === 'retrieval-document' &&
     params.queryEmbedding.scope.taskProfile === 'retrieval-query' &&
@@ -117,15 +227,24 @@ export function executeGlobalSearch(params: ExecuteGlobalSearchParams): GlobalSe
     documentScope:useDense?params.documentScope:undefined,
     queryEmbedding:useDense?params.queryEmbedding:undefined,
   });
-  const allMatchedItems: GlobalSearchResultItem[] = [];
+  const pageLimit = Math.max(1, params.limit ?? DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
+  const pageItems: GlobalSearchResultItem[] = [];
+  let totalMatchedCount = 0;
+
   for (const item of hybrid.results) {
-    if (item.kind === 'lexicon-concept' && params.sources.librarySnapshot) {
-      const snap = params.sources.librarySnapshot;
+    const isConcept = item.kind === 'lexicon-concept';
+    const isExpression = item.kind === 'lexicon-expression' && Boolean(item.conceptId);
+    if (!isConcept && !isExpression) continue;
+
+    totalMatchedCount++;
+    if (pageItems.length >= pageLimit) continue;
+
+    if (isConcept) {
       const isArch = conceptArchivedById.get(item.itemId) ?? false;
       const snippet = item.definitionText
         ? `${item.domainContext} · ${item.definitionText.slice(0, 120)}`
         : item.domainContext;
-      allMatchedItems.push({
+      pageItems.push({
         id: item.resultIdentityKey,
         category: 'lexicon',
         recordKind: 'lexicon-concept',
@@ -149,21 +268,16 @@ export function executeGlobalSearch(params: ExecuteGlobalSearchParams): GlobalSe
           kind: 'lexicon-concept',
           route: '/library',
           conceptId: item.itemId,
-          expectedGeneration: snap.libraryGeneration,
-          expectedRevision: snap.libraryRevision,
+          expectedGeneration: snapshot.libraryGeneration,
+          expectedRevision: snapshot.libraryRevision,
           includeArchived: isArch || undefined,
         },
       });
-    } else if (
-      item.kind === 'lexicon-expression' &&
-      item.conceptId &&
-      params.sources.librarySnapshot
-    ) {
-      const snap = params.sources.librarySnapshot;
+    } else if (item.conceptId) {
       const isArch = expressionArchivedById.get(item.itemId) ?? false;
-      const parentConcept = snap.concepts.find((c) => c.id === item.conceptId);
+      const parentConcept = conceptsById.get(item.conceptId);
       const parentLabel = parentConcept?.labels[0]?.text ?? item.domainContext;
-      allMatchedItems.push({
+      pageItems.push({
         id: item.resultIdentityKey,
         category: 'lexicon',
         recordKind: 'lexicon-expression',
@@ -188,20 +302,19 @@ export function executeGlobalSearch(params: ExecuteGlobalSearchParams): GlobalSe
           route: '/library',
           conceptId: item.conceptId,
           expressionId: item.itemId,
-          expectedGeneration: snap.libraryGeneration,
-          expectedRevision: snap.libraryRevision,
+          expectedGeneration: snapshot.libraryGeneration,
+          expectedRevision: snapshot.libraryRevision,
           includeArchived: isArch || undefined,
         },
       });
     }
   }
 
-  const pageLimit = Math.max(1, params.limit ?? DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
-  categoryCounts.all = allMatchedItems.length;
-  categoryCounts.lexicon = allMatchedItems.length;
+  categoryCounts.all = totalMatchedCount;
+  categoryCounts.lexicon = totalMatchedCount;
   return {query,isEmptyQuery:false,mode:hybrid.mode,spaceIdentity:hybrid.spaceIdentity,availability,
-    items:allMatchedItems.slice(0,pageLimit),totalMatchedCount:allMatchedItems.length,
-    hasMore:allMatchedItems.length>pageLimit,categoryCounts,archivedExcludedCount,
+    items:pageItems,totalMatchedCount,
+    hasMore:totalMatchedCount>pageLimit,categoryCounts,archivedExcludedCount,
     retrievalCoverage:retrievalCandidates.length ? {...hybrid.coverage,archivedExcludedCount} : null};
 }
 
