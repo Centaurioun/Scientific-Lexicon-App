@@ -1,5 +1,6 @@
 'use client';
 
+import { ToggleButton } from '@/components/ToggleButton';
 import type {
   HumanFieldDecisionKind,
   HumanSuitabilityDecision,
@@ -502,26 +503,20 @@ export function SharedReviewTargetTable({
                                   className="row-inline"
                                   style={{ gap: '0.25rem', flexWrap: 'wrap' }}
                                 >
-                                  <button
-                                    type="button"
-                                    className={`btn btn-sm ${
-                                      prop.humanDecision === 'accept' ? 'btn-primary' : ''
-                                    }`}
+                                  <ToggleButton
+                                    pressed={prop.humanDecision === 'accept'}
+                                    className="btn btn-sm btn-compact"
                                     data-testid={`shared-review-field-accept-${prop.proposalId}`}
-                                    style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
                                     onClick={() =>
                                       onFieldDecision(targetId, prop.proposalId, 'accept')
                                     }
                                   >
                                     {locale === 'tr' ? 'Kabul' : 'Accept'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={`btn btn-sm ${
-                                      prop.humanDecision === 'edit' ? 'btn-primary' : ''
-                                    }`}
+                                  </ToggleButton>
+                                  <ToggleButton
+                                    pressed={prop.humanDecision === 'edit'}
+                                    className="btn btn-sm btn-compact"
                                     data-testid={`shared-review-field-edit-${prop.proposalId}`}
-                                    style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
                                     onClick={() =>
                                       onStartEditProposal(
                                         prop.proposalId,
@@ -530,33 +525,27 @@ export function SharedReviewTargetTable({
                                     }
                                   >
                                     {locale === 'tr' ? 'Düzenle' : 'Edit'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={`btn btn-sm ${
-                                      prop.humanDecision === 'reject' ? 'btn-primary' : ''
-                                    }`}
+                                  </ToggleButton>
+                                  <ToggleButton
+                                    pressed={prop.humanDecision === 'reject'}
+                                    className="btn btn-sm btn-compact"
                                     data-testid={`shared-review-field-reject-${prop.proposalId}`}
-                                    style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
                                     onClick={() =>
                                       onFieldDecision(targetId, prop.proposalId, 'reject')
                                     }
                                   >
                                     {locale === 'tr' ? 'Reddet' : 'Reject'}
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className={`btn btn-sm ${
-                                      prop.humanDecision === 'defer' ? 'btn-primary' : ''
-                                    }`}
+                                  </ToggleButton>
+                                  <ToggleButton
+                                    pressed={prop.humanDecision === 'defer'}
+                                    className="btn btn-sm btn-compact"
                                     data-testid={`shared-review-field-defer-${prop.proposalId}`}
-                                    style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
                                     onClick={() =>
                                       onFieldDecision(targetId, prop.proposalId, 'defer')
                                     }
                                   >
                                     {locale === 'tr' ? 'Ertele' : 'Defer'}
-                                  </button>
+                                  </ToggleButton>
                                 </div>
                               )}
                             </div>
@@ -580,9 +569,8 @@ export function SharedReviewTargetTable({
                                 />
                                 <button
                                   type="button"
-                                  className="btn btn-sm btn-primary"
+                                  className="btn btn-sm btn-compact btn-primary"
                                   data-testid={`shared-review-field-edit-save-${prop.proposalId}`}
-                                  style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
                                   onClick={() =>
                                     onFieldDecision(
                                       targetId,
@@ -596,8 +584,7 @@ export function SharedReviewTargetTable({
                                 </button>
                                 <button
                                   type="button"
-                                  className="btn btn-sm"
-                                  style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
+                                  className="btn btn-sm btn-compact"
                                   onClick={onCancelEditProposal}
                                 >
                                   {locale === 'tr' ? 'İptal' : 'Cancel'}

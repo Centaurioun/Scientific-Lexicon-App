@@ -1,5 +1,6 @@
 import type { FormEvent } from 'react';
 import type { PhraseSearchEntry } from '@/application/phrasebank-discovery';
+import { DisclosureButton } from '@/components/DisclosureButton';
 import type { VariantRole } from '@/domain/phrasebank';
 import { formatLanguageUse } from '@/domain/schema';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
@@ -104,13 +105,14 @@ export function PhrasebankRegisterView({
                   >
                     {t('pb.audit.inspect')}
                   </button>
-                  <button
-                    type="button"
+                  <DisclosureButton
+                    expanded={addVariantTargetId === entry.phrase.id}
+                    controlsId={`phrasebank-add-variant-form-${entry.phrase.id}`}
                     className="btn btn-sm"
                     onClick={() => onToggleAddVariantTarget(entry.phrase.id)}
                   >
                     + Variant
-                  </button>
+                  </DisclosureButton>
                   <button
                     type="button"
                     className="btn btn-sm"
@@ -175,6 +177,7 @@ export function PhrasebankRegisterView({
 
               {addVariantTargetId === entry.phrase.id && (
                 <form
+                  id={`phrasebank-add-variant-form-${entry.phrase.id}`}
                   className="panel stack-sm"
                   style={{ background: 'var(--surface-subtle)', padding: '0.75rem' }}
                   onSubmit={(event) => onAddVariantSubmit(event, entry.phrase.id)}

@@ -1,6 +1,7 @@
 'use client';
 
 import type { SharedReviewCanonicalApplicationPlan } from '@/application/shared-terminology-review';
+import { DisclosureButton } from '@/components/DisclosureButton';
 import type { UiLocale } from '@/features/ui-locale/locale-catalog';
 import { SHARED_REVIEW_FIELD_KIND_LABELS } from './SharedReviewTargetTable';
 
@@ -54,8 +55,9 @@ export function SharedReviewApplicationBar({
           {locale === 'tr' ? 'oturum reddi' : 'session rejection(s)'}
         </div>
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-          <button
-            type="button"
+          <DisclosureButton
+            expanded={showDiffPreview}
+            controlsId="shared-review-diff-preview"
             className="btn btn-sm"
             data-testid="shared-review-toggle-diff-btn"
             onClick={onToggleDiffPreview}
@@ -67,7 +69,7 @@ export function SharedReviewApplicationBar({
               : locale === 'tr'
                 ? `Alan Fark Önizlemesi (${sharedPreviewRows.length})`
                 : `Before/After Field Diff Preview (${sharedPreviewRows.length})`}
-          </button>
+          </DisclosureButton>
           <button
             type="button"
             className="btn btn-sm"
@@ -91,6 +93,7 @@ export function SharedReviewApplicationBar({
 
       {showDiffPreview && (
         <div
+          id="shared-review-diff-preview"
           data-testid="shared-review-diff-preview"
           style={{
             marginTop: '0.45rem',

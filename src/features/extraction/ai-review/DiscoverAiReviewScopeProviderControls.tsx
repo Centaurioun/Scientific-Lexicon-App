@@ -1,5 +1,6 @@
 'use client';
 
+import { ToggleButton } from '@/components/ToggleButton';
 import type {
   AiProviderCapabilityStatus,
   AiProvidersStatusResponse,
@@ -241,12 +242,11 @@ export function DiscoverAiReviewScopeProviderControls({
             const isActive =
               maxSelectedCount === preset || (preset === 'all' && maxSelectedCount === 'all');
             return (
-              <button
+              <ToggleButton
                 key={String(preset)}
-                type="button"
-                className={`btn btn-sm ${isActive ? 'btn-primary' : ''}`}
+                pressed={isActive}
+                className="btn btn-sm btn-compact"
                 data-testid={`ai-review-count-preset-${preset}`}
-                style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
                 onClick={() => onMaxSelectedCountChange(preset)}
               >
                 {preset === 'all'
@@ -254,7 +254,7 @@ export function DiscoverAiReviewScopeProviderControls({
                     ? `Tümü (${resolvedScope.readyForAiPoolCount})`
                     : `All (${resolvedScope.readyForAiPoolCount})`
                   : String(preset)}
-              </button>
+              </ToggleButton>
             );
           })}
         </div>

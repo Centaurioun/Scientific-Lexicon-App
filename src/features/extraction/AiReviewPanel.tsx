@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { DisclosureButton } from '@/components/DisclosureButton';
 import { presentDiscoverReviewNotice } from './ai-review-copy';
 import { presentAiScopePreview, presentAiContextSummary } from './ai-scope-copy';
 import { DiscoverAiRecommendationResults } from './ai-review/DiscoverAiRecommendationResults';
@@ -2319,13 +2320,14 @@ export function AiReviewPanel({
                   : 'Prepare local semantic context'}
             </button>
           )}
-          <button
-            type="button"
+          <DisclosureButton
+            expanded={showConnectionSettings}
+            controlsId="discover-ai-connection-settings-panel"
             className="btn btn-sm"
             onClick={() => setShowConnectionSettings((v) => !v)}
           >
             {showConnectionSettings ? t('aiReview.hideConnections') : t('aiReview.manageConnections')}
-          </button>
+          </DisclosureButton>
         </div>
       </div>
 
@@ -2359,7 +2361,9 @@ export function AiReviewPanel({
       />
 
       {/* Consolidated Frame 17 AI Connection Settings drawer */}
-      {showConnectionSettings && <AiConnectionSettingsPanel />}
+      {showConnectionSettings && (
+        <AiConnectionSettingsPanel id="discover-ai-connection-settings-panel" />
+      )}
 
       {/* Frame 05 Left / Right cards: Local rule review & External model / transmission preview */}
       <div
@@ -2432,6 +2436,7 @@ export function AiReviewPanel({
           isRunningProvider={isRunningProvider}
           pausePending={pausePending}
           showPacketInspector={showPacketInspector}
+          packetInspectorId="ai-review-packet-inspector"
           locale={locale}
           t={t}
           onConsentChange={setUserConsented}
@@ -2450,6 +2455,7 @@ export function AiReviewPanel({
 
       {showPacketInspector && (
         <DiscoverAiReviewPacketInspector
+          id="ai-review-packet-inspector"
           activePacket={activePacket}
           packetPlan={packetPlan}
           safeInspectedIdx={safeInspectedIdx}
