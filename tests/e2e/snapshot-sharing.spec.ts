@@ -97,6 +97,25 @@ test('DexieLibraryRepository coalesces concurrent read-only snapshots, shares re
     validationCount: 1,
   });
 
+  // Implicit reopen after close(), concurrent read/write, and reset/restore cache coherence
+  expect(report.implicitReopenValid).toBe(true);
+  expect(report.concurrentReadWriteValid).toBe(true);
+  expect(report.resetCacheValid).toBe(true);
+  expect(report.replaceCacheValid).toBe(true);
+  expect(report.restoreEmptyValid).toBe(true);
+
+  // Same-header out-of-band corruption: warm hit limitation vs. fail-closed apply()/inspectStorageState()/cold read
+  expect(report.sameHeaderWarmHit).toBe(true);
+  expect(report.sameHeaderApplyFailedClosed).toBe(true);
+  expect(report.sameHeaderSnapshotFailedAfterApply).toBe(true);
+  expect(report.sameHeaderInspectDetected).toBe(true);
+  expect(report.sameHeaderSnapshotFailedAfterInspect).toBe(true);
+  expect(report.sameHeaderColdFailedClosed).toBe(true);
+
+  // Readiness invalidation against externally recreated v3 and populated legacy v1 databases
+  expect(report.futureVersionRejectedAfterClose).toBe(true);
+  expect(report.populatedV1RejectedAfterDelete).toBe(true);
+
   console.log('SNAPSHOT_SHARING_BENCHMARK:', JSON.stringify({
     coldMountMs: report.coldMountMs,
     applyFanoutMs: report.applyFanoutMs,

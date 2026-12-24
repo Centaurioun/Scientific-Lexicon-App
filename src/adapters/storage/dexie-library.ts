@@ -23,6 +23,8 @@ import {
 import type { LibraryStorageInspection, MigrationConsent, RecoveryRepository } from '@/domain/repository';
 import {
   createEmptySnapshot,
+  isValidatedLibrarySnapshot,
+  parseAndFreezeLibrarySnapshot,
   parseLibrarySnapshot,
   type AppliedBatch,
   type AuditEntry,
@@ -243,20 +245,6 @@ function hasAnyStoreRecords(db: IDBDatabase, names: readonly string[]): Promise<
   });
 }
 
-function deepFreezeInPlace<T>(value: T): T {
-  if (value !== null && typeof value === 'object') {
-    if (Object.isFrozen(value)) {
-      return value;
-    }
-    Object.freeze(value);
-    const entries = Array.isArray(value) ? value : Object.values(value as Record<string, unknown>);
-    for (const item of entries) {
-      deepFreezeInPlace(item);
-    }
-  }
-  return value;
-}
-
 interface CachedLibrarySnapshot {
   readonly generation: string;
   readonly revision: number;
@@ -280,6 +268,12 @@ export class DexieLibraryRepository implements RecoveryRepository {
     this.dbName = dbName;
     this.options = options;
     this.db = new TermForgeDatabase(dbName);
+    this.db.on('versionchange', () => {
+      this.clearCachedState();
+    });
+    this.db.on('close', () => {
+      this.clearCachedState();
+    });
     if (options.onRevisionCommitted) {
       this.revisionListeners.add(options.onRevisionCommitted);
     }
@@ -424,15 +418,17 @@ export class DexieLibraryRepository implements RecoveryRepository {
   }
 
   private setCachedSnapshot(snapshot: LibrarySnapshot): LibrarySnapshot {
-    const frozen = deepFreezeInPlace(snapshot);
+    const sealed = isValidatedLibrarySnapshot(snapshot)
+      ? snapshot
+      : parseAndFreezeLibrarySnapshot(snapshot);
     this.cacheEpoch += 1;
     this.inFlightSnapshot = null;
     this.cachedSnapshot = {
-      generation: frozen.libraryGeneration,
-      revision: frozen.libraryRevision,
-      snapshot: frozen,
+      generation: sealed.libraryGeneration,
+      revision: sealed.libraryRevision,
+      snapshot: sealed,
     };
-    return frozen;
+    return sealed;
   }
 
   private invalidateSnapshotCache(): void {
@@ -517,11 +513,19 @@ export class DexieLibraryRepository implements RecoveryRepository {
       recoveryHistory,
     };
 
-    const validated = parseLibrarySnapshot(rawSnapshot);
+    const validated = parseAndFreezeLibrarySnapshot(rawSnapshot);
     return { snapshot: validated, hasMeta: true };
   }
 
   async inspectStorageState(): Promise<LibraryStorageInspection> {
+    const result = await this.inspectStorageStateInternal();
+    if (result.status !== 'ready-v2') {
+      this.clearCachedState();
+    }
+    return result;
+  }
+
+  private async inspectStorageStateInternal(): Promise<LibraryStorageInspection> {
     const idbProbe = probeIndexedDbAccess();
     if (!idbProbe.available) {
       return {
@@ -682,20 +686,22 @@ export class DexieLibraryRepository implements RecoveryRepository {
           if (rechecked.hasMeta) return rechecked.snapshot;
           const libraryGeneration = crypto.randomUUID();
           await this.db.meta.add({ key: 'library', schemaVersion: 2, libraryGeneration, libraryRevision: 0 });
-          return parseLibrarySnapshot(createEmptySnapshot(libraryGeneration));
+          return parseAndFreezeLibrarySnapshot(createEmptySnapshot(libraryGeneration));
         });
       }
 
       this.v2ReadyConfirmed = true;
-      const frozen = deepFreezeInPlace(resolvedSnapshot);
+      const sealed = isValidatedLibrarySnapshot(resolvedSnapshot)
+        ? resolvedSnapshot
+        : parseAndFreezeLibrarySnapshot(resolvedSnapshot);
       if (this.cacheEpoch === startedEpoch) {
         this.cachedSnapshot = {
-          generation: frozen.libraryGeneration,
-          revision: frozen.libraryRevision,
-          snapshot: frozen,
+          generation: sealed.libraryGeneration,
+          revision: sealed.libraryRevision,
+          snapshot: sealed,
         };
       }
-      return frozen;
+      return sealed;
     } catch (error) {
       this.clearCachedState();
       throw error;
@@ -766,7 +772,9 @@ export class DexieLibraryRepository implements RecoveryRepository {
     try {
       const txOutcome = await this.db.transaction('rw', [...this.allTables], async () => {
         const { snapshot, hasMeta } = await this.readSnapshotInsideTransaction();
-        const outcome = evaluateChangeOnSnapshot(snapshot, frozenPayload, validApproval);
+        const outcome = evaluateChangeOnSnapshot(snapshot, frozenPayload, validApproval, {
+          freezeNextSnapshot: true,
+        });
 
         if (outcome.kind === 'replay') {
           return {
@@ -1242,7 +1250,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
 
         if (targetKind === 'reset-empty') {
           const empty = createEmptySnapshot(generation);
-          nextSnapshot = parseLibrarySnapshot({
+          nextSnapshot = parseAndFreezeLibrarySnapshot({
             ...empty,
             libraryRevision: nextRevision,
             recoveryHistory: [
@@ -1270,7 +1278,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
                 sourceV1Digest: source.digest,
               })
             : source.snapshot;
-          nextSnapshot = parseLibrarySnapshot({
+          nextSnapshot = parseAndFreezeLibrarySnapshot({
             ...restored,
             libraryGeneration: generation,
             libraryRevision: nextRevision,

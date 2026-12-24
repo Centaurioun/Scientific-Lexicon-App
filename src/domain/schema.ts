@@ -1004,11 +1004,27 @@ export function parseOccurrence(input: unknown): Occurrence {
   return OccurrenceSchema.parse(input);
 }
 
-const validatedLibrarySnapshots = new WeakSet<LibrarySnapshot>();
+function deepFreezeSnapshotValue<T>(value: T): T {
+  if (value !== null && typeof value === 'object') {
+    if (Object.isFrozen(value)) {
+      return value;
+    }
+    Object.freeze(value);
+    const entries = Array.isArray(value)
+      ? value
+      : Object.values(value as Record<string, unknown>);
+    for (const item of entries) {
+      deepFreezeSnapshotValue(item);
+    }
+  }
+  return value;
+}
+
+const validatedFrozenLibrarySnapshots = new WeakSet<LibrarySnapshot>();
 let librarySnapshotValidationCount = 0;
 
 export function isValidatedLibrarySnapshot(snapshot: LibrarySnapshot): boolean {
-  return validatedLibrarySnapshots.has(snapshot);
+  return Object.isFrozen(snapshot) && validatedFrozenLibrarySnapshots.has(snapshot);
 }
 
 export function getLibrarySnapshotValidationCount(): number {
@@ -1019,9 +1035,19 @@ export function parseLibrarySnapshot(input: unknown): LibrarySnapshot {
   librarySnapshotValidationCount += 1;
   const parsed = LibrarySnapshotBaseSchema.parse(input);
   validateLibrarySnapshotIntegrity(parsed);
-  const sorted = sortSnapshotCollections(parsed);
-  validatedLibrarySnapshots.add(sorted);
-  return sorted;
+  return sortSnapshotCollections(parsed);
+}
+
+/**
+ * Validates, canonically sorts, and deeply freezes a LibrarySnapshot atomically at a trust
+ * boundary before branding it in the validated-frozen registry. Mutable snapshots returned by
+ * `parseLibrarySnapshot()` are never branded and therefore always re-validated by `listLibrary()`.
+ */
+export function parseAndFreezeLibrarySnapshot(input: unknown): LibrarySnapshot {
+  const validated = parseLibrarySnapshot(input);
+  const frozen = deepFreezeSnapshotValue(validated);
+  validatedFrozenLibrarySnapshots.add(frozen);
+  return frozen;
 }
 
 export function isConceptActive(concept: Pick<Concept, 'lifecycleStatus'>): boolean {

@@ -1,11 +1,13 @@
 import { DexieLibraryRepository } from '@/adapters/storage/dexie-library';
 import { applyChange, approveChange, listLibrary, proposeChange } from '@/application/library';
+import { createBackup, recoveryConfirmationPhrase } from '@/domain/backup';
 import type { ChangePayload } from '@/domain/changes';
 import {
   createConceptRecord,
   createExpressionRecord,
   createProvenanceRecord,
   getLibrarySnapshotValidationCount,
+  isValidatedLibrarySnapshot,
   type LibrarySnapshot,
 } from '@/domain/schema';
 
@@ -287,6 +289,355 @@ export async function runSnapshotSharingHarness(prefix: string) {
       const afterCloseCounters = spy.read();
       const afterCloseValid = afterClose.libraryRevision === 3;
 
+      // 6. close() without reopening must reject (never serve stale cache), then reopen reloads cleanly
+      mountRepo.close();
+      let closedRejectsWithoutReopen = false;
+      try {
+        await mountRepo.snapshot();
+      } catch (err) {
+        closedRejectsWithoutReopen =
+          err instanceof Error && (err.name === 'DatabaseClosedError' || err.message.includes('closed'));
+      }
+      await (mountRepo as unknown as { db: { open: () => Promise<unknown> } }).db.open();
+      const afterImplicitReopen = await mountRepo.snapshot();
+      const implicitReopenValid =
+        closedRejectsWithoutReopen &&
+        afterImplicitReopen.libraryRevision === 3 &&
+        isValidatedLibrarySnapshot(afterImplicitReopen) &&
+        Object.isFrozen(afterImplicitReopen);
+
+      // 7. Concurrent read + write interleaving: in-flight read must never overwrite newly committed rev
+      const concProp = await proposeChange(afterImplicitReopen, {
+        schemaVersion: 2,
+        libraryGeneration: afterImplicitReopen.libraryGeneration,
+        batchId: 'batch-concurrent-rw',
+        baseLibraryRevision: afterImplicitReopen.libraryRevision,
+        ops: [
+          {
+            kind: 'createConcept',
+            opId: 'op-concurrent-rw',
+            concept: createConceptRecord({ id: 'c-concurrent', createdAt: TS }),
+            firstExpression: createExpressionRecord({
+              id: 'e-concurrent',
+              conceptId: 'c-concurrent',
+              text: 'clinical attachment level',
+              language: { kind: 'language', tag: 'en' },
+              role: 'preferred',
+              createdAt: TS,
+            }),
+            provenance: createProvenanceRecord({
+              id: 'p-concurrent',
+              expressionId: 'e-concurrent',
+              kind: 'manual',
+              createdAt: TS,
+            }),
+          },
+        ],
+      });
+      const [concSnap, concApplyRes] = await Promise.all([
+        mountRepo.snapshot(),
+        applyChange(mountRepo, concProp, approveChange(concProp)),
+      ]);
+      const postConcurrentSnap = await mountRepo.snapshot();
+      const concurrentReadWriteValid =
+        concApplyRes.status === 'applied' &&
+        (concSnap.libraryRevision === 3 || concSnap.libraryRevision === 4) &&
+        postConcurrentSnap.libraryRevision === 4 &&
+        postConcurrentSnap.concepts.some((c) => c.id === 'c-concurrent');
+
+      // 8. Reset and Replace (resetLibraryToEmpty -> replaceLibrary -> restoreEmpty on fresh DB)
+      const preResetBackup = await createBackup(postConcurrentSnap);
+      const resetRes = await mountRepo.resetLibraryToEmpty({
+        targetBackupDigest: null,
+        targetKind: 'reset-empty',
+        currentLibraryGeneration: postConcurrentSnap.libraryGeneration,
+        currentLibraryRevision: postConcurrentSnap.libraryRevision,
+        currentBackupDigest: preResetBackup.digest,
+        acknowledgedCurrentBackupDownload: true,
+        typedConfirmation: recoveryConfirmationPhrase('reset-empty', postConcurrentSnap),
+        actor: 'local-user',
+        approvedAt: TS,
+      });
+      spy.reset();
+      const afterResetSnap = await listLibrary(mountRepo);
+      const afterResetCounters = spy.read();
+      const resetCacheValid =
+        resetRes.status === 'applied' &&
+        afterResetSnap.concepts.length === 0 &&
+        afterResetSnap.libraryGeneration === resetRes.generation &&
+        afterResetSnap.libraryRevision === resetRes.revision &&
+        isValidatedLibrarySnapshot(afterResetSnap) &&
+        Object.isFrozen(afterResetSnap) &&
+        afterResetCounters.tableToArrayCount === 0 &&
+        afterResetCounters.validationCount === 0;
+
+      const afterResetBackup = await createBackup(afterResetSnap);
+      const replaceRes = await mountRepo.replaceLibrary(preResetBackup, {
+        targetBackupDigest: preResetBackup.digest,
+        targetKind: 'restore-backup',
+        currentLibraryGeneration: afterResetSnap.libraryGeneration,
+        currentLibraryRevision: afterResetSnap.libraryRevision,
+        currentBackupDigest: afterResetBackup.digest,
+        acknowledgedCurrentBackupDownload: true,
+        typedConfirmation: recoveryConfirmationPhrase('restore-backup', afterResetSnap),
+        actor: 'local-user',
+        approvedAt: TS,
+      });
+      spy.reset();
+      const afterReplaceSnap = await listLibrary(mountRepo);
+      const afterReplaceCounters = spy.read();
+      const replaceCacheValid =
+        replaceRes.status === 'applied' &&
+        afterReplaceSnap.concepts.length === postConcurrentSnap.concepts.length &&
+        afterReplaceSnap.libraryGeneration === replaceRes.generation &&
+        afterReplaceSnap.libraryRevision === replaceRes.revision &&
+        isValidatedLibrarySnapshot(afterReplaceSnap) &&
+        Object.isFrozen(afterReplaceSnap) &&
+        afterReplaceCounters.tableToArrayCount === 0 &&
+        afterReplaceCounters.validationCount === 0;
+
+      // restoreEmpty() on a fresh empty DB invalidates cache and reloads restored snapshot
+      const restoreEmptyDbName = `${prefix}-restore-empty`;
+      const restoreEmptyRepo = new DexieLibraryRepository(restoreEmptyDbName);
+      let restoreEmptyValid = false;
+      try {
+        const emptyBeforeRestore = await restoreEmptyRepo.snapshot();
+        const restoreRes = await restoreEmptyRepo.restoreEmpty(preResetBackup, {
+          digest: preResetBackup.digest,
+          actor: 'local-user',
+          approvedAt: TS,
+        });
+        const afterRestoreEmpty = await listLibrary(restoreEmptyRepo);
+        restoreEmptyValid =
+          emptyBeforeRestore.concepts.length === 0 &&
+          restoreRes.status === 'applied' &&
+          afterRestoreEmpty.concepts.length === postConcurrentSnap.concepts.length &&
+          afterRestoreEmpty.libraryGeneration === restoreRes.generation &&
+          afterRestoreEmpty.libraryRevision === restoreRes.revision &&
+          isValidatedLibrarySnapshot(afterRestoreEmpty);
+      } finally {
+        restoreEmptyRepo.close();
+        await restoreEmptyRepo.deleteDatabaseForTest();
+      }
+
+      // 9. Same-header corruption: out-of-band raw IDB mutation without changing meta.generation/revision
+      const corruptDbName = `${prefix}-same-header-corruption`;
+      const corruptWarmRepoA = new DexieLibraryRepository(corruptDbName);
+      const corruptWarmRepoB = new DexieLibraryRepository(corruptDbName);
+      const corruptColdRepo = new DexieLibraryRepository(corruptDbName);
+      let sameHeaderWarmHit = false;
+      let sameHeaderApplyFailedClosed = false;
+      let sameHeaderSnapshotFailedAfterApply = false;
+      let sameHeaderInspectDetected = false;
+      let sameHeaderSnapshotFailedAfterInspect = false;
+      let sameHeaderColdFailedClosed = false;
+      try {
+        const initSnap = await corruptWarmRepoA.snapshot();
+        const seedOne = await proposeChange(initSnap, {
+          schemaVersion: 2,
+          libraryGeneration: initSnap.libraryGeneration,
+          batchId: 'batch-corrupt-seed',
+          baseLibraryRevision: 0,
+          ops: [
+            {
+              kind: 'createConcept',
+              opId: 'op-corrupt-seed',
+              concept: createConceptRecord({ id: 'c-valid', createdAt: TS }),
+              firstExpression: createExpressionRecord({
+                id: 'e-valid',
+                conceptId: 'c-valid',
+                text: 'valid term',
+                language: { kind: 'language', tag: 'en' },
+                role: 'preferred',
+                createdAt: TS,
+              }),
+              provenance: createProvenanceRecord({
+                id: 'p-valid',
+                expressionId: 'e-valid',
+                kind: 'manual',
+                createdAt: TS,
+              }),
+            },
+          ],
+        });
+        const seedOneRes = await applyChange(corruptWarmRepoA, seedOne, approveChange(seedOne));
+        if (seedOneRes.status !== 'applied') throw new Error('Corruption seed failed');
+        const warmA = await corruptWarmRepoA.snapshot();
+        await corruptWarmRepoB.snapshot();
+
+        // Inject orphan expression directly via raw IndexedDB WITHOUT modifying meta
+        await new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open(corruptDbName);
+          req.onerror = () => reject(req.error);
+          req.onsuccess = () => {
+            const rawDb = req.result;
+            const tx = rawDb.transaction(['expressions'], 'readwrite');
+            tx.objectStore('expressions').put(
+              createExpressionRecord({
+                id: 'e-orphan-oob',
+                conceptId: 'missing-concept-id',
+                text: 'orphan out-of-band',
+                language: { kind: 'language', tag: 'en' },
+                role: 'preferred',
+                createdAt: TS,
+              }),
+            );
+            tx.oncomplete = () => {
+              rawDb.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              rawDb.close();
+              reject(tx.error);
+            };
+          };
+        });
+
+        // Documented revision-keyed cache behavior: warm snapshot hits cache when header is unchanged
+        const warmAfterCorrupt = await corruptWarmRepoA.snapshot();
+        sameHeaderWarmHit = warmAfterCorrupt === warmA;
+
+        // apply() reads live IndexedDB inside 'rw', detects corruption, fails closed, and clears cache
+        const followProp = await proposeChange(warmA, {
+          schemaVersion: 2,
+          libraryGeneration: warmA.libraryGeneration,
+          batchId: 'batch-after-corrupt',
+          baseLibraryRevision: warmA.libraryRevision,
+          ops: [
+            {
+              kind: 'createConcept',
+              opId: 'op-after-corrupt',
+              concept: createConceptRecord({ id: 'c-after', createdAt: TS }),
+              firstExpression: createExpressionRecord({
+                id: 'e-after',
+                conceptId: 'c-after',
+                text: 'after corrupt',
+                language: { kind: 'language', tag: 'en' },
+                role: 'preferred',
+                createdAt: TS,
+              }),
+              provenance: createProvenanceRecord({
+                id: 'p-after',
+                expressionId: 'e-after',
+                kind: 'manual',
+                createdAt: TS,
+              }),
+            },
+          ],
+        });
+        const applyAfterCorrupt = await applyChange(corruptWarmRepoA, followProp, approveChange(followProp));
+        sameHeaderApplyFailedClosed = applyAfterCorrupt.status !== 'applied';
+        try {
+          await corruptWarmRepoA.snapshot();
+        } catch {
+          sameHeaderSnapshotFailedAfterApply = true;
+        }
+
+        // inspectStorageState() detects same-header corruption and clears cache on repoB
+        const inspected = await corruptWarmRepoB.inspectStorageState();
+        sameHeaderInspectDetected = inspected.status === 'corrupted-or-unavailable';
+        try {
+          await corruptWarmRepoB.snapshot();
+        } catch {
+          sameHeaderSnapshotFailedAfterInspect = true;
+        }
+
+        // Fresh cold repo fails closed immediately
+        try {
+          await corruptColdRepo.snapshot();
+        } catch {
+          sameHeaderColdFailedClosed = true;
+        }
+      } finally {
+        corruptWarmRepoA.close();
+        corruptWarmRepoB.close();
+        corruptColdRepo.close();
+        await corruptColdRepo.deleteDatabaseForTest();
+      }
+
+      // 10. Readiness invalidation: close() + external recreation as future v3 or populated v1
+      const readinessDbName = `${prefix}-readiness-invalidation`;
+      const readinessRepo = new DexieLibraryRepository(readinessDbName);
+      let futureVersionRejectedAfterClose = false;
+      let populatedV1RejectedAfterDelete = false;
+      try {
+        await readinessRepo.snapshot(); // confirms v2 readiness
+
+        // Close -> delete -> recreate as native version 30 (Dexie v3 future schema)
+        readinessRepo.close();
+        await new Promise<void>((resolve, reject) => {
+          const del = indexedDB.deleteDatabase(readinessDbName);
+          del.onsuccess = () => resolve();
+          del.onerror = () => reject(del.error);
+        });
+        await new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open(readinessDbName, 30);
+          req.onupgradeneeded = () => {
+            req.result.createObjectStore('meta', { keyPath: 'key' });
+          };
+          req.onsuccess = () => {
+            req.result.close();
+            resolve();
+          };
+          req.onerror = () => reject(req.error);
+        });
+        try {
+          await readinessRepo.snapshot();
+        } catch (err) {
+          futureVersionRejectedAfterClose =
+            err instanceof Error && err.message.includes('newer TermForge schema');
+        }
+
+        // Delete -> recreate as populated legacy v1 database (native version 10) -> verify fail-closed rejection
+        await new Promise<void>((resolve, reject) => {
+          const del = indexedDB.deleteDatabase(readinessDbName);
+          del.onsuccess = () => resolve();
+          del.onerror = () => reject(del.error);
+        });
+        await new Promise<void>((resolve, reject) => {
+          const req = indexedDB.open(readinessDbName, 10);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            db.createObjectStore('meta', { keyPath: 'key' });
+            db.createObjectStore('concepts', { keyPath: 'id' });
+            db.createObjectStore('expressions', { keyPath: 'id' });
+            db.createObjectStore('assertions', { keyPath: 'id' });
+            db.createObjectStore('provenance', { keyPath: 'id' });
+            db.createObjectStore('documents', { keyPath: 'id' });
+            db.createObjectStore('runs', { keyPath: 'id' });
+            db.createObjectStore('batches', { keyPath: 'batchId' });
+            db.createObjectStore('audit', { keyPath: 'id' });
+          };
+          req.onsuccess = () => {
+            const db = req.result;
+            const tx = db.transaction(['concepts'], 'readwrite');
+            tx.objectStore('concepts').put({ id: 'legacy-c-1' });
+            tx.oncomplete = () => {
+              db.close();
+              resolve();
+            };
+            tx.onerror = () => {
+              db.close();
+              reject(tx.error);
+            };
+          };
+          req.onerror = () => reject(req.error);
+        });
+        try {
+          await readinessRepo.snapshot();
+        } catch (err) {
+          populatedV1RejectedAfterDelete =
+            err instanceof Error && err.message.includes('explicit migration consent');
+        }
+      } finally {
+        readinessRepo.close();
+        await new Promise<void>((resolve) => {
+          const del = indexedDB.deleteDatabase(readinessDbName);
+          del.onsuccess = () => resolve();
+          del.onerror = () => resolve();
+        });
+      }
+
       return {
         coldMountMs,
         coldMountCounters,
@@ -301,6 +652,19 @@ export async function runSnapshotSharingHarness(prefix: string) {
         externalWriteObserved,
         afterCloseCounters,
         afterCloseValid,
+        implicitReopenValid,
+        concurrentReadWriteValid,
+        resetCacheValid,
+        replaceCacheValid,
+        restoreEmptyValid,
+        sameHeaderWarmHit,
+        sameHeaderApplyFailedClosed,
+        sameHeaderSnapshotFailedAfterApply,
+        sameHeaderInspectDetected,
+        sameHeaderSnapshotFailedAfterInspect,
+        sameHeaderColdFailedClosed,
+        futureVersionRejectedAfterClose,
+        populatedV1RejectedAfterDelete,
       };
     } finally {
       spy.restore();

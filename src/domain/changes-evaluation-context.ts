@@ -1,5 +1,6 @@
 import {
   CANONICAL_SCHEMA_VERSION,
+  parseAndFreezeLibrarySnapshot,
   parseLibrarySnapshot,
   type AuditEntry,
   type Concept,
@@ -200,6 +201,7 @@ export function finalizeTransitionOutcome(
   payload: ChangePayload,
   approval: Approval,
   state: ChangeEvaluationWorkingState,
+  options?: { readonly freezeNextSnapshot?: boolean },
 ): TransitionOutcome {
   const {
     nextRevision,
@@ -270,7 +272,9 @@ export function finalizeTransitionOutcome(
 
   let validated: LibrarySnapshot;
   try {
-    validated = parseLibrarySnapshot(candidateSnapshot);
+    validated = options?.freezeNextSnapshot
+      ? parseAndFreezeLibrarySnapshot(candidateSnapshot)
+      : parseLibrarySnapshot(candidateSnapshot);
   } catch (error) {
     return {
       kind: 'error',
