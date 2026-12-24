@@ -2359,7 +2359,7 @@ export function AiReviewPanel({
       />
 
       {/* Consolidated Frame 17 AI Connection Settings drawer */}
-      {showConnectionSettings && <AiConnectionSettingsPanel />}
+      {showConnectionSettings && <AiConnectionSettingsPanel headingLevel="h4" />}
 
       {/* Frame 05 Left / Right cards: Local rule review & External model / transmission preview */}
       <div

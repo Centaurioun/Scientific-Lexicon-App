@@ -1,7 +1,20 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { DEFAULT_UI_LOCALE, UI_LOCALE_STORAGE_KEY, normalizeUiLocale, translate, type UiLocale, type UiMessageKey } from './locale-catalog';
+import {
+  DEFAULT_UI_LOCALE,
+  UI_LOCALE_STORAGE_KEY,
+  normalizeUiLocale,
+  translate,
+  type UiLocale,
+  type UiMessageKey,
+} from './locale-catalog';
+import {
+  ERROR_BOUNDARY_DATASET_KEY,
+  formatWorkspaceTitle,
+  observeDocumentTitle,
+} from './document-title';
 
 interface UiLocaleContextValue {
   readonly locale: UiLocale;
@@ -13,6 +26,7 @@ const UiLocaleContext = createContext<UiLocaleContextValue | null>(null);
 
 /** Only the allowlisted UI preference is persisted. No document/controller identity depends on locale. */
 export function UiLocaleProvider({ children }: { readonly children: ReactNode }) {
+  const pathname = usePathname();
   const [locale, setLocaleState] = useState<UiLocale>(DEFAULT_UI_LOCALE);
   const explicitlyChanged = useRef(false);
 
@@ -27,7 +41,13 @@ export function UiLocaleProvider({ children }: { readonly children: ReactNode })
 
   useEffect(() => {
     document.documentElement.lang = locale;
-  }, [locale]);
+    return observeDocumentTitle(document, () => {
+      if (document.documentElement.dataset[ERROR_BOUNDARY_DATASET_KEY] === 'true') {
+        return null;
+      }
+      return formatWorkspaceTitle(locale, pathname);
+    });
+  }, [locale, pathname]);
 
   const setLocale = useCallback((next: UiLocale) => {
     const safe = normalizeUiLocale(next);

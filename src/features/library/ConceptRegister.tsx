@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { EmptyState } from '@/components/EmptyState';
 
 import { useEffect, useMemo, useState } from 'react';
 import { formatLanguageUse, isExpressionProtected, type Expression, type LibrarySnapshot } from '@/domain/schema';
@@ -90,7 +91,15 @@ export function ConceptRegister({
     visible.length > 0 &&
     visible.every((r) => selectedConceptIds!.has(r.concept.id));
 
-  if (!rows.length) return <div className="empty-state"><h3>{t('lexicon.b03.noMatchingExpressions')}</h3><p>{t('lexicon.b03.adjustTheDirectLookupModeOr')}</p></div>;
+  if (!rows.length) {
+    return (
+      <EmptyState
+        title={t('lexicon.b03.noMatchingExpressions')}
+        description={t('lexicon.b03.adjustTheDirectLookupModeOr')}
+        headingLevel="h3"
+      />
+    );
+  }
   return (
     <div className="stack-sm" data-testid="lexicon-concept-register">
       {multiSelectEnabled && (
