@@ -11,12 +11,16 @@ export interface LiveAnnouncementSchedulerOptions {
   setMessage: (message: string) => void;
   scheduleFrame?: (callback: () => void) => number;
   cancelFrame?: (handle: number) => void;
+  dedupeWindowMs?: number;
+  now?: () => number;
 }
 
 export interface LiveAnnouncementScheduler {
   announce: (message: string) => void;
   cancel: () => void;
 }
+
+const DEFAULT_DEDUPE_WINDOW_MS = 250;
 
 function defaultScheduleFrame(callback: () => void): number {
   if (typeof requestAnimationFrame === 'function') {
@@ -35,33 +39,65 @@ function defaultCancelFrame(handle: number): void {
 
 /**
  * Schedules a live-region announcement by clearing the current text and
- * re-inserting the next message on the following animation frame so identical
+ * re-inserting the next message on the following animation frame so intentional
  * repeated messages still trigger screen reader output, while canceling any
- * pending frame to avoid stale rapid updates.
+ * pending frame on rapid updates and suppressing identical duplicates within
+ * the short dedupe window.
  */
 export function createLiveAnnouncementScheduler({
   setMessage,
   scheduleFrame = defaultScheduleFrame,
   cancelFrame = defaultCancelFrame,
+  dedupeWindowMs = DEFAULT_DEDUPE_WINDOW_MS,
+  now = () => Date.now(),
 }: LiveAnnouncementSchedulerOptions): LiveAnnouncementScheduler {
   let pendingHandle: number | null = null;
+  let pendingMessage: string | null = null;
+  let lastAnnouncedMessage: string | null = null;
+  let lastAnnouncedAt = -Infinity;
 
   const cancel = () => {
     if (pendingHandle !== null) {
       cancelFrame(pendingHandle);
       pendingHandle = null;
+      pendingMessage = null;
     }
   };
 
   const announce = (rawMessage: string) => {
-    cancel();
     const normalized = rawMessage.trim();
-    setMessage('');
     if (!normalized) {
+      cancel();
+      lastAnnouncedMessage = null;
+      lastAnnouncedAt = -Infinity;
+      setMessage('');
       return;
     }
+
+    const timestamp = now();
+    if (
+      pendingHandle !== null &&
+      pendingMessage === normalized
+    ) {
+      return;
+    }
+    if (
+      pendingHandle === null &&
+      lastAnnouncedMessage === normalized &&
+      dedupeWindowMs > 0 &&
+      timestamp - lastAnnouncedAt < dedupeWindowMs
+    ) {
+      return;
+    }
+
+    cancel();
+    setMessage('');
+    pendingMessage = normalized;
     pendingHandle = scheduleFrame(() => {
       pendingHandle = null;
+      pendingMessage = null;
+      lastAnnouncedMessage = normalized;
+      lastAnnouncedAt = now();
       setMessage(normalized);
     });
   };

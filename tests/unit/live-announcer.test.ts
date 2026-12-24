@@ -10,10 +10,11 @@ import {
 } from '@/components/LiveAnnouncerProvider';
 
 describe('LiveAnnouncerProvider & useLiveAnnouncer', () => {
-  it('clears and re-inserts identical repeated messages on the next animation frame', () => {
+  it('suppresses identical duplicate announcements within dedupeWindowMs and re-announces intentional repeats afterward', () => {
     const observed: string[] = [];
     const queuedCallbacks = new Map<number, () => void>();
     let nextHandle = 1;
+    let clock = 1_000;
 
     const scheduler = createLiveAnnouncementScheduler({
       setMessage: (msg) => observed.push(msg),
@@ -25,9 +26,13 @@ describe('LiveAnnouncerProvider & useLiveAnnouncer', () => {
       cancelFrame: (handle) => {
         queuedCallbacks.delete(handle);
       },
+      dedupeWindowMs: 250,
+      now: () => clock,
     });
 
     // First announcement
+    scheduler.announce('Batch 1 of 3 committed');
+    // Same message while frame is still pending must be suppressed without re-scheduling
     scheduler.announce('Batch 1 of 3 committed');
     expect(observed).toEqual(['']);
     expect(queuedCallbacks.size).toBe(1);
@@ -36,7 +41,14 @@ describe('LiveAnnouncerProvider & useLiveAnnouncer', () => {
     queuedCallbacks.clear();
     expect(observed).toEqual(['', 'Batch 1 of 3 committed']);
 
-    // Identical repeated announcement must clear first, then re-insert on next frame
+    // Identical duplicate within dedupeWindowMs (50ms later) must be suppressed
+    clock += 50;
+    scheduler.announce('Batch 1 of 3 committed');
+    expect(observed).toEqual(['', 'Batch 1 of 3 committed']);
+    expect(queuedCallbacks.size).toBe(0);
+
+    // Identical repeat after dedupeWindowMs elapses must clear first, then re-insert on next frame
+    clock += 250;
     scheduler.announce('Batch 1 of 3 committed');
     expect(observed).toEqual(['', 'Batch 1 of 3 committed', '']);
     expect(queuedCallbacks.size).toBe(1);
@@ -46,11 +58,12 @@ describe('LiveAnnouncerProvider & useLiveAnnouncer', () => {
     expect(observed).toEqual(['', 'Batch 1 of 3 committed', '', 'Batch 1 of 3 committed']);
   });
 
-  it('cancels stale pending frames when rapid consecutive updates arrive', () => {
+  it('cancels stale pending frames when rapid consecutive distinct updates arrive', () => {
     const observed: string[] = [];
     const queuedCallbacks = new Map<number, () => void>();
     const cancelledHandles: number[] = [];
     let nextHandle = 1;
+    let clock = 1_000;
 
     const scheduler = createLiveAnnouncementScheduler({
       setMessage: (msg) => observed.push(msg),
@@ -63,10 +76,14 @@ describe('LiveAnnouncerProvider & useLiveAnnouncer', () => {
         cancelledHandles.push(handle);
         queuedCallbacks.delete(handle);
       },
+      dedupeWindowMs: 250,
+      now: () => clock,
     });
 
     scheduler.announce('Batch 1 of 3');
+    clock += 10;
     scheduler.announce('Batch 2 of 3');
+    clock += 10;
     scheduler.announce('Batch 3 of 3');
 
     expect(cancelledHandles).toEqual([1, 2]);
@@ -168,5 +185,27 @@ describe('LiveAnnouncerProvider & useLiveAnnouncer', () => {
     }
 
     expect(unannounced).toEqual([]);
+  });
+
+  it('prevents duplicate announcements by ensuring hook-announced elements omit inline live-region roles', () => {
+    const aiReviewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/features/extraction/AiReviewPanel.tsx'),
+      'utf8',
+    );
+    const aiStatusTagMatch = aiReviewSrc.match(
+      /<div\b[^>]*data-testid="ai-review-status-banner"[^>]*>/,
+    );
+    expect(aiStatusTagMatch).not.toBeNull();
+    expect(aiStatusTagMatch![0]).not.toMatch(/\brole\s*=|\baria-live\s*=/);
+
+    const localModelSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/LocalModelInstallCard.tsx'),
+      'utf8',
+    );
+    const diagTagMatch = localModelSrc.match(
+      /<div\b[^>]*data-testid="local-model-diagnostic-result"[^>]*>/,
+    );
+    expect(diagTagMatch).not.toBeNull();
+    expect(diagTagMatch![0]).not.toMatch(/\brole\s*=|\baria-live\s*=/);
   });
 });

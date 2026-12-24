@@ -20,7 +20,67 @@ test.describe('WCAG 2.2 SC 4.1.3: Root live-region announcer and direct banner A
       await expect(assertive).toHaveAttribute('role', 'alert');
       await expect(assertive).toHaveAttribute('aria-atomic', 'true');
       await expect(assertive).toHaveClass(/sr-only/);
+
+      // Ensure .sr-only live regions remain exposed in the accessibility tree (not display:none / visibility:hidden / aria-hidden)
+      const a11yExposure = await page.evaluate(() => {
+        const check = (testId: string) => {
+          const el = document.querySelector(`[data-testid="${testId}"]`);
+          if (!el) return null;
+          const style = window.getComputedStyle(el);
+          return {
+            display: style.display,
+            visibility: style.visibility,
+            ariaHidden: el.getAttribute('aria-hidden'),
+          };
+        };
+        return {
+          polite: check('live-announcer-polite'),
+          assertive: check('live-announcer-assertive'),
+        };
+      });
+      expect(a11yExposure.polite).not.toBeNull();
+      expect(a11yExposure.polite?.display).not.toBe('none');
+      expect(a11yExposure.polite?.visibility).not.toBe('hidden');
+      expect(a11yExposure.polite?.ariaHidden).toBeNull();
+      expect(a11yExposure.assertive).not.toBeNull();
+      expect(a11yExposure.assertive?.display).not.toBe('none');
+      expect(a11yExposure.assertive?.visibility).not.toBe('hidden');
+      expect(a11yExposure.assertive?.ariaHidden).toBeNull();
     }
+  });
+
+  test('announces AiReviewPanel Local Rule Review status via root polite announcer without duplicate inline role or focus shift', async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await page.goto('/extraction');
+    await page.locator('#source-text-area').fill('Gram staining confirmed Na+/K+-ATPase and osseointegration.');
+    await page.getByRole('button', { name: 'Analyze locally' }).click();
+    await expect(page.getByTestId('occurrence-total')).toBeVisible();
+
+    await page.getByTestId('discover-layout-ai-btn').click();
+    const runBtn = page.getByTestId('run-local-ai-review-btn');
+    await expect(runBtn).toBeVisible();
+    await runBtn.click();
+
+    const statusBanner = page.getByTestId('ai-review-status-banner');
+    await expect(statusBanner).toBeVisible();
+    // Single announcement source: visible status banner must omit inline role and aria-live
+    expect(await statusBanner.getAttribute('role')).toBeNull();
+    expect(await statusBanner.getAttribute('aria-live')).toBeNull();
+
+    const expectedText = (await statusBanner.textContent())?.trim() ?? '';
+    expect(expectedText.length).toBeGreaterThan(0);
+
+    const polite = page.getByTestId('live-announcer-polite');
+    await expect(polite).toHaveText(expectedText);
+
+    // Focus must never move into the visually hidden live regions
+    const activeTestId = await page.evaluate(() =>
+      document.activeElement?.getAttribute('data-testid') ?? null,
+    );
+    expect(activeTestId).not.toBe('live-announcer-polite');
+    expect(activeTestId).not.toBe('live-announcer-assertive');
   });
 
   test('exposes programmatic status/alert roles on visible banners across settings, exchange, and enrichment', async ({

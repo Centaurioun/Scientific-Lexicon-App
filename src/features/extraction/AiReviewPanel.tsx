@@ -257,9 +257,15 @@ export function AiReviewPanel({
   const [pausePending, setPausePending] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const lastAnnouncedStatusRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!statusMessage) return;
+    if (!statusMessage) {
+      lastAnnouncedStatusRef.current = null;
+      return;
+    }
+    if (statusMessage === lastAnnouncedStatusRef.current) return;
+    lastAnnouncedStatusRef.current = statusMessage;
     announcePolite(presentDiscoverReviewNotice(locale, statusMessage, 'status'));
   }, [statusMessage, locale, announcePolite]);
 
