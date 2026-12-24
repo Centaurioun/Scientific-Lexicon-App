@@ -5,9 +5,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   formatExport,
-  selectExportRows,
+  selectExportProjection,
   type ExportFormat,
   type ExportLanguageFilter,
+  type ExportRow,
   type ExportScope,
   type ExportSort,
 } from '@/application/exchange';
@@ -150,9 +151,14 @@ export function ExportWorkspace() {
     };
   }, [loadSnapshot]);
 
-  const rows = useMemo(() => {
-    if (!snapshot) return [];
-    return selectExportRows(snapshot, sessionRun, {
+  const { rows, inactiveSummary: inactivePreviewSummary } = useMemo(() => {
+    if (!snapshot) {
+      return {
+        rows: [] as ExportRow[],
+        inactiveSummary: null,
+      };
+    }
+    return selectExportProjection(snapshot, sessionRun, {
       scope,
       sort,
       language,
@@ -356,6 +362,23 @@ export function ExportWorkspace() {
                 />
                 <span>{t('data.includeKnown')}</span>
               </label>
+            )}
+
+            {inactivePreviewSummary && inactivePreviewSummary.inactiveRowCount > 0 && (
+              <div
+                className="banner banner-warning"
+                role="status"
+                data-testid="export-inactive-records-warning"
+              >
+                <strong>{t('data.inactiveRecordsWarningTitle')}</strong>{' '}
+                {inactivePreviewSummary.inactiveRowCount}{' '}
+                {locale === 'tr'
+                  ? 'satır'
+                  : inactivePreviewSummary.inactiveRowCount === 1
+                    ? 'row'
+                    : 'rows'}
+                . {t('data.inactiveRecordsWarningBody')}
+              </div>
             )}
 
             {downloadNotice && (
