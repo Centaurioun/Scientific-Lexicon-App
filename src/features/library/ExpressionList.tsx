@@ -5,6 +5,7 @@ import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import {
   formatLanguageUse,
   isExpressionProtected,
+  toBcp47Lang,
   type Concept,
   type Expression,
   type LibrarySnapshot,
@@ -37,7 +38,7 @@ export function ExpressionList({
   onEditLexicalMetadata,
   onAssertExpression,
 }: ExpressionListProps) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
   const conceptsById = new Map(snapshot.concepts.map((c) => [c.id, c]));
   const docsById = new Map(snapshot.documents.map((d) => [d.id, d]));
 
@@ -87,7 +88,7 @@ export function ExpressionList({
               return (
                 <tr key={expr.id} data-testid="expression-row">
                   <td>
-                    <div style={{ fontWeight: 700 }}>{expr.text}</div>
+                    <div style={{ fontWeight: 700 }} lang={toBcp47Lang(expr.language, locale)}>{expr.text}</div>
                     <div className="mono muted small">
                       {expr.id.slice(0, 8)} · r{expr.revision}
                     </div>
@@ -294,7 +295,7 @@ export function ExpressionList({
                     return (
                       <tr key={expr.id} data-testid="expression-row">
                         <td>
-                          <div style={{ fontWeight: 700 }}>{expr.text}</div>
+                          <div style={{ fontWeight: 700 }} lang={toBcp47Lang(expr.language, locale)}>{expr.text}</div>
                           <div className="mono muted small">r{expr.revision}</div>
                         </td>
                         <td>

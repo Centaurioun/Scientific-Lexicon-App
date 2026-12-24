@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import { useEffect, useMemo, useState } from 'react';
-import { formatLanguageUse, isExpressionProtected, type Expression, type LibrarySnapshot } from '@/domain/schema';
+import { formatLanguageUse, isExpressionProtected, toBcp47Lang, type Expression, type LibrarySnapshot } from '@/domain/schema';
 
 const PAGE_SIZE = 25;
 
@@ -207,7 +207,7 @@ export function ConceptRegister({
                   </td>
                 )}
                 <td>
-                  <button type="button" className="lexicon-register-select" aria-pressed={selectedConceptId === row.concept.id}
+                  <button type="button" className="lexicon-register-select" lang={toBcp47Lang(row.representative.language, locale)} aria-pressed={selectedConceptId === row.concept.id}
                     onClick={() => onSelectConcept(row.concept.id)}>{row.representative.text}</button>
                   {row.matches.length > 1 && <div className="small muted">{row.matches.length} {t('lexicon.b03.matchingExpressions')}</div>}
                 </td>
