@@ -60,6 +60,7 @@ function createConceptOp(
     opId,
     concept: conceptFixture(conceptId, {
       lifecycleStatus: opts?.conceptLifecycleStatus ?? 'active',
+      mergedIntoConceptId: opts?.conceptLifecycleStatus === 'merged' ? 'c-merge-target' : null,
       createdAt: TS,
     }),
     firstExpression: expressionFixture(exprId, conceptId, text, {
@@ -93,15 +94,16 @@ function addExpressionOp(
 }
 
 /**
- * Reference linear implementation mirroring the pre-index verifyBatchDuplicatePolicy logic
- * for equivalence verification.
+ * Pinned baseline linear implementation copied directly from commit
+ * 58a57195977c989a78fe4e169513c4ac6ae88771 (`src/domain/duplicate-policy.ts`)
+ * for exact `{ ok, reason }` differential verification.
  */
-function verifyBatchDuplicatePolicyLinearReference(
+function verifyBatchDuplicatePolicyPinnedBaseline(
   snapshot: LibrarySnapshot,
   payload: ChangePayload,
   options: BatchDuplicateVerificationOptions = {},
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
-  const overrides = new Map<string, CurationDecision>();
+  const batchHomonymOverridesByConceptId = new Map<string, CurationDecision>();
   for (const op of payload.ops) {
     if (
       op.kind === 'recordCurationDecision' &&
@@ -113,25 +115,28 @@ function verifyBatchDuplicatePolicyLinearReference(
         !op.decision.conceptId ||
         op.decision.reason.trim().length < 3
       ) {
-        return { ok: false, reason: 'invalid-override' };
+        return {
+          ok: false,
+          reason: `Invalid homonym override decision "${op.decision.id}": must specify target conceptId, domainScope "${HOMONYM_OVERRIDE_DOMAIN_SCOPE}", action "accept", and a non-empty reason.`,
+        };
       }
-      overrides.set(op.decision.conceptId, op.decision);
+      batchHomonymOverridesByConceptId.set(op.decision.conceptId, op.decision);
     }
   }
 
-  const conceptStatus = new Map<string, ConceptLifecycleStatus>(
+  interface ActiveExprEntry {
+    readonly id: string;
+    readonly conceptId: string;
+    readonly text: string;
+    readonly language: LanguageUse;
+    readonly lifecycleStatus: ExpressionLifecycleStatus;
+  }
+
+  const conceptStatusById = new Map<string, ConceptLifecycleStatus>(
     snapshot.concepts.map((c) => [c.id, c.lifecycleStatus]),
   );
-  const exprs = new Map<
-    string,
-    {
-      id: string;
-      conceptId: string;
-      text: string;
-      language: LanguageUse;
-      lifecycleStatus: ExpressionLifecycleStatus;
-    }
-  >(
+
+  const exprsById = new Map<string, ActiveExprEntry>(
     snapshot.expressions.map((e) => [
       e.id,
       {
@@ -152,13 +157,17 @@ function verifyBatchDuplicatePolicyLinearReference(
     keyKind: 'exact' | 'en-case-fold' | 'tr-case-fold';
   }> = [];
 
-  const hasCollision = (text: string, language: LanguageUse, excludeConceptId?: string) => {
+  const hasExistingActiveCollision = (
+    text: string,
+    language: LanguageUse,
+    excludeConceptId?: string,
+  ): ActiveExprEntry | null => {
     const trimmed = text.trim();
     const keyInfo = computeConservativeDuplicateKey(trimmed, language);
-    for (const entry of exprs.values()) {
+    for (const entry of exprsById.values()) {
       if (excludeConceptId && entry.conceptId === excludeConceptId) continue;
       if (entry.lifecycleStatus !== 'active') continue;
-      if (conceptStatus.get(entry.conceptId) !== 'active') continue;
+      if (conceptStatusById.get(entry.conceptId) !== 'active') continue;
       if (!areLanguagesDuplicateCompatible(language, entry.language)) continue;
       if (entry.text === trimmed) return entry;
       if (keyInfo.kind !== 'exact') {
@@ -171,19 +180,21 @@ function verifyBatchDuplicatePolicyLinearReference(
     return null;
   };
 
-  const hasSameConcept = (
+  const hasSameConceptExactActiveDuplicate = (
     conceptId: string,
     text: string,
     language: LanguageUse,
-    excludeId?: string,
-  ) => {
+    excludeExpressionId?: string,
+  ): ActiveExprEntry | null => {
     const trimmed = text.trim();
-    const lang = formatLanguageUse(language);
-    for (const entry of exprs.values()) {
+    const langFormatted = formatLanguageUse(language);
+    for (const entry of exprsById.values()) {
       if (entry.conceptId !== conceptId) continue;
-      if (excludeId && entry.id === excludeId) continue;
+      if (excludeExpressionId && entry.id === excludeExpressionId) continue;
       if (entry.lifecycleStatus !== 'active') continue;
-      if (entry.text === trimmed && formatLanguageUse(entry.language) === lang) return entry;
+      if (entry.text === trimmed && formatLanguageUse(entry.language) === langFormatted) {
+        return entry;
+      }
     }
     return null;
   };
@@ -193,11 +204,18 @@ function verifyBatchDuplicatePolicyLinearReference(
       const expr = op.firstExpression;
       const trimmed = expr.text.trim();
       const keyInfo = computeConservativeDuplicateKey(trimmed, expr.language);
-      const override = overrides.get(op.concept.id);
-      if (override && override.observedSurface.trim() !== trimmed) {
-        return { ok: false, reason: 'override-surface-mismatch' };
+      const overrideDecision = batchHomonymOverridesByConceptId.get(op.concept.id);
+
+      if (overrideDecision) {
+        if (overrideDecision.observedSurface.trim() !== trimmed) {
+          return {
+            ok: false,
+            reason: `Homonym override decision surface "${overrideDecision.observedSurface}" does not match created concept expression "${trimmed}".`,
+          };
+        }
       }
-      const intra = createdInBatch.find((prev) => {
+
+      const intraBatchMatch = createdInBatch.find((prev) => {
         if (!areLanguagesDuplicateCompatible(expr.language, prev.language)) return false;
         if (prev.text === trimmed) return true;
         if (keyInfo.kind !== 'exact' && prev.keyKind === keyInfo.kind) {
@@ -205,13 +223,26 @@ function verifyBatchDuplicatePolicyLinearReference(
         }
         return false;
       });
-      if (intra && !override) return { ok: false, reason: 'intra-batch' };
-      if (options.enforceCrossConceptCreateCollision) {
-        const existing = hasCollision(trimmed, expr.language, op.concept.id);
-        if (existing && !override) return { ok: false, reason: 'strict-existing' };
+
+      if (intraBatchMatch && !overrideDecision) {
+        return {
+          ok: false,
+          reason: `Intra-batch duplicate concept prevention: "${trimmed}" collides with earlier concept "${intraBatchMatch.text}" (${intraBatchMatch.conceptId.slice(0, 8)}) in the same batch without an explicit homonym override decision.`,
+        };
       }
-      conceptStatus.set(op.concept.id, op.concept.lifecycleStatus);
-      exprs.set(expr.id, {
+
+      if (options.enforceCrossConceptCreateCollision) {
+        const existingMatch = hasExistingActiveCollision(trimmed, expr.language, op.concept.id);
+        if (existingMatch && !overrideDecision) {
+          return {
+            ok: false,
+            reason: `Duplicate concept prevention: "${trimmed}" matches existing active expression "${existingMatch.text}" on concept ${existingMatch.conceptId.slice(0, 8)}. Link to the existing concept or include a reviewed homonym override decision.`,
+          };
+        }
+      }
+
+      conceptStatusById.set(op.concept.id, op.concept.lifecycleStatus);
+      exprsById.set(expr.id, {
         id: expr.id,
         conceptId: op.concept.id,
         text: trimmed,
@@ -227,10 +258,19 @@ function verifyBatchDuplicatePolicyLinearReference(
       });
     } else if (op.kind === 'addExpression') {
       const expr = op.expression;
-      if (hasSameConcept(expr.conceptId, expr.text, expr.language, expr.id)) {
-        return { ok: false, reason: 'same-concept-add' };
+      const sameConceptDup = hasSameConceptExactActiveDuplicate(
+        expr.conceptId,
+        expr.text,
+        expr.language,
+        expr.id,
+      );
+      if (sameConceptDup) {
+        return {
+          ok: false,
+          reason: `Same-concept exact duplicate rejected: concept ${expr.conceptId.slice(0, 8)} already has active expression "${expr.text}" (${formatLanguageUse(expr.language)}).`,
+        };
       }
-      exprs.set(expr.id, {
+      exprsById.set(expr.id, {
         id: expr.id,
         conceptId: expr.conceptId,
         text: expr.text.trim(),
@@ -238,40 +278,79 @@ function verifyBatchDuplicatePolicyLinearReference(
         lifecycleStatus: expr.lifecycleStatus,
       });
     } else if (op.kind === 'editExpression') {
-      const existing = exprs.get(op.id);
+      const existing = exprsById.get(op.id);
       if (existing) {
-        if (hasSameConcept(existing.conceptId, op.text, op.language, op.id)) {
-          return { ok: false, reason: 'same-concept-edit' };
+        const sameConceptDup = hasSameConceptExactActiveDuplicate(
+          existing.conceptId,
+          op.text,
+          op.language,
+          op.id,
+        );
+        if (sameConceptDup) {
+          return {
+            ok: false,
+            reason: `Same-concept exact duplicate rejected: concept ${existing.conceptId.slice(0, 8)} already has another active expression "${op.text}" (${formatLanguageUse(op.language)}).`,
+          };
         }
-        exprs.set(op.id, { ...existing, text: op.text.trim(), language: op.language });
+        exprsById.set(op.id, {
+          ...existing,
+          text: op.text.trim(),
+          language: op.language,
+        });
       }
     } else if (op.kind === 'moveExpression') {
-      const existing = exprs.get(op.expressionId);
+      const existing = exprsById.get(op.expressionId);
       if (existing) {
-        if (hasSameConcept(op.toConceptId, existing.text, existing.language, existing.id)) {
-          return { ok: false, reason: 'same-concept-move' };
+        const sameConceptDup = hasSameConceptExactActiveDuplicate(
+          op.toConceptId,
+          existing.text,
+          existing.language,
+          existing.id,
+        );
+        if (sameConceptDup) {
+          return {
+            ok: false,
+            reason: `Cannot move expression "${existing.text}" to concept ${op.toConceptId.slice(0, 8)} because that concept already has an active expression with identical text and language.`,
+          };
         }
-        exprs.set(op.expressionId, { ...existing, conceptId: op.toConceptId });
+        exprsById.set(op.expressionId, {
+          ...existing,
+          conceptId: op.toConceptId,
+        });
       }
     } else if (op.kind === 'setExpressionLifecycle') {
-      const existing = exprs.get(op.id);
+      const existing = exprsById.get(op.id);
       if (existing) {
-        if (
-          op.lifecycleStatus === 'active' &&
-          hasSameConcept(existing.conceptId, existing.text, existing.language, existing.id)
-        ) {
-          return { ok: false, reason: 'same-concept-reactivate' };
+        if (op.lifecycleStatus === 'active') {
+          const sameConceptDup = hasSameConceptExactActiveDuplicate(
+            existing.conceptId,
+            existing.text,
+            existing.language,
+            existing.id,
+          );
+          if (sameConceptDup) {
+            return {
+              ok: false,
+              reason: `Cannot reactivate expression "${existing.text}" on concept ${existing.conceptId.slice(0, 8)} because an identical active expression already exists on that concept.`,
+            };
+          }
         }
-        exprs.set(op.id, { ...existing, lifecycleStatus: op.lifecycleStatus });
+        exprsById.set(op.id, {
+          ...existing,
+          lifecycleStatus: op.lifecycleStatus,
+        });
       }
     } else if (op.kind === 'setConceptLifecycle') {
-      conceptStatus.set(op.id, op.lifecycleStatus);
+      conceptStatusById.set(op.id, op.lifecycleStatus);
     }
   }
 
-  for (const [cid] of overrides) {
-    if (!createdInBatch.some((c) => c.conceptId === cid)) {
-      return { ok: false, reason: 'orphan-override' };
+  for (const [overrideConceptId] of batchHomonymOverridesByConceptId) {
+    if (!createdInBatch.some((c) => c.conceptId === overrideConceptId)) {
+      return {
+        ok: false,
+        reason: `Homonym override decision references concept "${overrideConceptId}" which is not created in this batch.`,
+      };
     }
   }
 
@@ -793,7 +872,302 @@ describe('verifyBatchDuplicatePolicy indexed implementation', () => {
     expect(orphanOverride.ok).toBe(false);
   });
 
-  it('matches linear reference implementation across diverse multi-op synthetic batches', () => {
+  it('preserves exact insertion-order collision selection and rejection reason across competing matches', () => {
+    // 1. Conservative match inserted before exact match -> must select the earlier conservative match
+    const cCons = conceptFixture('c-cons-1111', { createdAt: TS });
+    const cWild = conceptFixture('c-wild-2222', { createdAt: TS });
+    const cExact = conceptFixture('c-exct-3333', { createdAt: TS });
+    const snapshot = makeSnapshot(
+      [cCons, cWild, cExact],
+      [
+        expressionFixture('e-cons', 'c-cons-1111', 'periodontitis', {
+          language: { kind: 'language', tag: 'en-US' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-wild', 'c-wild-2222', 'Periodontitis', {
+          language: { kind: 'shared' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-exact', 'c-exct-3333', 'Periodontitis', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+        }),
+      ],
+    );
+
+    const payload1 = makePayload(snapshot, [
+      createConceptOp('op-1', 'c-new', 'e-new', 'Periodontitis', { kind: 'language', tag: 'en' }),
+    ]);
+    const expected1 = verifyBatchDuplicatePolicyPinnedBaseline(snapshot, payload1, {
+      enforceCrossConceptCreateCollision: true,
+    });
+    const actual1 = verifyBatchDuplicatePolicy(snapshot, payload1, {
+      enforceCrossConceptCreateCollision: true,
+    });
+    expect(actual1).toEqual(expected1);
+    expect(actual1.ok).toBe(false);
+    if (!actual1.ok) {
+      expect(actual1.reason).toContain('"periodontitis" on concept c-cons-1');
+    }
+
+    // 2. Wildcard match inserted before same-family exact match -> must select wildcard match
+    const snapshot2 = makeSnapshot(
+      [cWild, cExact],
+      [
+        expressionFixture('e-wild', 'c-wild-2222', 'Periodontitis', {
+          language: { kind: 'undetermined' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-exact', 'c-exct-3333', 'Periodontitis', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+      ],
+    );
+    const payload2 = makePayload(snapshot2, [
+      createConceptOp('op-1', 'c-new', 'e-new', 'Periodontitis', { kind: 'language', tag: 'en-GB' }),
+    ]);
+    expect(
+      verifyBatchDuplicatePolicy(snapshot2, payload2, { enforceCrossConceptCreateCollision: true }),
+    ).toEqual(
+      verifyBatchDuplicatePolicyPinnedBaseline(snapshot2, payload2, {
+        enforceCrossConceptCreateCollision: true,
+      }),
+    );
+
+    // 3. In-place editExpression preserves original Map insertion position (earlier than later entries)
+    const cEarly = conceptFixture('c-early-00', { createdAt: TS });
+    const cLate = conceptFixture('c-late-999', { createdAt: TS });
+    const snapshot3 = makeSnapshot(
+      [cEarly, cLate],
+      [
+        expressionFixture('e-early', 'c-early-00', 'Unrelated', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-late', 'c-late-999', 'Collagen', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+        }),
+      ],
+    );
+    const payload3 = makePayload(snapshot3, [
+      {
+        kind: 'editExpression',
+        opId: 'op-1',
+        id: 'e-early',
+        expectedRevision: 0,
+        text: 'collagen',
+        language: { kind: 'language', tag: 'en-US' },
+        role: 'preferred',
+      },
+      createConceptOp('op-2', 'c-new', 'e-new', 'Collagen', { kind: 'language', tag: 'en' }),
+    ]);
+    const expected3 = verifyBatchDuplicatePolicyPinnedBaseline(snapshot3, payload3, {
+      enforceCrossConceptCreateCollision: true,
+    });
+    const actual3 = verifyBatchDuplicatePolicy(snapshot3, payload3, {
+      enforceCrossConceptCreateCollision: true,
+    });
+    expect(actual3).toEqual(expected3);
+    if (!actual3.ok) {
+      expect(actual3.reason).toContain('"collagen" on concept c-early-');
+    }
+
+    // 4. Reactivating an earlier archived concept restores its earlier insertion-order priority
+    const cArch = conceptFixture('c-arch-000', { lifecycleStatus: 'archived', createdAt: TS });
+    const snapshot4 = makeSnapshot(
+      [cArch, cLate],
+      [
+        expressionFixture('e-arch', 'c-arch-000', 'collagen', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-late', 'c-late-999', 'Collagen', {
+          language: { kind: 'language', tag: 'en' },
+          createdAt: TS,
+        }),
+      ],
+    );
+    const payload4 = makePayload(snapshot4, [
+      {
+        kind: 'setConceptLifecycle',
+        opId: 'op-1',
+        id: 'c-arch-000',
+        expectedRevision: 0,
+        lifecycleStatus: 'active',
+        reactivateExpressionIds: [],
+        acknowledgeProtectedImpact: false,
+      },
+      createConceptOp('op-2', 'c-new', 'e-new', 'Collagen', { kind: 'language', tag: 'en' }),
+    ]);
+    expect(
+      verifyBatchDuplicatePolicy(snapshot4, payload4, { enforceCrossConceptCreateCollision: true }),
+    ).toEqual(
+      verifyBatchDuplicatePolicyPinnedBaseline(snapshot4, payload4, {
+        enforceCrossConceptCreateCollision: true,
+      }),
+    );
+  });
+
+  it('handles NFC/NFD Unicode forms and full language matrix with exact baseline parity', () => {
+    const concepts = [
+      conceptFixture('c-tr-nfc', { createdAt: TS }),
+      conceptFixture('c-tr-nfd', { createdAt: TS }),
+      conceptFixture('c-en-nfc', { createdAt: TS }),
+      conceptFixture('c-en-nfd', { createdAt: TS }),
+      conceptFixture('c-shared', { createdAt: TS }),
+      conceptFixture('c-undet', { createdAt: TS }),
+    ];
+    const expressions = [
+      expressionFixture('e-1', 'c-tr-nfc', '\u0130ltihap', {
+        language: { kind: 'language', tag: 'tr' },
+        createdAt: TS,
+      }),
+      expressionFixture('e-2', 'c-tr-nfd', 'I\u0307skelet', {
+        language: { kind: 'language', tag: 'tr' },
+        createdAt: TS,
+      }),
+      expressionFixture('e-3', 'c-en-nfc', 'Caf\u00e9', {
+        language: { kind: 'language', tag: 'en-US' },
+        createdAt: TS,
+      }),
+      expressionFixture('e-4', 'c-en-nfd', 'Cafe\u0301', {
+        language: { kind: 'language', tag: 'en-GB' },
+        createdAt: TS,
+      }),
+      expressionFixture('e-5', 'c-shared', 'i\u0307nflamasyon', {
+        language: { kind: 'shared' },
+        createdAt: TS,
+      }),
+      expressionFixture('e-6', 'c-undet', 'I\u0307ltihap', {
+        language: { kind: 'undetermined' },
+        createdAt: TS,
+      }),
+    ];
+    const snapshot = makeSnapshot(concepts, expressions);
+
+    const probes: Array<{ text: string; language: LanguageUse }> = [
+      { text: 'I\u0307ltihap', language: { kind: 'language', tag: 'tr' } },
+      { text: 'iltihap', language: { kind: 'language', tag: 'tr' } },
+      { text: '\u0130skelet', language: { kind: 'language', tag: 'tr' } },
+      { text: 'iskelet', language: { kind: 'language', tag: 'tr' } },
+      { text: 'I\u0307skelet', language: { kind: 'language', tag: 'en' } },
+      { text: 'Caf\u00e9', language: { kind: 'language', tag: 'en' } },
+      { text: 'Cafe\u0301', language: { kind: 'language', tag: 'en-US' } },
+      { text: 'caf\u00e9', language: { kind: 'language', tag: 'en-GB' } },
+      { text: 'i\u0307nflamasyon', language: { kind: 'language', tag: 'tr' } },
+      { text: 'inflamasyon', language: { kind: 'language', tag: 'tr' } },
+      { text: '\u0130ltihap', language: { kind: 'shared' } },
+      { text: 'I\u0307ltihap', language: { kind: 'undetermined' } },
+    ];
+
+    for (let i = 0; i < probes.length; i += 1) {
+      const probe = probes[i];
+      const payload = makePayload(
+        snapshot,
+        [createConceptOp(`op-${i}`, `c-probe-${i}`, `e-probe-${i}`, probe.text, probe.language)],
+        `nfc-${i}`,
+      );
+      for (const strict of [false, true]) {
+        const expected = verifyBatchDuplicatePolicyPinnedBaseline(snapshot, payload, {
+          enforceCrossConceptCreateCollision: strict,
+        });
+        const actual = verifyBatchDuplicatePolicy(snapshot, payload, {
+          enforceCrossConceptCreateCollision: strict,
+        });
+        expect(actual, `probe=${i} strict=${strict}`).toEqual(expected);
+      }
+    }
+  });
+
+  it('maintains O(1) strict bucket semantics with many inactive concepts and excluded-concept entries', () => {
+    const concepts: Concept[] = [];
+    const expressions: Expression[] = [];
+
+    // 200 archived/merged concepts with active expressions matching 'Biofilm'
+    for (let i = 0; i < 200; i += 1) {
+      const cid = `c-inactive-${i}`;
+      const status: ConceptLifecycleStatus = i % 2 === 0 ? 'archived' : 'merged';
+      concepts.push(
+        conceptFixture(cid, {
+          lifecycleStatus: status,
+          mergedIntoConceptId: status === 'merged' ? 'c-self' : null,
+          createdAt: TS,
+        }),
+      );
+      expressions.push(
+        expressionFixture(`e-inactive-${i}`, cid, i % 2 === 0 ? 'Biofilm' : 'biofilm', {
+          language: { kind: 'language', tag: 'en' },
+          lifecycleStatus: 'active',
+          createdAt: TS,
+        }),
+      );
+    }
+
+    // Active concept 'c-self' owns 50 active expressions in the same conservative bucket
+    concepts.push(conceptFixture('c-self', { createdAt: TS }));
+    for (let i = 0; i < 50; i += 1) {
+      expressions.push(
+        expressionFixture(`e-self-${i}`, 'c-self', i % 2 === 0 ? 'Biofilm' : 'biofilm', {
+          language: { kind: 'language', tag: i % 2 === 0 ? 'en-US' : 'en-GB' },
+          lifecycleStatus: 'active',
+          createdAt: TS,
+        }),
+      );
+    }
+
+    // One active expression on a different concept 'c-other-1' after all the above
+    concepts.push(conceptFixture('c-other-1', { createdAt: TS }));
+    expressions.push(
+      expressionFixture('e-other-1', 'c-other-1', 'biofilm', {
+        language: { kind: 'language', tag: 'en' },
+        lifecycleStatus: 'active',
+        createdAt: TS,
+      }),
+    );
+
+    const snapshot = makeSnapshot(concepts, expressions);
+
+    // 1. Creating with excludeConceptId = 'c-self' must skip all 50 'c-self' entries and hit 'c-other-1'
+    const payloadHitOther = makePayload(snapshot, [
+      createConceptOp('op-1', 'c-self', 'e-new', 'Biofilm', { kind: 'language', tag: 'en' }),
+    ]);
+    expect(
+      verifyBatchDuplicatePolicy(snapshot, payloadHitOther, {
+        enforceCrossConceptCreateCollision: true,
+      }),
+    ).toEqual(
+      verifyBatchDuplicatePolicyPinnedBaseline(snapshot, payloadHitOther, {
+        enforceCrossConceptCreateCollision: true,
+      }),
+    );
+
+    // 2. Archiving 'c-other-1' first leaves only inactive concepts and 'c-self' -> must succeed!
+    const payloadClear = makePayload(snapshot, [
+      {
+        kind: 'setConceptLifecycle',
+        opId: 'op-0',
+        id: 'c-other-1',
+        expectedRevision: 0,
+        lifecycleStatus: 'archived',
+        reactivateExpressionIds: [],
+        acknowledgeProtectedImpact: false,
+      },
+      createConceptOp('op-1', 'c-self', 'e-new', 'Biofilm', { kind: 'language', tag: 'en' }),
+    ]);
+    expect(
+      verifyBatchDuplicatePolicy(snapshot, payloadClear, {
+        enforceCrossConceptCreateCollision: true,
+      }),
+    ).toEqual(
+      verifyBatchDuplicatePolicyPinnedBaseline(snapshot, payloadClear, {
+        enforceCrossConceptCreateCollision: true,
+      }),
+    );
+  });
+
+  it('matches pinned 58a5719 baseline (exact ok and reason) across 250 randomized mixed-op differential trials', () => {
     const languages: LanguageUse[] = [
       { kind: 'language', tag: 'en' },
       { kind: 'language', tag: 'en-US' },
@@ -805,116 +1179,134 @@ describe('verifyBatchDuplicatePolicy indexed implementation', () => {
     const surfaces = [
       'Periodontitis',
       'periodontitis',
-      'İltihap',
+      '\u0130ltihap',
+      'I\u0307ltihap',
       'iltihap',
-      'Işık',
-      'ışık',
-      'işık',
+      'i\u0307ltihap',
+      'I\u015f\u0131k',
+      '\u0131\u015f\u0131k',
+      'i\u015f\u0131k',
+      'Caf\u00e9',
+      'Cafe\u0301',
       'p53',
       'P53',
       'Collagen',
       'collagen',
       'Biofilm',
     ];
+    const conceptLifecycles: ConceptLifecycleStatus[] = ['active', 'archived', 'merged'];
+    const exprLifecycles: ExpressionLifecycleStatus[] = ['active', 'deprecated', 'archived'];
 
-    let seed = 1337;
+    let seed = 20261225;
     const nextRand = () => {
       seed = (seed * 1664525 + 1013904223) >>> 0;
       return seed / 0x100000000;
     };
     const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(nextRand() * arr.length)];
 
-    for (let trial = 0; trial < 40; trial += 1) {
+    for (let trial = 0; trial < 250; trial += 1) {
       const concepts: Concept[] = [];
       const expressions: Expression[] = [];
       for (let i = 0; i < 6; i += 1) {
-        const cid = `c-${i}`;
+        const cid = `c-${i}-00000`;
+        const cStatus: ConceptLifecycleStatus = i < 4 ? 'active' : pick(conceptLifecycles);
         concepts.push(
           conceptFixture(cid, {
-            lifecycleStatus: i === 5 ? 'archived' : 'active',
+            lifecycleStatus: cStatus,
+            mergedIntoConceptId: cStatus === 'merged' ? 'c-0-00000' : null,
             createdAt: TS,
           }),
         );
-        expressions.push(
-          expressionFixture(`e-${i}-0`, cid, pick(surfaces), {
-            language: pick(languages),
-            lifecycleStatus: i % 3 === 0 ? 'deprecated' : 'active',
-            createdAt: TS,
-          }),
-        );
+        const exprCount = 1 + Math.floor(nextRand() * 2);
+        for (let j = 0; j < exprCount; j += 1) {
+          expressions.push(
+            expressionFixture(`e-${i}-${j}`, cid, pick(surfaces), {
+              language: pick(languages),
+              lifecycleStatus: nextRand() < 0.7 ? 'active' : pick(exprLifecycles),
+              createdAt: TS,
+            }),
+          );
+        }
       }
       const snapshot = makeSnapshot(concepts, expressions);
 
       const ops: ChangeOp[] = [];
-      for (let k = 0; k < 8; k += 1) {
+      for (let k = 0; k < 10; k += 1) {
         const r = nextRand();
         if (r < 0.35) {
-          const cid = `new-c-${k}`;
+          const cid = nextRand() < 0.1 ? `c-${Math.floor(nextRand() * 6)}-00000` : `new-c-${k}-x`;
           const text = pick(surfaces);
           const lang = pick(languages);
-          ops.push(createConceptOp(`op-${k}`, cid, `new-e-${k}`, text, lang));
+          ops.push(
+            createConceptOp(`op-${k}`, cid, `new-e-${k}`, text, lang, {
+              conceptLifecycleStatus: nextRand() < 0.85 ? 'active' : pick(conceptLifecycles),
+              exprLifecycleStatus: nextRand() < 0.85 ? 'active' : pick(exprLifecycles),
+            }),
+          );
           if (nextRand() < 0.3) {
             ops.push(
               createHomonymOverrideDecisionOp({
                 opId: `op-ov-${k}`,
                 decisionId: `dec-${k}`,
-                conceptId: cid,
-                observedSurface: text,
+                conceptId: nextRand() < 0.9 ? cid : 'c-orphan-999',
+                observedSurface: nextRand() < 0.9 ? text : 'MismatchSurface',
                 language: lang,
                 reason: 'Reviewed homonym',
                 nowIso: TS,
               }),
             );
           }
-        } else if (r < 0.55) {
+        } else if (r < 0.52) {
           ops.push(
             addExpressionOp(
               `op-${k}`,
-              `c-${Math.floor(nextRand() * 6)}`,
+              `c-${Math.floor(nextRand() * 6)}-00000`,
               `add-e-${k}`,
               pick(surfaces),
               pick(languages),
-              nextRand() < 0.2 ? 'archived' : 'active',
+              nextRand() < 0.75 ? 'active' : pick(exprLifecycles),
             ),
           );
-        } else if (r < 0.7) {
+        } else if (r < 0.68) {
+          const targetExpr = pick(expressions);
           ops.push({
             kind: 'editExpression',
             opId: `op-${k}`,
-            id: `e-${Math.floor(nextRand() * 6)}-0`,
+            id: targetExpr.id,
             expectedRevision: 0,
             text: pick(surfaces),
             language: pick(languages),
             role: 'preferred',
           });
-        } else if (r < 0.82) {
-          const idx = Math.floor(nextRand() * 6);
+        } else if (r < 0.8) {
+          const targetExpr = pick(expressions);
           ops.push({
             kind: 'moveExpression',
             opId: `op-${k}`,
-            expressionId: `e-${idx}-0`,
-            fromConceptId: `c-${idx}`,
-            toConceptId: `c-${Math.floor(nextRand() * 6)}`,
+            expressionId: targetExpr.id,
+            fromConceptId: targetExpr.conceptId,
+            toConceptId: `c-${Math.floor(nextRand() * 6)}-00000`,
             expectedExpressionRevision: 0,
             expectedFromConceptRevision: 0,
             expectedToConceptRevision: 0,
             acknowledgeProtectedImpact: false,
           });
-        } else if (r < 0.92) {
+        } else if (r < 0.9) {
+          const targetExpr = pick(expressions);
           ops.push({
             kind: 'setExpressionLifecycle',
             opId: `op-${k}`,
-            id: `e-${Math.floor(nextRand() * 6)}-0`,
+            id: targetExpr.id,
             expectedRevision: 0,
             expectedConceptRevision: 0,
-            lifecycleStatus: nextRand() < 0.5 ? 'active' : 'archived',
+            lifecycleStatus: pick(exprLifecycles),
             acknowledgeProtectedImpact: false,
           });
         } else {
           ops.push({
             kind: 'setConceptLifecycle',
             opId: `op-${k}`,
-            id: `c-${Math.floor(nextRand() * 6)}`,
+            id: `c-${Math.floor(nextRand() * 6)}-00000`,
             expectedRevision: 0,
             lifecycleStatus: nextRand() < 0.5 ? 'active' : 'archived',
             reactivateExpressionIds: [],
@@ -925,15 +1317,13 @@ describe('verifyBatchDuplicatePolicy indexed implementation', () => {
 
       const payload = makePayload(snapshot, ops, `trial-${trial}`);
       for (const strict of [false, true]) {
-        const expected = verifyBatchDuplicatePolicyLinearReference(snapshot, payload, {
+        const expected = verifyBatchDuplicatePolicyPinnedBaseline(snapshot, payload, {
           enforceCrossConceptCreateCollision: strict,
         });
         const actual = verifyBatchDuplicatePolicy(snapshot, payload, {
           enforceCrossConceptCreateCollision: strict,
         });
-        expect(actual.ok, `trial=${trial} strict=${strict} expected=${JSON.stringify(expected)} actual=${JSON.stringify(actual)}`).toBe(
-          expected.ok,
-        );
+        expect(actual, `trial=${trial} strict=${strict}`).toEqual(expected);
       }
     }
   });

@@ -570,6 +570,7 @@ export function verifyBatchDuplicatePolicy(
 
   // Track active expressions sequentially across the batch
   interface ActiveExprEntry {
+    readonly order: number;
     readonly id: string;
     readonly conceptId: string;
     readonly text: string;
@@ -584,6 +585,19 @@ export function verifyBatchDuplicatePolicy(
 
   type BucketValue = string | Set<string>;
 
+  /**
+   * Tracks active expressions (on active concepts) in a strict collision bucket.
+   * Maintains `first` (min-order entry) and `second` (min-order entry with a different
+   * `conceptId` than `first`) so `findEarliestInStrictBucket` is strictly O(1) even when
+   * `excludeConceptId` owns many expressions in the same bucket, while preserving exact
+   * `exprsById` insertion-order collision selection.
+   */
+  interface StrictBucket {
+    first: ActiveExprEntry;
+    second: ActiveExprEntry | null;
+    entries: Map<string, ActiveExprEntry> | null;
+  }
+
   const conceptStatusById = new Map<string, ConceptLifecycleStatus>();
   if (needsStrictIndexes) {
     for (const c of snapshot.concepts) {
@@ -592,9 +606,10 @@ export function verifyBatchDuplicatePolicy(
   }
 
   const sameConceptExactIndex = new Map<string, BucketValue>();
-  const strictExactIndex = new Map<string, BucketValue>();
-  const strictConservativeIndex = new Map<string, BucketValue>();
+  const strictExactIndex = new Map<string, StrictBucket>();
+  const strictConservativeIndex = new Map<string, StrictBucket>();
   const conservativeKeyByExprId = new Map<string, ConservativeKeyInfo>();
+  const exprIdsByConceptId = new Map<string, Set<string>>();
 
   const addToBucket = (index: Map<string, BucketValue>, key: string, id: string): void => {
     const existing = index.get(key);
@@ -628,6 +643,109 @@ export function verifyBatchDuplicatePolicy(
     }
   };
 
+  const addToStrictBucket = (
+    index: Map<string, StrictBucket>,
+    key: string,
+    entry: ActiveExprEntry,
+  ): void => {
+    const bucket = index.get(key);
+    if (!bucket) {
+      index.set(key, { first: entry, second: null, entries: null });
+      return;
+    }
+    if (!bucket.entries) {
+      if (bucket.first.id === entry.id) {
+        bucket.first = entry;
+        return;
+      }
+      const entries = new Map<string, ActiveExprEntry>();
+      entries.set(bucket.first.id, bucket.first);
+      entries.set(entry.id, entry);
+      bucket.entries = entries;
+    } else {
+      bucket.entries.set(entry.id, entry);
+    }
+
+    if (entry.order < bucket.first.order) {
+      if (entry.conceptId !== bucket.first.conceptId) {
+        bucket.second = bucket.first;
+      }
+      bucket.first = entry;
+    } else if (entry.conceptId !== bucket.first.conceptId) {
+      if (!bucket.second || entry.order < bucket.second.order) {
+        bucket.second = entry;
+      }
+    }
+  };
+
+  const removeFromStrictBucket = (
+    index: Map<string, StrictBucket>,
+    key: string,
+    id: string,
+  ): void => {
+    const bucket = index.get(key);
+    if (!bucket) return;
+    if (!bucket.entries) {
+      if (bucket.first.id === id) {
+        index.delete(key);
+      }
+      return;
+    }
+    if (!bucket.entries.delete(id)) return;
+    if (bucket.entries.size === 0) {
+      index.delete(key);
+      return;
+    }
+    if (bucket.entries.size === 1) {
+      for (const remaining of bucket.entries.values()) {
+        bucket.first = remaining;
+        bucket.second = null;
+        bucket.entries = null;
+      }
+      return;
+    }
+    if (bucket.first.id === id || bucket.second?.id === id) {
+      let first: ActiveExprEntry | null = null;
+      let second: ActiveExprEntry | null = null;
+      for (const candidate of bucket.entries.values()) {
+        if (!first || candidate.order < first.order) {
+          if (first && candidate.conceptId !== first.conceptId) {
+            second = first;
+          }
+          first = candidate;
+        } else if (candidate.conceptId !== first.conceptId) {
+          if (!second || candidate.order < second.order) {
+            second = candidate;
+          }
+        }
+      }
+      if (first) {
+        bucket.first = first;
+        bucket.second = second;
+      }
+    }
+  };
+
+  const trackConceptExpr = (conceptId: string, exprId: string): void => {
+    if (!needsStrictIndexes) return;
+    let set = exprIdsByConceptId.get(conceptId);
+    if (!set) {
+      set = new Set<string>();
+      exprIdsByConceptId.set(conceptId, set);
+    }
+    set.add(exprId);
+  };
+
+  const untrackConceptExpr = (conceptId: string, exprId: string): void => {
+    if (!needsStrictIndexes) return;
+    const set = exprIdsByConceptId.get(conceptId);
+    if (!set) return;
+    set.delete(exprId);
+    if (set.size === 0) {
+      exprIdsByConceptId.delete(conceptId);
+    }
+  };
+
   const makeSameConceptExactKey = (
     conceptId: string,
     language: LanguageUse,
@@ -642,6 +760,70 @@ export function verifyBatchDuplicatePolicy(
     canonicalKey: string,
   ): string => `${bucket}\0${kind}\0${canonicalKey}`;
 
+  const indexStrictExpression = (
+    entry: ActiveExprEntry,
+    precomputedKey?: ConservativeKeyInfo,
+  ): void => {
+    if (!needsStrictIndexes) return;
+    if (entry.lifecycleStatus !== 'active') return;
+    if (conceptStatusById.get(entry.conceptId) !== 'active') return;
+
+    const langBucket = getDuplicateLanguageBucket(entry.language);
+    addToStrictBucket(strictExactIndex, makeStrictExactKey(langBucket, entry.text), entry);
+    if (needsStrictAllLangBucket) {
+      addToStrictBucket(strictExactIndex, makeStrictExactKey(ALL_LANG_BUCKET, entry.text), entry);
+    }
+    const keyInfo = precomputedKey ?? computeConservativeDuplicateKey(entry.text, entry.language);
+    if (keyInfo.kind !== 'exact') {
+      conservativeKeyByExprId.set(entry.id, keyInfo);
+      addToStrictBucket(
+        strictConservativeIndex,
+        makeStrictConservativeKey(langBucket, keyInfo.kind, keyInfo.canonicalKey),
+        entry,
+      );
+      if (needsStrictAllLangBucket) {
+        addToStrictBucket(
+          strictConservativeIndex,
+          makeStrictConservativeKey(ALL_LANG_BUCKET, keyInfo.kind, keyInfo.canonicalKey),
+          entry,
+        );
+      }
+    } else {
+      conservativeKeyByExprId.delete(entry.id);
+    }
+  };
+
+  const unindexStrictExpression = (entry: ActiveExprEntry): void => {
+    if (!needsStrictIndexes) return;
+    if (entry.lifecycleStatus !== 'active') return;
+
+    const langBucket = getDuplicateLanguageBucket(entry.language);
+    removeFromStrictBucket(strictExactIndex, makeStrictExactKey(langBucket, entry.text), entry.id);
+    if (needsStrictAllLangBucket) {
+      removeFromStrictBucket(
+        strictExactIndex,
+        makeStrictExactKey(ALL_LANG_BUCKET, entry.text),
+        entry.id,
+      );
+    }
+    const keyInfo = conservativeKeyByExprId.get(entry.id);
+    if (keyInfo && keyInfo.kind !== 'exact') {
+      conservativeKeyByExprId.delete(entry.id);
+      removeFromStrictBucket(
+        strictConservativeIndex,
+        makeStrictConservativeKey(langBucket, keyInfo.kind, keyInfo.canonicalKey),
+        entry.id,
+      );
+      if (needsStrictAllLangBucket) {
+        removeFromStrictBucket(
+          strictConservativeIndex,
+          makeStrictConservativeKey(ALL_LANG_BUCKET, keyInfo.kind, keyInfo.canonicalKey),
+          entry.id,
+        );
+      }
+    }
+  };
+
   const indexExpression = (
     entry: ActiveExprEntry,
     precomputedKey?: ConservativeKeyInfo,
@@ -655,29 +837,7 @@ export function verifyBatchDuplicatePolicy(
       );
     }
     if (needsStrictIndexes) {
-      const langBucket = getDuplicateLanguageBucket(entry.language);
-      addToBucket(strictExactIndex, makeStrictExactKey(langBucket, entry.text), entry.id);
-      if (needsStrictAllLangBucket) {
-        addToBucket(strictExactIndex, makeStrictExactKey(ALL_LANG_BUCKET, entry.text), entry.id);
-      }
-      const keyInfo = precomputedKey ?? computeConservativeDuplicateKey(entry.text, entry.language);
-      if (keyInfo.kind !== 'exact') {
-        conservativeKeyByExprId.set(entry.id, keyInfo);
-        addToBucket(
-          strictConservativeIndex,
-          makeStrictConservativeKey(langBucket, keyInfo.kind, keyInfo.canonicalKey),
-          entry.id,
-        );
-        if (needsStrictAllLangBucket) {
-          addToBucket(
-            strictConservativeIndex,
-            makeStrictConservativeKey(ALL_LANG_BUCKET, keyInfo.kind, keyInfo.canonicalKey),
-            entry.id,
-          );
-        }
-      } else {
-        conservativeKeyByExprId.delete(entry.id);
-      }
+      indexStrictExpression(entry, precomputedKey);
     }
   };
 
@@ -690,45 +850,57 @@ export function verifyBatchDuplicatePolicy(
         entry.id,
       );
     }
-    if (needsStrictIndexes) {
-      const langBucket = getDuplicateLanguageBucket(entry.language);
-      removeFromBucket(strictExactIndex, makeStrictExactKey(langBucket, entry.text), entry.id);
-      if (needsStrictAllLangBucket) {
-        removeFromBucket(
-          strictExactIndex,
-          makeStrictExactKey(ALL_LANG_BUCKET, entry.text),
-          entry.id,
-        );
-      }
-      const keyInfo = conservativeKeyByExprId.get(entry.id);
-      if (keyInfo && keyInfo.kind !== 'exact') {
-        conservativeKeyByExprId.delete(entry.id);
-        removeFromBucket(
-          strictConservativeIndex,
-          makeStrictConservativeKey(langBucket, keyInfo.kind, keyInfo.canonicalKey),
-          entry.id,
-        );
-        if (needsStrictAllLangBucket) {
-          removeFromBucket(
-            strictConservativeIndex,
-            makeStrictConservativeKey(ALL_LANG_BUCKET, keyInfo.kind, keyInfo.canonicalKey),
-            entry.id,
-          );
-        }
-      }
+    if (needsStrictIndexes && conceptStatusById.get(entry.conceptId) === 'active') {
+      unindexStrictExpression(entry);
     }
   };
 
+  let nextExprOrder = 0;
   const exprsById = new Map<string, ActiveExprEntry>();
   if (needsExprsById) {
     for (const e of snapshot.expressions) {
       if (filterSnapshotByAddConceptIds && !addExpressionConceptIds.has(e.conceptId)) {
         continue;
       }
-      exprsById.set(e.id, e);
-      indexExpression(e);
+      const prev = exprsById.get(e.id);
+      if (prev) {
+        unindexExpression(prev);
+        if (prev.conceptId !== e.conceptId) {
+          untrackConceptExpr(prev.conceptId, prev.id);
+        }
+      }
+      const entry: ActiveExprEntry = {
+        order: prev ? prev.order : nextExprOrder++,
+        id: e.id,
+        conceptId: e.conceptId,
+        text: e.text,
+        language: e.language,
+        lifecycleStatus: e.lifecycleStatus,
+      };
+      exprsById.set(e.id, entry);
+      trackConceptExpr(entry.conceptId, entry.id);
+      indexExpression(entry);
     }
   }
+
+  const setConceptStatus = (conceptId: string, nextStatus: ConceptLifecycleStatus): void => {
+    if (!needsStrictIndexes) return;
+    const wasActive = conceptStatusById.get(conceptId) === 'active';
+    const isActive = nextStatus === 'active';
+    conceptStatusById.set(conceptId, nextStatus);
+    if (wasActive === isActive) return;
+    const conceptExprIds = exprIdsByConceptId.get(conceptId);
+    if (!conceptExprIds) return;
+    for (const exprId of conceptExprIds) {
+      const entry = exprsById.get(exprId);
+      if (!entry || entry.lifecycleStatus !== 'active') continue;
+      if (isActive) {
+        indexStrictExpression(entry);
+      } else {
+        unindexStrictExpression(entry);
+      }
+    }
+  };
 
   // Track concepts created within this batch to prevent accidental intra-batch duplicate concepts
   interface CreatedInBatchEntry {
@@ -826,31 +998,15 @@ export function verifyBatchDuplicatePolicy(
     return earliest;
   };
 
-  const matchActiveExprId = (
-    exprId: string,
+  const findEarliestInStrictBucket = (
+    bucket: StrictBucket | undefined,
     excludeConceptId?: string,
   ): ActiveExprEntry | null => {
-    const entry = exprsById.get(exprId);
-    if (!entry) return null;
-    if (excludeConceptId && entry.conceptId === excludeConceptId) return null;
-    if (entry.lifecycleStatus !== 'active') return null;
-    if (conceptStatusById.get(entry.conceptId) !== 'active') return null;
-    return entry;
-  };
-
-  const findMatchingActiveInBucket = (
-    bucket: BucketValue | undefined,
-    excludeConceptId?: string,
-  ): ActiveExprEntry | null => {
-    if (bucket === undefined) return null;
-    if (typeof bucket === 'string') {
-      return matchActiveExprId(bucket, excludeConceptId);
+    if (!bucket) return null;
+    if (!excludeConceptId || bucket.first.conceptId !== excludeConceptId) {
+      return bucket.first;
     }
-    for (const exprId of bucket) {
-      const matched = matchActiveExprId(exprId, excludeConceptId);
-      if (matched) return matched;
-    }
-    return null;
+    return bucket.second;
   };
 
   const hasExistingActiveCollision = (
@@ -862,55 +1018,66 @@ export function verifyBatchDuplicatePolicy(
     const trimmed = text.trim();
     const keyInfo = precomputedKey ?? computeConservativeDuplicateKey(trimmed, language);
     const langBucket = getDuplicateLanguageBucket(language);
+    let earliest: ActiveExprEntry | null = null;
+    const consider = (candidate: ActiveExprEntry | null): void => {
+      if (candidate && (!earliest || candidate.order < earliest.order)) {
+        earliest = candidate;
+      }
+    };
 
     if (langBucket === WILDCARD_LANG_BUCKET) {
-      const exactMatch = findMatchingActiveInBucket(
-        strictExactIndex.get(makeStrictExactKey(ALL_LANG_BUCKET, trimmed)),
-        excludeConceptId,
-      );
-      if (exactMatch) return exactMatch;
-      if (keyInfo.kind !== 'exact') {
-        return findMatchingActiveInBucket(
-          strictConservativeIndex.get(
-            makeStrictConservativeKey(ALL_LANG_BUCKET, keyInfo.kind, keyInfo.canonicalKey),
-          ),
+      consider(
+        findEarliestInStrictBucket(
+          strictExactIndex.get(makeStrictExactKey(ALL_LANG_BUCKET, trimmed)),
           excludeConceptId,
+        ),
+      );
+      if (keyInfo.kind !== 'exact') {
+        consider(
+          findEarliestInStrictBucket(
+            strictConservativeIndex.get(
+              makeStrictConservativeKey(ALL_LANG_BUCKET, keyInfo.kind, keyInfo.canonicalKey),
+            ),
+            excludeConceptId,
+          ),
         );
       }
-      return null;
+      return earliest;
     }
 
-    const exactSameFamily = findMatchingActiveInBucket(
-      strictExactIndex.get(makeStrictExactKey(langBucket, trimmed)),
-      excludeConceptId,
+    consider(
+      findEarliestInStrictBucket(
+        strictExactIndex.get(makeStrictExactKey(langBucket, trimmed)),
+        excludeConceptId,
+      ),
     );
-    if (exactSameFamily) return exactSameFamily;
-
-    const exactWildcard = findMatchingActiveInBucket(
-      strictExactIndex.get(makeStrictExactKey(WILDCARD_LANG_BUCKET, trimmed)),
-      excludeConceptId,
+    consider(
+      findEarliestInStrictBucket(
+        strictExactIndex.get(makeStrictExactKey(WILDCARD_LANG_BUCKET, trimmed)),
+        excludeConceptId,
+      ),
     );
-    if (exactWildcard) return exactWildcard;
 
     if (keyInfo.kind !== 'exact') {
-      const keySameFamily = findMatchingActiveInBucket(
-        strictConservativeIndex.get(
-          makeStrictConservativeKey(langBucket, keyInfo.kind, keyInfo.canonicalKey),
+      consider(
+        findEarliestInStrictBucket(
+          strictConservativeIndex.get(
+            makeStrictConservativeKey(langBucket, keyInfo.kind, keyInfo.canonicalKey),
+          ),
+          excludeConceptId,
         ),
-        excludeConceptId,
       );
-      if (keySameFamily) return keySameFamily;
-
-      const keyWildcard = findMatchingActiveInBucket(
-        strictConservativeIndex.get(
-          makeStrictConservativeKey(WILDCARD_LANG_BUCKET, keyInfo.kind, keyInfo.canonicalKey),
+      consider(
+        findEarliestInStrictBucket(
+          strictConservativeIndex.get(
+            makeStrictConservativeKey(WILDCARD_LANG_BUCKET, keyInfo.kind, keyInfo.canonicalKey),
+          ),
+          excludeConceptId,
         ),
-        excludeConceptId,
       );
-      if (keyWildcard) return keyWildcard;
     }
 
-    return null;
+    return earliest;
   };
 
   const hasSameConceptExactActiveDuplicate = (
@@ -926,16 +1093,11 @@ export function verifyBatchDuplicatePolicy(
     if (bucket === undefined) return null;
     if (typeof bucket === 'string') {
       if (excludeExpressionId && bucket === excludeExpressionId) return null;
-      const entry = exprsById.get(bucket);
-      if (!entry || entry.lifecycleStatus !== 'active') return null;
-      return entry;
+      return exprsById.get(bucket) ?? null;
     }
     for (const exprId of bucket) {
       if (excludeExpressionId && exprId === excludeExpressionId) continue;
-      const entry = exprsById.get(exprId);
-      if (!entry) continue;
-      if (entry.lifecycleStatus !== 'active') continue;
-      return entry;
+      return exprsById.get(exprId) ?? null;
     }
     return null;
   };
@@ -982,12 +1144,18 @@ export function verifyBatchDuplicatePolicy(
       }
 
       if (needsStrictIndexes) {
-        conceptStatusById.set(op.concept.id, op.concept.lifecycleStatus);
+        setConceptStatus(op.concept.id, op.concept.lifecycleStatus);
       }
       if (needsExprsById) {
         const prevExpr = exprsById.get(expr.id);
-        if (prevExpr) unindexExpression(prevExpr);
+        if (prevExpr) {
+          unindexExpression(prevExpr);
+          if (prevExpr.conceptId !== op.concept.id) {
+            untrackConceptExpr(prevExpr.conceptId, prevExpr.id);
+          }
+        }
         const createdEntry: ActiveExprEntry = {
+          order: prevExpr ? prevExpr.order : nextExprOrder++,
           id: expr.id,
           conceptId: op.concept.id,
           text: trimmed,
@@ -995,6 +1163,7 @@ export function verifyBatchDuplicatePolicy(
           lifecycleStatus: expr.lifecycleStatus,
         };
         exprsById.set(expr.id, createdEntry);
+        trackConceptExpr(createdEntry.conceptId, createdEntry.id);
         indexExpression(createdEntry, keyInfo);
       }
       recordCreatedInBatch(op.concept.id, trimmed, expr.language, keyInfo);
@@ -1013,8 +1182,14 @@ export function verifyBatchDuplicatePolicy(
         };
       }
       const prevExpr = exprsById.get(expr.id);
-      if (prevExpr) unindexExpression(prevExpr);
+      if (prevExpr) {
+        unindexExpression(prevExpr);
+        if (prevExpr.conceptId !== expr.conceptId) {
+          untrackConceptExpr(prevExpr.conceptId, prevExpr.id);
+        }
+      }
       const addedEntry: ActiveExprEntry = {
+        order: prevExpr ? prevExpr.order : nextExprOrder++,
         id: expr.id,
         conceptId: expr.conceptId,
         text: expr.text.trim(),
@@ -1022,6 +1197,7 @@ export function verifyBatchDuplicatePolicy(
         lifecycleStatus: expr.lifecycleStatus,
       };
       exprsById.set(expr.id, addedEntry);
+      trackConceptExpr(addedEntry.conceptId, addedEntry.id);
       indexExpression(addedEntry);
     } else if (op.kind === 'editExpression') {
       const existing = exprsById.get(op.id);
@@ -1040,6 +1216,7 @@ export function verifyBatchDuplicatePolicy(
         }
         unindexExpression(existing);
         const updatedEntry: ActiveExprEntry = {
+          order: existing.order,
           id: existing.id,
           conceptId: existing.conceptId,
           text: op.text.trim(),
@@ -1065,11 +1242,15 @@ export function verifyBatchDuplicatePolicy(
           };
         }
         unindexExpression(existing);
+        if (existing.conceptId !== op.toConceptId) {
+          untrackConceptExpr(existing.conceptId, existing.id);
+        }
         const updatedEntry: ActiveExprEntry = {
           ...existing,
           conceptId: op.toConceptId,
         };
         exprsById.set(op.expressionId, updatedEntry);
+        trackConceptExpr(updatedEntry.conceptId, updatedEntry.id);
         indexExpression(updatedEntry);
       }
     } else if (op.kind === 'setExpressionLifecycle') {
@@ -1099,7 +1280,7 @@ export function verifyBatchDuplicatePolicy(
       }
     } else if (op.kind === 'setConceptLifecycle') {
       if (needsStrictIndexes) {
-        conceptStatusById.set(op.id, op.lifecycleStatus);
+        setConceptStatus(op.id, op.lifecycleStatus);
       }
     }
   }
