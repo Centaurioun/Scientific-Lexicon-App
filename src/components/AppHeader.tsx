@@ -156,13 +156,13 @@ export function AppHeader({
         <span className="workspace-breadcrumb">{t('shell.workspace')} / <strong>{activeLabel}</strong></span>
         <div className="header-meta">
           <button type="button" className="global-search-trigger"
-            data-testid="global-search-trigger" aria-label={t('shell.openSearch')}
+            data-testid="global-search-trigger"
             aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog"
             aria-expanded={globalSearch?.isOpen ?? false}
             onClick={event => globalSearch?.openSearch(event.currentTarget)}>
             <span aria-hidden="true">⌕</span>
             <span>{t('shell.search')}</span>
-            <kbd className="global-search-kbd">⌘K / Ctrl+K</kbd>
+            <kbd className="global-search-kbd" aria-hidden="true">⌘K / Ctrl+K</kbd>
           </button>
           <div className="ui-locale-control" role="group" aria-label={t('shell.language')}>
             <button type="button" lang="en" data-testid="ui-locale-en"

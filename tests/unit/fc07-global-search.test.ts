@@ -1052,51 +1052,72 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
       React.createElement(UiLocaleProvider, null, React.createElement(AppHeader, { revision: 7 })),
     );
     expect(isolatedHeaderHtml).toContain('data-testid="global-search-trigger"');
-    expect(isolatedHeaderHtml).toContain('Search');
-    expect(isolatedHeaderHtml).toContain('⌘K / Ctrl+K');
+    expect(isolatedHeaderHtml).toContain('Search terminology');
+    expect(isolatedHeaderHtml).toContain('<kbd class="global-search-kbd" aria-hidden="true">⌘K / Ctrl+K</kbd>');
+    expect(isolatedHeaderHtml).not.toContain('aria-label="Open terminology search');
 
-    // 2. GlobalSearchProvider with initialOpen renders accessible combobox/listbox/live-region
+    // 2. GlobalSearchProvider with initialOpen and empty query renders collapsed combobox without empty listbox
     const snapshot = makeSyntheticLibrarySnapshot();
-    const html = renderToStaticMarkup(
-      React.createElement(UiLocaleProvider, null, React.createElement(
-        LocalModelProvider,
-        null,
-        React.createElement(
-          DocumentContextProvider,
+    const sourcesOverride = {
+      librarySnapshot: snapshot,
+      phrasebankRecord: null,
+      activeRun: null,
+      discoverGroups: [],
+      discoverEpoch: 0,
+      sharedSource: null,
+      sharedTarget: null,
+    };
+    const renderDialogHtml = (initialQuery?: string) =>
+      renderToStaticMarkup(
+        React.createElement(UiLocaleProvider, null, React.createElement(
+          LocalModelProvider,
           null,
           React.createElement(
-            SemanticIndexProvider,
+            DocumentContextProvider,
             null,
             React.createElement(
-              GlobalSearchProvider,
-              {
-                initialOpen: true,
-                sourcesOverride: {
-                  librarySnapshot: snapshot,
-                  phrasebankRecord: null,
-                  activeRun: null,
-                  discoverGroups: [],
-                  discoverEpoch: 0,
-                  sharedSource: null,
-                  sharedTarget: null,
+              SemanticIndexProvider,
+              null,
+              React.createElement(
+                GlobalSearchProvider,
+                {
+                  initialOpen: true,
+                  initialQuery,
+                  sourcesOverride,
                 },
-              },
-              React.createElement(AppHeader, { revision: 7 }),
+                React.createElement(AppHeader, { revision: 7 }),
+              ),
             ),
           ),
-        ),
-      )),
-    );
+        )),
+      );
+
+    const html = renderDialogHtml();
 
     expect(html).toContain('role="dialog"');
     expect(html).toContain('aria-modal="true"');
     expect(html).toContain('role="combobox"');
-    expect(html).toContain('role="listbox"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).not.toMatch(/aria-controls="[^"]*-listbox"/);
+    expect(html).not.toContain('role="listbox"');
+    expect(html).toContain('data-testid="global-search-empty"');
+    expect(html).toContain('aria-keyshortcuts="Escape"');
+    expect(html).toContain('>Close search</button>');
+    expect(html).not.toContain('aria-label="Close search"');
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain('data-testid="global-search-semantic-toggle"');
     expect(html).toContain('disabled=""');
     expect(html).toContain('No search history stored');
     expect(html).toContain('Enter a scientific term');
     expect(html).not.toContain('nav:route:');
+
+    // 3. Matching query renders expanded combobox controlling a valid listbox with option children
+    const populatedHtml = renderDialogHtml('p53');
+    expect(populatedHtml).toContain('aria-expanded="true"');
+    expect(populatedHtml).toMatch(/aria-controls="[^"]*-listbox"/);
+    expect(populatedHtml).toContain('role="listbox"');
+    expect(populatedHtml).toContain('role="option"');
+    expect(populatedHtml).toContain('data-testid="global-search-option"');
+    expect(populatedHtml).not.toContain('data-testid="global-search-empty"');
   });
 });
