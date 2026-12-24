@@ -23,6 +23,8 @@ import {
 import type { LibraryStorageInspection, MigrationConsent, RecoveryRepository } from '@/domain/repository';
 import {
   createEmptySnapshot,
+  isValidatedLibrarySnapshot,
+  parseAndFreezeLibrarySnapshot,
   parseLibrarySnapshot,
   type AppliedBatch,
   type AuditEntry,
@@ -224,6 +226,31 @@ function readAllStores(db: IDBDatabase, names: readonly string[]): Promise<Recor
   });
 }
 
+function hasAnyStoreRecords(db: IDBDatabase, names: readonly string[]): Promise<boolean> {
+  return new Promise((resolve, reject) => {
+    try {
+      const tx = db.transaction([...names], 'readonly');
+      let remaining = names.length;
+      let found = false;
+      tx.onabort = () => reject(tx.error ?? new Error('Database readiness check aborted.'));
+      tx.onerror = () => reject(tx.error ?? new Error('Database readiness check failed.'));
+      for (const name of names) {
+        const request = tx.objectStore(name).count();
+        request.onsuccess = () => {
+          if (request.result > 0) found = true;
+          if (--remaining === 0) resolve(found);
+        };
+      }
+    } catch (error) { reject(error); }
+  });
+}
+
+interface CachedLibrarySnapshot {
+  readonly generation: string;
+  readonly revision: number;
+  readonly snapshot: LibrarySnapshot;
+}
+
 export class DexieLibraryRepository implements RecoveryRepository {
   protected readonly db: TermForgeDatabase;
   protected readonly dbName: string;
@@ -232,11 +259,21 @@ export class DexieLibraryRepository implements RecoveryRepository {
   private readonly phrasebankListeners = new Set<
     (identity: PhrasebankWorkspaceIdentity | null) => void
   >();
+  private v2ReadyConfirmed = false;
+  private cachedSnapshot: CachedLibrarySnapshot | null = null;
+  private inFlightSnapshot: Promise<LibrarySnapshot> | null = null;
+  private cacheEpoch = 0;
 
   constructor(dbName: string = DEFAULT_LIBRARY_DB_NAME, options: DexieRepositoryOptions = {}) {
     this.dbName = dbName;
     this.options = options;
     this.db = new TermForgeDatabase(dbName);
+    this.db.on('versionchange', () => {
+      this.clearCachedState();
+    });
+    this.db.on('close', () => {
+      this.clearCachedState();
+    });
     if (options.onRevisionCommitted) {
       this.revisionListeners.add(options.onRevisionCommitted);
     }
@@ -380,11 +417,38 @@ export class DexieLibraryRepository implements RecoveryRepository {
     }
   }
 
+  private setCachedSnapshot(snapshot: LibrarySnapshot): LibrarySnapshot {
+    const sealed = isValidatedLibrarySnapshot(snapshot)
+      ? snapshot
+      : parseAndFreezeLibrarySnapshot(snapshot);
+    this.cacheEpoch += 1;
+    this.inFlightSnapshot = null;
+    this.cachedSnapshot = {
+      generation: sealed.libraryGeneration,
+      revision: sealed.libraryRevision,
+      snapshot: sealed,
+    };
+    return sealed;
+  }
+
+  private invalidateSnapshotCache(): void {
+    this.cacheEpoch += 1;
+    this.inFlightSnapshot = null;
+    this.cachedSnapshot = null;
+  }
+
+  private clearCachedState(): void {
+    this.v2ReadyConfirmed = false;
+    this.invalidateSnapshotCache();
+  }
+
   close(): void {
+    this.clearCachedState();
     this.db.close();
   }
 
   async deleteDatabaseForTest(): Promise<void> {
+    this.clearCachedState();
     this.db.close();
     await Dexie.delete(this.dbName);
   }
@@ -449,11 +513,19 @@ export class DexieLibraryRepository implements RecoveryRepository {
       recoveryHistory,
     };
 
-    const validated = parseLibrarySnapshot(rawSnapshot);
+    const validated = parseAndFreezeLibrarySnapshot(rawSnapshot);
     return { snapshot: validated, hasMeta: true };
   }
 
   async inspectStorageState(): Promise<LibraryStorageInspection> {
+    const result = await this.inspectStorageStateInternal();
+    if (result.status !== 'ready-v2') {
+      this.clearCachedState();
+    }
+    return result;
+  }
+
+  private async inspectStorageStateInternal(): Promise<LibraryStorageInspection> {
     const idbProbe = probeIndexedDbAccess();
     if (!idbProbe.available) {
       return {
@@ -525,19 +597,115 @@ export class DexieLibraryRepository implements RecoveryRepository {
       return { status: 'invalid', reason: state.status === 'migration-required-v1' ? state.blockReason ?? 'Migration is not safe.' : `Migration requires a populated v1 library; current state is ${state.status}.` };
     }
     try {
+      this.clearCachedState();
       const migrated = await migrateApprovedLegacyV1(this.dbName, consent);
       this.notifyRevisionCommitted(migrated.libraryRevision, migrated.libraryGeneration);
       return { status: 'applied', revision: migrated.libraryRevision, generation: migrated.libraryGeneration };
     } catch (error) {
+      this.clearCachedState();
       return classifyStorageError(error);
     }
   }
 
   private async assertStorageReady(): Promise<void> {
-    const state = await this.inspectStorageState();
-    if (state.status === 'ready-v2' || state.status === 'fresh-empty') return;
-    if (state.status === 'migration-required-v1') throw new Error('A populated v1 library requires backup download and explicit migration consent.');
-    throw new Error(state.status === 'unsupported-future-version' ? state.reason : `Library storage is unavailable: ${state.reason}`);
+    if (this.v2ReadyConfirmed) return;
+
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
+      throw new Error(`Library storage is unavailable: ${idbProbe.reason ?? 'IndexedDB is unavailable.'}`);
+    }
+
+    let db: IDBDatabase | null;
+    try {
+      db = await openExistingDatabase(this.dbName);
+    } catch (error) {
+      throw new Error(`Library storage is unavailable: ${error instanceof Error ? error.message : String(error)}`);
+    }
+
+    if (!db) return;
+
+    try {
+      if (db.version > CANONICAL_NATIVE_VERSION) {
+        throw new Error('Database was created by a newer TermForge schema.');
+      }
+      if (db.version === LEGACY_NATIVE_VERSION) {
+        const legacyNames = Object.keys(LEGACY_STORE_KEYS);
+        if (legacyNames.some((name) => !db!.objectStoreNames.contains(name)) || db.objectStoreNames.length !== legacyNames.length) {
+          throw new Error('Library storage is unavailable: Unexpected v1 object-store layout.');
+        }
+        const populated = await hasAnyStoreRecords(db, legacyNames);
+        if (populated) {
+          throw new Error('A populated v1 library requires backup download and explicit migration consent.');
+        }
+        return;
+      }
+      if (db.version !== CANONICAL_NATIVE_VERSION) {
+        throw new Error(`Library storage is unavailable: Unsupported native database version ${db.version}.`);
+      }
+      const names = [...Object.keys(LEGACY_STORE_KEYS), ...Object.keys(ADDED_V2_STORE_KEYS)];
+      if (names.some((name) => !db!.objectStoreNames.contains(name)) || db.objectStoreNames.length !== names.length) {
+        throw new Error('Library storage is unavailable: Unexpected v2 object-store layout.');
+      }
+      this.v2ReadyConfirmed = true;
+    } finally {
+      db.close();
+    }
+  }
+
+  private async loadSnapshotUncoalesced(): Promise<LibrarySnapshot> {
+    const startedEpoch = this.cacheEpoch;
+    try {
+      await this.assertStorageReady();
+
+      const cached = this.cachedSnapshot;
+      if (cached) {
+        const meta = await this.db.transaction('r', this.db.meta, () => this.db.meta.get('library'));
+        if (
+          meta &&
+          meta.schemaVersion === 2 &&
+          meta.libraryGeneration === cached.generation &&
+          meta.libraryRevision === cached.revision
+        ) {
+          return cached.snapshot;
+        }
+        if (this.cacheEpoch === startedEpoch) {
+          this.cachedSnapshot = null;
+        }
+      }
+
+      const readResult = await this.db.transaction('r', [...this.allTables], () =>
+        this.readSnapshotInsideTransaction(),
+      );
+
+      let resolvedSnapshot: LibrarySnapshot;
+      if (readResult.hasMeta) {
+        resolvedSnapshot = readResult.snapshot;
+      } else {
+        resolvedSnapshot = await this.db.transaction('rw', [...this.allTables], async () => {
+          const rechecked = await this.readSnapshotInsideTransaction();
+          if (rechecked.hasMeta) return rechecked.snapshot;
+          const libraryGeneration = crypto.randomUUID();
+          await this.db.meta.add({ key: 'library', schemaVersion: 2, libraryGeneration, libraryRevision: 0 });
+          return parseAndFreezeLibrarySnapshot(createEmptySnapshot(libraryGeneration));
+        });
+      }
+
+      this.v2ReadyConfirmed = true;
+      const sealed = isValidatedLibrarySnapshot(resolvedSnapshot)
+        ? resolvedSnapshot
+        : parseAndFreezeLibrarySnapshot(resolvedSnapshot);
+      if (this.cacheEpoch === startedEpoch) {
+        this.cachedSnapshot = {
+          generation: sealed.libraryGeneration,
+          revision: sealed.libraryRevision,
+          snapshot: sealed,
+        };
+      }
+      return sealed;
+    } catch (error) {
+      this.clearCachedState();
+      throw error;
+    }
   }
 
   async snapshot(): Promise<LibrarySnapshot> {
@@ -546,14 +714,19 @@ export class DexieLibraryRepository implements RecoveryRepository {
       throw new Error(idbProbe.reason ?? 'IndexedDB is unavailable in this runtime environment.');
     }
 
-    await this.assertStorageReady();
-    return this.db.transaction('rw', [...this.allTables], async () => {
-      const { snapshot, hasMeta } = await this.readSnapshotInsideTransaction();
-      if (hasMeta) return snapshot;
-      const libraryGeneration = crypto.randomUUID();
-      await this.db.meta.add({ key: 'library', schemaVersion: 2, libraryGeneration, libraryRevision: 0 });
-      return createEmptySnapshot(libraryGeneration);
-    });
+    if (this.inFlightSnapshot) {
+      return this.inFlightSnapshot;
+    }
+
+    const promise = this.loadSnapshotUncoalesced();
+    this.inFlightSnapshot = promise;
+    try {
+      return await promise;
+    } finally {
+      if (this.inFlightSnapshot === promise) {
+        this.inFlightSnapshot = null;
+      }
+    }
   }
 
   async apply(proposal: ProposedChange, approval: Approval): Promise<ApplyResult> {
@@ -597,16 +770,21 @@ export class DexieLibraryRepository implements RecoveryRepository {
     const frozenPayload = cloneAndFreezeJson(validPayload);
 
     try {
-      const txResult = await this.db.transaction('rw', [...this.allTables], async () => {
+      const txOutcome = await this.db.transaction('rw', [...this.allTables], async () => {
         const { snapshot, hasMeta } = await this.readSnapshotInsideTransaction();
-        const outcome = evaluateChangeOnSnapshot(snapshot, frozenPayload, validApproval);
+        const outcome = evaluateChangeOnSnapshot(snapshot, frozenPayload, validApproval, {
+          freezeNextSnapshot: true,
+        });
 
         if (outcome.kind === 'replay') {
-        return { status: 'replay' as const, revision: outcome.revision, generation: outcome.generation };
+          return {
+            result: { status: 'replay' as const, revision: outcome.revision, generation: outcome.generation },
+            nextSnapshot: null as LibrarySnapshot | null,
+          };
         }
 
         if (outcome.kind === 'error') {
-          return outcome.result;
+          return { result: outcome.result, nextSnapshot: null as LibrarySnapshot | null };
         }
 
         // Creates use strict add() so duplicate IDs fail closed instead of silently overwriting
@@ -750,15 +928,25 @@ export class DexieLibraryRepository implements RecoveryRepository {
           this.options.afterWritesBeforeCommit();
         }
 
-        return { status: 'applied' as const, revision: outcome.nextRevision, generation: outcome.generation };
+        return {
+          result: { status: 'applied' as const, revision: outcome.nextRevision, generation: outcome.generation },
+          nextSnapshot: outcome.nextSnapshot,
+        };
       });
 
-      if (txResult.status === 'applied') {
-        this.notifyRevisionCommitted(txResult.revision, txResult.generation);
+      if (txOutcome.result.status === 'applied') {
+        this.v2ReadyConfirmed = true;
+        if (txOutcome.nextSnapshot) {
+          this.setCachedSnapshot(txOutcome.nextSnapshot);
+        } else {
+          this.invalidateSnapshotCache();
+        }
+        this.notifyRevisionCommitted(txOutcome.result.revision, txOutcome.result.generation);
       }
 
-      return txResult;
+      return txOutcome.result;
     } catch (error) {
+      this.clearCachedState();
       return classifyStorageError(error);
     }
   }
@@ -938,11 +1126,14 @@ export class DexieLibraryRepository implements RecoveryRepository {
       });
 
       if (txResult.status === 'applied') {
+        this.v2ReadyConfirmed = true;
+        this.invalidateSnapshotCache();
         this.notifyRevisionCommitted(txResult.revision, txResult.generation);
       }
 
       return txResult;
     } catch (error) {
+      this.clearCachedState();
       return classifyStorageError(error);
     }
   }
@@ -996,6 +1187,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
     }
 
     try {
+      let committedSnapshot: LibrarySnapshot | null = null;
       const txResult = await this.db.transaction('rw', [...this.allTables], async () => {
         const metadataRows = await this.db.meta.toArray();
         if (
@@ -1058,7 +1250,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
 
         if (targetKind === 'reset-empty') {
           const empty = createEmptySnapshot(generation);
-          nextSnapshot = parseLibrarySnapshot({
+          nextSnapshot = parseAndFreezeLibrarySnapshot({
             ...empty,
             libraryRevision: nextRevision,
             recoveryHistory: [
@@ -1086,7 +1278,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
                 sourceV1Digest: source.digest,
               })
             : source.snapshot;
-          nextSnapshot = parseLibrarySnapshot({
+          nextSnapshot = parseAndFreezeLibrarySnapshot({
             ...restored,
             libraryGeneration: generation,
             libraryRevision: nextRevision,
@@ -1115,14 +1307,22 @@ export class DexieLibraryRepository implements RecoveryRepository {
 
         await this.replaceCanonicalSnapshot(cloneAndFreezeJson(nextSnapshot));
         if (this.options.afterWritesBeforeCommit) this.options.afterWritesBeforeCommit();
+        committedSnapshot = nextSnapshot;
         return { status: 'applied' as const, revision: nextRevision, generation };
       });
 
       if (txResult.status === 'applied') {
+        this.v2ReadyConfirmed = true;
+        if (committedSnapshot) {
+          this.setCachedSnapshot(committedSnapshot);
+        } else {
+          this.invalidateSnapshotCache();
+        }
         this.notifyRevisionCommitted(txResult.revision, txResult.generation);
       }
       return txResult;
     } catch (error) {
+      this.clearCachedState();
       return classifyStorageError(error);
     }
   }
