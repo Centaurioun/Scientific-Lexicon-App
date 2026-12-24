@@ -1018,6 +1018,45 @@ export function isExpressionActive(expression: Pick<Expression, 'lifecycleStatus
   return expression.lifecycleStatus === 'active';
 }
 
+export type ActiveTextAssertionsByExpressionId = ReadonlyMap<string, ReadonlySet<string>>;
+
+export function buildActiveTextAssertionsByExpressionId(
+  assertions: readonly VerificationAssertion[],
+): ActiveTextAssertionsByExpressionId {
+  const index = new Map<string, Set<string>>();
+  for (const assertion of assertions) {
+    if (assertion.status !== 'active' || assertion.field !== 'text') continue;
+    let values = index.get(assertion.expressionId);
+    if (!values) {
+      values = new Set<string>();
+      index.set(assertion.expressionId, values);
+    }
+    values.add(assertion.value);
+  }
+  return index;
+}
+
+export function isExpressionProtectedByIndex(
+  expression: Pick<Expression, 'id' | 'text'>,
+  activeTextAssertionsByExpressionId: ActiveTextAssertionsByExpressionId,
+): boolean {
+  return activeTextAssertionsByExpressionId.get(expression.id)?.has(expression.text) ?? false;
+}
+
+export function buildProtectedExpressionIdSet(
+  expressions: readonly Pick<Expression, 'id' | 'text'>[],
+  assertions: readonly VerificationAssertion[],
+): ReadonlySet<string> {
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(assertions);
+  const protectedIds = new Set<string>();
+  for (const expression of expressions) {
+    if (isExpressionProtectedByIndex(expression, activeTextAssertions)) {
+      protectedIds.add(expression.id);
+    }
+  }
+  return protectedIds;
+}
+
 export function isExpressionProtected(
   expression: Pick<Expression, 'id' | 'text'>,
   assertions: readonly VerificationAssertion[],
