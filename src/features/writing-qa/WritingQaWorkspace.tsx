@@ -11,7 +11,7 @@ import { AppHeader } from '@/components/AppHeader';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentQaEngineCopy } from './qa-result-copy';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
-import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useOptionalGlobalSearchSelector } from '@/features/global-search/GlobalSearchProvider';
 import { BilingualAlignmentPanel } from './BilingualAlignmentPanel';
 import { WritingQaFindingsPanel } from './WritingQaFindingsPanel';
 import { ContextualLlmAdvisoryPanel } from './ContextualLlmAdvisoryPanel';
@@ -123,7 +123,14 @@ function HighlightedTextBox({
 export function WritingQaWorkspace() {
   const { t,locale } = useUiLocale();
   const documentContext = useDocumentContext();
-  const globalSearch = useOptionalGlobalSearch();
+  const globalSearch = useOptionalGlobalSearchSelector((s) => ({
+    pendingFocusIntent: s.pendingFocusIntent,
+    consumeFocusIntent: s.consumeFocusIntent,
+    registerUnsavedGuard: s.registerUnsavedGuard,
+  }));
+  const pendingFocusIntent = globalSearch?.pendingFocusIntent ?? null;
+  const consumeFocusIntent = globalSearch?.consumeFocusIntent ?? null;
+  const registerUnsavedGuard = globalSearch?.registerUnsavedGuard ?? null;
   const controllerRef = useRef<WritingQaSessionController | null>(null);
   if (!controllerRef.current) {
     controllerRef.current = new WritingQaSessionController();
@@ -186,21 +193,21 @@ export function WritingQaWorkspace() {
 
   // FC-B07: Register unsaved-state navigation guard for active Academic Studio draft text
   useEffect(() => {
-    if (!globalSearch) return;
-    return globalSearch.registerUnsavedGuard({
+    if (!registerUnsavedGuard) return;
+    return registerUnsavedGuard({
       id: 'writing-qa-workspace',
       route: '/writing-qa',
       hasUnsavedChanges: () => draftRef.current.hasDraft || alignmentDraftRef.current,
       summary: () =>
         'Academic Studio has active session manuscript text in memory.',
     });
-  }, [globalSearch]);
+  }, [registerUnsavedGuard]);
 
   // FC-B07: Consume read-only Global Search focus intents for session documents
-  const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
+  const pendingFocusToken = pendingFocusIntent?.token ?? null;
   useEffect(() => {
-    if (!globalSearch || pendingFocusToken === null) return;
-    const intent = globalSearch.consumeFocusIntent(
+    if (!consumeFocusIntent || pendingFocusToken === null) return;
+    const intent = consumeFocusIntent(
       (candidate) =>
         candidate.route === '/writing-qa' && (candidate.kind === 'session-document' ||
           (candidate.kind === 'workspace-route' && candidate.writingMode !== undefined)),
@@ -224,7 +231,7 @@ export function WritingQaWorkspace() {
         );
       }
     }
-  }, [controller, globalSearch, pendingFocusToken]);
+  }, [consumeFocusIntent, controller, pendingFocusIntent, pendingFocusToken]);
 
   const resetAlignment=()=>{alignmentDraftRef.current=false;setAlignmentReset(v=>v+1);};
   const captureSingleGuard=()=>{const before=controller.getState();return ()=>controller.getState()===before&&before.mode==='single-document';};

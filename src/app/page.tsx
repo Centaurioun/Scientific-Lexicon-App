@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { AppHeader } from '@/components/AppHeader';
 import { ContextualHelp } from '@/components/ContextualHelp';
-import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useGlobalSearchSelector } from '@/features/global-search/GlobalSearchProvider';
 import type { AllowedWorkspaceRoute, WorkspaceWritingMode } from '@/features/global-search/global-search-types';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
@@ -12,13 +12,13 @@ function HomeAction({ href, label, primary = false }: {
   readonly label: string;
   readonly primary?: boolean;
 }) {
-  const navigation = useGlobalSearch();
+  const navigateFromShell = useGlobalSearchSelector((s) => s.navigateFromShell);
   return <Link href={href} className={primary ? 'btn btn-primary' : 'btn btn-subtle'}
     onClick={event => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
           event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      navigation.navigateFromShell({ kind: 'workspace-route', route: href, label }, event.currentTarget);
+      navigateFromShell({ kind: 'workspace-route', route: href, label }, event.currentTarget);
     }}>{label}</Link>;
 }
 
@@ -26,9 +26,9 @@ function WritingAction({ mode, label }: {
   readonly mode: WorkspaceWritingMode;
   readonly label: string;
 }) {
-  const navigation = useGlobalSearch();
+  const navigateFromShell = useGlobalSearchSelector((s) => s.navigateFromShell);
   return <button type="button" className="btn btn-subtle" onClick={event => {
-    navigation.navigateFromShell({ kind: 'workspace-route', route: '/writing-qa',
+    navigateFromShell({ kind: 'workspace-route', route: '/writing-qa',
       label, writingMode: mode }, event.currentTarget);
   }}>{label}</button>;
 }

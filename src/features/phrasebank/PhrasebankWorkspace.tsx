@@ -54,7 +54,7 @@ import {
   PhrasebankNgramDemoTabPanel,
   PhrasebankPortableExportTabPanel,
 } from './PhrasebankSecondaryTabPanels';
-import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useOptionalGlobalSearchSelector } from '@/features/global-search/GlobalSearchProvider';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
@@ -111,7 +111,14 @@ export function PhrasebankWorkspace() {
     readonly detail: PhrasebankFocusDetail;
   } | null>(null);
   const [globalFocusWarning, setGlobalFocusWarning] = useState<import('@/features/ui-locale/locale-catalog').UiMessageKey | null>(null);
-  const globalSearch = useOptionalGlobalSearch();
+  const globalSearch = useOptionalGlobalSearchSelector((s) => ({
+    pendingFocusIntent: s.pendingFocusIntent,
+    consumeFocusIntent: s.consumeFocusIntent,
+    registerUnsavedGuard: s.registerUnsavedGuard,
+  }));
+  const pendingFocusIntent = globalSearch?.pendingFocusIntent ?? null;
+  const consumeFocusIntent = globalSearch?.consumeFocusIntent ?? null;
+  const registerUnsavedGuard = globalSearch?.registerUnsavedGuard ?? null;
   const semanticIndex = useOptionalSemanticIndex();
   const localModel = useLocalModel();
   const localRuntimeReady = localModel.runtimeState.status === 'ready';
@@ -241,8 +248,8 @@ export function PhrasebankWorkspace() {
 
   // FC-B07: Register unsaved-state navigation guard for unsaved Phrasebank session edits
   useEffect(() => {
-    if (!globalSearch) return;
-    return globalSearch.registerUnsavedGuard({
+    if (!registerUnsavedGuard) return;
+    return registerUnsavedGuard({
       id: 'phrasebank-workspace',
       route: '/phrasebank',
       hasUnsavedChanges: () => unsavedStateRef.current.hasUnsaved,
@@ -251,13 +258,13 @@ export function PhrasebankWorkspace() {
           ? 'Phrasebank has a pending reviewed proposal awaiting approval.'
           : 'Phrasebank has session-only edits that are not persisted to local storage.',
     });
-  }, [globalSearch]);
+  }, [registerUnsavedGuard]);
 
   // FC-B07: Consume one-shot RAM-only Global Search focus intents for Phrasebank entries & editorial rules
-  const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
+  const pendingFocusToken = pendingFocusIntent?.token ?? null;
   useEffect(() => {
-    if (!globalSearch || pendingFocusToken === null) return;
-    const intent = globalSearch.consumeFocusIntent(
+    if (!consumeFocusIntent || pendingFocusToken === null) return;
+    const intent = consumeFocusIntent(
       (
         candidate,
       ): candidate is Extract<
@@ -341,7 +348,7 @@ export function PhrasebankWorkspace() {
     setGlobalFocusWarning(
       'audit28.pb.focusUnsaved',
     );
-  }, [globalSearch, pendingFocusToken, workspace, workspaceIsEmpty]);
+  }, [consumeFocusIntent, pendingFocusIntent, pendingFocusToken, workspace, workspaceIsEmpty]);
 
   // Keep selectedProfileId synced when profiles are loaded/cleared
   const effectiveProfileId = useMemo(() => {

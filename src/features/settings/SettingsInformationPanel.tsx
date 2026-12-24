@@ -2,7 +2,7 @@
 
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
-import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useGlobalSearchSelector } from '@/features/global-search/GlobalSearchProvider';
 import { getInventoryPresentation } from './settings-index-presentation';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { SEARCH_COPY, readinessMessage } from '@/features/global-search/terminology-search-copy';
@@ -13,10 +13,12 @@ import type { SettingsPanelKey as SettingsSection } from '@/features/global-sear
 export function SettingsInformationPanel({section}:{section:SettingsSection}){
   const {manifest,state,runtimeState}=useLocalModel();
   const semanticIdx=useOptionalSemanticIndex();
-  const search=useGlobalSearch();
+  const { semanticStatus: status, setSemanticOptIn } = useGlobalSearchSelector((s) => ({
+    semanticStatus: s.semanticStatus,
+    setSemanticOptIn: s.setSemanticOptIn,
+  }));
   const {locale,setLocale,t}=useUiLocale();
   const copy=SEARCH_COPY[locale];
-  const status=search.semanticStatus;
   if(section==='general')return <div className="stack-sm">
     <h3>{t('shell.language')}</h3>
     <div className="row-inline" role="group" aria-label={t('shell.language')}>
@@ -32,7 +34,7 @@ export function SettingsInformationPanel({section}:{section:SettingsSection}){
     <h3>{copy.lexical}</h3>
     <p>{t('settings.lexicalBody')}</p>
     <div className="panel stack-sm">
-      <label className="checkbox-row"><input type="checkbox" data-testid="settings-semantic-toggle" checked={status.enabled} disabled={!status.available} aria-describedby="settings-search-readiness-description" onChange={e=>search.setSemanticOptIn(e.target.checked)}/><strong>{copy.semantic}</strong></label>
+      <label className="checkbox-row"><input type="checkbox" data-testid="settings-semantic-toggle" checked={status.enabled} disabled={!status.available} aria-describedby="settings-search-readiness-description" onChange={e=>setSemanticOptIn(e.target.checked)}/><strong>{copy.semantic}</strong></label>
       <ContextualHelp label={copy.semanticHelpLabel} description={copy.semanticHelp} example={copy.semanticExample}/>
       <p className="small muted" id="settings-search-readiness-description" data-testid="settings-search-readiness" data-readiness={status.readiness.reason}>
         {readinessMessage(locale,status.readiness.reason)}
