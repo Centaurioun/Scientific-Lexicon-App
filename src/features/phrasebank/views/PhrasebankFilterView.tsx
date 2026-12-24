@@ -91,6 +91,7 @@ export function PhrasebankFilterView({
         <button
           type="button"
           className={sectionFilter === 'all' ? 'btn btn-sm btn-primary' : 'btn btn-sm'}
+          aria-pressed={sectionFilter === 'all'}
           onClick={() => onSectionFilterChange('all')}
         >
           {t('pb.secondary.allSections')}
@@ -103,6 +104,7 @@ export function PhrasebankFilterView({
               className={
                 sectionFilter === secKey ? 'btn btn-sm btn-primary' : 'btn btn-sm'
               }
+              aria-pressed={sectionFilter === secKey}
               onClick={() => onSectionFilterChange(secKey)}
             >
               {t(`pb.section.${secKey}`)}

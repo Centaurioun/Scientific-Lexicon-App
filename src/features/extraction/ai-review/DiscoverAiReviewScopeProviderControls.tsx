@@ -246,7 +246,7 @@ export function DiscoverAiReviewScopeProviderControls({
                 type="button"
                 className={`btn btn-sm ${isActive ? 'btn-primary' : ''}`}
                 data-testid={`ai-review-count-preset-${preset}`}
-                style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
+                aria-pressed={isActive}
                 onClick={() => onMaxSelectedCountChange(preset)}
               >
                 {preset === 'all'
