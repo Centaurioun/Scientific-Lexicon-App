@@ -1966,6 +1966,7 @@ export function StagingPromotionAndAiPanel({
               ? 'banner banner-success stack-xs'
               : 'banner banner-warning stack-xs'
           }
+          role="status"
           style={{ marginBottom: 0 }}
           data-testid="staging-promotion-backup-banner"
         >

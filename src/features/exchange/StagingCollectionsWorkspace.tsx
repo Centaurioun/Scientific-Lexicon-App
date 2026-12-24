@@ -2022,7 +2022,7 @@ export function StagingCollectionsWorkspace({
 
         {/* Pending Staging JSON recovery confirmation */}
         {pendingRecoveryBundle && (
-          <div className="banner banner-info stack-sm" data-testid="staging-recovery-confirm" style={{ marginBottom: 0 }}>
+          <div className="banner banner-info stack-sm" role="status" data-testid="staging-recovery-confirm" style={{ marginBottom: 0 }}>
             <div>
               <strong>
                 {tr ? 'Hazırlık Kurtarma Paketi Doğrulandı:' : 'Validated Staging Recovery Bundle:'}
@@ -2599,12 +2599,12 @@ export function StagingCollectionsWorkspace({
                           {selectedEntry.result.rationale}
                         </p>
                         {selectedEntry.result.protectedCaseAdvisoryNotes.map((note, idx) => (
-                          <div key={idx} className="banner banner-warning" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
+                          <div key={idx} className="banner banner-warning" role="status" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
                             {note}
                           </div>
                         ))}
                         {selectedEntry.result.isDecisionStale && selectedEntry.result.staleDecisionReason && (
-                          <div className="banner banner-warning" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
+                          <div className="banner banner-warning" role="status" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
                             <strong>{tr ? 'Eski Karar:' : 'Stale Decision:'}</strong>{' '}
                             {selectedEntry.result.staleDecisionReason}
                           </div>

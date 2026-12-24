@@ -905,7 +905,7 @@ export function DuplicateReviewPanel({
                         {t('duplicate.keepBody')}
                       </p>
                       {deferredNoticeByCluster[cluster.clusterId] && (
-                        <div className="banner banner-info small">
+                        <div className="banner banner-info small" role="status">
                           {deferredNoticeByCluster[cluster.clusterId]}
                         </div>
                       )}

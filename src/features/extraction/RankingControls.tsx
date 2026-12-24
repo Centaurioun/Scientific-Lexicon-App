@@ -192,7 +192,7 @@ export function RankingControls({
         </div>
 
         {dictionaryPack && (
-          <div className="banner banner-info" style={{ marginBottom: 0 }}>
+          <div className="banner banner-info" role="status" style={{ marginBottom: 0 }}>
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
               <div>
                 <strong>{t('ranking.activePack')}</strong> {dictionaryPack.name}{' '}

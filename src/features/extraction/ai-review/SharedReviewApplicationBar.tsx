@@ -106,6 +106,7 @@ export function SharedReviewApplicationBar({
           {sharedApplicationPlan.skippedUnattachedProposals.length > 0 && (
             <div
               className="banner banner-info"
+              role="status"
               data-testid="shared-review-skipped-unattached-notice"
               style={{ marginBottom: '0.45rem', fontSize: '0.75rem' }}
             >

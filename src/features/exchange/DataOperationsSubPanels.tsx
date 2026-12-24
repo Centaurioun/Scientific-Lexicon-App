@@ -69,13 +69,13 @@ export function StagingMappingCard({
         </span>
       </div>
       {lockedByCommittedBatch && (
-        <div className="banner banner-info" data-testid="mapping-locked-multibatch-notice">
+        <div className="banner banner-info" role="status" data-testid="mapping-locked-multibatch-notice">
           {t('intake.mappingLocked')}
         </div>
       )}
 
       {stagedTable.duplicateHeaderColumns.length > 0 && (
-        <div className="banner banner-info" data-testid="duplicate-headers-warning">
+        <div className="banner banner-info" role="status" data-testid="duplicate-headers-warning">
           <strong>{t('intake.duplicateHeaders')}</strong> {t('intake.columns')}{' '}
           {stagedTable.duplicateHeaderColumns
             .map((c) => `#${c.columnIndex} ("${c.rawName}")`)
@@ -324,7 +324,7 @@ export function StagingMappingCard({
         </div>
       </div>
 
-      <div className="banner banner-info stack-sm" data-testid="unmapped-loss-summary">
+      <div className="banner banner-info stack-sm" role="status" data-testid="unmapped-loss-summary">
         <div>
           <strong>
             {t('intake.lossSummary').replace('{count}', String(stagedTable.unmappedColumns.length))}
@@ -419,6 +419,7 @@ export function ImportProposalCard({
       {isMultiBatch && (
         <div
           className="banner banner-info stack-sm"
+          role="status"
           data-testid="multi-batch-plan-summary"
         >
           <div>

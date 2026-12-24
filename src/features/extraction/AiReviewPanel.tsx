@@ -50,6 +50,7 @@ import {
   SharedReviewAsyncEvaluationGuard,
 } from '@/application/shared-terminology-review';
 import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
+import { useLiveAnnouncer } from '@/components/LiveAnnouncerProvider';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
 import {
   buildCallerAuthHeaders,
@@ -172,6 +173,7 @@ export function AiReviewPanel({
   onProposedRelationsChange,
 }: AiReviewPanelProps) {
   const { t, locale } = useUiLocale();
+  const { announcePolite } = useLiveAnnouncer();
   const {
     callerAccessToken,
     localChatgptPlanReady,
@@ -255,6 +257,17 @@ export function AiReviewPanel({
   const [pausePending, setPausePending] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const lastAnnouncedStatusRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!statusMessage) {
+      lastAnnouncedStatusRef.current = null;
+      return;
+    }
+    if (statusMessage === lastAnnouncedStatusRef.current) return;
+    lastAnnouncedStatusRef.current = statusMessage;
+    announcePolite(presentDiscoverReviewNotice(locale, statusMessage, 'status'));
+  }, [statusMessage, locale, announcePolite]);
 
   useEffect(() => {
     if (

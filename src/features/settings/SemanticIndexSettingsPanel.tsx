@@ -136,13 +136,14 @@ export function SemanticIndexSettingsPanel() {
                 : t('index.noRun')} · {t('index.queryRam')}
             </p>
             {semanticIdx.state.status === 'partial' && (
-              <div className="banner banner-warning small">{t('index.partial')}</div>
+              <div className="banner banner-warning small" role="status">{t('index.partial')}</div>
             )}
           </div>
 
           {semanticIdx.state.storageError && (
             <div
               className="small"
+              role="alert"
               style={{ color: 'var(--amber)' }}
               data-testid="semantic-index-storage-error"
             >
@@ -153,6 +154,7 @@ export function SemanticIndexSettingsPanel() {
           {semanticIdx.state.errorMessage && (
             <div
               className="small"
+              role="alert"
               style={{ color: 'var(--danger)' }}
               data-testid="semantic-index-error"
             >

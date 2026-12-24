@@ -33,7 +33,7 @@ test.describe('WP02 D11: Integrated synthetic Markdown -> S2 review -> approve -
     const targetRow = targetGroup.getByTestId('candidate-row').filter({ hasText: 'Na+/K+-ATPase' }).first();
     await targetRow.getByRole('button', { name: 'Create concept' }).click();
     await page.getByRole('button', { name: 'Approve and save' }).click();
-    await expect(page.locator('main').getByRole('status')).toContainText(/library revision 1/i);
+    await expect(page.locator('main').getByRole('status').filter({ hasText: /library revision 1/i })).toBeVisible();
 
     // Reload and verify library persistence
     await page.goto('/library');
@@ -60,7 +60,7 @@ test.describe('WP02 D11: Integrated synthetic Markdown -> S2 review -> approve -
     await restoreInput.setInputFiles(backupPath!);
     await expect(freshPage.getByTestId('restore-preview')).toContainText('Rev 1');
     await freshPage.getByTestId('confirm-empty-restore').click();
-    await expect(freshPage.locator('main').getByRole('status')).toContainText(/Restored validated backup atomically/i);
+    await expect(freshPage.locator('main').getByRole('status').filter({ hasText: /Restored validated backup atomically/i })).toBeVisible();
     await freshPage.goto('/library');
     await expect(freshPage.locator('main')).toContainText('Na+/K+-ATPase');
     await freshContext.close();

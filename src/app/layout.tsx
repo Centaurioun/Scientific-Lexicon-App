@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
+import { LiveAnnouncerProvider } from '@/components/LiveAnnouncerProvider';
 import { AiSessionProvider } from '@/features/ai-session/AiSessionProvider';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import { GlobalSearchProvider } from '@/features/global-search/GlobalSearchProvider';
@@ -20,17 +21,19 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="en">
       <body>
         <UiLocaleProvider>
-          <AiSessionProvider>
-            <LocalModelProvider loopbackHostEnabled={loopbackHostEnabled}>
-              <DocumentContextProvider>
-                <SemanticIndexProvider>
-                  <ReviewInboxProvider>
-                    <GlobalSearchProvider>{children}</GlobalSearchProvider>
-                  </ReviewInboxProvider>
-                </SemanticIndexProvider>
-              </DocumentContextProvider>
-            </LocalModelProvider>
-          </AiSessionProvider>
+          <LiveAnnouncerProvider>
+            <AiSessionProvider>
+              <LocalModelProvider loopbackHostEnabled={loopbackHostEnabled}>
+                <DocumentContextProvider>
+                  <SemanticIndexProvider>
+                    <ReviewInboxProvider>
+                      <GlobalSearchProvider>{children}</GlobalSearchProvider>
+                    </ReviewInboxProvider>
+                  </SemanticIndexProvider>
+                </DocumentContextProvider>
+              </LocalModelProvider>
+            </AiSessionProvider>
+          </LiveAnnouncerProvider>
         </UiLocaleProvider>
       </body>
     </html>

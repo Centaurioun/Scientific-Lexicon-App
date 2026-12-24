@@ -2,7 +2,8 @@
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useLiveAnnouncer } from '@/components/LiveAnnouncerProvider';
 import { formatBytesCompact } from '@/domain/local-model-manifest';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import type {
@@ -50,6 +51,8 @@ function resolveRuntimeStatusTagClass(status: LocalModelRuntimeStatus): string {
 
 export function LocalModelInstallCard({ includeSemanticIndex = true }: { includeSemanticIndex?: boolean } = {}) {
   const {t}=useUiLocale();
+  const { announcePolite } = useLiveAnnouncer();
+  const lastDiagnosticRef = useRef<unknown>(null);
   const {
     manifest,
     state,
@@ -69,6 +72,17 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
 
   const [confirmClearBrowserOpen, setConfirmClearBrowserOpen] = useState(false);
   const [confirmClearManagedOpen, setConfirmClearManagedOpen] = useState(false);
+
+  useEffect(() => {
+    if (runtimeState.diagnostic && runtimeState.diagnostic !== lastDiagnosticRef.current) {
+      lastDiagnosticRef.current = runtimeState.diagnostic;
+      announcePolite(
+        `${t('model.testPassed')} ${t('settings.backend')}: ${runtimeState.diagnostic.backend.toUpperCase()} · ${runtimeState.diagnostic.durationMs} ms`,
+      );
+    } else if (!runtimeState.diagnostic) {
+      lastDiagnosticRef.current = null;
+    }
+  }, [runtimeState.diagnostic, announcePolite, t]);
 
   const totalRequired = Math.max(1, state.totalBytesRequired);
   const progressBytes = Math.min(state.downloadedBytes, totalRequired);
@@ -363,6 +377,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             runtimeState.errorMessage && (
               <div
                 className="small"
+                role={runtimeState.status === 'cancelled' ? 'status' : 'alert'}
                 style={{
                   color:
                     runtimeState.status === 'cancelled'
@@ -426,6 +441,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
       {state.status === 'repair-required' && (
         <div
           className="small"
+          role="status"
           style={{ color: 'var(--amber)' }}
           data-testid="local-model-repair-note"
         >
@@ -440,6 +456,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
         state.errorMessage && (
           <div
             className="small"
+            role={state.status === 'cancelled' ? 'status' : 'alert'}
             style={{
               color:
                 state.status === 'cancelled' ? 'var(--muted)' : 'var(--danger)',
@@ -549,7 +566,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             style={{ gap: '0.35rem', flexWrap: 'wrap' }}
             data-testid="local-model-clear-confirmation"
           >
-            <span className="small" style={{ color: 'var(--danger)' }}>
+            <span className="small" role="alert" style={{ color: 'var(--danger)' }}>
               {t('model.clearBrowserBody')}
             </span>
             <button
@@ -577,7 +594,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             style={{ gap: '0.35rem', flexWrap: 'wrap' }}
             data-testid="local-model-clear-managed-confirmation"
           >
-            <span className="small" style={{ color: 'var(--danger)' }}>
+            <span className="small" role="alert" style={{ color: 'var(--danger)' }}>
               {t('model.clearDiskBody')}
             </span>
             <button
