@@ -1,4 +1,5 @@
 import type { FormEvent } from 'react';
+import { EmptyState } from '@/components/EmptyState';
 import type { PhraseSearchEntry } from '@/application/phrasebank-discovery';
 import type { VariantRole } from '@/domain/phrasebank';
 import { formatLanguageUse } from '@/domain/schema';
@@ -56,18 +57,12 @@ export function PhrasebankRegisterView({
   return (
     <>
       {pageItems.length === 0 ? (
-        <div className="empty-state" data-testid="phrasebank-empty-state">
-          <h3>
-            {!hasAnyPhrases
-              ? t('pb.audit.empty')
-              : t('pb.audit.noMatches')}
-          </h3>
-          <p>
-            {!hasAnyPhrases
-              ? t('pb.audit.emptyBody')
-              : t('pb.audit.filterBody')}
-          </p>
-        </div>
+        <EmptyState
+          headingLevel="h2"
+          testId="phrasebank-empty-state"
+          title={!hasAnyPhrases ? t('pb.audit.empty') : t('pb.audit.noMatches')}
+          description={!hasAnyPhrases ? t('pb.audit.emptyBody') : t('pb.audit.filterBody')}
+        />
       ) : (
         <div className="concept-list phrasebank-register" data-testid="phrase-list">
           {pageItems.map((entry) => (
