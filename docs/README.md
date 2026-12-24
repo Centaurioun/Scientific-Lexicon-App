@@ -9,6 +9,7 @@
 - [Master Design owner approval record](decisions/MASTER-DESIGN-APPROVAL.md), [S1 plan index](superpowers/plans/README.md), and [S1 writing-plan review](evaluation/S1-WRITING-PLANS-REVIEW.md) provide planning provenance. The current WP01 authorization clarification supersedes their historical “pending approval” statements for this bounded work package.
 - [Historical G2 blocked review](qualification/G2-qualification-historical-blocked.md) — preserved as history; superseded by the current G2 acceptance.
 - [S0 independent verification](qualification/S0-VERIFICATION.md) and [controlled S0 npm lock](qualification/S0-package-lock.json) — evidence/reference only; the S0 probe implementation is not part of this application.
+- [Historical Baseline: Bilingual Retrieval & Lookup Case Folding](decisions/BILINGUAL-RETRIEVAL-CASE-FOLDING-TRADEOFF.md) — preserved baseline evidence for `'mixed'` locale folding and `İ`/NFD lookup defects (deferral not approved; superseded pending qualified owner decision on PR `#55` / `#57`).
 
 ## Approved requirements
 
@@ -18,7 +19,6 @@
 - [S1b — Extraction and Review](superpowers/plans/2026-11-26-s1b-extraction-review.md)
 - [S1c — Export and Recovery](superpowers/plans/2026-11-26-s1c-export-recovery.md)
 - [Engineering Decision Workflow](decisions/ENGINEERING-DECISION-WORKFLOW.md)
-- [Bilingual Retrieval & Lookup Case-Folding Tradeoff](decisions/BILINGUAL-RETRIEVAL-CASE-FOLDING-TRADEOFF.md) — accepted status-quo limitations, workarounds, and revisit triggers for `'mixed'` locale folding and `İ`/NFD lookup.
 
 The linked baseline, contract, plans and workflow are copied verbatim from the approved source snapshot. The WP01 file combines the three plans into one sequential handoff while preserving all task acceptance criteria and execution order.
 
