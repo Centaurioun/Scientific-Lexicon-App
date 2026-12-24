@@ -59,30 +59,10 @@ export interface GlobalSearchSemanticStatus {
   readonly error: string | null;
 }
 
-export interface GlobalSearchContextValue {
-  readonly isOpen: boolean;
-  readonly query: string;
-  readonly category: GlobalSearchCategory;
-  readonly includeArchived: boolean;
-  readonly pageLimit: number;
-  readonly loadingSources: boolean;
-  readonly response: GlobalSearchResponse;
-  readonly semanticStatus: GlobalSearchSemanticStatus;
-  readonly unavailableNotice: string | null;
-  readonly pendingUnsavedConfirmation: PendingUnsavedNavigationConfirmation | null;
-  readonly pendingFocusIntent: PendingGlobalFocusIntent | null;
+export interface GlobalSearchActionsValue {
   readonly openSearch: (invoker?: HTMLElement | null) => void;
   readonly closeSearch: (options?: { readonly restoreFocus?: boolean }) => void;
-  readonly setQuery: (next: string) => void;
-  readonly setCategory: (next: GlobalSearchCategory) => void;
-  readonly setIncludeArchived: (next: boolean) => void;
-  readonly setSemanticOptIn: (next: boolean) => void;
-  readonly showMoreResults: () => void;
-  readonly selectIntent: (intent: GlobalNavigationIntent) => Promise<boolean>;
   readonly navigateFromShell: (intent: GlobalNavigationIntent, invoker: HTMLElement) => boolean;
-  readonly confirmPendingUnsavedNavigation: () => Promise<boolean>;
-  readonly cancelPendingUnsavedNavigation: () => void;
-  readonly clearUnavailableNotice: () => void;
   consumeFocusIntent<T extends GlobalNavigationIntent>(
     predicate: (intent: GlobalNavigationIntent) => intent is T,
   ): T | null;
@@ -94,7 +74,69 @@ export interface GlobalSearchContextValue {
   ) => () => void;
 }
 
+export interface GlobalSearchStateValue {
+  readonly query: string;
+  readonly category: GlobalSearchCategory;
+  readonly includeArchived: boolean;
+  readonly pageLimit: number;
+  readonly loadingSources: boolean;
+  readonly response: GlobalSearchResponse;
+  readonly semanticStatus: GlobalSearchSemanticStatus;
+  readonly unavailableNotice: string | null;
+  readonly pendingUnsavedConfirmation: PendingUnsavedNavigationConfirmation | null;
+  readonly setQuery: (next: string) => void;
+  readonly setCategory: (next: GlobalSearchCategory) => void;
+  readonly setIncludeArchived: (next: boolean) => void;
+  readonly setSemanticOptIn: (next: boolean) => void;
+  readonly showMoreResults: () => void;
+  readonly selectIntent: (intent: GlobalNavigationIntent) => Promise<boolean>;
+  readonly confirmPendingUnsavedNavigation: () => Promise<boolean>;
+  readonly cancelPendingUnsavedNavigation: () => void;
+  readonly clearUnavailableNotice: () => void;
+}
+
+export interface GlobalSearchContextValue
+  extends GlobalSearchActionsValue,
+    GlobalSearchStateValue {
+  readonly isOpen: boolean;
+  readonly pendingFocusIntent: PendingGlobalFocusIntent | null;
+}
+
 const GlobalSearchContext = createContext<GlobalSearchContextValue | null>(null);
+const GlobalSearchActionsContext = createContext<GlobalSearchActionsValue | null>(null);
+const GlobalSearchFocusIntentContext = createContext<PendingGlobalFocusIntent | null>(null);
+const GlobalSearchOpenContext = createContext<boolean>(false);
+const GlobalSearchStateContext = createContext<GlobalSearchStateValue | null>(null);
+
+const CLOSED_GLOBAL_SEARCH_RESPONSE: GlobalSearchResponse = Object.freeze({
+  query: '',
+  isEmptyQuery: true,
+  mode: 'exact-and-lexical-only',
+  spaceIdentity: null,
+  availability: Object.freeze({
+    lexicon: 'empty',
+    lexiconError: null,
+    phrasebank: 'empty',
+    phrasebankError: null,
+    discover: 'empty',
+    documents: 'empty',
+    retainedDocumentsUnavailable: false,
+    navigation: 'ready',
+  }),
+  items: Object.freeze([]),
+  totalMatchedCount: 0,
+  hasMore: false,
+  categoryCounts: Object.freeze({
+    all: 0,
+    lexicon: 0,
+    phrasebank: 0,
+    discover: 0,
+    documents: 0,
+    navigation: 0,
+  }),
+  archivedExcludedCount: 0,
+  retrievalCoverage: null,
+});
 
 export interface GlobalSearchProviderProps {
   readonly children?: React.ReactNode;
@@ -182,6 +224,20 @@ export function GlobalSearchProvider({
   const unsavedGuardsRef = useRef<Map<string, UnsavedNavigationGuardRegistration>>(
     new Map(),
   );
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
+  const routerRef = useRef(router);
+  routerRef.current = router;
+  const sourcesOverrideRef = useRef(sourcesOverride);
+  sourcesOverrideRef.current = sourcesOverride;
+  const loadingSourcesRef = useRef(loadingSources);
+  loadingSourcesRef.current = loadingSources;
+  const librarySnapshotRef = useRef(librarySnapshot);
+  librarySnapshotRef.current = librarySnapshot;
+  const libraryErrorRef = useRef(libraryError);
+  libraryErrorRef.current = libraryError;
 
   // Keep latest live canonical reads accessible for immediate revalidation
   const refreshCanonicalSources = useCallback(async (): Promise<{
@@ -251,6 +307,9 @@ export function GlobalSearchProvider({
     };
   }, [sourcesOverride]);
 
+  const refreshCanonicalSourcesRef = useRef(refreshCanonicalSources);
+  refreshCanonicalSourcesRef.current = refreshCanonicalSources;
+
   // Keep authoritative Lexicon freshness available even while the search dialog is closed
   // (Settings shares this readiness). Reads only; no model action or source persistence.
   useEffect(() => {
@@ -282,6 +341,8 @@ export function GlobalSearchProvider({
     sharedSource?.epoch ?? 0,
     discoverSession.epoch,
   );
+  const currentDiscoverEpochRef = useRef(currentDiscoverEpoch);
+  currentDiscoverEpochRef.current = currentDiscoverEpoch;
   const currentRunId = discoverSession.runId ?? sharedSource?.runId ?? null;
   const currentSourceDocId = sharedSource?.documentId ?? null;
   const currentTargetDocId = sharedTarget?.documentId ?? null;
@@ -357,10 +418,14 @@ export function GlobalSearchProvider({
 
   const openSearch = useCallback(
     (invoker?: HTMLElement | null) => {
-      if (directRequestRef.current || isOpen) return;
-      if (!sourcesOverride && !loadingSources && (!librarySnapshot || libraryError)) {
+      if (directRequestRef.current || isOpenRef.current) return;
+      if (
+        !sourcesOverrideRef.current &&
+        !loadingSourcesRef.current &&
+        (!librarySnapshotRef.current || libraryErrorRef.current)
+      ) {
         setLoadingSources(true);
-        void refreshCanonicalSources();
+        void refreshCanonicalSourcesRef.current();
       }
       if (invoker) {
         invokerRef.current = invoker;
@@ -376,7 +441,7 @@ export function GlobalSearchProvider({
       setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
       setIsOpen(true);
     },
-    [isOpen, sourcesOverride, loadingSources, librarySnapshot, libraryError, refreshCanonicalSources],
+    [],
   );
 
   // Single root Cmd+K / Ctrl+K shortcut registration
@@ -515,6 +580,9 @@ export function GlobalSearchProvider({
     sourcesOverride,
   ]);
 
+  const liveSourcesRef = useRef<GlobalSearchInventorySources>(liveSources);
+  liveSourcesRef.current = liveSources;
+
   const activeQueryEmbedding = useMemo(() => {
     if (!semanticAvailable || !semanticOptIn || !compatibleDocumentScope || !ephemeralQueryVector ||
         ephemeralQueryVector.queryText !== trimmedQuery || ephemeralQueryVector.indexVersion!==currentIndexVersion ||
@@ -524,6 +592,7 @@ export function GlobalSearchProvider({
   }, [compatibleDocumentScope,currentIndexVersion,currentSourceGeneration,ephemeralQueryVector,semanticAvailable,semanticOptIn,trimmedQuery]);
 
   const response = useMemo<GlobalSearchResponse>(() => {
+    if (!isOpen) return CLOSED_GLOBAL_SEARCH_RESPONSE;
     return executeGlobalSearch({
       query,
       sources: liveSources,
@@ -542,6 +611,7 @@ export function GlobalSearchProvider({
     category,
     compatibleDocumentScope,
     includeArchived,
+    isOpen,
     liveSources,
     pageLimit,
     query,
@@ -588,17 +658,18 @@ export function GlobalSearchProvider({
 
   const checkUnsavedGuardForRouteChange = useCallback(
     (targetRoute: string): string | null => {
-      if (targetRoute === pathname) return null;
+      const currentPathname = pathnameRef.current;
+      if (targetRoute === currentPathname) return null;
       const summaries: string[] = [];
       for (const guard of unsavedGuardsRef.current.values()) {
-        if (guard.route === pathname && guard.hasUnsavedChanges()) {
+        if (guard.route === currentPathname && guard.hasUnsavedChanges()) {
           summaries.push(guard.summary());
         }
       }
       if (summaries.length === 0) return null;
       return summaries.join(' ');
     },
-    [pathname],
+    [],
   );
 
   const cancelDirectNavigation = useCallback(() => {
@@ -623,12 +694,12 @@ export function GlobalSearchProvider({
   const setDirectFocusIntent = useCallback((intent: Extract<GlobalNavigationIntent, { kind: 'workspace-route' }>) => {
     const next: PendingGlobalFocusIntent | null = intent.writingMode === undefined ? null : {
       token: ++focusTokenRef.current,
-      issuedAtEpoch: currentDiscoverEpoch,
+      issuedAtEpoch: currentDiscoverEpochRef.current,
       intent,
     };
     pendingFocusIntentRef.current = next;
     setPendingFocusIntent(next);
-  }, [currentDiscoverEpoch]);
+  }, []);
 
   // Discard a Home task intent if navigation lands somewhere other than Home or its target.
   useEffect(() => {
@@ -644,24 +715,25 @@ export function GlobalSearchProvider({
   // a second click or an asynchronous store refresh cannot overwrite a guard.
   const navigateFromShell = useCallback(
     (intent: GlobalNavigationIntent, invoker: HTMLElement): boolean => {
-      if (isOpen || directRequestRef.current || !invoker.isConnected ||
+      const currentPathname = pathnameRef.current;
+      if (isOpenRef.current || directRequestRef.current || !invoker.isConnected ||
           intent.kind !== 'workspace-route' ||
-          !validateNavigationIntentTarget(intent, liveSources).valid) return false;
+          !validateNavigationIntentTarget(intent, liveSourcesRef.current).valid) return false;
       // Mode-specific entry is Home-only, never a same-route draft reset or a searchable action.
-      if (intent.writingMode !== undefined && pathname !== '/') return false;
-      if (pathname === intent.route) return true;
+      if (intent.writingMode !== undefined && currentPathname !== '/') return false;
+      if (currentPathname === intent.route) return true;
       const summary = checkUnsavedGuardForRouteChange(intent.route);
       if (summary) {
-        const pending = { intent, summary, origin: pathname, invoker };
+        const pending = { intent, summary, origin: currentPathname, invoker };
         directRequestRef.current = pending;
         setDirectRequest(pending);
         return false;
       }
       setDirectFocusIntent(intent);
-      router.push(intent.route);
+      routerRef.current.push(intent.route);
       return true;
     },
-    [checkUnsavedGuardForRouteChange, isOpen, liveSources, pathname, router, setDirectFocusIntent],
+    [checkUnsavedGuardForRouteChange, setDirectFocusIntent],
   );
 
   const confirmDirectNavigation = useCallback(() => {
@@ -825,9 +897,25 @@ export function GlobalSearchProvider({
     ],
   );
 
-  const value = useMemo<GlobalSearchContextValue>(
+  const actionsValue = useMemo<GlobalSearchActionsValue>(
     () => ({
-      isOpen,
+      openSearch,
+      closeSearch,
+      navigateFromShell,
+      consumeFocusIntent,
+      registerUnsavedGuard,
+    }),
+    [
+      closeSearch,
+      consumeFocusIntent,
+      navigateFromShell,
+      openSearch,
+      registerUnsavedGuard,
+    ],
+  );
+
+  const stateValue = useMemo<GlobalSearchStateValue>(
+    () => ({
       query,
       category,
       includeArchived,
@@ -837,39 +925,26 @@ export function GlobalSearchProvider({
       semanticStatus,
       unavailableNotice,
       pendingUnsavedConfirmation,
-      pendingFocusIntent,
-      openSearch,
-      closeSearch,
       setQuery,
       setCategory,
       setIncludeArchived,
       setSemanticOptIn,
       showMoreResults,
       selectIntent,
-      navigateFromShell,
       confirmPendingUnsavedNavigation,
       cancelPendingUnsavedNavigation,
       clearUnavailableNotice,
-      consumeFocusIntent,
-      registerUnsavedGuard,
     }),
     [
       cancelPendingUnsavedNavigation,
       category,
       clearUnavailableNotice,
-      closeSearch,
       confirmPendingUnsavedNavigation,
-      consumeFocusIntent,
       includeArchived,
-      isOpen,
       loadingSources,
-      navigateFromShell,
-      openSearch,
       pageLimit,
-      pendingFocusIntent,
       pendingUnsavedConfirmation,
       query,
-      registerUnsavedGuard,
       response,
       selectIntent,
       semanticStatus,
@@ -882,19 +957,69 @@ export function GlobalSearchProvider({
     ],
   );
 
-  return (
-    <GlobalSearchContext.Provider value={value}>
-      {children}
-      <GlobalSearchDialog />
-      {directRequest && directRequest.origin === pathname && (
-        <DirectNavigationConfirmation
-          summary={directRequest.summary}
-          onStay={cancelDirectNavigation}
-          onLeave={confirmDirectNavigation}
-        />
-      )}
-    </GlobalSearchContext.Provider>
+  const value = useMemo<GlobalSearchContextValue>(
+    () => ({
+      ...actionsValue,
+      ...stateValue,
+      isOpen,
+      pendingFocusIntent,
+    }),
+    [actionsValue, isOpen, pendingFocusIntent, stateValue],
   );
+
+  return (
+    <GlobalSearchActionsContext.Provider value={actionsValue}>
+      <GlobalSearchFocusIntentContext.Provider value={pendingFocusIntent}>
+        <GlobalSearchOpenContext.Provider value={isOpen}>
+          <GlobalSearchStateContext.Provider value={stateValue}>
+            <GlobalSearchContext.Provider value={value}>
+              {children}
+              <GlobalSearchDialog />
+              {directRequest && directRequest.origin === pathname && (
+                <DirectNavigationConfirmation
+                  summary={directRequest.summary}
+                  onStay={cancelDirectNavigation}
+                  onLeave={confirmDirectNavigation}
+                />
+              )}
+            </GlobalSearchContext.Provider>
+          </GlobalSearchStateContext.Provider>
+        </GlobalSearchOpenContext.Provider>
+      </GlobalSearchFocusIntentContext.Provider>
+    </GlobalSearchActionsContext.Provider>
+  );
+}
+
+export function useGlobalSearchActions(): GlobalSearchActionsValue {
+  const ctx = useContext(GlobalSearchActionsContext);
+  if (!ctx) {
+    throw new Error('GlobalSearchProvider is missing in the component tree.');
+  }
+  return ctx;
+}
+
+export function useOptionalGlobalSearchActions(): GlobalSearchActionsValue | null {
+  return useContext(GlobalSearchActionsContext);
+}
+
+export function useGlobalSearchFocusIntent(): PendingGlobalFocusIntent | null {
+  return useContext(GlobalSearchFocusIntentContext);
+}
+
+export function useGlobalSearchOpen(): boolean {
+  return useContext(GlobalSearchOpenContext);
+}
+
+export function useGlobalSearchState(): GlobalSearchStateValue {
+  const ctx = useContext(GlobalSearchStateContext);
+  if (!ctx) {
+    throw new Error('GlobalSearchProvider is missing in the component tree.');
+  }
+  return ctx;
+}
+
+export function useOptionalGlobalSearchState(): GlobalSearchStateValue | null {
+  return useContext(GlobalSearchStateContext);
 }
 
 export function useGlobalSearch(): GlobalSearchContextValue {

@@ -3,7 +3,10 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import {
+  useGlobalSearchOpen,
+  useOptionalGlobalSearchActions,
+} from '@/features/global-search/GlobalSearchProvider';
 import { isAllowedWorkspaceRoute } from '@/features/global-search/global-search-types';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
@@ -30,7 +33,8 @@ export function AppHeader({
   revision?: number | null;
 }) {
   const pathname = usePathname();
-  const globalSearch = useOptionalGlobalSearch();
+  const globalSearchActions = useOptionalGlobalSearchActions();
+  const isGlobalSearchOpen = useGlobalSearchOpen();
   const { state: modelState, runtimeState } = useLocalModel();
   const { locale, setLocale, t } = useUiLocale();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -70,9 +74,9 @@ export function AppHeader({
       event.preventDefault();
       return;
     }
-    if (!globalSearch) return;
+    if (!globalSearchActions) return;
     event.preventDefault();
-    const followed = globalSearch.navigateFromShell(
+    const followed = globalSearchActions.navigateFromShell(
       { kind: 'workspace-route', route: href, label }, event.currentTarget,
     );
     if (followed && href === pathname && menuOpen) {
@@ -89,7 +93,7 @@ export function AppHeader({
   return (
     <header className="app-header unified-app-header"
       onKeyDown={event => {
-        if (event.key === 'Escape' && menuOpen && !globalSearch?.isOpen) {
+        if (event.key === 'Escape' && menuOpen && !isGlobalSearchOpen) {
           event.preventDefault();
           closeMenu();
         }
@@ -158,8 +162,8 @@ export function AppHeader({
           <button type="button" className="global-search-trigger"
             data-testid="global-search-trigger" aria-label={t('shell.openSearch')}
             aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog"
-            aria-expanded={globalSearch?.isOpen ?? false}
-            onClick={event => globalSearch?.openSearch(event.currentTarget)}>
+            aria-expanded={isGlobalSearchOpen}
+            onClick={event => globalSearchActions?.openSearch(event.currentTarget)}>
             <span aria-hidden="true">⌕</span>
             <span>{t('shell.search')}</span>
             <kbd className="global-search-kbd">⌘K / Ctrl+K</kbd>

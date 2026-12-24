@@ -39,6 +39,7 @@ import {
 } from './local-model-types';
 
 export const DEFAULT_ASSET_FETCH_TIMEOUT_MS = 120_000 as const;
+export const DEFAULT_DOWNLOAD_PROGRESS_THROTTLE_MS = 100 as const;
 
 export type LocalModelFetchFn = (
   input: string,
@@ -52,6 +53,8 @@ export interface LocalModelInstallerOptions {
   readonly localHostBridge?: LocalDirectorySourceBridge | null;
   readonly perFileTimeoutMs?: number;
   readonly verifyGitBlobSha1OnDownload?: boolean;
+  readonly progressThrottleIntervalMs?: number;
+  readonly nowMs?: () => number;
 }
 
 class LocalModelDownloadError extends Error {
@@ -212,6 +215,8 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
   private readonly localHostBridge: LocalDirectorySourceBridge | null;
   private readonly perFileTimeoutMs: number;
   private readonly verifyGitBlobSha1OnDownload: boolean;
+  private readonly progressThrottleIntervalMs: number;
+  private readonly nowMs: () => number;
 
   private state: LocalModelInstallState;
   private readonly listeners = new Set<(state: LocalModelInstallState) => void>();
@@ -234,6 +239,11 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
       options?.perFileTimeoutMs ?? DEFAULT_ASSET_FETCH_TIMEOUT_MS;
     this.verifyGitBlobSha1OnDownload =
       options?.verifyGitBlobSha1OnDownload ?? true;
+    this.progressThrottleIntervalMs = Math.max(
+      0,
+      options?.progressThrottleIntervalMs ?? DEFAULT_DOWNLOAD_PROGRESS_THROTTLE_MS,
+    );
+    this.nowMs = options?.nowMs ?? (() => Date.now());
     this.state = buildBaseState(
       this.manifest,
       resolveRuntimeBrowserCacheEnv(this.overrideEnv),
@@ -1216,6 +1226,8 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
         const reader = response.body.getReader();
         const buffer = new Uint8Array(entry.sizeBytes);
         let offset = 0;
+        let lastProgressEmitMs = -Infinity;
+        let lastEmittedOffset = 0;
 
         try {
           while (true) {
@@ -1233,7 +1245,16 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
 
             buffer.set(value, offset);
             offset += value.byteLength;
-            onBytesProgress(offset);
+            const now = this.nowMs();
+            const isFinalChunk = offset === entry.sizeBytes;
+            if (
+              isFinalChunk ||
+              now - lastProgressEmitMs >= this.progressThrottleIntervalMs
+            ) {
+              lastProgressEmitMs = now;
+              lastEmittedOffset = offset;
+              onBytesProgress(offset);
+            }
           }
         } finally {
           reader.releaseLock();
@@ -1244,6 +1265,10 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
             'SIZE_MISMATCH',
             `Incomplete stream for "${entry.path}": expected ${entry.sizeBytes} bytes, received ${offset} bytes.`,
           );
+        }
+
+        if (lastEmittedOffset !== offset) {
+          onBytesProgress(offset);
         }
 
         return buffer;
