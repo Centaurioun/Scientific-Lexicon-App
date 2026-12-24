@@ -86,8 +86,48 @@ interface MemoizedFileVerification {
   readonly gitBlobSha1: string;
 }
 
+export const MAX_ROOT_VERIFICATION_MEMO_ENTRIES = 32 as const;
+export const MAX_FILE_VERIFICATION_MEMO_ENTRIES = 256 as const;
+
 const rootVerificationMemo = new Map<string, MemoizedRootVerification>();
 const fileVerificationMemo = new Map<string, MemoizedFileVerification>();
+let memoEpoch = 0;
+
+function buildStatFingerprint(stat: import('node:fs').Stats): string {
+  return `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.mode}`;
+}
+
+function getBoundedMemoEntry<T>(
+  map: Map<string, T>,
+  key: string,
+): T | undefined {
+  const value = map.get(key);
+  if (value === undefined) {
+    return undefined;
+  }
+  map.delete(key);
+  map.set(key, value);
+  return value;
+}
+
+function setBoundedMemoEntry<T>(
+  map: Map<string, T>,
+  key: string,
+  value: T,
+  maxEntries: number,
+): void {
+  if (map.has(key)) {
+    map.delete(key);
+  }
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey === undefined) {
+      break;
+    }
+    map.delete(oldestKey);
+  }
+}
 
 function buildFileVerificationMemoKey(
   rootRealPath: string,
@@ -107,8 +147,19 @@ function evictFileVerificationMemoForRoot(rootPath: string): void {
 }
 
 export function clearLocalModelFsMemoForTests(): void {
+  memoEpoch += 1;
   rootVerificationMemo.clear();
   fileVerificationMemo.clear();
+}
+
+export function getLocalModelFsMemoStatsForTests(): {
+  readonly rootEntries: number;
+  readonly fileEntries: number;
+} {
+  return {
+    rootEntries: rootVerificationMemo.size,
+    fileEntries: fileVerificationMemo.size,
+  };
 }
 
 /**
@@ -482,16 +533,40 @@ export async function readAndVerifyLocalAssetFromRoot(
     }
 
     const statAfter = await handle.stat();
-    if (
-      statAfter.dev !== statBefore.dev ||
-      statAfter.ino !== statBefore.ino ||
-      statAfter.size !== statBefore.size ||
-      statAfter.mtimeMs !== statBefore.mtimeMs
-    ) {
+    const statFingerprint = buildStatFingerprint(statAfter);
+    if (statFingerprint !== buildStatFingerprint(statBefore)) {
       return {
         ok: false,
         errorCode: 'FILE_CHANGED_DURING_READ',
         errorMessage: `Model asset "${entry.path}" changed on disk during verification.`,
+      };
+    }
+
+    let pathStatAfter: import('node:fs').Stats;
+    try {
+      pathStatAfter = await fsPromises.lstat(targetCheck.leafRealPath);
+    } catch {
+      return {
+        ok: false,
+        errorCode: 'FILE_CHANGED_DURING_READ',
+        errorMessage: `Model asset "${entry.path}" disappeared on disk during verification.`,
+      };
+    }
+    if (pathStatAfter.isSymbolicLink()) {
+      return {
+        ok: false,
+        errorCode: 'SYMLINK_REJECTED',
+        errorMessage: `Symbolic links are not permitted for "${entry.path}".`,
+      };
+    }
+    if (
+      !pathStatAfter.isFile() ||
+      buildStatFingerprint(pathStatAfter) !== statFingerprint
+    ) {
+      return {
+        ok: false,
+        errorCode: 'FILE_CHANGED_DURING_READ',
+        errorMessage: `Model asset "${entry.path}" was replaced on disk during verification.`,
       };
     }
 
@@ -507,7 +582,6 @@ export async function readAndVerifyLocalAssetFromRoot(
       };
     }
 
-    const statFingerprint = `${statAfter.dev}:${statAfter.ino}:${statAfter.size}:${statAfter.mtimeMs}`;
     return { ok: true, bytes: buffer, statFingerprint };
   } catch (err) {
     const code = (err as NodeJS.ErrnoException)?.code;
@@ -534,6 +608,7 @@ export async function inspectSingleLocalSourceDirectory(
 ): Promise<SanitizedLocalSourceSummary> {
   const manifest = options?.manifest ?? PINNED_EMBEDDING_GEMMA2_MANIFEST;
   const homedir = options?.homedir ?? os.homedir();
+  const epochAtStart = memoEpoch;
   const rootCheck = await resolveVerifiedRootDirectory(descriptor.rootPath, homedir);
 
   if (!rootCheck.ok) {
@@ -586,7 +661,7 @@ export async function inspectSingleLocalSourceDirectory(
         errorMessage: `Model asset "${entry.path}" size mismatch: expected ${entry.sizeBytes} bytes, found ${target.stat.size} bytes.`,
       });
     } else {
-      const statFingerprint = `${target.stat.dev}:${target.stat.ino}:${target.stat.size}:${target.stat.mtimeMs}`;
+      const statFingerprint = buildStatFingerprint(target.stat);
       statTokens.push(`${entry.path}:${statFingerprint}`);
       leafChecks.push({
         ok: true,
@@ -597,7 +672,10 @@ export async function inspectSingleLocalSourceDirectory(
 
   const fingerprint = `${rootCheck.rootRealPath}|${manifest.revision}|${statTokens.join('|')}`;
   if (!options?.forceRehash && allSizesExact) {
-    const cached = rootVerificationMemo.get(rootCheck.rootRealPath);
+    const cached = getBoundedMemoEntry(
+      rootVerificationMemo,
+      rootCheck.rootRealPath,
+    );
     if (cached && cached.fingerprint === fingerprint && cached.complete) {
       return {
         kind: descriptor.kind,
@@ -615,10 +693,15 @@ export async function inspectSingleLocalSourceDirectory(
     }
   }
 
+  if (options?.forceRehash) {
+    rootVerificationMemo.delete(rootCheck.rootRealPath);
+  }
+
   // Sequential full descriptor + SHA-256 (+ Git blob SHA-1) verification (no unbounded RAM),
   // reusing per-file verified memo entries when stat fingerprints are unchanged and forceRehash is false.
   const verifiedFiles: string[] = [];
   const missingOrInvalidFiles: string[] = [];
+  const verifiedStatTokens = [...statTokens];
   let verifiedBytes = 0;
   let firstErrorCode: string | null = null;
   let firstErrorMessage: string | null = null;
@@ -647,7 +730,7 @@ export async function inspectSingleLocalSourceDirectory(
     }
 
     if (!options?.forceRehash) {
-      const cachedFile = fileVerificationMemo.get(fileMemoKey);
+      const cachedFile = getBoundedMemoEntry(fileVerificationMemo, fileMemoKey);
       if (
         cachedFile &&
         cachedFile.statFingerprint === leafCheck.statFingerprint &&
@@ -670,12 +753,20 @@ export async function inspectSingleLocalSourceDirectory(
       { homedir },
     );
     if (readRes.ok) {
-      fileVerificationMemo.set(fileMemoKey, {
-        statFingerprint: readRes.statFingerprint,
-        sizeBytes: entry.sizeBytes,
-        sha256: entry.sha256,
-        gitBlobSha1: entry.gitBlobSha1 ?? '',
-      });
+      verifiedStatTokens[i] = `${entry.path}:${readRes.statFingerprint}`;
+      if (memoEpoch === epochAtStart) {
+        setBoundedMemoEntry(
+          fileVerificationMemo,
+          fileMemoKey,
+          {
+            statFingerprint: readRes.statFingerprint,
+            sizeBytes: entry.sizeBytes,
+            sha256: entry.sha256,
+            gitBlobSha1: entry.gitBlobSha1 ?? '',
+          },
+          MAX_FILE_VERIFICATION_MEMO_ENTRIES,
+        );
+      }
       verifiedFiles.push(entry.path);
       verifiedBytes += entry.sizeBytes;
     } else {
@@ -689,16 +780,22 @@ export async function inspectSingleLocalSourceDirectory(
   }
 
   const complete = missingOrInvalidFiles.length === 0;
-  if (complete) {
-    rootVerificationMemo.set(rootCheck.rootRealPath, {
-      fingerprint,
-      verifiedFiles,
-      missingOrInvalidFiles,
-      verifiedBytes,
-      complete: true,
-      errorCode: null,
-      errorMessage: null,
-    });
+  if (complete && memoEpoch === epochAtStart) {
+    const verifiedFingerprint = `${rootCheck.rootRealPath}|${manifest.revision}|${verifiedStatTokens.join('|')}`;
+    setBoundedMemoEntry(
+      rootVerificationMemo,
+      rootCheck.rootRealPath,
+      {
+        fingerprint: verifiedFingerprint,
+        verifiedFiles,
+        missingOrInvalidFiles,
+        verifiedBytes,
+        complete: true,
+        errorCode: null,
+        errorMessage: null,
+      },
+      MAX_ROOT_VERIFICATION_MEMO_ENTRIES,
+    );
   } else {
     rootVerificationMemo.delete(rootCheck.rootRealPath);
   }
@@ -847,6 +944,7 @@ export async function readAssetFromPriorityLocalSource(
     { homedir: options?.homedir },
   );
   if (!readRes.ok) {
+    memoEpoch += 1;
     rootVerificationMemo.clear();
     fileVerificationMemo.clear();
     return {

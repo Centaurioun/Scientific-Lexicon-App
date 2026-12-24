@@ -14,7 +14,10 @@ import {
 } from '@/domain/local-model-manifest';
 import {
   clearLocalModelFsMemoForTests,
+  getLocalModelFsMemoStatsForTests,
   inspectAllLocalModelSources,
+  MAX_FILE_VERIFICATION_MEMO_ENTRIES,
+  MAX_ROOT_VERIFICATION_MEMO_ENTRIES,
   readAndVerifyLocalAssetFromRoot,
   readAssetFromPriorityLocalSource,
   resolveDefaultAppOwnedModelDir,
@@ -1265,5 +1268,178 @@ describe('FC-B04 (FC04 Part B) — Loopback launcher, local directory verifier, 
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }
+  });
+
+  it('qualifies stat-based memo against atomic replacement with preserved mtime, symlink swap, concurrent write during read, bounded cache retention, and final asset integrity verification', async () => {
+    const { manifest, payloadsByPath } = await createSyntheticLocalFixture();
+    const fakeHome = await makeTempDir('tf-qual-home-');
+    const appCacheRoot = await makeTempDir('tf-qual-appcache-');
+    const managedDir = resolveDefaultAppOwnedModelDir(manifest, {
+      homedir: fakeHome,
+      env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+    });
+
+    // Warm-populate a partial directory (3 of 4 files)
+    await writeFixtureFilesToDir(managedDir, payloadsByPath, ['onnx/model_q4.onnx_data']);
+    const initial = await inspectAllLocalModelSources({
+      manifest,
+      homedir: fakeHome,
+      env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+    });
+    expect(initial.managedSource.verifiedFiles).toEqual([
+      'config.json',
+      'onnx/model_q4.onnx',
+      'README.md',
+    ]);
+
+    const configPath = path.join(managedDir, 'config.json');
+    const origStat = await fsPromises.lstat(configPath);
+
+    // 1. Atomic replacement with identical size AND identical preserved mtime -> inode/ctimeMs change invalidates memo
+    const stagingPath = path.join(managedDir, '.replace-config.tmp');
+    const sameSizeCorrupt = payloadsByPath.get('config.json')!.slice();
+    sameSizeCorrupt[0] = sameSizeCorrupt[0] === 0x7b ? 0x20 : 0x7b;
+    await fsPromises.writeFile(stagingPath, sameSizeCorrupt);
+    await fsPromises.utimes(stagingPath, origStat.atime, origStat.mtime);
+    await fsPromises.rename(stagingPath, configPath);
+
+    const openSpy = vi.spyOn(fsPromises, 'open');
+    try {
+      const afterAtomicReplace = await inspectAllLocalModelSources({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      });
+      expect(openSpy).toHaveBeenCalledTimes(1);
+      expect(afterAtomicReplace.managedSource.errorCode).toBe('SHA256_MISMATCH');
+      expect(afterAtomicReplace.managedSource.missingOrInvalidFiles).toContain('config.json');
+    } finally {
+      openSpy.mockRestore();
+    }
+
+    // Restore valid config.json and re-warm memo
+    await fsPromises.writeFile(configPath, payloadsByPath.get('config.json')!);
+    const rewarmed = await inspectAllLocalModelSources({
+      manifest,
+      homedir: fakeHome,
+      env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+    });
+    expect(rewarmed.managedSource.verifiedFiles).toContain('config.json');
+
+    // 2. Replace previously memoized file with a symlink pointing to an external valid copy -> SYMLINK_REJECTED, 0 opens
+    const outsideDir = await makeTempDir('tf-qual-outside-');
+    const outsideConfig = path.join(outsideDir, 'config.json');
+    await fsPromises.writeFile(outsideConfig, payloadsByPath.get('config.json')!);
+    await fsPromises.rm(configPath);
+    await fsPromises.symlink(outsideConfig, configPath);
+
+    const openSpySymlink = vi.spyOn(fsPromises, 'open');
+    try {
+      const afterSymlinkSwap = await inspectAllLocalModelSources({
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      });
+      expect(openSpySymlink).toHaveBeenCalledTimes(0);
+      expect(afterSymlinkSwap.managedSource.errorCode).toBe('SYMLINK_REJECTED');
+      expect(afterSymlinkSwap.managedSource.missingOrInvalidFiles).toContain('config.json');
+    } finally {
+      openSpySymlink.mockRestore();
+    }
+
+    // Restore real file for concurrent-write test
+    await fsPromises.rm(configPath);
+    await fsPromises.writeFile(configPath, payloadsByPath.get('config.json')!);
+
+    // 3. Concurrent atomic replacement during readAndVerifyLocalAssetFromRoot -> fails closed with FILE_CHANGED_DURING_READ
+    const realOpen = fsPromises.open.bind(fsPromises);
+    let injectedSwap = false;
+    const swapSpy = vi.spyOn(fsPromises, 'open').mockImplementation(async (filePath, flags) => {
+      const handle = await realOpen(filePath, flags);
+      if (!injectedSwap && String(filePath).endsWith('config.json')) {
+        injectedSwap = true;
+        const concurrentTmp = path.join(managedDir, '.concurrent-swap.tmp');
+        await fsPromises.writeFile(concurrentTmp, payloadsByPath.get('config.json')!);
+        await fsPromises.rename(concurrentTmp, configPath);
+      }
+      return handle;
+    });
+    try {
+      const concurrentRead = await readAndVerifyLocalAssetFromRoot(
+        managedDir,
+        manifest.assets[0]!,
+        { homedir: fakeHome },
+      );
+      expect(concurrentRead.ok).toBe(false);
+      if (!concurrentRead.ok) {
+        expect(concurrentRead.errorCode).toBe('FILE_CHANGED_DURING_READ');
+      }
+    } finally {
+      swapSpy.mockRestore();
+    }
+
+    // 4. Final asset read NEVER substitutes metadata for cryptographic verification
+    await writeFixtureFilesToDir(managedDir, payloadsByPath);
+    const completeWarm = await inspectAllLocalModelSources({
+      manifest,
+      homedir: fakeHome,
+      env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+    });
+    expect(completeWarm.activeSource?.complete).toBe(true);
+
+    const openSpyRead = vi.spyOn(fsPromises, 'open');
+    try {
+      const verifiedRead = await readAssetFromPriorityLocalSource('config.json', {
+        manifest,
+        homedir: fakeHome,
+        env: { TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot },
+      });
+      expect(verifiedRead.ok).toBe(true);
+      // Warm inspection used memo (0 opens), while readAssetFromPriorityLocalSource still opened & verified config.json (1 open)
+      expect(openSpyRead).toHaveBeenCalledTimes(1);
+    } finally {
+      openSpyRead.mockRestore();
+    }
+
+    // 5. Bounded cache retention caps both root and file memo sizes via LRU eviction
+    clearLocalModelFsMemoForTests();
+    const emptyHome = await makeTempDir('tf-bound-home-');
+    const totalRootsToInspect = MAX_ROOT_VERIFICATION_MEMO_ENTRIES + 4;
+    for (let i = 0; i < totalRootsToInspect; i += 1) {
+      const rootDir = await makeTempDir(`tf-bound-root-${i}-`);
+      await writeFixtureFilesToDir(rootDir, payloadsByPath);
+      await inspectAllLocalModelSources({
+        manifest,
+        homedir: emptyHome,
+        env: {
+          TERMFORGE_LOCAL_MODEL_DIR: rootDir,
+          TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot,
+        },
+      });
+    }
+    const afterRootCap = getLocalModelFsMemoStatsForTests();
+    expect(afterRootCap.rootEntries).toBe(MAX_ROOT_VERIFICATION_MEMO_ENTRIES);
+
+    const boundFileDir = await makeTempDir('tf-bound-files-');
+    await writeFixtureFilesToDir(boundFileDir, payloadsByPath);
+    const revisionsNeeded =
+      Math.ceil(MAX_FILE_VERIFICATION_MEMO_ENTRIES / manifest.assets.length) + 2;
+    for (let i = 0; i < revisionsNeeded; i += 1) {
+      const hexRevision = i.toString(16).padStart(40, '0');
+      await inspectAllLocalModelSources({
+        manifest: {
+          ...manifest,
+          revision: hexRevision,
+          resolveBaseUrl: `https://termforge-test.invalid/test-org/test-model/resolve/${hexRevision}`,
+        },
+        homedir: emptyHome,
+        env: {
+          TERMFORGE_LOCAL_MODEL_DIR: boundFileDir,
+          TERMFORGE_APP_MODEL_CACHE_ROOT: appCacheRoot,
+        },
+      });
+    }
+    const afterFileCap = getLocalModelFsMemoStatsForTests();
+    expect(afterFileCap.fileEntries).toBe(MAX_FILE_VERIFICATION_MEMO_ENTRIES);
   });
 });
