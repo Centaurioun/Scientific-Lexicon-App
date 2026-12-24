@@ -1,5 +1,8 @@
-import { normalizeDecisionKey } from './decision-memory';
-export { normalizeDecisionKey };
+import {
+  matchesDecisionMemorySurface,
+  normalizeDecisionKey,
+} from './decision-memory';
+export { matchesDecisionMemorySurface, normalizeDecisionKey };
 import {
   digest,
   MAX_CHANGE_OPS_PER_BATCH,
@@ -330,19 +333,7 @@ export function matchDecisionMemoryAdvisory(params: {
     }
     const effectiveLanguage =
       dec.language.kind === 'language' ? dec.language : params.languageTag;
-    const normalized = normalizeDecisionKey(trimmedSurface, effectiveLanguage);
-    const decNormalized = normalizeDecisionKey(
-      dec.normalizedKey || dec.observedSurface,
-      effectiveLanguage,
-    );
-    const decObservedNormalized = normalizeDecisionKey(
-      dec.observedSurface,
-      effectiveLanguage,
-    );
-    const surfaceMatches =
-      decNormalized === normalized ||
-      decObservedNormalized === normalized;
-    if (!surfaceMatches) continue;
+    if (!matchesDecisionMemorySurface(dec, trimmedSurface, effectiveLanguage)) continue;
     if (
       params.subjectFields &&
       params.subjectFields.length > 0 &&

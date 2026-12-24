@@ -4,7 +4,8 @@ import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 import { resolvePreferredConceptLabel } from '@/application/semantic-similarity';
 import {
-  filterScopedCurationDecisions,
+  browseScopedCurationDecisions,
+  matchScopedAdvisoryDecisions,
   normalizeDecisionKey,
 } from '@/application/decision-memory';
 
@@ -28,6 +29,7 @@ export function CurationPanel({ snapshot, disabled, onPropose }: CurationPanelPr
   const [decisionQuery, setDecisionQuery] = useState('');
   const [decisionScope, setDecisionScope] = useState('');
   const [decisionLanguage, setDecisionLanguage] = useState<'en' | 'tr'>('en');
+  const [decisionBrowseLanguage, setDecisionBrowseLanguage] = useState<'all' | 'en' | 'tr'>('all');
   const [decisionAction, setDecisionAction] = useState<'accept' | 'reject' | 'skip' | 'defer'>('defer');
   const [decisionReason, setDecisionReason] = useState('');
   const [evidenceType, setEvidenceType] = useState('user-review');
@@ -93,18 +95,36 @@ export function CurationPanel({ snapshot, disabled, onPropose }: CurationPanelPr
         : concept?.id;
   const evidenceRecords = snapshot.evidence.filter((ev) => ev.targetKind === evidenceTargetKind && ev.targetId === evidenceTargetId);
   const activeAssertions = snapshot.assertions.filter((a) => a.expressionId === expression?.id && a.status === 'active');
-  const scopedDecisions = useMemo(
+  const exactAdvisoryDecisions = useMemo(
     () =>
       decisionMemoryEnabled
-        ? filterScopedCurationDecisions({
+        ? matchScopedAdvisoryDecisions({
+            decisions: snapshot.decisions,
+            conceptId: concept?.id,
+            surface: decisionQuery,
+            domainScope: decisionScope,
+            language: decisionLanguage,
+          })
+        : [],
+    [decisionMemoryEnabled, snapshot.decisions, concept?.id, decisionQuery, decisionScope, decisionLanguage],
+  );
+  const browsedDecisions = useMemo(
+    () =>
+      decisionMemoryEnabled
+        ? browseScopedCurationDecisions({
             decisions: snapshot.decisions,
             conceptId: concept?.id,
             query: decisionQuery,
             domainScope: decisionScope,
+            language: decisionBrowseLanguage,
           })
         : [],
-    [decisionMemoryEnabled, snapshot.decisions, concept?.id, decisionQuery, decisionScope],
+    [decisionMemoryEnabled, snapshot.decisions, concept?.id, decisionQuery, decisionScope, decisionBrowseLanguage],
   );
+  const formatDecisionConceptScope = (decisionConceptId: string | null): string =>
+    decisionConceptId === null
+      ? 'Global (all concepts)'
+      : conceptLabels.get(decisionConceptId) ?? decisionConceptId;
 
   const propose = async (ops: ChangePayload['ops']) => {
     setError('');
@@ -199,19 +219,33 @@ export function CurationPanel({ snapshot, disabled, onPropose }: CurationPanelPr
       {decisionMemoryEnabled && <>
         <div className="grid-two"><label>{t('curation.observed')}<input className="input" value={decisionQuery} onChange={(e) => setDecisionQuery(e.target.value)} disabled={disabled} /></label><label>{t('curation.domainScope')}<input className="input" value={decisionScope} onChange={(e) => setDecisionScope(e.target.value)} disabled={disabled} /></label></div>
         <label>{t('curation.language')}<select className="select" value={decisionLanguage} onChange={(e) => setDecisionLanguage(e.target.value as typeof decisionLanguage)} disabled={disabled}><option value="en">{t('qa.resultLanguage.en')}</option><option value="tr">{t('qa.resultLanguage.tr')}</option></select></label>
-        {scopedDecisions.map((decision) => {
+        {exactAdvisoryDecisions.map((decision) => {
           const decisionLangLabel = decision.language.kind === 'language' ? decision.language.tag : decision.language.kind;
+          const conceptScopeLabel = formatDecisionConceptScope(decision.conceptId);
+          return (
+            <p key={`advisory-${decision.id}`} className="muted small">
+              Prior reviewed choice: {decision.action} · {decision.observedSurface} · {decisionLangLabel} · {decision.domainScope} · {conceptScopeLabel} · {decision.reason} · advisory only
+            </p>
+          );
+        })}
+        <div className="grid-two"><label>{t('curation.decision')}<select className="select" value={decisionAction} onChange={(e) => setDecisionAction(e.target.value as typeof decisionAction)} disabled={disabled}>{['accept','reject','skip','defer'].map((v) => <option key={v}>{v}</option>)}</select></label><label>{t('curation.reason')}<input className="input" value={decisionReason} onChange={(e) => setDecisionReason(e.target.value)} disabled={disabled} /></label></div>
+        <button className="btn" type="button" disabled={disabled || !decisionQuery.trim() || !decisionScope.trim() || !decisionReason.trim()} onClick={() => { const now = new Date().toISOString(); void propose([{ kind: 'recordCurationDecision', ...baseOp(), expectedRevision: null, decision: { id: crypto.randomUUID(), revision: 0, observedSurface: decisionQuery.trim(), normalizedKey: normalizeDecisionKey(decisionQuery, decisionLanguage), domainScope: decisionScope.trim(), language: { kind: 'language', tag: decisionLanguage }, conceptId: concept?.id ?? null, action: decisionAction, reason: decisionReason.trim(), policyVersion: 'curation-memory-v1', status: 'active', createdAt: now, updatedAt: now } }]); }}>{t('curation.recordDecision')}</button>
+        <div className="row-inline">
+          <strong className="small">Active decisions in scope ({browsedDecisions.length})</strong>
+          <label className="small">Browse language <select className="select" value={decisionBrowseLanguage} onChange={(e) => setDecisionBrowseLanguage(e.target.value as typeof decisionBrowseLanguage)} disabled={disabled}><option value="all">All languages</option><option value="en">{t('qa.resultLanguage.en')}</option><option value="tr">{t('qa.resultLanguage.tr')}</option></select></label>
+        </div>
+        {browsedDecisions.map((decision) => {
+          const decisionLangLabel = decision.language.kind === 'language' ? decision.language.tag : decision.language.kind;
+          const conceptScopeLabel = formatDecisionConceptScope(decision.conceptId);
           return (
             <div key={decision.id} className="row-inline">
               <span className="muted small">
-                Prior reviewed choice: {decision.action} · {decision.observedSurface} ({decisionLangLabel}, {decision.domainScope}) · {decision.reason} · advisory only
+                {decision.action} · {decision.observedSurface} · Language: {decisionLangLabel} · Domain: {decision.domainScope} · Concept: {conceptScopeLabel} · {decision.reason}
               </span>
               <button className="btn btn-sm" type="button" disabled={disabled} onClick={() => void propose([{ kind: 'setDecisionStatus', ...baseOp(), id: decision.id, expectedRevision: decision.revision, status: 'archived' }])}>Archive decision {decision.id.slice(0, 8)}</button>
             </div>
           );
         })}
-        <div className="grid-two"><label>{t('curation.decision')}<select className="select" value={decisionAction} onChange={(e) => setDecisionAction(e.target.value as typeof decisionAction)} disabled={disabled}>{['accept','reject','skip','defer'].map((v) => <option key={v}>{v}</option>)}</select></label><label>{t('curation.reason')}<input className="input" value={decisionReason} onChange={(e) => setDecisionReason(e.target.value)} disabled={disabled} /></label></div>
-        <button className="btn" type="button" disabled={disabled || !decisionQuery.trim() || !decisionScope.trim() || !decisionReason.trim()} onClick={() => { const now = new Date().toISOString(); void propose([{ kind: 'recordCurationDecision', ...baseOp(), expectedRevision: null, decision: { id: crypto.randomUUID(), revision: 0, observedSurface: decisionQuery.trim(), normalizedKey: normalizeDecisionKey(decisionQuery, decisionLanguage), domainScope: decisionScope.trim(), language: { kind: 'language', tag: decisionLanguage }, conceptId: concept?.id ?? null, action: decisionAction, reason: decisionReason.trim(), policyVersion: 'curation-memory-v1', status: 'active', createdAt: now, updatedAt: now } }]); }}>{t('curation.recordDecision')}</button>
       </>}
     </section>
   );
