@@ -126,4 +126,173 @@ test.describe('bilingual terminology library workspace (A5)', () => {
     await context.close();
     await deniedContext.close();
   });
+
+  test('counts only active assertions in userConfirmed metric and renders externalRef provenance labels across inspector and expression list views', async ({
+    page,
+  }) => {
+    await page.goto('/library');
+    await expect(page.getByTestId('user-confirmed-count')).toHaveText('0');
+
+    // Create a concept with an expression, confirm it, then revoke the assertion in CurationPanel
+    await page.getByRole('button', { name: 'New concept' }).click();
+    await page.getByLabel('Initial expression text').fill('IL-6');
+    await page.getByLabel('Language', { exact: true }).selectOption('en');
+    await page.getByLabel('Role', { exact: true }).selectOption('preferred');
+    await page.getByRole('button', { name: 'Preview change' }).click();
+    await page.getByRole('button', { name: 'Approve and save' }).click();
+    await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
+
+    await page.getByTestId('lexicon-concept-row').getByRole('button', { name: 'IL-6', exact: true }).click();
+    const inspector = page.getByTestId('focused-concept-banner');
+    await expect(inspector).toBeVisible();
+    await inspector.getByRole('button', { name: 'Confirm expression IL-6', exact: true }).click();
+    await page.getByRole('button', { name: 'Approve and save' }).click();
+    await expect(page.getByTestId('user-confirmed-count')).toHaveText('1');
+
+    // Revoke the user assertion in CurationPanel
+    await page.getByRole('button', { name: /Revoke user assertion/i }).click();
+    await page.getByRole('button', { name: 'Approve and save' }).click();
+    await expect(page.getByTestId('user-confirmed-count')).toHaveText('0');
+
+    // Verify revoked assertion remains preserved in IndexedDB
+    const storedAssertions = await page.evaluate(async () => {
+      const req = indexedDB.open('termforge-library-v1');
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const records = await new Promise<Array<{ status: string }>>((resolve, reject) => {
+        const tx = db.transaction('assertions', 'readonly');
+        const read = tx.objectStore('assertions').getAll();
+        read.onsuccess = () => resolve(read.result as Array<{ status: string }>);
+        read.onerror = () => reject(read.error);
+      });
+      db.close();
+      return records;
+    });
+    expect(storedAssertions).toHaveLength(1);
+    expect(storedAssertions[0]?.status).toBe('revoked');
+
+    // Seed staged-import and reviewed-enrichment provenance records (with source: null and externalRef populated)
+    await page.evaluate(async () => {
+      const req = indexedDB.open('termforge-library-v1');
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      const now = new Date().toISOString();
+      const conceptId = await new Promise<string>((resolve, reject) => {
+        const tx = db.transaction('concepts', 'readonly');
+        const read = tx.objectStore('concepts').getAll();
+        read.onsuccess = () => resolve((read.result as Array<{ id: string }>)[0].id);
+        read.onerror = () => reject(read.error);
+      });
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(['expressions', 'provenance'], 'readwrite');
+        tx.objectStore('expressions').put({
+          id: 'expr-staged-1',
+          conceptId,
+          revision: 0,
+          text: 'interleukin-6',
+          language: { kind: 'language', tag: 'en' },
+          role: 'alternative',
+          lifecycleStatus: 'active',
+          lexicalMetadata: {
+            classKind: 'unknown',
+            allowlistedAlternates: [],
+            blockedForms: [],
+            note: '',
+            policyRevision: 0,
+          },
+          createdAt: now,
+          updatedAt: now,
+        });
+        tx.objectStore('expressions').put({
+          id: 'expr-enriched-1',
+          conceptId,
+          revision: 0,
+          text: 'interlökin-6',
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          lifecycleStatus: 'active',
+          lexicalMetadata: {
+            classKind: 'unknown',
+            allowlistedAlternates: [],
+            blockedForms: [],
+            note: '',
+            policyRevision: 0,
+          },
+          createdAt: now,
+          updatedAt: now,
+        });
+        tx.objectStore('provenance').put({
+          id: 'prov-staged-1',
+          expressionId: 'expr-staged-1',
+          kind: 'staged-import',
+          createdAt: now,
+          source: null,
+          externalRef: {
+            origin: 'staged-import',
+            importFormat: 'csv',
+            fileDigest: 'a'.repeat(64),
+            mappingDigest: 'b'.repeat(64),
+            rowIndex: 3,
+            sourceLabel: 'synthetic-import.csv',
+          },
+        });
+        tx.objectStore('provenance').put({
+          id: 'prov-enriched-1',
+          expressionId: 'expr-enriched-1',
+          kind: 'reviewed-enrichment',
+          createdAt: now,
+          source: null,
+          externalRef: {
+            origin: 'reviewed-enrichment',
+            packetId: 'pkt-abcd1234-9999',
+            taskId: 'tsk-efgh5678-0000',
+            slotId: 'slot-1',
+            responseDigest: 'c'.repeat(64),
+            suggestionId: 'sug-1',
+            sourceLabel: 'Enrichment batch A',
+          },
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    });
+
+    await page.reload();
+    await expect(page.getByTestId('user-confirmed-count')).toHaveText('0');
+
+    // 1. FocusedConceptInspectionBanner renders externalRef labels and retains No retained source for null/null
+    await page.getByTestId('lexicon-concept-row').getByRole('button', { name: 'IL-6', exact: true }).click();
+    await expect(inspector).toContainText('synthetic-import.csv (CSV, row 4)');
+    await expect(inspector).toContainText('Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
+    await expect(inspector).toContainText('No retained source');
+
+    // 2. ExpressionList concept-grouped view (Detailed view -> Concepts tab)
+    await page.getByTestId('lexicon-detailed-view').click();
+    const stagedGroupedRow = page.getByTestId('expression-row').filter({ hasText: 'interleukin-6' });
+    const enrichedGroupedRow = page.getByTestId('expression-row').filter({ hasText: 'interlökin-6' });
+    const manualGroupedRow = page.getByTestId('expression-row').filter({ hasText: 'IL-6' });
+
+    await expect(stagedGroupedRow).toContainText('synthetic-import.csv (CSV, row 4)');
+    await expect(stagedGroupedRow).not.toContainText(/no retained source/i);
+    await expect(enrichedGroupedRow).toContainText('Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
+    await expect(enrichedGroupedRow).not.toContainText(/no retained source/i);
+    await expect(manualGroupedRow).toContainText('No retained source');
+
+    // 3. ExpressionList flat expressions view (Expressions tab)
+    await page.getByRole('tab', { name: 'Expressions', exact: true }).click();
+    const stagedFlatRow = page.getByTestId('expression-row').filter({ hasText: 'interleukin-6' });
+    const enrichedFlatRow = page.getByTestId('expression-row').filter({ hasText: 'interlökin-6' });
+    const manualFlatRow = page.getByTestId('expression-row').filter({ hasText: 'IL-6' });
+
+    await expect(stagedFlatRow).toContainText('synthetic-import.csv (CSV, row 4)');
+    await expect(stagedFlatRow).not.toContainText(/no retained source/i);
+    await expect(enrichedFlatRow).toContainText('Enrichment batch A (packet pkt-abcd, task tsk-efgh)');
+    await expect(enrichedFlatRow).not.toContainText(/no retained source/i);
+    await expect(manualFlatRow).toContainText('No retained source');
+  });
 });

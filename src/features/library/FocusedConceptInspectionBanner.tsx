@@ -11,6 +11,7 @@ import {
   type ConceptRelation,
   type Expression,
 } from '@/domain/schema';
+import { formatExternalProvenanceRef } from './provenance-display';
 
 export interface SelectedConceptDetails {
   readonly concept: Concept;
@@ -109,7 +110,9 @@ export function FocusedConceptInspectionBanner({
         {sources.length === 0 ? <p className="small muted">{t('lexicon.b03.noRecordedExpressionProvenance')}</p> : sources.map(prov => (
           <p key={prov.id} className="small">{t(`provenance.${prov.kind}`)}{prov.source
             ? ' · ' + t('lexicon.retainedSource') + ' ' + (docsById.get(prov.source.documentId)?.title ?? prov.source.documentId.slice(0, 8)) + ' [' + prov.source.start + ', ' + prov.source.end + ')'
-            : ' · ' + t('lexicon.noRetainedSource')}</p>
+            : prov.externalRef
+              ? ' · ' + formatExternalProvenanceRef(prov.externalRef)
+              : ' · ' + t('lexicon.noRetainedSource')}</p>
         ))}
         <p className="small muted">{details.relations.length} {t('lexicon.relationCountBody')}</p>
         <details><summary className="small">{t('lexicon.b03.recordDetails')}</summary><p className="small mono">{details.concept.id} · {t('lexicon.b03.revision')} {details.concept.revision}</p><p className="small muted">{t('lexicon.created')} {details.concept.createdAt} · {t('lexicon.updated')} {details.concept.updatedAt}</p></details>

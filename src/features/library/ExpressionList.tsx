@@ -9,6 +9,7 @@ import {
   type Expression,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import { formatExternalProvenanceRef } from './provenance-display';
 
 interface ExpressionListProps {
   viewMode: 'concepts' | 'expressions';
@@ -123,7 +124,9 @@ export function ExpressionList({
                             {prov.kind}
                             {prov.source
                               ? ` · retained "${doc?.title ?? prov.source.documentId.slice(0, 8)}" [${prov.source.start}, ${prov.source.end})`
-                              : ' · no retained source'}
+                              : prov.externalRef
+                                ? ` · ${formatExternalProvenanceRef(prov.externalRef)}`
+                                : ` · ${t('lexicon.noRetainedSource')}`}
                           </div>
                         );
                       })}
@@ -321,7 +324,9 @@ export function ExpressionList({
                                   {prov.kind}
                                   {prov.source
                                     ? ` · "${doc?.title ?? prov.source.documentId.slice(0, 8)}" [${prov.source.start}, ${prov.source.end})`
-                                    : ' · no retained source'}
+                                    : prov.externalRef
+                                      ? ` · ${formatExternalProvenanceRef(prov.externalRef)}`
+                                      : ` · ${t('lexicon.noRetainedSource')}`}
                                 </div>
                               );
                             })}
