@@ -1,7 +1,9 @@
-// Browser-only React Profiler harness verifying GlobalSearchProvider context split,
-// closed-search gating, unsaved-guard stability, and zero unrelated workspace re-renders.
-import React, { Profiler, useEffect, useState } from 'react';
+// Browser-only React Profiler & behavioral qualification harness verifying
+// GlobalSearchProvider context split, StrictMode/concurrent ref safety,
+// closed-search gating & Settings readiness, unsaved guards, rapid open/close, and focus intent.
+import React, { Profiler, StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { usePathname, useRouter } from 'next/navigation';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import {
   GlobalSearchProvider,
@@ -13,6 +15,7 @@ import {
 } from '@/features/global-search/GlobalSearchProvider';
 import type {
   AllowedWorkspaceRoute,
+  GlobalNavigationIntent,
   GlobalSearchInventorySources,
 } from '@/features/global-search/global-search-types';
 import { LocalModelProvider } from '@/features/local-model/LocalModelProvider';
@@ -71,14 +74,29 @@ export interface ProfilerHarnessApi {
     readonly actionsIdentityChanges: number;
     readonly executeSearchCallCount: number;
     readonly settingsReadinessReason: string;
+    readonly closedLexiconAvailability: string;
+    readonly pathname: string;
+    readonly isOpen: boolean;
+    readonly consumedWritingModes: readonly string[];
+    readonly secondConsumeReturnedNull: boolean;
   };
   readonly resetAfterMount: () => void;
   readonly emitDownloadChunks: (count: number) => void;
   readonly runSemanticIndexingBatch: () => Promise<void>;
   readonly unmountWorkspaces: () => void;
-  readonly openSearch: () => void;
-  readonly closeSearch: () => void;
+  readonly openSearch: (invokerTestId?: string) => void;
+  readonly closeSearch: (restoreFocus?: boolean) => void;
   readonly setQuery: (q: string) => void;
+  readonly setRoute: (route: AllowedWorkspaceRoute) => void;
+  readonly setLibraryDirty: (dirty: boolean) => void;
+  readonly navigateFromShell: (
+    intent: GlobalNavigationIntent,
+    invokerTestId: string,
+  ) => boolean;
+  readonly rapidOpenAndNavigateSameTick: (invokerTestId: string) => {
+    readonly blockedWhileOpening: boolean;
+  };
+  readonly rapidOpenCloseOpenCycle: (invokerTestId: string) => void;
 }
 
 declare global {
@@ -95,8 +113,13 @@ export async function mount(): Promise<ProfilerHarnessApi> {
   const renderCounts: Record<string, number> = {};
   const guardRegistrations: Record<string, number> = {};
   const guardCleanups: Record<string, number> = {};
+  const consumedWritingModes: string[] = [];
+  let secondConsumeReturnedNull = true;
   let actionsIdentityChanges = 0;
   let lastActionsRef: unknown = null;
+  let libraryDirty = false;
+  let currentPathname = '/settings';
+  let routerRef: ReturnType<typeof useRouter> | null = null;
 
   const recordRender = (id: string) => {
     renderCounts[id] = (renderCounts[id] ?? 0) + 1;
@@ -127,8 +150,8 @@ export async function mount(): Promise<ProfilerHarnessApi> {
       const unregister = registerUnsavedGuard({
         id: `probe-${name}`,
         route,
-        hasUnsavedChanges: () => false,
-        summary: () => `${name} unsaved`,
+        hasUnsavedChanges: () => (name === 'LibraryWorkspace' ? libraryDirty : false),
+        summary: () => `${name} has unsaved edits.`,
       });
       return () => {
         guardCleanups[name] = (guardCleanups[name] ?? 0) + 1;
@@ -139,8 +162,24 @@ export async function mount(): Promise<ProfilerHarnessApi> {
     const pendingToken = pendingFocusIntent?.token ?? null;
     useEffect(() => {
       if (!consumeFocusIntent || pendingToken === null) return;
+      if (name === 'WritingQaWorkspace') {
+        const consumed = consumeFocusIntent(
+          (intent): intent is Extract<GlobalNavigationIntent, { kind: 'workspace-route' }> =>
+            intent.kind === 'workspace-route' &&
+            intent.route === '/writing-qa' &&
+            intent.writingMode !== undefined,
+        );
+        if (consumed?.writingMode) {
+          consumedWritingModes.push(consumed.writingMode);
+          const second = consumeFocusIntent(() => true);
+          if (second !== null) {
+            secondConsumeReturnedNull = false;
+          }
+        }
+        return;
+      }
       consumeFocusIntent(() => false);
-    }, [consumeFocusIntent, pendingToken]);
+    }, [consumeFocusIntent, name, pendingToken]);
 
     return React.createElement('div', { 'data-testid': `probe-${name}` }, name);
   }
@@ -167,8 +206,19 @@ export async function mount(): Promise<ProfilerHarnessApi> {
   function SearchControllerBridge() {
     const ctx = useGlobalSearch();
     latestSearchControls = ctx;
+    currentPathname = usePathname();
+    routerRef = useRouter();
     const isOpen = useGlobalSearchOpen();
-    return React.createElement('div', { 'data-testid': 'search-open-flag' }, String(isOpen));
+    return React.createElement(
+      'div',
+      null,
+      React.createElement('div', { 'data-testid': 'search-open-flag' }, String(isOpen)),
+      React.createElement(
+        'button',
+        { type: 'button', 'data-testid': 'harness-invoker-btn' },
+        'Search trigger',
+      ),
+    );
   }
 
   const snapshot = makeSnapshot(20);
@@ -315,23 +365,28 @@ export async function mount(): Promise<ProfilerHarnessApi> {
   const rootEl = document.getElementById('fixture-root')!;
   const root = createRoot(rootEl);
   root.render(
-    <UiLocaleProvider>
-      <LocalModelProvider controller={installer} inferenceController={inference}>
-        <DocumentContextProvider>
-          <SemanticIndexProvider coordinator={coordinator}>
-            <GlobalSearchProvider initialOpen={false} sourcesOverride={sourcesOverride}>
-              <WorkspaceTree />
-              <SearchControllerBridge />
-              <SettingsInformationPanel section="search-preferences" />
-            </GlobalSearchProvider>
-          </SemanticIndexProvider>
-        </DocumentContextProvider>
-      </LocalModelProvider>
-    </UiLocaleProvider>,
+    <StrictMode>
+      <UiLocaleProvider>
+        <LocalModelProvider controller={installer} inferenceController={inference}>
+          <DocumentContextProvider>
+            <SemanticIndexProvider coordinator={coordinator}>
+              <GlobalSearchProvider initialOpen={false} sourcesOverride={sourcesOverride}>
+                <WorkspaceTree />
+                <SearchControllerBridge />
+                <SettingsInformationPanel section="search-preferences" />
+              </GlobalSearchProvider>
+            </SemanticIndexProvider>
+          </DocumentContextProvider>
+        </LocalModelProvider>
+      </UiLocaleProvider>
+    </StrictMode>,
   );
 
-  // Wait for initial mount & effects
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  // Wait for initial mount & StrictMode double-effect commit
+  await new Promise((resolve) => setTimeout(resolve, 60));
+
+  const getInvoker = (testId?: string): HTMLElement | null =>
+    testId ? (document.querySelector(`[data-testid="${testId}"]`) as HTMLElement | null) : null;
 
   return {
     getMetrics: () => ({
@@ -344,6 +399,11 @@ export async function mount(): Promise<ProfilerHarnessApi> {
         document
           .querySelector('[data-testid="settings-search-readiness"]')
           ?.getAttribute('data-readiness') ?? '',
+      closedLexiconAvailability: latestSearchControls?.response.availability.lexicon ?? '',
+      pathname: currentPathname,
+      isOpen: latestSearchControls?.isOpen ?? false,
+      consumedWritingModes: [...consumedWritingModes],
+      secondConsumeReturnedNull,
     }),
     resetAfterMount: () => {
       for (const key of Object.keys(renderCounts)) {
@@ -378,14 +438,46 @@ export async function mount(): Promise<ProfilerHarnessApi> {
     unmountWorkspaces: () => {
       setShowWorkspaces(false);
     },
-    openSearch: () => {
-      latestSearchControls?.openSearch();
+    openSearch: (invokerTestId?: string) => {
+      latestSearchControls?.openSearch(getInvoker(invokerTestId));
     },
-    closeSearch: () => {
-      latestSearchControls?.closeSearch({ restoreFocus: false });
+    closeSearch: (restoreFocus = false) => {
+      latestSearchControls?.closeSearch({ restoreFocus });
     },
     setQuery: (q: string) => {
       latestSearchControls?.setQuery(q);
+    },
+    setRoute: (route: AllowedWorkspaceRoute) => {
+      routerRef?.push(route);
+    },
+    setLibraryDirty: (dirty: boolean) => {
+      libraryDirty = dirty;
+    },
+    navigateFromShell: (intent: GlobalNavigationIntent, invokerTestId: string) => {
+      const invoker = getInvoker(invokerTestId);
+      if (!invoker || !latestSearchControls) return false;
+      return latestSearchControls.navigateFromShell(intent, invoker);
+    },
+    rapidOpenAndNavigateSameTick: (invokerTestId: string) => {
+      const invoker = getInvoker(invokerTestId);
+      if (!invoker || !latestSearchControls) {
+        return { blockedWhileOpening: false };
+      }
+      // Double open + immediate navigation in the same tick before React commits.
+      latestSearchControls.openSearch(invoker);
+      latestSearchControls.openSearch(invoker);
+      const navResult = latestSearchControls.navigateFromShell(
+        { kind: 'workspace-route', route: '/library', label: 'Library' },
+        invoker,
+      );
+      return { blockedWhileOpening: navResult === false };
+    },
+    rapidOpenCloseOpenCycle: (invokerTestId: string) => {
+      const invoker = getInvoker(invokerTestId);
+      if (!invoker || !latestSearchControls) return;
+      latestSearchControls.openSearch(invoker);
+      latestSearchControls.closeSearch({ restoreFocus: false });
+      latestSearchControls.openSearch(invoker);
     },
   };
 }

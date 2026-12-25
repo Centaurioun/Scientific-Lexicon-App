@@ -5,6 +5,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -30,6 +31,7 @@ import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticInde
 import {
   DEFAULT_GLOBAL_SEARCH_PAGE_SIZE,
   executeGlobalSearch,
+  resolveCollectionAvailability,
   sanitizeGlobalSearchQuery,
   validateNavigationIntentTarget,
 } from './global-search-engine';
@@ -155,6 +157,8 @@ function isOtherModalOpen(): boolean {
 }
 
 const SEMANTIC_QUERY_DEBOUNCE_MS = 220;
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 export function GlobalSearchProvider({
   children,
@@ -225,19 +229,12 @@ export function GlobalSearchProvider({
     new Map(),
   );
   const isOpenRef = useRef(isOpen);
-  isOpenRef.current = isOpen;
   const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
   const routerRef = useRef(router);
-  routerRef.current = router;
   const sourcesOverrideRef = useRef(sourcesOverride);
-  sourcesOverrideRef.current = sourcesOverride;
   const loadingSourcesRef = useRef(loadingSources);
-  loadingSourcesRef.current = loadingSources;
   const librarySnapshotRef = useRef(librarySnapshot);
-  librarySnapshotRef.current = librarySnapshot;
   const libraryErrorRef = useRef(libraryError);
-  libraryErrorRef.current = libraryError;
 
   // Keep latest live canonical reads accessible for immediate revalidation
   const refreshCanonicalSources = useCallback(async (): Promise<{
@@ -308,7 +305,6 @@ export function GlobalSearchProvider({
   }, [sourcesOverride]);
 
   const refreshCanonicalSourcesRef = useRef(refreshCanonicalSources);
-  refreshCanonicalSourcesRef.current = refreshCanonicalSources;
 
   // Keep authoritative Lexicon freshness available even while the search dialog is closed
   // (Settings shares this readiness). Reads only; no model action or source persistence.
@@ -342,37 +338,35 @@ export function GlobalSearchProvider({
     discoverSession.epoch,
   );
   const currentDiscoverEpochRef = useRef(currentDiscoverEpoch);
-  currentDiscoverEpochRef.current = currentDiscoverEpoch;
   const currentRunId = discoverSession.runId ?? sharedSource?.runId ?? null;
   const currentSourceDocId = sharedSource?.documentId ?? null;
   const currentTargetDocId = sharedTarget?.documentId ?? null;
 
   useEffect(() => {
-    setPendingFocusIntent((prev) => {
-      if (!prev) {
-        pendingFocusIntentRef.current = null;
-        return null;
+    const prev = pendingFocusIntentRef.current;
+    if (!prev) return;
+    let shouldClear = false;
+    if (prev.intent.kind === 'discover-group') {
+      if (
+        prev.intent.expectedRunId !== currentRunId ||
+        (prev.intent.expectedDocumentId &&
+          prev.intent.expectedDocumentId !== currentSourceDocId)
+      ) {
+        shouldClear = true;
       }
-      if (prev.intent.kind === 'discover-group') {
-        if (
-          prev.intent.expectedRunId !== currentRunId ||
-          (prev.intent.expectedDocumentId &&
-            prev.intent.expectedDocumentId !== currentSourceDocId)
-        ) {
-          pendingFocusIntentRef.current = null;
-          return null;
-        }
-      } else if (prev.intent.kind === 'session-document') {
-        const expectedDoc =
-          prev.intent.role === 'source' ? currentSourceDocId : currentTargetDocId;
-        if (prev.intent.documentId !== expectedDoc) {
-          pendingFocusIntentRef.current = null;
-          return null;
-        }
+    } else if (prev.intent.kind === 'session-document') {
+      const expectedDoc =
+        prev.intent.role === 'source' ? currentSourceDocId : currentTargetDocId;
+      if (prev.intent.documentId !== expectedDoc) {
+        shouldClear = true;
       }
-      pendingFocusIntentRef.current = prev;
-      return prev;
-    });
+    }
+    if (shouldClear) {
+      pendingFocusIntentRef.current = null;
+      setPendingFocusIntent((current) =>
+        current?.token === prev.token ? null : current,
+      );
+    }
   }, [currentDiscoverEpoch, currentRunId, currentSourceDocId, currentTargetDocId]);
 
   const cancelInFlightSemanticQuery = useCallback(() => {
@@ -388,6 +382,7 @@ export function GlobalSearchProvider({
     (options?: { readonly restoreFocus?: boolean }) => {
       const shouldRestore = options?.restoreFocus ?? true;
       cancelInFlightSemanticQuery();
+      isOpenRef.current = false;
       setIsOpen(false);
       setQueryState('');
       setCategoryState('all');
@@ -436,6 +431,7 @@ export function GlobalSearchProvider({
         invokerRef.current = document.activeElement;
       }
       openTokenRef.current += 1;
+      isOpenRef.current = true;
       setUnavailableNotice(null);
       setPendingUnsavedConfirmation(null);
       setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
@@ -581,7 +577,32 @@ export function GlobalSearchProvider({
   ]);
 
   const liveSourcesRef = useRef<GlobalSearchInventorySources>(liveSources);
-  liveSourcesRef.current = liveSources;
+
+  // Sync callback-consumed refs post-commit only (never during render) so
+  // concurrent/abandoned renders cannot expose uncommitted state to callbacks.
+  useIsomorphicLayoutEffect(() => {
+    isOpenRef.current = isOpen;
+    pathnameRef.current = pathname;
+    routerRef.current = router;
+    sourcesOverrideRef.current = sourcesOverride;
+    loadingSourcesRef.current = loadingSources;
+    librarySnapshotRef.current = librarySnapshot;
+    libraryErrorRef.current = libraryError;
+    refreshCanonicalSourcesRef.current = refreshCanonicalSources;
+    currentDiscoverEpochRef.current = currentDiscoverEpoch;
+    liveSourcesRef.current = liveSources;
+  }, [
+    currentDiscoverEpoch,
+    isOpen,
+    libraryError,
+    librarySnapshot,
+    liveSources,
+    loadingSources,
+    pathname,
+    refreshCanonicalSources,
+    router,
+    sourcesOverride,
+  ]);
 
   const activeQueryEmbedding = useMemo(() => {
     if (!semanticAvailable || !semanticOptIn || !compatibleDocumentScope || !ephemeralQueryVector ||
@@ -591,8 +612,16 @@ export function GlobalSearchProvider({
     return ephemeralQueryVector.record;
   }, [compatibleDocumentScope,currentIndexVersion,currentSourceGeneration,ephemeralQueryVector,semanticAvailable,semanticOptIn,trimmedQuery]);
 
+  const closedResponse = useMemo<GlobalSearchResponse>(
+    () => ({
+      ...CLOSED_GLOBAL_SEARCH_RESPONSE,
+      availability: resolveCollectionAvailability(liveSources),
+    }),
+    [liveSources],
+  );
+
   const response = useMemo<GlobalSearchResponse>(() => {
-    if (!isOpen) return CLOSED_GLOBAL_SEARCH_RESPONSE;
+    if (!isOpen) return closedResponse;
     return executeGlobalSearch({
       query,
       sources: liveSources,
@@ -609,6 +638,7 @@ export function GlobalSearchProvider({
   }, [
     activeQueryEmbedding,
     category,
+    closedResponse,
     compatibleDocumentScope,
     includeArchived,
     isOpen,
