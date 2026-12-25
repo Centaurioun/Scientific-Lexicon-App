@@ -165,4 +165,66 @@ test.describe('WP06 Scientific Writing QA — End-to-End Session & Privacy Verif
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
   });
+
+  test('renders contiguous 1-based ordinal labels and prevents ID collisions after deleting a non-final bilingual pair', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(String(err));
+    });
+
+    await page.goto('/writing-qa');
+    await page.getByTestId('qa-mode-bilingual').click();
+
+    const addPairBtn = page.getByRole('button', { name: '+ Add Segment Pair' });
+    await addPairBtn.click();
+    await addPairBtn.click();
+
+    const cards = page.getByTestId('qa-pair-card');
+    await expect(cards).toHaveCount(2);
+    await expect(page.getByTestId('qa-pair-badge')).toHaveText(['Pair 1', 'Pair 2']);
+    await expect(page.getByLabel('Section for Pair 1')).toBeVisible();
+    await expect(page.getByLabel('Section for Pair 2')).toBeVisible();
+
+    // Populate the second pair so we can verify it stays isolated after deleting Pair 1
+    const secondCard = cards.nth(1);
+    await secondCard.locator('textarea').nth(0).fill('Second pair source text');
+    await secondCard.locator('textarea').nth(1).fill('Ikinci cift hedef metin');
+
+    // Delete the first pair and add a new pair
+    await cards.nth(0).getByRole('button', { name: 'Remove' }).click();
+    await expect(cards).toHaveCount(1);
+    await expect(page.getByTestId('qa-pair-badge')).toHaveText(['Pair 1']);
+
+    await addPairBtn.click();
+    await expect(cards).toHaveCount(2);
+    await expect(page.getByTestId('qa-pair-badge')).toHaveText(['Pair 1', 'Pair 2']);
+    await expect(page.getByLabel('Section for Pair 1')).toBeVisible();
+    await expect(page.getByLabel('Section for Pair 2')).toBeVisible();
+
+    // Confirm distinct DOM IDs on the two pairs' source textareas
+    const srcId1 = await cards.nth(0).locator('textarea').nth(0).getAttribute('id');
+    const srcId2 = await cards.nth(1).locator('textarea').nth(0).getAttribute('id');
+    expect(srcId1).toBeTruthy();
+    expect(srcId2).toBeTruthy();
+    expect(srcId1).not.toBe(srcId2);
+
+    // Edit the newly added Pair 2 and verify Pair 1 is unaffected
+    await cards.nth(1).locator('textarea').nth(0).fill('Third pair source text');
+    await cards.nth(1).locator('textarea').nth(1).fill('Ucuncu cift hedef metin');
+    await expect(cards.nth(0).locator('textarea').nth(0)).toHaveValue('Second pair source text');
+    await expect(cards.nth(0).locator('textarea').nth(1)).toHaveValue('Ikinci cift hedef metin');
+
+    // Audit must succeed without Duplicate paired segment id errors
+    await page.getByTestId('run-qa-btn').click();
+    await expect(page.getByTestId('qa-results-section')).toBeVisible();
+
+    expect(consoleErrors).toEqual([]);
+    expect(pageErrors).toEqual([]);
+  });
 });
