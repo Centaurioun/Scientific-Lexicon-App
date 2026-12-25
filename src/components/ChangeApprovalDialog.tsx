@@ -5,12 +5,38 @@ import { presentAiPartialCoverageWarning } from '@/features/extraction/ai-scope-
 
 import { useEffect, useRef, useState } from 'react';
 import type { ProposedChange } from '@/domain/changes';
+import { makeBackgroundInert } from '@/components/modal-inert';
 
 export interface BatchApprovalProgressSummary {
   readonly currentBatch: number;
   readonly totalBatches: number;
   readonly committedBatches: number;
   readonly remainingBatches: number;
+}
+
+export interface ApprovalDialogFocusTargets {
+  readonly approveButton: HTMLButtonElement | null;
+  readonly partialCoverageCheckbox: HTMLInputElement | null;
+  readonly cancelButton: HTMLButtonElement | null;
+  readonly dialogContainer: HTMLElement | null;
+}
+
+export function resolveInitialApprovalDialogFocusTarget(
+  targets: ApprovalDialogFocusTargets,
+): HTMLElement | null {
+  // Prefer the least destructive enabled action (Cancel) for hard-to-reverse
+  // canonical lexicon changes, then partial-coverage consent, then Approve,
+  // and finally the dialog container itself when all controls are disabled.
+  if (targets.cancelButton && !targets.cancelButton.disabled) {
+    return targets.cancelButton;
+  }
+  if (targets.partialCoverageCheckbox && !targets.partialCoverageCheckbox.disabled) {
+    return targets.partialCoverageCheckbox;
+  }
+  if (targets.approveButton && !targets.approveButton.disabled) {
+    return targets.approveButton;
+  }
+  return targets.dialogContainer;
 }
 
 interface ChangeApprovalDialogProps {
@@ -31,31 +57,50 @@ export function ChangeApprovalDialog({
   batchProgress = null,
 }: ChangeApprovalDialogProps) {
   const {t,locale}=useUiLocale();
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const approveButtonRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
+  const partialCoverageCheckboxRef = useRef<HTMLInputElement | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const [partialCoverageConfirmed, setPartialCoverageConfirmed] = useState(false);
+  const isOpen = Boolean(proposal);
 
   useEffect(() => {
     setPartialCoverageConfirmed(false);
   }, [proposal?.payload.batchId, partialCoverageWarning]);
 
   useEffect(() => {
-    if (proposal && !wasOpenRef.current) {
-      wasOpenRef.current = true;
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      approveButtonRef.current?.focus();
-    } else if (!proposal && wasOpenRef.current) {
-      wasOpenRef.current = false;
-      const target = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (target && target.isConnected) {
-        target.focus();
+    if (!isOpen) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const releaseInert = makeBackgroundInert(backdropRef.current);
+    resolveInitialApprovalDialogFocusTarget({
+      approveButton: approveButtonRef.current,
+      partialCoverageCheckbox: partialCoverageCheckboxRef.current,
+      cancelButton: cancelButtonRef.current,
+      dialogContainer: dialogRef.current,
+    })?.focus();
+    return () => {
+      releaseInert();
+      if (
+        previousFocus &&
+        previousFocus !== document.body &&
+        previousFocus.isConnected &&
+        !previousFocus.closest('[inert]')
+      ) {
+        previousFocus.focus();
+        return;
       }
-    }
-  }, [proposal]);
+      const fallbackMain =
+        document.getElementById('main-workspace') ?? document.querySelector('main');
+      if (fallbackMain instanceof HTMLElement && !fallbackMain.closest('[inert]')) {
+        if (!fallbackMain.hasAttribute('tabindex')) {
+          fallbackMain.setAttribute('tabindex', '-1');
+        }
+        fallbackMain.focus();
+      }
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!proposal) return;
@@ -98,13 +143,14 @@ export function ChangeApprovalDialog({
   const requiresPartialConfirm = Boolean(partialCoverageWarning);
 
   return (
-    <div className="modal-backdrop">
+    <div ref={backdropRef} className="modal-backdrop">
       <div
         ref={dialogRef}
         className="modal-panel stack-md"
         role="dialog"
         aria-modal="true"
         aria-labelledby="approval-dialog-title"
+        tabIndex={-1}
       >
         <div>
           <p className="status-label">{t('approval.label')}</p>
@@ -157,9 +203,11 @@ export function ChangeApprovalDialog({
             </div>
             <label className="checkbox-row small">
               <input
+                ref={partialCoverageCheckboxRef}
                 type="checkbox"
                 data-testid="partial-coverage-confirm-checkbox"
                 checked={partialCoverageConfirmed}
+                disabled={busy}
                 onChange={(e) => setPartialCoverageConfirmed(e.target.checked)}
               />
               <span>
@@ -214,7 +262,13 @@ export function ChangeApprovalDialog({
           >
             {busy?t('approval.saving'):t('approval.approve')}
           </button>
-          <button type="button" className="btn" onClick={onCancel} disabled={busy}>
+          <button
+            ref={cancelButtonRef}
+            type="button"
+            className="btn"
+            onClick={onCancel}
+            disabled={busy}
+          >
             {t('approval.cancel')}
           </button>
         </div>

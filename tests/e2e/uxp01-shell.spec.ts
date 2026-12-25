@@ -45,25 +45,65 @@ test.describe('UXP-01 unified application shell', () => {
     }
   });
 
-  test('narrow menu exposes the same destinations, closes on Escape and retains direct Settings and Search', async ({ page }) => {
+  test('narrow menu exposes modal dialog semantics, traps focus, closes on Escape and retains direct Settings and Search', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/');
     const toggle = page.getByTestId('workspace-menu-toggle');
     const nav = page.getByRole('navigation', { name: 'Workspace navigation' });
+    const drawerDialog = page.getByRole('dialog', { name: 'Workspace navigation' });
     const settings = page.getByTestId('settings-nav-trigger');
     await expect(toggle).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawerDialog).toHaveCount(0);
     await expect(settings).toBeVisible();
     await expect(page.getByTestId('global-search-trigger')).toBeVisible();
     await expect(nav.getByRole('link', { name: 'Discover', exact: true })).toBeHidden();
+
     await toggle.click();
     await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(drawerDialog).toBeVisible();
+    await expect(drawerDialog).toHaveAttribute('aria-modal', 'true');
+    await expect(page.locator('main')).toHaveAttribute('inert', '');
+    await expect(toggle).not.toHaveAttribute('inert', '');
+    await expect(nav).toBeVisible();
     for (const [, label] of destinations) {
       await expect(nav.getByRole('link', { name: label, exact: true })).toBeVisible();
     }
+
+    // Initial focus moves to the first visible navigation link and Tab wraps inside the open drawer.
+    const firstLink = nav.getByRole('link', { name: 'Home', exact: true });
+    const lastLink = nav.getByRole('link', { name: 'Settings', exact: true });
+    await expect(firstLink).toBeFocused();
+    await page.keyboard.press('Shift+Tab');
+    await expect(lastLink).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(firstLink).toBeFocused();
+
     await page.keyboard.press('Escape');
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(drawerDialog).toHaveCount(0);
+    await expect(page.locator('main')).not.toHaveAttribute('inert', '');
     await expect(toggle).toBeFocused();
+
+    // Clicking the Close toggle while open also closes the drawer, releases inert, and restores focus.
+    await toggle.click();
+    await expect(drawerDialog).toBeVisible();
+    await expect(page.locator('main')).toHaveAttribute('inert', '');
+    await toggle.click();
+    await expect(drawerDialog).toHaveCount(0);
+    await expect(page.locator('main')).not.toHaveAttribute('inert', '');
+    await expect(toggle).toBeFocused();
+
+    // Expanding to desktop while the drawer is open clears modal state and releases inert.
+    await toggle.click();
+    await expect(drawerDialog).toBeVisible();
+    await expect(page.locator('main')).toHaveAttribute('inert', '');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(drawerDialog).toHaveCount(0);
+    await expect(page.locator('main')).not.toHaveAttribute('inert', '');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await page.setViewportSize({ width: 390, height: 844 });
+
     await toggle.click();
     await nav.getByRole('link', { name: 'Phrasebank', exact: true }).click();
     await expect.poll(() => new URL(page.url()).pathname).toBe('/phrasebank');
@@ -75,6 +115,55 @@ test.describe('UXP-01 unified application shell', () => {
     expect(main!.x + main!.width).toBeLessThanOrEqual(391);
     expect(await page.evaluate(() => document.documentElement.scrollWidth >
       document.documentElement.clientWidth)).toBe(false);
+  });
+
+  test('global scroll-padding offsets prevent sticky header and action bar from obscuring focused controls', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/library');
+
+    const desktopPadding = await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return {
+        top: parseFloat(style.scrollPaddingTop),
+        bottom: parseFloat(style.scrollPaddingBottom),
+        overflowX: style.overflowX,
+      };
+    });
+    expect(desktopPadding.top).toBeGreaterThanOrEqual(64);
+    expect(desktopPadding.bottom).toBeGreaterThanOrEqual(76);
+    expect(desktopPadding.overflowX).toBe('clip');
+
+    // Verify sticky header remains pinned during vertical scroll (not broken by overflow-x: hidden).
+    await page.evaluate(() => {
+      const spacer = document.createElement('div');
+      spacer.id = 'sticky-test-spacer';
+      spacer.style.height = '1600px';
+      document.querySelector('main')?.appendChild(spacer);
+      window.scrollTo(0, 600);
+    });
+    const scrolledHeaderTop = await page.evaluate(() => {
+      const header = document.querySelector('.app-header');
+      return header ? header.getBoundingClientRect().top : -999;
+    });
+    expect(scrolledHeaderTop).toBeGreaterThanOrEqual(-1);
+    expect(scrolledHeaderTop).toBeLessThanOrEqual(2);
+    await page.evaluate(() => {
+      document.getElementById('sticky-test-spacer')?.remove();
+      window.scrollTo(0, 0);
+    });
+
+    // Narrow viewports use a non-sticky top header (1rem top offset) while keeping sticky bottom bar clearance.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const narrowPadding = await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return {
+        top: parseFloat(style.scrollPaddingTop),
+        bottom: parseFloat(style.scrollPaddingBottom),
+      };
+    });
+    expect(narrowPadding.top).toBeGreaterThanOrEqual(12);
+    expect(narrowPadding.top).toBeLessThanOrEqual(24);
+    expect(narrowPadding.bottom).toBeGreaterThanOrEqual(76);
   });
 
   test('direct navigation and brand entry respect the existing unsaved Lexicon guard', async ({ page }) => {
