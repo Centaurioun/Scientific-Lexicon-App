@@ -3,10 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   createEmptySnapshot,
-  toBcp47Lang,
   type LanguageTag,
   type LanguageUse,
 } from '@/domain/schema';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import type { QaLanguage } from '@/domain/writing-qa';
 import type { PhraseSearchEntry } from '@/application/phrasebank-discovery';
 import type {
@@ -405,5 +405,206 @@ describe('inline BCP-47 lang attribute rendering', () => {
       }),
     );
     expect(combinedTr).not.toContain('lang="tr"');
+  });
+
+  it('preserves mixed, unknown, multi-language, and regional English semantics in mixed-mode TurkishResultsSection', () => {
+    const mixedItems = [
+      {
+        spanKey: '0:15',
+        surface: 'immune response',
+        start: 0,
+        end: 15,
+        primaryKind: 'exact-registered' as const,
+        occurrenceCountInDoc: 1,
+        ambiguous: false,
+        exactMatchId: 'ex-en',
+        morphologyHypothesisId: null,
+        unknownCandidateId: null,
+      },
+      {
+        spanKey: '16:21',
+        surface: 'örnek',
+        start: 16,
+        end: 21,
+        primaryKind: 'exact-registered' as const,
+        occurrenceCountInDoc: 1,
+        ambiguous: false,
+        exactMatchId: 'ex-tr',
+        morphologyHypothesisId: null,
+        unknownCandidateId: null,
+      },
+      {
+        spanKey: '22:27',
+        surface: 'TNF-α',
+        start: 22,
+        end: 27,
+        primaryKind: 'exact-registered' as const,
+        occurrenceCountInDoc: 1,
+        ambiguous: true,
+        exactMatchId: 'ex-multi',
+        morphologyHypothesisId: null,
+        unknownCandidateId: null,
+      },
+      {
+        spanKey: '28:39',
+        surface: 'unclassified',
+        start: 28,
+        end: 39,
+        primaryKind: 'unknown-candidate' as const,
+        occurrenceCountInDoc: 1,
+        ambiguous: false,
+        exactMatchId: null,
+        morphologyHypothesisId: null,
+        unknownCandidateId: 'u-mixed',
+      },
+    ] as unknown as TurkishCombinedSpanItem[];
+
+    const mixedResult: TurkishAnalysisResult = {
+      analysisId: 'run-mixed',
+      mode: 'mixed',
+      format: 'txt',
+      libraryRevision: 1,
+      morphologyPolicyVersion: 'tr-morph-v3',
+      incomplete: false,
+      uniqueSpanCount: 4,
+      combinedSpans: mixedItems,
+      exactMatches: [
+        {
+          id: 'ex-en',
+          surface: 'immune response',
+          start: 0,
+          end: 15,
+          conceptIds: ['c-en'],
+          expressionIds: ['e-en'],
+          languageLabels: ['en-GB'],
+          matchedNormalizedKey: 'immune response',
+        },
+        {
+          id: 'ex-tr',
+          surface: 'örnek',
+          start: 16,
+          end: 21,
+          conceptIds: ['c-tr'],
+          expressionIds: ['e-tr'],
+          languageLabels: ['tr'],
+          matchedNormalizedKey: 'örnek',
+        },
+        {
+          id: 'ex-multi',
+          surface: 'TNF-α',
+          start: 22,
+          end: 27,
+          conceptIds: ['c-multi'],
+          expressionIds: ['e-multi'],
+          languageLabels: ['en', 'tr'],
+          matchedNormalizedKey: 'tnf-α',
+        },
+      ],
+      morphologyHypotheses: [],
+      unknownCandidates: [
+        {
+          id: 'u-mixed',
+          surface: 'unclassified',
+          start: 28,
+          end: 39,
+          tokenCount: 1,
+          occurrenceCountInDoc: 1,
+          containsSymbolOrCodeToken: false,
+          exclusionNote: null,
+        },
+      ],
+      scopedGlossary: [],
+      unsupportedNotices: [],
+      coverage: {
+        totalTokenCount: 4,
+        coveredByExactCount: 3,
+        coveredByMorphologyOnlyCount: 0,
+        uncoveredTokenCount: 1,
+        excludedRegionCount: 0,
+        excludedUtf16Chars: 0,
+      },
+    } as unknown as TurkishAnalysisResult;
+
+    const mixedProps = {
+      searchLabel: 'Filter',
+      text: 'immune response örnek TNF-α unclassified',
+      result: mixedResult,
+      selectedItem: null,
+      onSelectTab: () => {},
+      surfaceFilter: '',
+      onChangeSurfaceFilter: () => {},
+      safePage: 0,
+      totalPages: 1,
+      onChangePage: () => {},
+      pageItems: mixedItems,
+      onSelectSpanKey: () => {},
+      includeExcerpts: false,
+      onToggleIncludeExcerpts: () => {},
+      excerptConsent: false,
+      onToggleExcerptConsent: () => {},
+      exportError: null,
+      exportNotice: null,
+      onExport: () => {},
+    };
+
+    const combinedEn = renderToStaticMarkup(
+      React.createElement(TurkishResultsSection, {
+        ...mixedProps,
+        locale: 'en',
+        activeTab: 'combined',
+      }),
+    );
+    expect(combinedEn).toContain(
+      '<button type="button" class="btn btn-sm btn-subtle mono">immune response</button>',
+    );
+    expect(combinedEn).toContain(
+      '<button type="button" class="btn btn-sm btn-subtle mono" lang="tr">örnek</button>',
+    );
+    expect(combinedEn).toContain(
+      '<button type="button" class="btn btn-sm btn-subtle mono">TNF-α</button>',
+    );
+    expect(combinedEn).toContain(
+      '<button type="button" class="btn btn-sm btn-subtle mono">unclassified</button>',
+    );
+
+    const combinedTr = renderToStaticMarkup(
+      React.createElement(TurkishResultsSection, {
+        ...mixedProps,
+        locale: 'tr',
+        activeTab: 'combined',
+      }),
+    );
+    expect(combinedTr).toContain(
+      '<button type="button" class="btn btn-sm btn-subtle mono" lang="en-GB">immune response</button>',
+    );
+    expect(combinedTr).toContain(
+      '<button type="button" class="btn btn-sm btn-subtle mono">örnek</button>',
+    );
+    expect(combinedTr).toContain(
+      '<button type="button" class="btn btn-sm btn-subtle mono">TNF-α</button>',
+    );
+    expect(combinedTr).toContain(
+      '<button type="button" class="btn btn-sm btn-subtle mono">unclassified</button>',
+    );
+
+    const exactTr = renderToStaticMarkup(
+      React.createElement(TurkishResultsSection, {
+        ...mixedProps,
+        locale: 'tr',
+        activeTab: 'exact',
+      }),
+    );
+    expect(exactTr).toContain('<td class="mono" lang="en-GB">immune response</td>');
+    expect(exactTr).toContain('<td class="mono">TNF-α</td>');
+
+    const unknownEn = renderToStaticMarkup(
+      React.createElement(TurkishResultsSection, {
+        ...mixedProps,
+        locale: 'en',
+        activeTab: 'unknown',
+      }),
+    );
+    expect(unknownEn).toContain('<td class="mono">unclassified</td>');
+    expect(unknownEn).not.toContain('lang="tr"');
   });
 });

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import { toBcp47Lang } from '@/domain/schema';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import { QaTestFileInput } from './QaTestFileInput';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 import type { QaLanguage } from '@/domain/writing-qa';

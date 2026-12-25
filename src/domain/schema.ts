@@ -1055,37 +1055,6 @@ export function formatLanguageUse(language: LanguageUse): string {
   return language.kind;
 }
 
-const CANONICAL_BCP47_TAGS: Readonly<Record<string, LanguageTag>> = {
-  en: 'en',
-  'en-us': 'en-US',
-  'en-gb': 'en-GB',
-  tr: 'tr',
-};
-
-export function toBcp47Lang(
-  language: LanguageUse | string | null | undefined,
-  activeLocale?: string | null,
-): LanguageTag | undefined {
-  if (!language) return undefined;
-  const raw =
-    typeof language === 'string'
-      ? language
-      : language.kind === 'language'
-        ? language.tag
-        : null;
-  if (!raw) return undefined;
-  const canonical = CANONICAL_BCP47_TAGS[raw.trim().toLowerCase()];
-  if (!canonical) return undefined;
-  if (activeLocale) {
-    const activePrimary = activeLocale.trim().toLowerCase().split('-')[0];
-    const tagPrimary = canonical.toLowerCase().split('-')[0];
-    if (activePrimary && tagPrimary === activePrimary) {
-      return undefined;
-    }
-  }
-  return canonical;
-}
-
 export function languageMatchesFilter(
   language: LanguageUse,
   filter: 'all' | 'en' | 'tr' | 'shared',

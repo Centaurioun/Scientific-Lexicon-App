@@ -1,9 +1,10 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 
 import { useEffect, useMemo, useState } from 'react';
-import { formatLanguageUse, isExpressionProtected, toBcp47Lang, type Expression, type LibrarySnapshot } from '@/domain/schema';
+import { formatLanguageUse, isExpressionProtected, type Expression, type LibrarySnapshot } from '@/domain/schema';
 
 const PAGE_SIZE = 25;
 

@@ -1,7 +1,8 @@
 import type { FormEvent } from 'react';
 import type { PhraseSearchEntry } from '@/application/phrasebank-discovery';
 import type { VariantRole } from '@/domain/phrasebank';
-import { formatLanguageUse, toBcp47Lang } from '@/domain/schema';
+import { formatLanguageUse } from '@/domain/schema';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import type { UiLocale, UiMessageKey } from '@/features/ui-locale/locale-catalog';
 
 export interface PhrasebankRegisterViewProps {

@@ -8,8 +8,9 @@ import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
-import { toBcp47Lang, type LibrarySnapshot } from '@/domain/schema';
+import type { LibrarySnapshot } from '@/domain/schema';
 import {
   TURKISH_LIMITS,
   type TurkishAnalysisMode,

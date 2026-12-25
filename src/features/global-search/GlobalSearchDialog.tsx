@@ -7,7 +7,7 @@ import type {
 } from './global-search-types';
 import { useOptionalGlobalSearch } from './GlobalSearchProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
-import { toBcp47Lang } from '@/domain/schema';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import { SEARCH_COPY, readinessMessage } from './terminology-search-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 
