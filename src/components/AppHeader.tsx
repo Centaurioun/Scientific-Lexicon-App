@@ -8,6 +8,7 @@ import { isAllowedWorkspaceRoute } from '@/features/global-search/global-search-
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { WORKSPACE_DESTINATIONS, getWorkspaceDestination, translate } from '@/features/ui-locale/locale-catalog';
+import { makeBackgroundInert } from '@/components/modal-inert';
 
 export interface NavItem {
   href: string;
@@ -41,6 +42,7 @@ export function AppHeader({
 }) {
   const pathname = usePathname();
   const globalSearch = useOptionalGlobalSearch();
+  const isGlobalSearchOpen = globalSearch?.isOpen ?? false;
   const { state: modelState, runtimeState } = useLocalModel();
   const { locale, setLocale, t } = useUiLocale();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -78,21 +80,36 @@ export function AppHeader({
   }, []);
 
   useEffect(() => {
+    if (!menuOpen || isGlobalSearchOpen) return;
+    return makeBackgroundInert(navDrawerRef.current, {
+      exclude: [menuToggle.current],
+    });
+  }, [menuOpen, isGlobalSearchOpen]);
+
+  useEffect(() => {
     if (menuOpen && !wasMenuOpenRef.current) {
       wasMenuOpenRef.current = true;
-      const focusable = getVisibleFocusableElements(navDrawerRef.current);
-      focusable[0]?.focus();
+      if (!isGlobalSearchOpen) {
+        const focusable = getVisibleFocusableElements(navDrawerRef.current);
+        focusable[0]?.focus();
+      }
     } else if (!menuOpen && wasMenuOpenRef.current) {
       wasMenuOpenRef.current = false;
       const toggle = menuToggle.current;
-      if (toggle && toggle.isConnected && toggle.getClientRects().length > 0) {
+      if (
+        !isGlobalSearchOpen &&
+        toggle &&
+        toggle.isConnected &&
+        toggle.getClientRects().length > 0 &&
+        !toggle.closest('[inert]')
+      ) {
         toggle.focus();
       }
     }
-  }, [menuOpen]);
+  }, [menuOpen, isGlobalSearchOpen]);
 
   useEffect(() => {
-    if (!menuOpen || globalSearch?.isOpen) return;
+    if (!menuOpen || isGlobalSearchOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
@@ -118,7 +135,7 @@ export function AppHeader({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [menuOpen, globalSearch?.isOpen]);
+  }, [menuOpen, isGlobalSearchOpen]);
 
   function handleSkipToMain(event: MouseEvent<HTMLAnchorElement>) {
     if (typeof document === 'undefined') return;
@@ -225,7 +242,7 @@ export function AppHeader({
           <button type="button" className="global-search-trigger"
             data-testid="global-search-trigger" aria-label={t('shell.openSearch')}
             aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog"
-            aria-expanded={globalSearch?.isOpen ?? false}
+            aria-expanded={isGlobalSearchOpen}
             onClick={event => globalSearch?.openSearch(event.currentTarget)}>
             <span aria-hidden="true">⌕</span>
             <span>{t('shell.search')}</span>

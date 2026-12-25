@@ -25,10 +25,11 @@ async function getDialogHarnessBundle(): Promise<string> {
 
     function Harness() {
       const [mode, setMode] = useState('closed');
+      const [showDetachingTrigger, setShowDetachingTrigger] = useState(true);
       const isOpen = mode !== 'closed';
       return (
         <UiLocaleProvider>
-          <div>
+          <main id="main-workspace" data-testid="background-main">
             <button type="button" data-testid="open-normal" onClick={() => setMode('normal')}>
               Open normal
             </button>
@@ -38,16 +39,28 @@ async function getDialogHarnessBundle(): Promise<string> {
             <button type="button" data-testid="open-busy" onClick={() => setMode('busy')}>
               Open busy
             </button>
-            <ChangeApprovalDialog
-              proposal={isOpen ? SAMPLE_PROPOSAL : null}
-              busy={mode === 'busy'}
-              partialCoverageWarning={
-                mode === 'partial' ? 'Only 1 of 2 packets were reviewed.' : null
-              }
-              onApprove={() => setMode('closed')}
-              onCancel={() => setMode('closed')}
-            />
-          </div>
+            {showDetachingTrigger && (
+              <button
+                type="button"
+                data-testid="open-detaching"
+                onClick={() => {
+                  setMode('detaching');
+                  setShowDetachingTrigger(false);
+                }}
+              >
+                Open detaching
+              </button>
+            )}
+          </main>
+          <ChangeApprovalDialog
+            proposal={isOpen ? SAMPLE_PROPOSAL : null}
+            busy={mode === 'busy'}
+            partialCoverageWarning={
+              mode === 'partial' ? 'Only 1 of 2 packets were reviewed.' : null
+            }
+            onApprove={() => setMode('closed')}
+            onCancel={() => setMode('closed')}
+          />
         </UiLocaleProvider>
       );
     }
@@ -106,40 +119,59 @@ async function getDialogHarnessBundle(): Promise<string> {
   return bundledHarness;
 }
 
-test.describe('ChangeApprovalDialog initial focus fallback (WCAG 2.2 SC 2.4.3)', () => {
-  test('focuses approve when enabled, checkbox when partial-coverage disables approve, and dialog container when busy', async ({ page }) => {
+test.describe('ChangeApprovalDialog initial focus, inert background, and focus restoration (WCAG 2.2 SC 2.4.3)', () => {
+  test('prefers least-destructive initial focus (Cancel), marks background inert, falls back to dialog when busy, and restores focus', async ({ page }) => {
     const code = await getDialogHarnessBundle();
     await page.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
     await page.addScriptTag({ content: code });
 
-    // 1. Partial-coverage warning disables Approve -> initial focus moves to consent checkbox.
+    const backgroundMain = page.getByTestId('background-main');
+    const dialog = page.getByRole('dialog');
+
+    // 1. Partial-coverage warning disables Approve -> initial focus moves to least-destructive Cancel button, background is inert.
     const openPartial = page.getByTestId('open-partial');
     await openPartial.click();
-    const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveAttribute('tabindex', '-1');
+    await expect(backgroundMain).toHaveAttribute('inert', '');
     const approveBtn = dialog.getByRole('button', { name: /Approve/i });
-    const checkbox = page.getByTestId('partial-coverage-confirm-checkbox');
+    const cancelBtn = dialog.getByRole('button', { name: /Cancel/i });
     await expect(approveBtn).toBeDisabled();
-    await expect(checkbox).toBeFocused();
+    await expect(cancelBtn).toBeEnabled();
+    await expect(cancelBtn).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+    await expect(backgroundMain).not.toHaveAttribute('inert', '');
     await expect(openPartial).toBeFocused();
 
-    // 2. Normal open (Approve enabled) -> initial focus moves to Approve button.
+    // 2. Normal open (Approve and Cancel enabled) -> initial focus still prefers least-destructive Cancel button.
     const openNormal = page.getByTestId('open-normal');
     await openNormal.click();
     await expect(dialog).toBeVisible();
+    await expect(backgroundMain).toHaveAttribute('inert', '');
     await expect(approveBtn).toBeEnabled();
-    await expect(approveBtn).toBeFocused();
+    await expect(cancelBtn).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+    await expect(backgroundMain).not.toHaveAttribute('inert', '');
     await expect(openNormal).toBeFocused();
 
-    // 3. Busy open (Approve and Cancel disabled) -> initial focus moves to dialog container.
+    // 3. Detached trigger fallback -> releasing inert restores focus safely to main workspace landmark.
+    const openDetaching = page.getByTestId('open-detaching');
+    await openDetaching.click();
+    await expect(dialog).toBeVisible();
+    await expect(backgroundMain).toHaveAttribute('inert', '');
+    await expect(cancelBtn).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(backgroundMain).not.toHaveAttribute('inert', '');
+    await expect(backgroundMain).toBeFocused();
+
+    // 4. Busy open (Approve and Cancel disabled) -> initial focus falls back to dialog container, background stays inert.
     const openBusy = page.getByTestId('open-busy');
     await openBusy.click();
     await expect(dialog).toBeVisible();
+    await expect(backgroundMain).toHaveAttribute('inert', '');
     await expect(dialog).toBeFocused();
   });
 });
