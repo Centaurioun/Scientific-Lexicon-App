@@ -592,6 +592,9 @@ export function ConceptGraphPanel({
                         >
                           {lifecycleLabel}
                         </span>
+                        {node.isUserConfirmed && node.lifecycleStatus === 'active' && (
+                          <span className="tag tag-indigo">{t('graph.confirmedNode')}</span>
+                        )}
                         <span className="mono">{relationCountLabel}</span>
                       </span>
                     </button>

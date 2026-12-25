@@ -3,7 +3,7 @@
 import type React from 'react';
 
 const INTERACTIVE_TARGET_SELECTOR =
-  'button, a, input, select, textarea, label, summary, [role="button"], [role="link"], [contenteditable="true"]';
+  'button, a, input, select, textarea, label, summary, details, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="menuitem"], [role="option"], [role="tab"], [contenteditable="true"]';
 
 export function isInteractiveTarget(
   target: EventTarget | null,
@@ -12,11 +12,20 @@ export function isInteractiveTarget(
   if (!target || typeof target !== 'object') {
     return false;
   }
-  const maybeElement = target as { closest?: (selector: string) => unknown };
-  if (typeof maybeElement.closest !== 'function') {
+  const maybeNode = target as {
+    closest?: (selector: string) => unknown;
+    parentElement?: { closest?: (selector: string) => unknown } | null;
+  };
+  const closestFn =
+    typeof maybeNode.closest === 'function'
+      ? (selector: string) => maybeNode.closest!(selector)
+      : maybeNode.parentElement && typeof maybeNode.parentElement.closest === 'function'
+        ? (selector: string) => maybeNode.parentElement!.closest!(selector)
+        : null;
+  if (!closestFn) {
     return false;
   }
-  const match = maybeElement.closest(INTERACTIVE_TARGET_SELECTOR);
+  const match = closestFn(INTERACTIVE_TARGET_SELECTOR);
   return match !== null && match !== undefined && match !== currentTarget;
 }
 
@@ -86,7 +95,10 @@ export function SelectableTableRowButton({
       type="button"
       aria-pressed={selected}
       className={className}
-      onClick={onSelect}
+      onClick={(event) => {
+        event.stopPropagation();
+        onSelect();
+      }}
     >
       {children}
     </button>

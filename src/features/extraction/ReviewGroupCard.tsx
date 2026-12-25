@@ -472,7 +472,7 @@ export function ReviewGroupCard({
           selected={containsSelected}
           onSelect={onSelectGroup}
         >
-          <div className="row-inline" style={{ gap: '0.4rem' }}>
+          <span className="row-inline" style={{ gap: '0.4rem' }}>
             <strong className="review-group-title">{group.displaySurface}</strong>
             <span className="tag tag-mono" data-testid="review-group-occurrence-count">
               {group.occurrenceCount.toLocaleString('en-US')}{' '}
@@ -541,19 +541,19 @@ export function ReviewGroupCard({
             {sessionResolvedCount > 0 && (
               <span className="tag tag-accent">{sessionResolvedCount} resolved (session)</span>
             )}
-          </div>
+          </span>
 
           {group.variants.length > 1 && (
-            <div className="small muted" data-testid="review-group-variants">
+            <span className="small muted" style={{ display: 'block' }} data-testid="review-group-variants">
               Observed variants: <span className="mono">{formatBoundedVariants(group.variants)}</span>
-            </div>
+            </span>
           )}
 
           {firstHypothesis && (
-            <div className="small muted">
+            <span className="small muted" style={{ display: 'block' }}>
               Hypothesis only: <span className="mono">{firstHypothesis.longForm}</span> (
               <span className="mono">{firstHypothesis.acronym}</span>) — not auto-linked
-            </div>
+            </span>
           )}
         </InteractiveCardHeader>
 

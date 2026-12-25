@@ -734,6 +734,17 @@ h3 {
   color: var(--muted);
 }
 
+@media (min-width: 980px) {
+  .concept-graph-layout {
+    grid-template-columns: minmax(0, 1fr) 17rem;
+  }
+
+  .concept-graph-node-list {
+    grid-template-columns: 1fr;
+    max-height: 410px;
+  }
+}
+
 /* Badges (square editorial tags, not pills) */
 .tag {
   display: inline-flex;

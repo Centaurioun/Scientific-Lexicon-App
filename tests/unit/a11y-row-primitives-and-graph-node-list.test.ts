@@ -116,6 +116,40 @@ describe('SelectableTableRow and SelectableTableRowButton', () => {
 
     element.props.onClick?.({ target: plainCellTarget, currentTarget: rowElement });
     expect(onSelect).toHaveBeenCalledTimes(1);
+
+    const textNodeInsideButton = {
+      parentElement: {
+        closest: (selector: string) => (selector.includes('button') ? { tagName: 'BUTTON' } : null),
+      },
+    };
+    const roleCheckboxTarget = {
+      closest: (selector: string) =>
+        selector.includes('[role="checkbox"]') ? { tagName: 'SPAN' } : null,
+    };
+    expect(
+      isInteractiveTarget(textNodeInsideButton as unknown as EventTarget, rowElement as EventTarget),
+    ).toBe(true);
+    expect(
+      isInteractiveTarget(roleCheckboxTarget as unknown as EventTarget, rowElement as EventTarget),
+    ).toBe(true);
+  });
+
+  it('calls stopPropagation and invokes onSelect once on SelectableTableRowButton without duplicate activation', () => {
+    const onSelect = vi.fn();
+    const stopPropagation = vi.fn();
+    const buttonElement = SelectableTableRowButton({
+      selected: false,
+      onSelect,
+      children: 'Row Trigger',
+    }) as React.ReactElement<{
+      onClick?: (event: { stopPropagation: () => void }) => void;
+      onKeyDown?: unknown;
+    }>;
+
+    expect(buttonElement.props.onKeyDown).toBeUndefined();
+    buttonElement.props.onClick?.({ stopPropagation });
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -406,6 +440,9 @@ describe('WritingQaFindingsPanel accessibility', () => {
       '<button data-testid="qa-finding-row-nonpreferred-variant-use" type="button" aria-pressed="true" class="interactive-card-header-btn"',
     );
     expect(groupedHtml).not.toContain('role="button"');
+    for (const [, body] of groupedHtml.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)) {
+      expect(body).not.toMatch(/<div[\s>]/);
+    }
 
     const tableHtml = renderToStaticMarkup(
       React.createElement(
@@ -434,6 +471,9 @@ describe('WritingQaFindingsPanel accessibility', () => {
     expect(tableHtml).toContain(
       '<button type="button" aria-pressed="true" class="selectable-row-trigger-plain">',
     );
+    for (const [, body] of tableHtml.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)) {
+      expect(body).not.toMatch(/<div[\s>]/);
+    }
   });
 });
 
@@ -499,6 +539,9 @@ describe('ReviewGroupCard accessibility', () => {
       '<button type="button" aria-pressed="true" class="interactive-card-header-btn review-group-main">',
     );
     expect(html).toContain('data-testid="review-group-toggle"');
+    for (const [, body] of html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)) {
+      expect(body).not.toMatch(/<div[\s>]/);
+    }
   });
 });
 
@@ -560,6 +603,21 @@ describe('ConceptGraphPanel accessibility and contrast', () => {
         updatedAt: '2026-01-01T00:00:00.000Z',
       },
     ],
+    assertions: [
+      {
+        id: 'assert-alpha',
+        expressionId: 'expr-alpha',
+        field: 'text',
+        value: 'Periodontal Ligament',
+        recordRevision: 1,
+        kind: 'user-confirmed',
+        actor: 'local-user',
+        assertedAt: '2026-01-01T00:00:00.000Z',
+        status: 'active',
+        revokedAt: null,
+        revocationReason: null,
+      },
+    ],
     relations: [
       {
         id: 'rel-1',
@@ -609,6 +667,7 @@ describe('ConceptGraphPanel accessibility and contrast', () => {
     expect(html).toContain('data-testid="graph-node-list-item-concept-beta" aria-pressed="false"');
     expect(html).toContain('Active');
     expect(html).toContain('2 relations');
+    expect(html).toContain('Protected User-Confirmed Concept');
 
     expect(html).toContain('#b45309');
     expect(html).not.toContain('#d97706');

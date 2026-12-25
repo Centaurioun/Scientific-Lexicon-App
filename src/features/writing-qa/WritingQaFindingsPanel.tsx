@@ -181,7 +181,7 @@ export function WritingQaFindingsPanel({
                         backgroundColor: isSelected ? 'var(--d-primary-soft)' : '#ffffff',
                       }}
                     >
-                      <div
+                      <span
                         className="row-inline"
                         style={{
                           width: '100%',
@@ -190,7 +190,7 @@ export function WritingQaFindingsPanel({
                           gap: '0.4rem',
                         }}
                       >
-                        <div
+                        <span
                           className="row-inline"
                           style={{ flexWrap: 'wrap', gap: '0.4rem' }}
                         >
@@ -204,8 +204,8 @@ export function WritingQaFindingsPanel({
                           {f.protectedOverlap && (
                             <span className="tag tag-amber">{t('qa.findings.protected')}</span>
                           )}
-                        </div>
-                        <div>
+                        </span>
+                        <span>
                           {f.suggestedForm ? (
                             <span className="tag tag-accent">
                               {t('qa.findings.suggestion')} {f.suggestedForm}
@@ -215,11 +215,11 @@ export function WritingQaFindingsPanel({
                               {t('qa.findings.suggestionNone')}
                             </span>
                           )}
-                        </div>
-                      </div>
-                      <div className="small" style={{ marginTop: '0.3rem' }}>
+                        </span>
+                      </span>
+                      <span className="small" style={{ display: 'block', marginTop: '0.3rem' }}>
                         {presentQaFindingRationale(locale, f)}
-                      </div>
+                      </span>
                     </InteractiveCardHeader>
                   );
                 })}
@@ -255,7 +255,7 @@ export function WritingQaFindingsPanel({
                         className="selectable-row-trigger-plain"
                         onSelect={() => onSelectFinding(f.key)}
                       >
-                        <div
+                        <span
                           className="stack-sm"
                           style={{ gap: '0.25rem', alignItems: 'flex-start' }}
                         >
@@ -264,7 +264,7 @@ export function WritingQaFindingsPanel({
                           </span>
                           <span className="mono">{t(`qa.kind.${f.kind}`)}</span>
                           <span className="small muted">{t(`qa.category.${f.category}`)}</span>
-                        </div>
+                        </span>
                       </SelectableTableRowButton>
                     </td>
                     <td className="mono">
