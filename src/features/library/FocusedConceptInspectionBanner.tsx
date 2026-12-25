@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { StatusBanner } from '@/components/StatusBanner';
 
 import type { HomonymSibling } from '@/application/library';
 import {
@@ -114,7 +115,7 @@ export function FocusedConceptInspectionBanner({
         <p className="small muted">{details.relations.length} {t('lexicon.relationCountBody')}</p>
         <details><summary className="small">{t('lexicon.b03.recordDetails')}</summary><p className="small mono">{details.concept.id} · {t('lexicon.b03.revision')} {details.concept.revision}</p><p className="small muted">{t('lexicon.created')} {details.concept.createdAt} · {t('lexicon.updated')} {details.concept.updatedAt}</p></details>
       </div>
-      <div className="banner banner-warning small">{t('lexicon.b03.compareMeaningBeforeLinkingSimilarSpelling')}</div>
+      <StatusBanner variant="warning" live="off" compact>{t('lexicon.b03.compareMeaningBeforeLinkingSimilarSpelling')}</StatusBanner>
       {details.concept.subjectFields.length > 0 && (
         <div className="row-inline small">
           <span className="muted">{t('lexicon.subjectFields')}</span>

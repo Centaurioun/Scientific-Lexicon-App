@@ -3,6 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentDictionaryPackError } from '@/features/ui-locale/controller-notice-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
+import { StatusBanner } from '@/components/StatusBanner';
 
 import type { CandidateGrammarMode } from '@/domain/candidate-evidence';
 import type { DictionaryPack } from '@/domain/dictionary-pack';
@@ -192,7 +193,24 @@ export function RankingControls({
         </div>
 
         {dictionaryPack && (
-          <div className="banner banner-info" style={{ marginBottom: 0 }}>
+          <StatusBanner
+            variant="info"
+            style={{ marginBottom: 0 }}
+            actions={
+              <label className="checkbox-row" style={{ marginTop: '0.5rem' }}>
+                <input
+                  id="pack-discovery-hints-toggle"
+                  type="checkbox"
+                  checked={usePackAsHints}
+                  disabled={disabled}
+                  onChange={(event) => onUsePackAsHintsChange(event.target.checked)}
+                />
+                <span>
+                  {t('ranking.packHints')}
+                </span>
+              </label>
+            }
+          >
             <div className="row-inline" style={{ justifyContent: 'space-between' }}>
               <div>
                 <strong>{t('ranking.activePack')}</strong> {dictionaryPack.name}{' '}
@@ -204,19 +222,7 @@ export function RankingControls({
                 {dictionaryPack.source.release} · {t('ranking.license')} {dictionaryPack.source.license}
               </div>
             </div>
-            <label className="checkbox-row" style={{ marginTop: '0.5rem' }}>
-              <input
-                id="pack-discovery-hints-toggle"
-                type="checkbox"
-                checked={usePackAsHints}
-                disabled={disabled}
-                onChange={(event) => onUsePackAsHintsChange(event.target.checked)}
-              />
-              <span>
-                {t('ranking.packHints')}
-              </span>
-            </label>
-          </div>
+          </StatusBanner>
         )}
 
         {packError && (

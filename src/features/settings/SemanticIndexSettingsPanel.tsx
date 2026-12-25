@@ -3,6 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import { useRef, useState } from 'react';
+import { StatusBanner } from '@/components/StatusBanner';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import type { SemanticCollectionCounts, SemanticIndexStatus } from '@/features/semantic-index/semantic-index-types';
@@ -135,30 +136,30 @@ export function SemanticIndexSettingsPanel() {
                 ? semanticIdx.state.collections.discoverGroups.indexed + '/' + semanticIdx.state.collections.discoverGroups.eligible + t('index.tracked')
                 : t('index.noRun')} · {t('index.queryRam')}
             </p>
-            {semanticIdx.state.status === 'partial' && (
-              <div className="banner banner-warning small">{t('index.partial')}</div>
-            )}
+            <StatusBanner variant="warning" compact persistRegion>
+              {semanticIdx.state.status === 'partial' ? t('index.partial') : null}
+            </StatusBanner>
           </div>
 
-          {semanticIdx.state.storageError && (
-            <div
-              className="small"
-              style={{ color: 'var(--amber)' }}
-              data-testid="semantic-index-storage-error"
-            >
-              {t('index.storageError')}
-            </div>
-          )}
+          <StatusBanner
+            variant="warning"
+            compact
+            persistRegion
+            style={{ marginBottom: 0 }}
+            data-testid="semantic-index-storage-error"
+          >
+            {semanticIdx.state.storageError ? t('index.storageError') : null}
+          </StatusBanner>
 
-          {semanticIdx.state.errorMessage && (
-            <div
-              className="small"
-              style={{ color: 'var(--danger)' }}
-              data-testid="semantic-index-error"
-            >
-              {t('index.error')}
-            </div>
-          )}
+          <StatusBanner
+            variant="error"
+            compact
+            persistRegion
+            style={{ marginBottom: 0 }}
+            data-testid="semantic-index-error"
+          >
+            {semanticIdx.state.errorMessage ? t('index.error') : null}
+          </StatusBanner>
 
           <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-sm" data-testid="semantic-index-check-inventory-btn"

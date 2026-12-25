@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { StatusBanner } from '@/components/StatusBanner';
 import { presentDataPlanningError, presentDataNotice, presentBatchStatus } from './data-intake-copy';
 
 import { PROVENANCE_LIMITATION_DISCLOSURE } from '@/application/import-planner';
@@ -69,20 +70,20 @@ export function StagingMappingCard({
         </span>
       </div>
       {lockedByCommittedBatch && (
-        <div className="banner banner-info" data-testid="mapping-locked-multibatch-notice">
+        <StatusBanner variant="info" data-testid="mapping-locked-multibatch-notice">
           {t('intake.mappingLocked')}
-        </div>
+        </StatusBanner>
       )}
 
       {stagedTable.duplicateHeaderColumns.length > 0 && (
-        <div className="banner banner-info" data-testid="duplicate-headers-warning">
+        <StatusBanner variant="info" data-testid="duplicate-headers-warning">
           <strong>{t('intake.duplicateHeaders')}</strong> {t('intake.columns')}{' '}
           {stagedTable.duplicateHeaderColumns
             .map((c) => `#${c.columnIndex} ("${c.rawName}")`)
             .join(', ')}{' '}
           {t('intake.duplicateExplanation')}
           <span className="mono">0..{stagedTable.headers.length - 1}</span>) {t('intake.duplicateEnd')}
-        </div>
+        </StatusBanner>
       )}
 
       <div className="form-grid">
@@ -324,7 +325,7 @@ export function StagingMappingCard({
         </div>
       </div>
 
-      <div className="banner banner-info stack-sm" data-testid="unmapped-loss-summary">
+      <StatusBanner variant="info" live="off" className="stack-sm" data-testid="unmapped-loss-summary">
         <div>
           <strong>
             {t('intake.lossSummary').replace('{count}', String(stagedTable.unmappedColumns.length))}
@@ -344,7 +345,7 @@ export function StagingMappingCard({
           )}
         </div>
         <div className="small muted">{PROVENANCE_LIMITATION_DISCLOSURE}</div>
-      </div>
+      </StatusBanner>
     </div>
   );
 }
@@ -417,8 +418,10 @@ export function ImportProposalCard({
       <details className="muted small"><summary>{t('shell.details')}</summary>{snapshot.libraryGeneration.slice(0,12)}… · Rev {snapshot.libraryRevision} · {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} {t('import.atomic')}</details>
 
       {isMultiBatch && (
-        <div
-          className="banner banner-info stack-sm"
+        <StatusBanner
+          variant="info"
+          live="off"
+          className="stack-sm"
           data-testid="multi-batch-plan-summary"
         >
           <div>
@@ -481,7 +484,7 @@ export function ImportProposalCard({
               );
             })}
           </div>
-        </div>
+        </StatusBanner>
       )}
 
       {multiBatchReReviewRequiredReason && (

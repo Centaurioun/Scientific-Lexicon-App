@@ -1,5 +1,6 @@
 'use client';
 
+import { StatusBanner } from '@/components/StatusBanner';
 import type { SharedReviewCanonicalApplicationPlan } from '@/application/shared-terminology-review';
 import type { UiLocale } from '@/features/ui-locale/locale-catalog';
 import { SHARED_REVIEW_FIELD_KIND_LABELS } from './SharedReviewTargetTable';
@@ -104,15 +105,15 @@ export function SharedReviewApplicationBar({
           }}
         >
           {sharedApplicationPlan.skippedUnattachedProposals.length > 0 && (
-            <div
-              className="banner banner-info"
+            <StatusBanner
+              variant="info"
               data-testid="shared-review-skipped-unattached-notice"
               style={{ marginBottom: '0.45rem', fontSize: '0.75rem' }}
             >
               {locale === 'tr'
                 ? `${sharedApplicationPlan.skippedUnattachedProposals.length} ikincil alan önerisi, karşılık gelen birincil ifade veya kavram bağlantısı kabul edilmediği için atlandı (onaysız kavram oluşturulmaz).`
                 : `${sharedApplicationPlan.skippedUnattachedProposals.length} secondary field proposal(s) skipped because no primary expression or concept link was accepted for their target (no unapproved concept created).`}
-            </div>
+            </StatusBanner>
           )}
           {sharedPreviewRows.length === 0 ? (
             <span className="muted">

@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { StatusBanner } from '@/components/StatusBanner';
 import { presentDataIntakeError, presentDataNotice, presentStagingBlockingReason, presentStagingClassification, presentStagingFlag, presentStagingIssue, presentStagingIssueLabel, presentFixtureName } from './data-intake-copy';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -455,14 +456,14 @@ export function DataOperationsPanel({
       </div>
 
       {/* Prominent G4 Synthetic-Only Gate & Bounded Safety Limits Banner (OP07a / F09) */}
-      <div className="banner banner-warning" data-testid="wp03-synthetic-only-banner">
+      <StatusBanner variant="warning" live="off" data-testid="wp03-synthetic-only-banner">
         <strong>{t('import.boundary')}</strong>{' '}
         {t('import.boundaryBody')}
         <details><summary>{t('shell.details')}</summary>
           G4 NOT READY · SHA-256 · 2 MiB · {DELIMITED_INTAKE_LIMITS.maxDataRows} {t('import.rows')} · {DELIMITED_INTAKE_LIMITS.maxColumns} {t('import.columns')} · {DELIMITED_INTAKE_LIMITS.maxCellUtf16CodeUnits} UTF-16 · {DELIMITED_INTAKE_LIMITS.maxAtomicChangeOperations} {t('import.atomic')}
           <p>{t('import.formula')}</p>
         </details>
-      </div>
+      </StatusBanner>
 
       {!freshnessConfirmed && (
         <div className="banner banner-error" role="alert" data-testid="freshness-unconfirmed-banner">
@@ -786,7 +787,7 @@ export function DataOperationsPanel({
             </div>
 
             {reviewEvaluation.blockingReasons.length > 0 && (
-              <div className="banner banner-warning" data-testid="staging-blocking-reasons">
+              <StatusBanner variant="warning" data-testid="staging-blocking-reasons">
                 <strong>{t('intake.audit.review')}</strong>
                 <ul style={{ margin: '0.35rem 0 0 1.2rem', padding: 0 }}>
                   {reviewEvaluation.blockingReasons.map((reason) => (
@@ -795,7 +796,7 @@ export function DataOperationsPanel({
                     </li>
                   ))}
                 </ul>
-              </div>
+              </StatusBanner>
             )}
 
             <div className="field" style={{ maxWidth: '380px' }}>

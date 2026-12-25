@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { StatusBanner } from '@/components/StatusBanner';
 import { presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 
 import { useMemo, useRef, useState } from 'react';
@@ -408,71 +409,74 @@ export function ConceptEditor({
       <h2 id="editor-form-heading">{title}</h2>
 
       {isProtected && (
-        <div className="banner banner-warning">
+        <StatusBanner variant="warning" live="off">
           <strong>{t('editor.protected')}</strong> {t('editor.text')} (
           <span className="mono">{mode.expression.text}</span>) {t('editor.andLanguage')} (
           <span className="mono">{formatLanguageUse(mode.expression.language)}</span>) — {t('editor.protectedBody')}
-        </div>
+        </StatusBanner>
       )}
 
       {duplicatePreflight && duplicatePreflight.status !== 'clear' && (
-        <div
-          className={`banner ${
+        <StatusBanner
+          variant={
             duplicatePreflight.status === 'same-concept-exact-duplicate'
-              ? 'banner-error'
-              : 'banner-warning'
-          } stack-sm`}
+              ? 'error'
+              : 'warning'
+          }
+          className="stack-sm"
           data-testid="editor-duplicate-preflight-panel"
-        >
-          <div>
-            <strong>{t('editor.preflight')}:</strong>{' '}
-            {locale === 'en' ? duplicatePreflight.message : t(`preflight.${duplicatePreflight.status}`)}
-            {locale === 'tr' && <details><summary>{t('shell.details')}</summary><p>{duplicatePreflight.message}</p></details>}
-          </div>
-          {duplicatePreflight.matchingConcepts.length > 0 && (
-            <div className="row-inline small" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-              {duplicatePreflight.matchingConcepts.map((mc) => {
-                const targetConcept = snapshot.concepts.find((c) => c.id === mc.conceptId);
-                return (
-                  <div key={mc.conceptId} className="row-inline" style={{ gap: '0.3rem' }}>
-                    <span className="tag tag-mono">
-                      {mc.preferredLabel} (concept {mc.conceptId.slice(0, 8)} ·{' '}
-                      {mc.conceptLifecycleStatus})
-                    </span>
-                    {mode.kind === 'create-concept' && targetConcept && onSwitchToAddExpression && (
-                      <button
-                        type="button"
-                        className="btn btn-sm"
-                        data-testid={`switch-to-link-concept-${mc.conceptId.slice(0, 8)}`}
-                        onClick={() => onSwitchToAddExpression(targetConcept)}
-                      >
-                        {t('closure.editor.link').replace('{id}', () => String(mc.conceptId.slice(0, 8)))}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          actions={
+            <>
+              {locale === 'tr' && <details><summary>{t('shell.details')}</summary><p>{duplicatePreflight.message}</p></details>}
+              {duplicatePreflight.matchingConcepts.length > 0 && (
+                <div className="row-inline small" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+                  {duplicatePreflight.matchingConcepts.map((mc) => {
+                    const targetConcept = snapshot.concepts.find((c) => c.id === mc.conceptId);
+                    return (
+                      <div key={mc.conceptId} className="row-inline" style={{ gap: '0.3rem' }}>
+                        <span className="tag tag-mono">
+                          {mc.preferredLabel} (concept {mc.conceptId.slice(0, 8)} ·{' '}
+                          {mc.conceptLifecycleStatus})
+                        </span>
+                        {mode.kind === 'create-concept' && targetConcept && onSwitchToAddExpression && (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            data-testid={`switch-to-link-concept-${mc.conceptId.slice(0, 8)}`}
+                            onClick={() => onSwitchToAddExpression(targetConcept)}
+                          >
+                            {t('closure.editor.link').replace('{id}', () => String(mc.conceptId.slice(0, 8)))}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
-          {mode.kind === 'create-concept' && duplicatePreflight.canOverrideAsHomonym && (
-            <div className="field">
-              <label htmlFor="editor-homonym-override-reason">
-                {t('editor.homonymReason')}
-              </label>
-              <input
-                id="editor-homonym-override-reason"
-                type="text"
-                className="input"
-                data-testid="editor-homonym-override-input"
-                value={homonymOverrideReason}
-                onChange={(e) => setHomonymOverrideReason(e.target.value)}
-                placeholder={t('closure.editor.homonym')}
-                disabled={disabled}
-              />
-            </div>
-          )}
-        </div>
+              {mode.kind === 'create-concept' && duplicatePreflight.canOverrideAsHomonym && (
+                <div className="field">
+                  <label htmlFor="editor-homonym-override-reason">
+                    {t('editor.homonymReason')}
+                  </label>
+                  <input
+                    id="editor-homonym-override-reason"
+                    type="text"
+                    className="input"
+                    data-testid="editor-homonym-override-input"
+                    value={homonymOverrideReason}
+                    onChange={(e) => setHomonymOverrideReason(e.target.value)}
+                    placeholder={t('closure.editor.homonym')}
+                    disabled={disabled}
+                  />
+                </div>
+              )}
+            </>
+          }
+        >
+          <strong>{t('editor.preflight')}:</strong>{' '}
+          {locale === 'en' ? duplicatePreflight.message : t(`preflight.${duplicatePreflight.status}`)}
+        </StatusBanner>
       )}
 
       {localError && (

@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { StatusBanner } from '@/components/StatusBanner';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -905,9 +906,9 @@ export function DuplicateReviewPanel({
                         {t('duplicate.keepBody')}
                       </p>
                       {deferredNoticeByCluster[cluster.clusterId] && (
-                        <div className="banner banner-info small">
+                        <StatusBanner variant="info" compact>
                           {deferredNoticeByCluster[cluster.clusterId]}
-                        </div>
+                        </StatusBanner>
                       )}
                     </div>
                   </div>

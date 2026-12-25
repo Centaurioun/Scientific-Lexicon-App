@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { StatusBanner } from '@/components/StatusBanner';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import {
   buildStagingCollectionExportEnvelope,
@@ -2022,7 +2023,61 @@ export function StagingCollectionsWorkspace({
 
         {/* Pending Staging JSON recovery confirmation */}
         {pendingRecoveryBundle && (
-          <div className="banner banner-info stack-sm" data-testid="staging-recovery-confirm" style={{ marginBottom: 0 }}>
+          <StatusBanner
+            variant="info"
+            className="stack-sm"
+            data-testid="staging-recovery-confirm"
+            style={{ marginBottom: 0 }}
+            actions={
+              <>
+                {(collections.length > 0 || recoveryOverlapIds.length > 0) && (
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      data-testid="staging-recovery-overwrite-checkbox"
+                      checked={confirmRecoveryOverwrite}
+                      onChange={(e) => setConfirmRecoveryOverwrite(e.target.checked)}
+                    />
+                    <span className="small">
+                      {tr
+                        ? `Üzerine yazma onayı: Tümünü Değiştir mevcut ${collections.length} koleksiyonu siler${recoveryOverlapIds.length > 0 ? `; Kimliğe Göre Birleştir aynı kimliğe sahip ${recoveryOverlapIds.length} koleksiyonun üzerine yazar` : ''}.`
+                        : `Confirm destructive overwrite: Replace All replaces ${collections.length} existing collection(s)${recoveryOverlapIds.length > 0 ? `; Merge by ID overwrites ${recoveryOverlapIds.length} conflicting collection ID(s)` : ''}.`}
+                    </span>
+                  </label>
+                )}
+                <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    data-testid="staging-recovery-merge-btn"
+                    disabled={recoveryOverlapIds.length > 0 && !confirmRecoveryOverwrite}
+                    onClick={() => void handleApplyRecovery('merge-by-id')}
+                  >
+                    {tr ? 'Mevcut Koleksiyonlarla Birleştir' : 'Merge Into Staging Collections'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    data-testid="staging-recovery-replace-btn"
+                    disabled={collections.length > 0 && !confirmRecoveryOverwrite}
+                    onClick={() => void handleApplyRecovery('replace-all')}
+                  >
+                    {tr ? 'Tüm Hazırlık Koleksiyonlarını Değiştir' : 'Replace All Staging Collections'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => {
+                      setPendingRecoveryBundle(null);
+                      setConfirmRecoveryOverwrite(false);
+                    }}
+                  >
+                    {tr ? 'İptal' : 'Cancel'}
+                  </button>
+                </div>
+              </>
+            }
+          >
             <div>
               <strong>
                 {tr ? 'Hazırlık Kurtarma Paketi Doğrulandı:' : 'Validated Staging Recovery Bundle:'}
@@ -2038,52 +2093,7 @@ export function StagingCollectionsWorkspace({
                 ? `Bütünlük/Güven Uyarısı: SHA-256 özeti yalnızca dışa aktarım sonrası dosya bütünlüğünü doğrular; haricî gerçek veri yetkilendirmesi sağlamaz (Genel CSV: ${GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED ? 'Açık' : 'Kapalı / Yalnızca Onaylı Sentetik Kaynaklar'}).`
                 : `Integrity vs. Provenance Warning: SHA-256 verifies post-export bundle integrity only, NOT general external real-data authorization (GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED=${String(GENERAL_UNTRUSTED_CSV_INTAKE_ENABLED)} — allowlisted synthetic sources only).`}
             </p>
-            {(collections.length > 0 || recoveryOverlapIds.length > 0) && (
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  data-testid="staging-recovery-overwrite-checkbox"
-                  checked={confirmRecoveryOverwrite}
-                  onChange={(e) => setConfirmRecoveryOverwrite(e.target.checked)}
-                />
-                <span className="small">
-                  {tr
-                    ? `Üzerine yazma onayı: Tümünü Değiştir mevcut ${collections.length} koleksiyonu siler${recoveryOverlapIds.length > 0 ? `; Kimliğe Göre Birleştir aynı kimliğe sahip ${recoveryOverlapIds.length} koleksiyonun üzerine yazar` : ''}.`
-                    : `Confirm destructive overwrite: Replace All replaces ${collections.length} existing collection(s)${recoveryOverlapIds.length > 0 ? `; Merge by ID overwrites ${recoveryOverlapIds.length} conflicting collection ID(s)` : ''}.`}
-                </span>
-              </label>
-            )}
-            <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-              <button
-                type="button"
-                className="btn btn-sm btn-primary"
-                data-testid="staging-recovery-merge-btn"
-                disabled={recoveryOverlapIds.length > 0 && !confirmRecoveryOverwrite}
-                onClick={() => void handleApplyRecovery('merge-by-id')}
-              >
-                {tr ? 'Mevcut Koleksiyonlarla Birleştir' : 'Merge Into Staging Collections'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm btn-danger"
-                data-testid="staging-recovery-replace-btn"
-                disabled={collections.length > 0 && !confirmRecoveryOverwrite}
-                onClick={() => void handleApplyRecovery('replace-all')}
-              >
-                {tr ? 'Tüm Hazırlık Koleksiyonlarını Değiştir' : 'Replace All Staging Collections'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={() => {
-                  setPendingRecoveryBundle(null);
-                  setConfirmRecoveryOverwrite(false);
-                }}
-              >
-                {tr ? 'İptal' : 'Cancel'}
-              </button>
-            </div>
-          </div>
+          </StatusBanner>
         )}
 
         {/* Create / Select / Rename / Delete Collection Bar */}
@@ -2599,15 +2609,15 @@ export function StagingCollectionsWorkspace({
                           {selectedEntry.result.rationale}
                         </p>
                         {selectedEntry.result.protectedCaseAdvisoryNotes.map((note, idx) => (
-                          <div key={idx} className="banner banner-warning" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
+                          <StatusBanner key={idx} variant="warning" live="off" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
                             {note}
-                          </div>
+                          </StatusBanner>
                         ))}
                         {selectedEntry.result.isDecisionStale && selectedEntry.result.staleDecisionReason && (
-                          <div className="banner banner-warning" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
+                          <StatusBanner variant="warning" live="off" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
                             <strong>{tr ? 'Eski Karar:' : 'Stale Decision:'}</strong>{' '}
                             {selectedEntry.result.staleDecisionReason}
-                          </div>
+                          </StatusBanner>
                         )}
                       </div>
 

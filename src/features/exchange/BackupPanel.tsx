@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import { StatusBanner } from '@/components/StatusBanner';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import type { DataManagementTask } from './ExportWorkspace';
 import Link from 'next/link';
@@ -410,7 +411,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
       </div>
 
       {/* Browser storage & origin isolation warning */}
-      <div className="banner banner-warning">
+      <StatusBanner variant="warning" live="off">
         <div className="stack-sm">
           <div>
             <strong>{t('backup.storageWarning')}</strong> {t('backup.storageBody')}
@@ -452,7 +453,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
             </div>
           )}
         </div>
-      </div>
+      </StatusBanner>
 
       {task==='backup' && migrationInspection?.status === 'migration-required-v1' && (
         <div className="setup-card stack-sm" data-testid="v1-migration-preview">
@@ -463,7 +464,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
           </p>
           <p className="mono small">{t('closure.backup.v1Digest')} {migrationInspection.v1Backup.digest}</p>
           <p className="small">{t('closure.backup.bytes').replace('{backup}', () => String(migrationInspection.v1SerializedBytes.toLocaleString())).replace('{projected}', () => String(migrationInspection.estimatedV2Bytes.toLocaleString()))}</p>
-          {migrationInspection.blockReason && <p className="banner banner-error">{formatRecoveryNotice(t, migrationInspection.blockReason === `Migration backups exceed the ${MAX_BACKUP_FILE_BYTES}-byte file limit.` ? { key: 'recovery.migrationLimit', params: { limit: MAX_BACKUP_FILE_BYTES } } : { key: 'recovery.migrationBlocked' })}</p>}
+          {migrationInspection.blockReason && <StatusBanner variant="error">{formatRecoveryNotice(t, migrationInspection.blockReason === `Migration backups exceed the ${MAX_BACKUP_FILE_BYTES}-byte file limit.` ? { key: 'recovery.migrationLimit', params: { limit: MAX_BACKUP_FILE_BYTES } } : { key: 'recovery.migrationBlocked' })}</StatusBanner>}
           {migrationError && <p className="banner banner-error" role="alert">{formatRecoveryNotice(t, migrationError)}</p>}
           <div className="form-actions">
             <button type="button" className="btn" disabled={!migrationInspection.canSafelyMigrate || migrationBusy} onClick={handleOfferV1MigrationBackup}>
@@ -555,9 +556,9 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
         <WorkspaceBundleInspectorCard disabled={disabled || creatingBackup || restoring} />
         <h3 id="restore-section-heading">{t('backup.restoreTitle')}</h3>
         <div className="small muted" data-testid="backup-recovery-state">{restoring ? t('backup.inProgress') : validatedRestore ? t('backup.validated') : restoreFilename ? t('backup.unvalidated') : t('backup.noFile')}</div>
-        <div className="banner banner-info small" data-testid="cross-store-restore-gate-disclosure">
+        <StatusBanner variant="info" live="off" compact data-testid="cross-store-restore-gate-disclosure">
           {t('backup.independent')}
-        </div>
+        </StatusBanner>
         <p className="muted small" style={{ margin: 0 }}>
           {t('backup.restoreBody')}
         </p>
@@ -566,9 +567,9 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
         </p>
 
         {!targetIsEmpty && snapshot && (
-          <div className="banner banner-info">
+          <StatusBanner variant="info" live="off">
             {t('closure.backup.nonempty').replace('{revision}', () => String(snapshot.libraryRevision)).replace('{count}', () => String(snapshot.concepts.length))}
-          </div>
+          </StatusBanner>
         )}
 
         <div className="field">

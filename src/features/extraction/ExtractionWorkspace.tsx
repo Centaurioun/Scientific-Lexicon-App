@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StatusBanner } from '@/components/StatusBanner';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentStorageNotice } from '@/features/ui-locale/controller-notice-copy';
 import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
@@ -2010,7 +2011,7 @@ export function ExtractionWorkspace() {
           </div>
         )}
 
-        {run && <div className="banner banner-warning small" role="note" data-testid="discover-invalidation-warning">{t('discover.b03.editingTheSourceOrAnalysisPolicy')}</div>}
+        {run && <StatusBanner variant="warning" live="off" role="note" compact data-testid="discover-invalidation-warning">{t('discover.b03.editingTheSourceOrAnalysisPolicy')}</StatusBanner>}
 
 
         {run && <div className="row-inline" style={{justifyContent:'space-between'}}>
