@@ -107,6 +107,12 @@ export function PhrasebankRegisterView({
                   <button
                     type="button"
                     className="btn btn-sm"
+                    aria-expanded={addVariantTargetId === entry.phrase.id}
+                    aria-controls={
+                      addVariantTargetId === entry.phrase.id
+                        ? `phrase-add-variant-form-${entry.phrase.id}`
+                        : undefined
+                    }
                     onClick={() => onToggleAddVariantTarget(entry.phrase.id)}
                   >
                     + Variant
@@ -175,6 +181,7 @@ export function PhrasebankRegisterView({
 
               {addVariantTargetId === entry.phrase.id && (
                 <form
+                  id={`phrase-add-variant-form-${entry.phrase.id}`}
                   className="panel stack-sm"
                   style={{ background: 'var(--surface-subtle)', padding: '0.75rem' }}
                   onSubmit={(event) => onAddVariantSubmit(event, entry.phrase.id)}
