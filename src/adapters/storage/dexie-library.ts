@@ -1,6 +1,6 @@
 import Dexie, { type Table } from 'dexie';
 import {
-  createBackup,
+  computeBackupSnapshotDigest,
   parseRestoreApproval,
   parseReplaceLibraryApproval,
   recoveryConfirmationPhrase,
@@ -1014,18 +1014,18 @@ export class DexieLibraryRepository implements RecoveryRepository {
           return { status: 'conflict' as const, reason: 'Recovery requires an initialized v2 library.' };
         }
         const current = currentRead.snapshot;
-        const currentBackup = await Dexie.waitFor(createBackup(current));
+        const currentBackupDigest = await Dexie.waitFor(computeBackupSnapshotDigest(current));
         if (
           current.libraryGeneration !== validApproval.currentLibraryGeneration ||
           current.libraryRevision !== validApproval.currentLibraryRevision ||
-          currentBackup.digest !== validApproval.currentBackupDigest
+          currentBackupDigest !== validApproval.currentBackupDigest
         ) {
           return {
             status: 'stale' as const,
             reason: 'Current library generation, revision, or verified backup digest changed after the recovery review.',
           };
         }
-        if (validApproval.currentBackupDigest !== currentBackup.digest) {
+        if (validApproval.currentBackupDigest !== currentBackupDigest) {
           return { status: 'stale' as const, reason: 'The acknowledged current backup no longer matches the live library.' };
         }
         if (validApproval.typedConfirmation !== recoveryConfirmationPhrase(targetKind, current)) {
@@ -1073,7 +1073,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
                 toRevision: nextRevision,
                 sourceBackupDigest: null,
                 sourceSchemaVersion: null,
-                priorBackupDigest: currentBackup.digest,
+                priorBackupDigest: currentBackupDigest,
               },
             ],
           });
@@ -1107,7 +1107,7 @@ export class DexieLibraryRepository implements RecoveryRepository {
                 toRevision: nextRevision,
                 sourceBackupDigest: source.digest,
                 sourceSchemaVersion: source.version,
-                priorBackupDigest: currentBackup.digest,
+                priorBackupDigest: currentBackupDigest,
               },
             ],
           });

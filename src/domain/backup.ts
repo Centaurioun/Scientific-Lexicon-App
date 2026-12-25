@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalJson, cloneAndFreezeJson, digest } from './changes';
+import { canonicalJson, deepFreeze, digestCanonicalJson } from './changes';
 import {
   CANONICAL_SCHEMA_VERSION,
   LibrarySnapshotBaseSchema,
@@ -37,6 +37,41 @@ export const BackupEnvelopeV2Schema = z
 export type BackupEnvelopeV2 = z.infer<typeof BackupEnvelopeV2Schema>;
 export type BackupEnvelope = BackupEnvelopeV2;
 export type AnyBackupEnvelope = BackupEnvelopeV1 | BackupEnvelopeV2;
+
+declare const VERIFIED_BACKUP_ENVELOPE_BRAND: unique symbol;
+
+export type VerifiedBackupEnvelope<T extends AnyBackupEnvelope = AnyBackupEnvelope> = Readonly<T> & {
+  readonly [VERIFIED_BACKUP_ENVELOPE_BRAND]: true;
+};
+
+const BackupEnvelopeV2OuterSchema = z
+  .object({
+    format: z.literal(BACKUP_FORMAT),
+    version: z.literal(BACKUP_VERSION),
+    scope: z.literal('canonical-library-only'),
+    snapshot: z.unknown(),
+    digest: Sha256HexSchema,
+  })
+  .strict();
+
+const VERIFIED_BACKUP_ENVELOPES = new WeakSet<AnyBackupEnvelope>();
+
+function registerVerifiedBackup<T extends AnyBackupEnvelope>(
+  envelope: T,
+): VerifiedBackupEnvelope<T> {
+  VERIFIED_BACKUP_ENVELOPES.add(envelope);
+  return envelope as VerifiedBackupEnvelope<T>;
+}
+
+export function isVerifiedBackupEnvelope(
+  value: unknown,
+): value is VerifiedBackupEnvelope<AnyBackupEnvelope> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    VERIFIED_BACKUP_ENVELOPES.has(value as AnyBackupEnvelope)
+  );
+}
 
 export const RestoreApprovalSchema = z
   .object({
@@ -106,21 +141,53 @@ export function parseReplaceLibraryApproval(input: unknown): ReplaceLibraryAppro
 
 function assertBoundedSafeJsonTree(value: unknown): void {
   let visitedKeys = 0;
-  const stack: Array<{ node: unknown; depth: number }> = [{ node: value, depth: 0 }];
+  const ancestors = new Set<object>();
+  const stack: Array<{ node: unknown; depth: number; exiting?: boolean }> = [
+    { node: value, depth: 0 },
+  ];
 
   while (stack.length > 0) {
     const current = stack.pop()!;
+    if (current.exiting) {
+      ancestors.delete(current.node as object);
+      continue;
+    }
     if (current.depth > MAX_BACKUP_JSON_DEPTH) {
       throw new Error(`Backup JSON exceeds maximum nesting depth of ${MAX_BACKUP_JSON_DEPTH}.`);
     }
     const node = current.node;
-    if (node === null || typeof node !== 'object') continue;
+    if (node === null) continue;
+    const kind = typeof node;
+    if (kind === 'boolean' || kind === 'string') continue;
+    if (kind === 'number') {
+      if (!Number.isFinite(node)) {
+        throw new Error('Non-finite numbers (NaN/Infinity) are not valid canonical JSON');
+      }
+      continue;
+    }
+    if (kind !== 'object') {
+      throw new Error(`Value of type "${kind}" is not valid canonical JSON`);
+    }
+
+    const obj = node as object;
+    if (ancestors.has(obj)) {
+      throw new Error('Circular structure is not valid canonical JSON');
+    }
 
     if (Array.isArray(node)) {
+      ancestors.add(obj);
+      stack.push({ node: obj, depth: current.depth, exiting: true });
       for (let i = 0; i < node.length; i += 1) {
         stack.push({ node: node[i], depth: current.depth + 1 });
       }
       continue;
+    }
+
+    const proto = Object.getPrototypeOf(node);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error(
+        'Non-plain object instances (such as Date/Map/Set) are not valid canonical JSON',
+      );
     }
 
     const keys = Object.keys(node as Record<string, unknown>);
@@ -129,38 +196,69 @@ function assertBoundedSafeJsonTree(value: unknown): void {
       throw new Error(`Backup JSON exceeds maximum object key budget (${MAX_BACKUP_JSON_KEYS}).`);
     }
 
+    ancestors.add(obj);
+    stack.push({ node: obj, depth: current.depth, exiting: true });
+
     for (const key of keys) {
       if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
         throw new Error(`Backup JSON contains forbidden prototype key "${key}".`);
       }
-      stack.push({ node: (node as Record<string, unknown>)[key], depth: current.depth + 1 });
+      const propVal = (node as Record<string, unknown>)[key];
+      if (propVal === undefined) {
+        throw new Error(`Property "${key}" has undefined value, which is not valid canonical JSON`);
+      }
+      stack.push({ node: propVal, depth: current.depth + 1 });
     }
   }
 }
 
-export async function createBackup(snapshot: LibrarySnapshot): Promise<BackupEnvelopeV2> {
+export async function createBackup(
+  snapshot: LibrarySnapshot,
+): Promise<VerifiedBackupEnvelope<BackupEnvelopeV2>> {
   const validatedSnapshot = parseLibrarySnapshot(snapshot);
   if (validatedSnapshot.schemaVersion !== CANONICAL_SCHEMA_VERSION) {
     throw new Error(`Expected canonical schemaVersion ${CANONICAL_SCHEMA_VERSION}.`);
   }
-  const frozenSnapshot = cloneAndFreezeJson(validatedSnapshot);
-  const snapshotDigest = await digest(frozenSnapshot);
-  return Object.freeze({
+  const canonical = canonicalJson(validatedSnapshot);
+  const snapshotDigest = await digestCanonicalJson(canonical);
+  const frozenSnapshot = deepFreeze(JSON.parse(canonical) as LibrarySnapshot);
+  const envelope: BackupEnvelopeV2 = Object.freeze({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     scope: 'canonical-library-only' as const,
     snapshot: frozenSnapshot,
     digest: snapshotDigest,
   });
+  return registerVerifiedBackup(envelope);
 }
 
-export async function validateBackupV2(input: unknown): Promise<BackupEnvelopeV2> {
-  assertBoundedSafeJsonTree(input);
-  canonicalJson(input);
+/**
+ * Computes the canonical v2 backup SHA-256 digest for a live snapshot in a single
+ * canonicalization pass without cloning or deep-freezing the snapshot.
+ */
+export async function computeBackupSnapshotDigest(snapshot: LibrarySnapshot): Promise<string> {
+  const validatedSnapshot = parseLibrarySnapshot(snapshot);
+  if (validatedSnapshot.schemaVersion !== CANONICAL_SCHEMA_VERSION) {
+    throw new Error(`Expected canonical schemaVersion ${CANONICAL_SCHEMA_VERSION}.`);
+  }
+  return digestCanonicalJson(canonicalJson(validatedSnapshot));
+}
 
-  const envelope = BackupEnvelopeV2Schema.parse(input);
+async function validateBackupV2Internal(
+  input: unknown,
+  skipTreeCheck: boolean,
+): Promise<VerifiedBackupEnvelope<BackupEnvelopeV2>> {
+  if (isVerifiedBackupEnvelope(input) && input.version === BACKUP_VERSION) {
+    return input as VerifiedBackupEnvelope<BackupEnvelopeV2>;
+  }
+  if (!skipTreeCheck) {
+    assertBoundedSafeJsonTree(input);
+  }
+
+  const envelope = BackupEnvelopeV2OuterSchema.parse(input);
   const validatedSnapshot = parseLibrarySnapshot(envelope.snapshot);
-  const recomputedDigest = await digest(validatedSnapshot);
+  const canonicalSnapshot = canonicalJson(validatedSnapshot);
+  const recomputedDigest = await digestCanonicalJson(canonicalSnapshot);
 
   if (recomputedDigest !== envelope.digest) {
     throw new Error(
@@ -168,16 +266,27 @@ export async function validateBackupV2(input: unknown): Promise<BackupEnvelopeV2
     );
   }
 
-  return cloneAndFreezeJson({
+  const frozenSnapshot = deepFreeze(JSON.parse(canonicalSnapshot) as LibrarySnapshot);
+  const frozenEnvelope: BackupEnvelopeV2 = Object.freeze({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     scope: 'canonical-library-only' as const,
-    snapshot: validatedSnapshot,
+    snapshot: frozenSnapshot,
     digest: recomputedDigest,
   });
+
+  return registerVerifiedBackup(frozenEnvelope);
 }
 
-export async function validateBackup(input: unknown): Promise<BackupEnvelopeV2> {
+export async function validateBackupV2(
+  input: unknown,
+): Promise<VerifiedBackupEnvelope<BackupEnvelopeV2>> {
+  return validateBackupV2Internal(input, false);
+}
+
+export async function validateBackup(
+  input: unknown,
+): Promise<VerifiedBackupEnvelope<BackupEnvelopeV2>> {
   return validateBackupV2(input);
 }
 
@@ -186,7 +295,12 @@ export async function validateBackup(input: unknown): Promise<BackupEnvelopeV2> 
  * original v1 canonical JSON digest) or v2 (`validateBackupV2`). Rejects any unknown or
  * future backup version fail-closed.
  */
-export async function validateAnyBackup(input: unknown): Promise<AnyBackupEnvelope> {
+export async function validateAnyBackup(
+  input: unknown,
+): Promise<VerifiedBackupEnvelope<AnyBackupEnvelope>> {
+  if (isVerifiedBackupEnvelope(input)) {
+    return input;
+  }
   assertBoundedSafeJsonTree(input);
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     throw new Error('Backup root must be a JSON object.');
@@ -196,16 +310,17 @@ export async function validateAnyBackup(input: unknown): Promise<AnyBackupEnvelo
     throw new Error(`Unsupported backup format: ${String(rec.format)}.`);
   }
   if (rec.version === BACKUP_VERSION_V1) {
-    return validateBackupV1(input);
+    const validatedV1 = await validateBackupV1(input);
+    return registerVerifiedBackup(validatedV1);
   }
   if (rec.version === BACKUP_VERSION) {
-    return validateBackupV2(input);
+    return validateBackupV2Internal(input, true);
   }
   throw new Error(`Unsupported backup version: ${String(rec.version)}. Supported versions: 1, 2.`);
 }
 
 export function serializeBackupFile(backup: AnyBackupEnvelope): string {
-  const serialized = JSON.stringify(backup, null, 2);
+  const serialized = JSON.stringify(backup);
   if (serialized.length > MAX_BACKUP_FILE_BYTES) {
     throw new Error(
       `Backup exceeds the ${(MAX_BACKUP_FILE_BYTES / (1024 * 1024)).toFixed(0)} MiB maximum restore size and cannot be offered as a recoverable backup.`,

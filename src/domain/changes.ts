@@ -109,9 +109,8 @@ export function canonicalJson(value: unknown): string {
   return serializeCanonical(value, new Set());
 }
 
-export async function digest(value: unknown): Promise<string> {
-  const json = canonicalJson(value);
-  const bytes = new TextEncoder().encode(json);
+export async function digestCanonicalJson(canonical: string): Promise<string> {
+  const bytes = new TextEncoder().encode(canonical);
   const hashBuffer = await globalThis.crypto.subtle.digest('SHA-256', bytes);
   const hashArray = new Uint8Array(hashBuffer);
   let hex = '';
@@ -119,6 +118,10 @@ export async function digest(value: unknown): Promise<string> {
     hex += hashArray[i].toString(16).padStart(2, '0');
   }
   return hex;
+}
+
+export async function digest(value: unknown): Promise<string> {
+  return digestCanonicalJson(canonicalJson(value));
 }
 
 export function deepFreeze<T>(value: T): T {
