@@ -25,6 +25,7 @@ import {
 import { formatOptionalScopeKey } from '@/application/semantic-similarity';
 import type { PhrasebankPresentationFormat } from '@/application/phrasebank-export';
 import { AppHeader } from '@/components/AppHeader';
+import { WorkspaceTabList, WorkspaceTabPanel } from '@/components/WorkspaceTabs';
 import {
   ACADEMIC_REGISTER_LABELS,
   IMRAD_SECTION_LABELS,
@@ -891,57 +892,43 @@ export function PhrasebankWorkspace() {
         />
 
         {/* Accessible Tabs */}
-        <div
-          role="tablist"
-          aria-label={t('pb.audit.tabs')}
-          className="tabs"
+        <WorkspaceTabList
+          idPrefix="phrasebank"
+          ariaLabel={t('pb.audit.tabs')}
           style={{ alignSelf: 'flex-start' }}
-        >
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={activeTab === 'phrases'}
-            data-testid="tab-phrases"
-            onClick={() => setActiveTab('phrases')}
-          >
-            {t('pb.phrases')} ({workspace.phrases.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={activeTab === 'editorial'}
-            data-testid="tab-editorial"
-            onClick={() => setActiveTab('editorial')}
-          >
-            {t('pb.rules')} ({workspace.rules.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={activeTab === 'ngram'}
-            data-testid="tab-ngram"
-            onClick={() => setActiveTab('ngram')}
-          >
-            {t('pb.ngram')}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            className="tab-btn"
-            aria-selected={activeTab === 'portable'}
-            data-testid="tab-portable"
-            onClick={() => setActiveTab('portable')}
-          >
-            {t('pb.portable')}
-          </button>
-        </div>
+          activeValue={activeTab}
+          onChange={setActiveTab}
+          tabs={[
+            {
+              value: 'phrases',
+              label: `${t('pb.phrases')} (${workspace.phrases.length})`,
+              testId: 'tab-phrases',
+            },
+            {
+              value: 'editorial',
+              label: `${t('pb.rules')} (${workspace.rules.length})`,
+              testId: 'tab-editorial',
+            },
+            {
+              value: 'ngram',
+              label: t('pb.ngram'),
+              testId: 'tab-ngram',
+            },
+            {
+              value: 'portable',
+              label: t('pb.portable'),
+              testId: 'tab-portable',
+            },
+          ]}
+        />
 
         {/* TAB 1: PHRASES & COLLOCATIONS */}
-        {activeTab === 'phrases' && (
-          <div className="workbench-grid">
+        <WorkspaceTabPanel
+          idPrefix="phrasebank"
+          value="phrases"
+          activeValue={activeTab}
+          className="workbench-grid"
+        >
             <section className="panel stack-md" aria-labelledby="phrase-list-heading">
               <PhrasebankFilterView
                 t={t}
@@ -1340,11 +1327,10 @@ export function PhrasebankWorkspace() {
                 canonicalLookupMatches={canonicalLookupMatches}
               />
             </aside>
-          </div>
-        )}
+        </WorkspaceTabPanel>
 
         {/* TAB 2: EDITORIAL PROFILES & RULES */}
-        {activeTab === 'editorial' && (
+        <WorkspaceTabPanel idPrefix="phrasebank" value="editorial" activeValue={activeTab}>
           <PhrasebankEditorialTabPanel
             workspace={workspace}
             effectiveProfileId={effectiveProfileId}
@@ -1378,10 +1364,10 @@ export function PhrasebankWorkspace() {
             onChangeNewProfileDescription={setNewProfileDescription}
             onCreateProfileSubmit={(event) => void handleCreateProfileSubmit(event)}
           />
-        )}
+        </WorkspaceTabPanel>
 
         {/* TAB 3: BOUNDED N-GRAM DEMO */}
-        {activeTab === 'ngram' && (
+        <WorkspaceTabPanel idPrefix="phrasebank" value="ngram" activeValue={activeTab}>
           <PhrasebankNgramDemoTabPanel
             ngramText={ngramText}
             onChangeNgramText={setNgramText}
@@ -1392,10 +1378,10 @@ export function PhrasebankWorkspace() {
             state={state}
             controller={controllerRef.current!}
           />
-        )}
+        </WorkspaceTabPanel>
 
         {/* TAB 4: PORTABLE SAVE / OPEN & PRESENTATION EXPORT */}
-        {activeTab === 'portable' && (
+        <WorkspaceTabPanel idPrefix="phrasebank" value="portable" activeValue={activeTab}>
           <PhrasebankPortableExportTabPanel
             state={state}
             workspace={workspace}
@@ -1409,7 +1395,7 @@ export function PhrasebankWorkspace() {
             onSavePortable={() => void handleSavePortable()}
             onExportPresentation={handleExportPresentation}
           />
-        )}
+        </WorkspaceTabPanel>
       </main>
     </>
   );

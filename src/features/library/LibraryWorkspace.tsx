@@ -29,6 +29,7 @@ import {
 } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
+import { WorkspaceTabPanel } from '@/components/WorkspaceTabs';
 import type { ChangePayload, ProposedChange } from '@/domain/changes';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
 import {
@@ -41,7 +42,13 @@ import {
 import { ConceptEditor, type EditorMode } from './ConceptEditor';
 import { ExpressionList } from './ExpressionList';
 import { ConceptRegister } from './ConceptRegister';
-import { LibraryMetrics, LibrarySearchToolbar, LibraryContextualResults, type LexiconPrimaryView } from './LibraryWorkspacePanels';
+import {
+  LIBRARY_VIEW_TABS_ID_PREFIX,
+  LibraryMetrics,
+  LibrarySearchToolbar,
+  LibraryContextualResults,
+  type LexiconPrimaryView,
+} from './LibraryWorkspacePanels';
 import { CurationPanel } from './CurationPanel';
 import { DuplicateReviewPanel } from './DuplicateReviewPanel';
 import { ConceptGraphPanel } from './ConceptGraphPanel';
@@ -962,8 +969,10 @@ export function LibraryWorkspace() {
         >
           <div className="stack-md">
             <section className="panel" aria-label={t('lexicon.records')}>
-
-
+              <WorkspaceTabPanel
+                idPrefix={LIBRARY_VIEW_TABS_ID_PREFIX}
+                activeValue={viewMode}
+              >
               {loading ? (
                 <div className="empty-state">
                   <p>{t('lexicon.b03.loadingSavedTerminology')}</p>
@@ -1169,6 +1178,7 @@ export function LibraryWorkspace() {
                   )}
                 </div>
               )}
+              </WorkspaceTabPanel>
             </section>
 
             {snapshot && (
