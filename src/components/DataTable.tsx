@@ -19,7 +19,10 @@ export interface DataTableProps extends Omit<TableHTMLAttributes<HTMLTableElemen
 }
 
 export interface DataTableHeaderCellProps extends ThHTMLAttributes<HTMLTableCellElement> {
-  /** Explicit header scope (WCAG 2.2 SC 1.3.1). Defaults to `'col'`. */
+  /**
+   * Explicit header scope (WCAG 2.2 SC 1.3.1).
+   * Defaults to `'col'` unless `headers` is provided for complex multi-level header associations (WCAG H43).
+   */
   readonly scope?: 'col' | 'row' | 'colgroup' | 'rowgroup';
 }
 
@@ -62,12 +65,16 @@ export function DataTable({
 }
 
 export function DataTableHeaderCell({
-  scope = 'col',
+  scope,
+  headers,
   children,
   ...props
 }: DataTableHeaderCellProps) {
+  const hasExplicitHeaders = typeof headers === 'string' && headers.trim().length > 0;
+  const resolvedScope = scope ?? (hasExplicitHeaders ? undefined : 'col');
+
   return (
-    <th scope={scope} {...props}>
+    <th scope={resolvedScope} headers={headers} {...props}>
       {children}
     </th>
   );
