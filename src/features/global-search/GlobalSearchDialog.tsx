@@ -40,6 +40,13 @@ function formatExactBadge(item: GlobalSearchResultItem, copy: typeof SEARCH_COPY
   }
 }
 
+export function resolveActiveOptionIndex(activeIndex: number, itemCount: number): number {
+  if (itemCount <= 0) return -1;
+  if (activeIndex < 0) return 0;
+  if (activeIndex >= itemCount) return itemCount - 1;
+  return activeIndex;
+}
+
 export function GlobalSearchDialog() {
   const ctx = useOptionalGlobalSearch();
   const { locale } = useUiLocale();
@@ -56,6 +63,7 @@ export function GlobalSearchDialog() {
   const items = ctx?.response.items ?? [];
   const isOpen = ctx?.isOpen ?? false;
   const pendingConfirm = ctx?.pendingUnsavedConfirmation ?? null;
+  const effectiveActiveIndex = resolveActiveOptionIndex(activeIndex, items.length);
 
   // Reset active highlight when result set changes
   useEffect(() => {
@@ -63,10 +71,12 @@ export function GlobalSearchDialog() {
   }, [ctx?.query, ctx?.category, ctx?.includeArchived, isOpen]);
 
   useEffect(() => {
-    if (items.length > 0 && activeIndex >= items.length) {
-      setActiveIndex(items.length - 1);
-    }
-  }, [activeIndex, items.length]);
+    setActiveIndex((prev) => {
+      if (items.length === 0) return 0;
+      if (prev >= items.length) return items.length - 1;
+      return prev;
+    });
+  }, [items.length]);
 
   // Focus search input when dialog opens
   useEffect(() => {
@@ -84,13 +94,13 @@ export function GlobalSearchDialog() {
 
   // Keep active option visible inside scroll container
   useEffect(() => {
-    if (!isOpen || items.length === 0) return;
-    const optionId = `${baseId}-opt-${activeIndex}`;
+    if (!isOpen || effectiveActiveIndex < 0) return;
+    const optionId = `${baseId}-opt-${effectiveActiveIndex}`;
     const el = document.getElementById(optionId);
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ block: 'nearest' });
     }
-  }, [activeIndex, baseId, isOpen, items.length]);
+  }, [baseId, effectiveActiveIndex, isOpen]);
 
   const handleActivateIndex = useCallback(
     (index: number) => {
@@ -151,20 +161,24 @@ export function GlobalSearchDialog() {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         if (items.length > 0) {
-          setActiveIndex((prev) => (prev + 1) % items.length);
+          setActiveIndex((prev) => (resolveActiveOptionIndex(prev, items.length) + 1) % items.length);
         }
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
         if (items.length > 0) {
-          setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
+          setActiveIndex(
+            (prev) => (resolveActiveOptionIndex(prev, items.length) - 1 + items.length) % items.length,
+          );
         }
       } else if (event.key === 'Enter') {
         if (pendingConfirm) return;
         event.preventDefault();
-        handleActivateIndex(activeIndex);
+        if (effectiveActiveIndex >= 0) {
+          handleActivateIndex(effectiveActiveIndex);
+        }
       }
     },
-    [activeIndex, ctx, handleActivateIndex, items.length, pendingConfirm],
+    [ctx, effectiveActiveIndex, handleActivateIndex, items.length, pendingConfirm],
   );
 
   const liveStatusMessage = useMemo(() => {
@@ -181,9 +195,10 @@ export function GlobalSearchDialog() {
     return null;
   }
 
+  const hasResults = items.length > 0;
   const activeOptionId =
-    items.length > 0 && activeIndex >= 0 && activeIndex < items.length
-      ? `${baseId}-opt-${activeIndex}`
+    effectiveActiveIndex >= 0
+      ? `${baseId}-opt-${effectiveActiveIndex}`
       : undefined;
 
   const coverage = ctx.response.retrievalCoverage;
@@ -224,8 +239,8 @@ export function GlobalSearchDialog() {
               id={inputId}
               type="text"
               role="combobox"
-              aria-expanded="true"
-              aria-controls={listboxId}
+              aria-expanded={hasResults}
+              aria-controls={hasResults ? listboxId : undefined}
               aria-activedescendant={activeOptionId}
               aria-autocomplete="list"
               autoComplete="off"
@@ -261,11 +276,11 @@ export function GlobalSearchDialog() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            aria-label={copy.close}
+            aria-keyshortcuts="Escape"
             data-testid="global-search-close"
             onClick={() => ctx.closeSearch({ restoreFocus: true })}
           >
-            Esc
+            {copy.close}
           </button>
         </div>
 
@@ -378,19 +393,16 @@ export function GlobalSearchDialog() {
           {liveStatusMessage}
         </div>
 
-        {/* Results Listbox */}
+        {/* Results Container & Conditional Listbox */}
         <div
-          id={listboxId}
-          role="listbox"
-          aria-label={copy.results}
           className="global-search-results"
           data-testid="global-search-results"
         >
-          {ctx.loadingSources && items.length === 0 ? (
+          {ctx.loadingSources && !hasResults ? (
             <div className="global-search-empty">
               {copy.loading}
             </div>
-          ) : items.length === 0 ? (
+          ) : !hasResults ? (
             <div className="global-search-empty" data-testid="global-search-empty">
               {ctx.response.isEmptyQuery ? copy.prompt : availability.lexicon==='unavailable' ? copy.unavailable : availability.lexicon==='empty' ? copy.empty : copy.noMatch}
               {!ctx.includeArchived && ctx.response.archivedExcludedCount > 0 && (
@@ -400,64 +412,70 @@ export function GlobalSearchDialog() {
               )}
             </div>
           ) : (
-            items.map((item, idx) => {
-              const isSelected = idx === activeIndex;
-              const exactBadge = formatExactBadge(item,copy);
-              const optionId = `${baseId}-opt-${idx}`;
-              return (
-                <div
-                  key={item.id}
-                  id={optionId}
-                  role="option"
-                  aria-selected={isSelected}
-                  className={
-                    isSelected
-                      ? 'global-search-option active'
-                      : 'global-search-option'
-                  }
-                  data-testid="global-search-option"
-                  data-result-kind={item.recordKind}
-                  data-result-id={item.id}
-                  onMouseEnter={() => setActiveIndex(idx)}
-                  onClick={() => handleActivateIndex(idx)}
-                >
-                  <div className="global-search-option-icon">
-                    <span aria-hidden="true">{item.recordKind==='lexicon-concept'?'C':'E'}</span>
-                  </div>
-                  <div className="global-search-option-body">
-                    <div className="global-search-option-top">
-                      <span className="global-search-option-title">{item.title}</span>
-                      <div className="global-search-option-badges">
-                        <span className="tag">{item.recordKind==='lexicon-concept'?copy.concept:copy.expression}{item.archived?' · '+copy.archivedLabel:''}</span>
-                        {item.language && item.language !== 'undetermined' && (
-                          <span className="tag tag-mono">{item.language}</span>
-                        )}
-                        {item.protectedForm && (
-                          <span className="tag">{copy.protected}</span>
-                        )}
-                        {exactBadge && (
-                          <span className="tag tag-accent">{exactBadge}</span>
-                        )}
-                        {item.denseRank !== null && (
-                          <span className="tag">{item.lexicalRank===null&&item.exactMatchTier==='none'?copy.related:copy.semanticContribution}</span>
-                        )}
-                      </div>
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label={copy.results}
+            >
+              {items.map((item, idx) => {
+                const isSelected = idx === effectiveActiveIndex;
+                const exactBadge = formatExactBadge(item,copy);
+                const optionId = `${baseId}-opt-${idx}`;
+                return (
+                  <div
+                    key={item.id}
+                    id={optionId}
+                    role="option"
+                    aria-selected={isSelected}
+                    className={
+                      isSelected
+                        ? 'global-search-option active'
+                        : 'global-search-option'
+                    }
+                    data-testid="global-search-option"
+                    data-result-kind={item.recordKind}
+                    data-result-id={item.id}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onClick={() => handleActivateIndex(idx)}
+                  >
+                    <div className="global-search-option-icon">
+                      <span aria-hidden="true">{item.recordKind==='lexicon-concept'?'C':'E'}</span>
                     </div>
-                    <div className="global-search-option-sub">
-                      {item.recordKind==='lexicon-expression' ? copy.expressionIn+': ' : ''}{item.subtitle}
-                    </div>
-                    {item.matchedField === 'definition' || item.matchedField === 'domain' ? (
-                      <div className="global-search-option-match-note">
-                        {item.matchedField === 'domain' ? copy.matchedDomain : copy.matchedDefinition}
+                    <div className="global-search-option-body">
+                      <div className="global-search-option-top">
+                        <span className="global-search-option-title">{item.title}</span>
+                        <div className="global-search-option-badges">
+                          <span className="tag">{item.recordKind==='lexicon-concept'?copy.concept:copy.expression}{item.archived?' · '+copy.archivedLabel:''}</span>
+                          {item.language && item.language !== 'undetermined' && (
+                            <span className="tag tag-mono">{item.language}</span>
+                          )}
+                          {item.protectedForm && (
+                            <span className="tag">{copy.protected}</span>
+                          )}
+                          {exactBadge && (
+                            <span className="tag tag-accent">{exactBadge}</span>
+                          )}
+                          {item.denseRank !== null && (
+                            <span className="tag">{item.lexicalRank===null&&item.exactMatchTier==='none'?copy.related:copy.semanticContribution}</span>
+                          )}
+                        </div>
                       </div>
-                    ) : null}
+                      <div className="global-search-option-sub">
+                        {item.recordKind==='lexicon-expression' ? copy.expressionIn+': ' : ''}{item.subtitle}
+                      </div>
+                      {item.matchedField === 'definition' || item.matchedField === 'domain' ? (
+                        <div className="global-search-option-match-note">
+                          {item.matchedField === 'domain' ? copy.matchedDomain : copy.matchedDefinition}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="global-search-option-action" aria-hidden="true">
+                      →
+                    </div>
                   </div>
-                  <div className="global-search-option-action" aria-hidden="true">
-                    →
-                  </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
         </div>
 
