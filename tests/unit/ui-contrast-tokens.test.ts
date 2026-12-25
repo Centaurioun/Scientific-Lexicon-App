@@ -3,7 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_UI_CONTRAST,
-  UI_CONTRAST_INIT_SCRIPT,
+  UI_CONTRAST_INIT_SCRIPT_SRC,
   UI_CONTRAST_STORAGE_KEY,
   applyUiContrastToDocument,
   normalizeUiContrast,
@@ -52,7 +52,7 @@ describe('Semantic control tokens and high-contrast preference contracts', () =>
     expect(resolveEffectiveUiContrast('high', false)).toBe('high');
   });
 
-  it('applies and clears data-contrast on the document root safely', () => {
+  it('applies and clears data-contrast on the document root and uses a CSP-compatible external init script', () => {
     const attrs = new Map<string, string>();
     const mockRoot = {
       setAttribute: (k: string, v: string) => attrs.set(k, v),
@@ -70,13 +70,20 @@ describe('Semantic control tokens and high-contrast preference contracts', () =>
     applyUiContrastToDocument(mockRoot, null);
     expect(attrs.has('data-contrast')).toBe(false);
 
-    expect(UI_CONTRAST_INIT_SCRIPT).toContain(UI_CONTRAST_STORAGE_KEY);
-    expect(UI_CONTRAST_INIT_SCRIPT).toContain("setAttribute('data-contrast',v)");
+    expect(UI_CONTRAST_INIT_SCRIPT_SRC).toBe('/ui-contrast-init.js');
+    const initScript = fs.readFileSync(path.join(process.cwd(), 'public/ui-contrast-init.js'), 'utf8');
+    expect(initScript).toContain(UI_CONTRAST_STORAGE_KEY);
+    expect(initScript).toContain("setAttribute('data-contrast', value)");
+
+    const layout = fs.readFileSync(path.join(process.cwd(), 'src/app/layout.tsx'), 'utf8');
+    expect(layout).toContain('src={UI_CONTRAST_INIT_SCRIPT_SRC}');
+    expect(layout).not.toContain('dangerouslySetInnerHTML');
   });
 
-  it('provides bilingual EN and TR labels for the Settings contrast preference', () => {
+  it('provides bilingual EN and TR labels for the Settings contrast preference including system reset', () => {
     for (const key of [
       'settings.contrastTitle',
+      'settings.contrastSystem',
       'settings.contrastDefault',
       'settings.contrastHigh',
       'settings.contrastBody',
@@ -87,17 +94,22 @@ describe('Semantic control tokens and high-contrast preference contracts', () =>
     }
   });
 
-  it('meets WCAG 2.2 SC 1.4.11 (>= 3:1 default, >= 7:1 high-contrast) across all app surfaces', () => {
+  it('meets default WCAG 2.2 AA contrast (text >= 4.5:1, UI >= 3:1) and high-contrast (>= 7:1) across all app surfaces', () => {
     const surfaces = ['#FFFFFF', '#F4F6F2', '#edf1eb', '#E4EFE7'];
     for (const surface of surfaces) {
+      expect(contrastRatio('#1E382F', surface), `primary text on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio('#54675D', surface), `muted text on ${surface}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio('#22634C', surface), `inline link on ${surface}`).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio('#6b7f73', surface), `default border on ${surface}`).toBeGreaterThanOrEqual(3);
       expect(contrastRatio('#3d5046', surface), `high-contrast border on ${surface}`).toBeGreaterThanOrEqual(7);
     }
+    expect(contrastRatio('#DDEAE1', '#17392F'), 'dark rail text').toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio('#C7E2CE', '#17392F'), 'dark rail focus outline').toBeGreaterThanOrEqual(3);
     expect(contrastRatio('#22634C', '#FFFFFF')).toBeGreaterThanOrEqual(7);
     expect(contrastRatio('#1E382F', '#FFFFFF')).toBeGreaterThanOrEqual(12);
   });
 
-  it('defines semantic tokens, high-contrast overrides, inline link underlines, and control borders in globals.css', () => {
+  it('defines semantic tokens, high-contrast overrides, forced-colors support, inline link underlines, and control borders in globals.css', () => {
     const css = fs.readFileSync(path.join(process.cwd(), 'src/app/globals.css'), 'utf8');
     expect(css).toContain('--d-control-border: #6b7f73;');
     expect(css).toContain('--d-control-border-hover: #22634C;');
@@ -105,6 +117,10 @@ describe('Semantic control tokens and high-contrast preference contracts', () =>
     expect(css).toContain('--d-link-inline: var(--d-primary);');
     expect(css).toContain('@media (prefers-contrast: more)');
     expect(css).toContain('[data-contrast="high"]');
+    expect(css).toContain('@media (forced-colors: active)');
+    expect(css).toContain('--d-control-border: ButtonBorder;');
+    expect(css).toContain('--d-focus-outline-color: Highlight;');
+    expect(css).not.toContain('forced-color-adjust: none');
     expect(css).toContain('--d-control-border: #3d5046;');
     expect(css).toContain('--d-control-border-width: 1.5px;');
     expect(css).toContain('--d-focus-outline-width: 3px;');

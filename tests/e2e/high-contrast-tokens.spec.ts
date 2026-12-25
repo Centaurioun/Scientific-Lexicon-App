@@ -98,15 +98,33 @@ test.describe('Semantic control tokens and high-contrast theme mode', () => {
     expect(anchorCardStyle.borderColor).toBe('rgb(107, 127, 115)');
   });
 
-  test('Settings contrast toggle activates high-contrast mode (>= 7:1), updates focus outline, and persists across reload', async ({ page }) => {
+  test('Settings contrast toggle activates high-contrast mode (>= 7:1), updates focus outline, supports system reset, and persists cleanly without hydration errors', async ({ page }) => {
+    const consoleErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+
     await page.goto('/settings');
-    await expect(page.getByTestId('settings-contrast-default')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('settings-contrast-system')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('settings-contrast-default')).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByTestId('settings-contrast-high')).toHaveAttribute('aria-pressed', 'false');
+
+    // Verify CSP-compatible external init script is present (no inline contrast script)
+    const scriptCheck = await page.evaluate(() => {
+      const external = document.querySelector('script[src="/ui-contrast-init.js"]') !== null;
+      const inlineContrast = Array.from(document.querySelectorAll('script:not([src])')).some((s) =>
+        (s.textContent ?? '').includes('termforge.ui-contrast.v1'),
+      );
+      return { external, inlineContrast };
+    });
+    expect(scriptCheck.external).toBe(true);
+    expect(scriptCheck.inlineContrast).toBe(false);
 
     // Activate high-contrast mode
     await page.getByTestId('settings-contrast-high').click();
     await expect(page.locator('html')).toHaveAttribute('data-contrast', 'high');
     await expect(page.getByTestId('settings-contrast-high')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('settings-contrast-system')).toHaveAttribute('aria-pressed', 'false');
     expect(await page.evaluate(() => localStorage.getItem('termforge.ui-contrast.v1'))).toBe('high');
 
     // Verify control border upgrades to #3d5046 (rgb(61, 80, 70)) and 1.5px token width (>= 7:1 contrast)
@@ -135,33 +153,43 @@ test.describe('Semantic control tokens and high-contrast theme mode', () => {
     expect(focusStyle.color).toBe('rgb(30, 56, 47)');
     expect(contrastRatio(focusStyle.color, 'rgb(255, 255, 255)')).toBeGreaterThanOrEqual(12);
 
-    // Reload and confirm persistence
+    // Reload and confirm persistence with zero hydration errors
     await page.reload();
     await expect(page.locator('html')).toHaveAttribute('data-contrast', 'high');
     await expect(page.getByTestId('settings-contrast-high')).toHaveAttribute('aria-pressed', 'true');
 
-    // Verify Turkish localization of contrast toggle
+    // Verify Turkish localization of all three contrast buttons
     await page.getByTestId('settings-locale-tr').click();
+    await expect(page.getByTestId('settings-contrast-system')).toHaveText('Sistem (otomatik)');
     await expect(page.getByTestId('settings-contrast-high')).toHaveText('Yüksek kontrast');
     await expect(page.getByTestId('settings-contrast-default')).toHaveText('Varsayılan kontrast');
 
-    // Switch back to default contrast
+    // Switch back to explicit default contrast
     await page.getByTestId('settings-contrast-default').click();
     await expect(page.locator('html')).toHaveAttribute('data-contrast', 'default');
     expect(await page.evaluate(() => localStorage.getItem('termforge.ui-contrast.v1'))).toBe('default');
 
-    // Corrupted localStorage value falls back cleanly on reload
+    // Reset back to System (automatic) clears localStorage and data-contrast
+    await page.getByTestId('settings-contrast-system').click();
+    await expect(page.locator('html')).not.toHaveAttribute('data-contrast');
+    await expect(page.getByTestId('settings-contrast-system')).toHaveAttribute('aria-pressed', 'true');
+    expect(await page.evaluate(() => localStorage.getItem('termforge.ui-contrast.v1'))).toBeNull();
+
+    // Corrupted localStorage value falls back cleanly to system mode on reload
     await page.evaluate(() => localStorage.setItem('termforge.ui-contrast.v1', 'invalid-mode'));
     await page.reload();
-    await expect(page.locator('html')).not.toHaveAttribute('data-contrast', 'high');
-    await expect(page.getByTestId('settings-contrast-default')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('html')).not.toHaveAttribute('data-contrast');
+    await expect(page.getByTestId('settings-contrast-system')).toHaveAttribute('aria-pressed', 'true');
+
+    expect(consoleErrors).toEqual([]);
   });
 
-  test('OS prefers-contrast: more activates high-contrast tokens automatically', async ({ page }) => {
+  test('OS prefers-contrast: more activates automatically, allows default override, and resets back to system', async ({ page }) => {
     await page.emulateMedia({ contrast: 'more' });
     await page.goto('/settings');
 
     // Without explicit localStorage override, OS preference activates high-contrast tokens
+    await expect(page.getByTestId('settings-contrast-system')).toHaveAttribute('aria-pressed', 'true');
     const border = await page.getByTestId('global-search-trigger').evaluate((el) => {
       const style = getComputedStyle(el);
       const tokenWidth = getComputedStyle(document.documentElement).getPropertyValue('--d-control-border-width').trim();
@@ -170,6 +198,56 @@ test.describe('Semantic control tokens and high-contrast theme mode', () => {
     expect(border.color).toBe('rgb(61, 80, 70)');
     expect(border.tokenWidth).toBe('1.5px');
     expect(contrastRatio(border.color, border.bg)).toBeGreaterThanOrEqual(7);
-    await expect(page.getByTestId('settings-contrast-high')).toHaveAttribute('aria-pressed', 'true');
+
+    // Explicit default override suppresses OS prefers-contrast: more and persists across reload
+    await page.getByTestId('settings-contrast-default').click();
+    await expect(page.locator('html')).toHaveAttribute('data-contrast', 'default');
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-contrast', 'default');
+    await expect
+      .poll(() =>
+        page.getByTestId('global-search-trigger').evaluate((el) => getComputedStyle(el).borderTopColor),
+      )
+      .toBe('rgb(107, 127, 115)');
+
+    // Clicking System (automatic) resets the override so OS prefers-contrast: more immediately re-engages
+    await page.getByTestId('settings-contrast-system').click();
+    await expect(page.locator('html')).not.toHaveAttribute('data-contrast');
+    await expect
+      .poll(() =>
+        page.getByTestId('global-search-trigger').evaluate((el) => getComputedStyle(el).borderTopColor),
+      )
+      .toBe('rgb(61, 80, 70)');
+  });
+
+  test('forced-colors: active preserves visible borders, active state, and focus outline without opting out', async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await page.goto('/settings');
+
+    const activeForcedColors = await page.evaluate(() => window.matchMedia('(forced-colors: active)').matches);
+    expect(activeForcedColors).toBe(true);
+
+    // Active navigation / primary button preserves a 2px border in forced-colors mode
+    const primaryBtnBorder = await page.getByTestId('settings-contrast-system').evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        borderTopWidth: style.borderTopWidth,
+        borderTopStyle: style.borderTopStyle,
+        forcedColorAdjust: style.forcedColorAdjust,
+      };
+    });
+    expect(primaryBtnBorder.borderTopWidth).toBe('2px');
+    expect(primaryBtnBorder.borderTopStyle).toBe('solid');
+    expect(primaryBtnBorder.forcedColorAdjust).not.toBe('none');
+
+    // Focus outline remains visible under forced-colors
+    await page.getByTestId('settings-contrast-default').focus();
+    await page.keyboard.press('Tab');
+    const focusOutline = await page.getByTestId('settings-contrast-high').evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { width: style.outlineWidth, style: style.outlineStyle };
+    });
+    expect(Number.parseFloat(focusOutline.width)).toBeGreaterThanOrEqual(2);
+    expect(focusOutline.style).toBe('solid');
   });
 });

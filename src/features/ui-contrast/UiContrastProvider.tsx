@@ -14,12 +14,14 @@ interface UiContrastContextValue {
   readonly contrast: UiContrastMode;
   readonly preference: UiContrastMode | null;
   readonly setContrast: (mode: UiContrastMode) => void;
+  readonly resetContrast: () => void;
 }
 
 const FALLBACK_CONTEXT: UiContrastContextValue = {
   contrast: DEFAULT_UI_CONTRAST,
   preference: null,
   setContrast: () => {},
+  resetContrast: () => {},
 };
 
 const UiContrastContext = createContext<UiContrastContextValue>(FALLBACK_CONTEXT);
@@ -31,7 +33,7 @@ export function UiContrastProvider({ children }: { readonly children: ReactNode 
   const explicitlyChanged = useRef(false);
 
   useEffect(() => {
-    if (!explicitlyChanged.current) {
+    const syncFromStorage = () => {
       let stored: UiContrastMode | null = null;
       try {
         stored = normalizeUiContrast(window.localStorage.getItem(UI_CONTRAST_STORAGE_KEY));
@@ -40,18 +42,39 @@ export function UiContrastProvider({ children }: { readonly children: ReactNode 
       }
       setPreferenceState(stored);
       applyUiContrastToDocument(document.documentElement, stored);
+    };
+
+    if (!explicitlyChanged.current) {
+      syncFromStorage();
     }
 
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === UI_CONTRAST_STORAGE_KEY) {
+        const next = normalizeUiContrast(event.newValue);
+        setPreferenceState(next);
+        applyUiContrastToDocument(document.documentElement, next);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return () => window.removeEventListener('storage', onStorage);
+    }
     const media = window.matchMedia('(prefers-contrast: more)');
     setOsPrefersMore(media.matches);
     const onChange = (event: MediaQueryListEvent) => setOsPrefersMore(event.matches);
     if (typeof media.addEventListener === 'function') {
       media.addEventListener('change', onChange);
-      return () => media.removeEventListener('change', onChange);
+      return () => {
+        window.removeEventListener('storage', onStorage);
+        media.removeEventListener('change', onChange);
+      };
     }
     media.addListener(onChange);
-    return () => media.removeListener(onChange);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      media.removeListener(onChange);
+    };
   }, []);
 
   const setContrast = useCallback((next: UiContrastMode) => {
@@ -66,10 +89,21 @@ export function UiContrastProvider({ children }: { readonly children: ReactNode 
     }
   }, []);
 
+  const resetContrast = useCallback(() => {
+    explicitlyChanged.current = true;
+    setPreferenceState(null);
+    applyUiContrastToDocument(document.documentElement, null);
+    try {
+      window.localStorage.removeItem(UI_CONTRAST_STORAGE_KEY);
+    } catch {
+      // Preference remains usable in this session even if browser storage is unavailable.
+    }
+  }, []);
+
   const contrast = resolveEffectiveUiContrast(preference, osPrefersMore);
   const value = useMemo(
-    () => ({ contrast, preference, setContrast }),
-    [contrast, preference, setContrast],
+    () => ({ contrast, preference, setContrast, resetContrast }),
+    [contrast, preference, setContrast, resetContrast],
   );
   return <UiContrastContext.Provider value={value}>{children}</UiContrastContext.Provider>;
 }

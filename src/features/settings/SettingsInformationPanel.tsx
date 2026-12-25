@@ -16,7 +16,7 @@ export function SettingsInformationPanel({section}:{section:SettingsSection}){
   const semanticIdx=useOptionalSemanticIndex();
   const search=useGlobalSearch();
   const {locale,setLocale,t}=useUiLocale();
-  const {contrast,setContrast}=useUiContrast();
+  const {preference,setContrast,resetContrast}=useUiContrast();
   const copy=SEARCH_COPY[locale];
   const status=search.semanticStatus;
   if(section==='general')return <div className="stack-sm">
@@ -28,8 +28,9 @@ export function SettingsInformationPanel({section}:{section:SettingsSection}){
     <p>{t('settings.languageBody')}</p>
     <h3>{t('settings.contrastTitle')}</h3>
     <div className="row-inline" role="group" aria-label={t('settings.contrastTitle')}>
-      <button type="button" className={contrast==='default'?'btn btn-primary':'btn'} data-testid="settings-contrast-default" aria-pressed={contrast==='default'} onClick={()=>setContrast('default')}>{t('settings.contrastDefault')}</button>
-      <button type="button" className={contrast==='high'?'btn btn-primary':'btn'} data-testid="settings-contrast-high" aria-pressed={contrast==='high'} onClick={()=>setContrast('high')}>{t('settings.contrastHigh')}</button>
+      <button type="button" className={preference===null?'btn btn-primary':'btn'} data-testid="settings-contrast-system" aria-pressed={preference===null} onClick={resetContrast}>{t('settings.contrastSystem')}</button>
+      <button type="button" className={preference==='default'?'btn btn-primary':'btn'} data-testid="settings-contrast-default" aria-pressed={preference==='default'} onClick={()=>setContrast('default')}>{t('settings.contrastDefault')}</button>
+      <button type="button" className={preference==='high'?'btn btn-primary':'btn'} data-testid="settings-contrast-high" aria-pressed={preference==='high'} onClick={()=>setContrast('high')}>{t('settings.contrastHigh')}</button>
     </div>
     <p>{t('settings.contrastBody')}</p>
     <h3>{t('shell.localWorkspace')}</h3>

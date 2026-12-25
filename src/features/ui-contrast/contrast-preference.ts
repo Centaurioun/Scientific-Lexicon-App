@@ -31,4 +31,4 @@ export function applyUiContrastToDocument(
   }
 }
 
-export const UI_CONTRAST_INIT_SCRIPT = `(function(){try{var v=window.localStorage.getItem('${UI_CONTRAST_STORAGE_KEY}');if(v==='high'||v==='default'){document.documentElement.setAttribute('data-contrast',v);}}catch(e){}})();`;
+export const UI_CONTRAST_INIT_SCRIPT_SRC = '/ui-contrast-init.js';

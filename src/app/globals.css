@@ -1894,3 +1894,61 @@ footer {
   .unified-topbar .header-meta { width: 100%; justify-content: flex-start; }
   .unified-topbar .global-search-kbd { display: none; }
 }
+
+@media (forced-colors: active) {
+  :root,
+  :root[data-contrast="high"],
+  [data-contrast="high"] {
+    --d-control-border: ButtonBorder;
+    --d-control-border-hover: Highlight;
+    --d-border: CanvasText;
+    --d-link-inline: LinkText;
+    --d-focus-outline-color: Highlight;
+  }
+
+  :focus-visible,
+  .unified-rail :focus-visible {
+    outline: var(--d-focus-outline-width) solid Highlight;
+    outline-offset: 2px;
+  }
+
+  .btn,
+  .btn-subtle,
+  .btn-primary,
+  .btn-danger,
+  .input,
+  .select,
+  .textarea,
+  .tabs,
+  .global-search-trigger,
+  .global-search-icon-btn,
+  .global-search-tab,
+  .ui-locale-control,
+  .contextual-help-trigger,
+  .task-anchor-grid a {
+    border-color: ButtonBorder;
+  }
+
+  .nav-link.active,
+  .unified-nav .nav-link.active,
+  .btn-primary,
+  .tab-btn[aria-selected="true"],
+  .tab-btn[aria-pressed="true"],
+  .ui-locale-control button[aria-pressed="true"],
+  .settings-category-nav .btn[aria-pressed="true"],
+  .task-filter-strip .btn[aria-pressed="true"],
+  .global-search-tab[aria-selected="true"],
+  .concept-card.selected,
+  .lexicon-register tr[data-selected="true"] {
+    border: 2px solid Highlight;
+  }
+
+  .btn:disabled,
+  .input:disabled,
+  .select:disabled,
+  .textarea:disabled {
+    border-color: GrayText;
+    color: GrayText;
+    opacity: 1;
+  }
+}

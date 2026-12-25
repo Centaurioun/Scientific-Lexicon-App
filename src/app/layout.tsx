@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { UiContrastProvider } from '@/features/ui-contrast/UiContrastProvider';
-import { UI_CONTRAST_INIT_SCRIPT } from '@/features/ui-contrast/contrast-preference';
+import { UI_CONTRAST_INIT_SCRIPT_SRC } from '@/features/ui-contrast/contrast-preference';
 import { AiSessionProvider } from '@/features/ai-session/AiSessionProvider';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import { GlobalSearchProvider } from '@/features/global-search/GlobalSearchProvider';
@@ -21,7 +21,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: UI_CONTRAST_INIT_SCRIPT }} />
+        <script src={UI_CONTRAST_INIT_SCRIPT_SRC} />
       </head>
       <body>
         <UiLocaleProvider>
