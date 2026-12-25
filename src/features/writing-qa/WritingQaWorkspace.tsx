@@ -629,73 +629,78 @@ export function WritingQaWorkspace() {
                 </div>
               ) : (
                 <div className="stack-sm">
-                  {state.pairedSegments.map((seg) => (
-                    <div key={seg.id} className="concept-card stack-sm">
-                      <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-                        <div className="row-inline">
-                          <span className="tag tag-mono">{seg.id}</span>
-                          <select
-                            aria-label={`Section for ${seg.id}`}
-                            className="select"
-                            style={{ width: 'auto' }}
-                            value={seg.section}
-                            onChange={(e) =>
-                              controller.updatePairedSegment(seg.id, {
-                                section: e.target.value as QaSectionScope,
-                              })
-                            }
+                  {state.pairedSegments.map((seg, index) => {
+                    const pairLabel = `Pair ${index + 1}`;
+                    return (
+                      <div key={seg.id} className="concept-card stack-sm" data-testid="qa-pair-card">
+                        <div className="row-inline" style={{ justifyContent: 'space-between' }}>
+                          <div className="row-inline">
+                            <span className="tag tag-mono" data-testid="qa-pair-badge">
+                              {pairLabel}
+                            </span>
+                            <select
+                              aria-label={`Section for ${pairLabel}`}
+                              className="select"
+                              style={{ width: 'auto' }}
+                              value={seg.section}
+                              onChange={(e) =>
+                                controller.updatePairedSegment(seg.id, {
+                                  section: e.target.value as QaSectionScope,
+                                })
+                              }
+                            >
+                              {SECTION_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => controller.removePairedSegment(seg.id)}
                           >
-                            {SECTION_OPTIONS.map((opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
+                            {t('qa.remove')}
+                          </button>
                         </div>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => controller.removePairedSegment(seg.id)}
-                        >
-                          {t('qa.remove')}
-                        </button>
-                      </div>
-                      <div className="workbench-grid-equal">
-                        <div className="field">
-                          <label htmlFor={`src-${seg.id}`}>
-                            {t('qa.sourceLanguage')} ({state.sourceLanguage})
-                          </label>
-                          <textarea
-                            id={`src-${seg.id}`}
-                            className="textarea"
-                            rows={3}
-                            value={seg.sourceText}
-                            onChange={(e) =>
-                              controller.updatePairedSegment(seg.id, {
-                                sourceText: e.target.value,
-                              })
-                            }
-                          />
-                        </div>
-                        <div className="field">
-                          <label htmlFor={`tgt-${seg.id}`}>
-                            {t('qa.targetLanguage')} ({state.targetLanguage})
-                          </label>
-                          <textarea
-                            id={`tgt-${seg.id}`}
-                            className="textarea"
-                            rows={3}
-                            value={seg.targetText}
-                            onChange={(e) =>
-                              controller.updatePairedSegment(seg.id, {
-                                targetText: e.target.value,
-                              })
-                            }
-                          />
+                        <div className="workbench-grid-equal">
+                          <div className="field">
+                            <label htmlFor={`src-${seg.id}`}>
+                              {t('qa.sourceLanguage')} ({state.sourceLanguage})
+                            </label>
+                            <textarea
+                              id={`src-${seg.id}`}
+                              className="textarea"
+                              rows={3}
+                              value={seg.sourceText}
+                              onChange={(e) =>
+                                controller.updatePairedSegment(seg.id, {
+                                  sourceText: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="field">
+                            <label htmlFor={`tgt-${seg.id}`}>
+                              {t('qa.targetLanguage')} ({state.targetLanguage})
+                            </label>
+                            <textarea
+                              id={`tgt-${seg.id}`}
+                              className="textarea"
+                              rows={3}
+                              value={seg.targetText}
+                              onChange={(e) =>
+                                controller.updatePairedSegment(seg.id, {
+                                  targetText: e.target.value,
+                                })
+                              }
+                            />
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
