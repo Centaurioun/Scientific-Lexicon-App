@@ -8,6 +8,7 @@ import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
 import type { LibrarySnapshot } from '@/domain/schema';
 import {
@@ -237,7 +238,7 @@ export function TurkishWorkspace() {
   return (
     <>
       <AppHeader revision={browserSnapshot?.libraryRevision ?? null} />
-      <main className="workspace-container stack-md turkish-workspace" lang={locale}>
+      <main className="workspace-container stack-md turkish-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">{t.eyebrow}</p>
@@ -396,6 +397,7 @@ export function TurkishWorkspace() {
                 id="tr-text-input"
                 className="textarea textarea-mono"
                 rows={9}
+                lang={state.mode === 'tr' ? toBcp47Lang('tr', locale) : undefined}
                 data-testid="tr-text-input"
                 value={state.text}
                 onChange={(e) => controller.setText(e.target.value)}

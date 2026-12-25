@@ -2,6 +2,7 @@
 
 import { useMemo } from 'react';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import { createTurkishResultPresenter } from './turkish-result-copy';
 
 import type { TurkishExportFormat } from '@/application/turkish-export';
@@ -115,6 +116,23 @@ export function TurkishResultsSection({
   readonly onExport: (format: TurkishExportFormat) => void;
 }) {
   const presenter = useMemo(() => createTurkishResultPresenter(locale, result), [locale, result]);
+  const exactMatchesById = useMemo(
+    () => new Map(result.exactMatches.map((m) => [m.id, m])),
+    [result.exactMatches],
+  );
+  const trLang = toBcp47Lang('tr', locale);
+  const resolveSurfaceLang = (
+    languageLabels: readonly string[],
+    allowTurkishFallback: boolean,
+  ) => {
+    if (languageLabels.length === 1) {
+      return toBcp47Lang(languageLabels[0], locale);
+    }
+    if (languageLabels.length > 1) {
+      return undefined;
+    }
+    return allowTurkishFallback ? trLang : undefined;
+  };
   return (
     <section className="stack-md" data-testid="tr-results-section">
       {result.incomplete && (
@@ -322,6 +340,12 @@ export function TurkishResultsSection({
                         <button
                           type="button"
                           className="btn btn-sm btn-subtle mono"
+                          lang={resolveSurfaceLang(
+                            (item.exactMatchId
+                              ? exactMatchesById.get(item.exactMatchId)?.languageLabels
+                              : undefined) ?? [],
+                            result.mode === 'tr' || item.primaryKind === 'morphology-hypothesis',
+                          )}
                           onClick={() => onSelectSpanKey(item.spanKey)}
                         >
                           {item.surface}
@@ -367,7 +391,7 @@ export function TurkishResultsSection({
               <tbody>
                 {result.exactMatches.map((m) => (
                   <tr key={m.id} onClick={() => onSelectSpanKey(`${m.start}:${m.end}`)}>
-                    <td className="mono">{m.surface}</td>
+                    <td className="mono" lang={resolveSurfaceLang(m.languageLabels, result.mode === 'tr')}>{m.surface}</td>
                     <td className="mono small">{m.conceptIds.join(', ')}</td>
                     <td className="small">{m.languageLabels.join(', ')}</td>
                     <td className="mono small">
@@ -401,8 +425,8 @@ export function TurkishResultsSection({
               <tbody>
                 {result.morphologyHypotheses.map((h) => (
                   <tr key={h.id} onClick={() => onSelectSpanKey(`${h.start}:${h.end}`)}>
-                    <td className="mono">{h.surface}</td>
-                    <td className="small">
+                    <td className="mono" lang={trLang}>{h.surface}</td>
+                    <td className="small" lang={trLang}>
                       {h.analyses
                         .map((a) => `${a.baseText} (+${a.suffixChain.join('-')})`)
                         .join(' · ')}
@@ -443,7 +467,7 @@ export function TurkishResultsSection({
               <tbody>
                 {result.unknownCandidates.slice(0, 100).map((u) => (
                   <tr key={u.id} onClick={() => onSelectSpanKey(`${u.start}:${u.end}`)}>
-                    <td className="mono">{u.surface}</td>
+                    <td className="mono" lang={result.mode === 'tr' ? trLang : undefined}>{u.surface}</td>
                     <td className="mono small">{u.tokenCount}</td>
                     <td className="mono small">{u.occurrenceCountInDoc}×</td>
                     <td className="small">

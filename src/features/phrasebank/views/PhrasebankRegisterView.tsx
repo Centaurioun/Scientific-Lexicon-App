@@ -2,10 +2,12 @@ import type { FormEvent } from 'react';
 import type { PhraseSearchEntry } from '@/application/phrasebank-discovery';
 import type { VariantRole } from '@/domain/phrasebank';
 import { formatLanguageUse } from '@/domain/schema';
-import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
+import type { UiLocale, UiMessageKey } from '@/features/ui-locale/locale-catalog';
 
 export interface PhrasebankRegisterViewProps {
   readonly t: (key: UiMessageKey) => string;
+  readonly locale?: UiLocale;
   readonly hasAnyPhrases: boolean;
   readonly pageItems: readonly PhraseSearchEntry[];
   readonly inspectedPhraseId: string | null;
@@ -31,6 +33,7 @@ export interface PhrasebankRegisterViewProps {
 
 export function PhrasebankRegisterView({
   t,
+  locale,
   hasAnyPhrases,
   pageItems,
   inspectedPhraseId,
@@ -145,7 +148,7 @@ export function PhrasebankRegisterView({
                         {formatLanguageUse(variant.language)}
                       </span>{' '}
                       <span className="tag">{t(`termRole.${variant.role}`)}</span>{' '}
-                      <strong>{variant.text}</strong>
+                      <strong lang={toBcp47Lang(variant.language, locale)}>{variant.text}</strong>
                     </div>
                   </div>
                 ))}
