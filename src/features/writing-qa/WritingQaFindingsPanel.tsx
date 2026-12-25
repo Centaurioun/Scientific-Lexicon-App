@@ -82,6 +82,7 @@ export function WritingQaFindingsPanel({
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
           <WorkspaceTabList
             idPrefix="qa-findings-layout"
+            sharedPanel
             ariaLabel={t('qa.findings.layout')}
             activeValue={findingsViewMode}
             onChange={setFindingsViewMode}
@@ -106,7 +107,6 @@ export function WritingQaFindingsPanel({
 
       <WorkspaceTabPanel
         idPrefix="qa-findings-layout"
-        value={findingsViewMode}
         activeValue={findingsViewMode}
       >
       {pageFindings.length === 0 ? (

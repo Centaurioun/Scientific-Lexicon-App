@@ -171,6 +171,8 @@ export function LibrarySearchToolbar({
     
       <WorkspaceTabList
         idPrefix={LIBRARY_VIEW_TABS_ID_PREFIX}
+        sharedPanel
+        activationMode="manual"
         ariaLabel={t('lexicon.b03.libraryViewMode')}
         activeValue={viewMode}
         onChange={setViewMode}

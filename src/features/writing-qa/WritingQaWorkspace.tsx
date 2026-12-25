@@ -397,6 +397,7 @@ export function WritingQaWorkspace() {
           <div className="row-inline task-navigation-row">
             <WorkspaceTabList
               idPrefix="qa-mode"
+              activationMode="manual"
               ariaLabel={t('qa.workspace.mode')}
               activeValue={state.mode}
               onChange={(mode) => controller.setMode(mode)}

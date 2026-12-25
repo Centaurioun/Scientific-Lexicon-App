@@ -971,7 +971,6 @@ export function LibraryWorkspace() {
             <section className="panel" aria-label={t('lexicon.records')}>
               <WorkspaceTabPanel
                 idPrefix={LIBRARY_VIEW_TABS_ID_PREFIX}
-                value={viewMode}
                 activeValue={viewMode}
               >
               {loading ? (
