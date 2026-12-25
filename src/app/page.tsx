@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { AppHeader } from '@/components/AppHeader';
 import { ContextualHelp } from '@/components/ContextualHelp';
-import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useGlobalSearchActions } from '@/features/global-search/GlobalSearchProvider';
 import type { AllowedWorkspaceRoute, WorkspaceWritingMode } from '@/features/global-search/global-search-types';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
@@ -12,7 +12,7 @@ function HomeAction({ href, label, primary = false }: {
   readonly label: string;
   readonly primary?: boolean;
 }) {
-  const navigation = useGlobalSearch();
+  const navigation = useGlobalSearchActions();
   return <Link href={href} className={primary ? 'btn btn-primary' : 'btn btn-subtle'}
     onClick={event => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey ||
@@ -26,7 +26,7 @@ function WritingAction({ mode, label }: {
   readonly mode: WorkspaceWritingMode;
   readonly label: string;
 }) {
-  const navigation = useGlobalSearch();
+  const navigation = useGlobalSearchActions();
   return <button type="button" className="btn btn-subtle" onClick={event => {
     navigation.navigateFromShell({ kind: 'workspace-route', route: '/writing-qa',
       label, writingMode: mode }, event.currentTarget);

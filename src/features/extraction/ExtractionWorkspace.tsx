@@ -145,7 +145,10 @@ import {
   type BulkApprovalSequenceState,
 } from './bulk-approval-coordinator';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
-import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import {
+  useGlobalSearchFocusIntent,
+  useOptionalGlobalSearchActions,
+} from '@/features/global-search/GlobalSearchProvider';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 
@@ -160,7 +163,10 @@ const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
 export function ExtractionWorkspace() {
   const { t, locale } = useUiLocale();
   const documentContext = useDocumentContext();
-  const globalSearch = useOptionalGlobalSearch();
+  const globalSearchActions = useOptionalGlobalSearchActions();
+  const pendingFocusIntent = useGlobalSearchFocusIntent();
+  const consumeFocusIntent = globalSearchActions?.consumeFocusIntent;
+  const registerUnsavedGuard = globalSearchActions?.registerUnsavedGuard;
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loadingLibrary, setLoadingLibrary] = useState(true);
   const [storageError, setStorageError] = useState<string | null>(null);
@@ -855,10 +861,10 @@ export function ExtractionWorkspace() {
   const totalReviewGroupsCount = allRunReviewGroups.length;
 
   // FC-B07: Consume one-shot RAM-only Global Search focus intents for Discover groups, source session, and retained metadata
-  const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
+  const pendingFocusToken = pendingFocusIntent?.token ?? null;
   useEffect(() => {
-    if (!globalSearch || pendingFocusToken === null) return;
-    const intent = globalSearch.consumeFocusIntent(
+    if (!consumeFocusIntent || pendingFocusToken === null) return;
+    const intent = consumeFocusIntent(
       (candidate) =>
         candidate.kind === 'discover-group' ||
         (candidate.kind === 'session-document' && candidate.route === '/extraction') ||
@@ -909,12 +915,12 @@ export function ExtractionWorkspace() {
         }
       }
     }
-  }, [allRunReviewGroups, globalSearch, pendingFocusToken, run, snapshot]);
+  }, [allRunReviewGroups, consumeFocusIntent, pendingFocusToken, run, snapshot]);
 
   // FC-B07: Register unsaved-state navigation guard for staged cart items or pending proposals
   useEffect(() => {
-    if (!globalSearch) return;
-    return globalSearch.registerUnsavedGuard({
+    if (!registerUnsavedGuard) return;
+    return registerUnsavedGuard({
       id: 'extraction-workspace',
       route: '/extraction',
       hasUnsavedChanges: () =>
@@ -925,7 +931,7 @@ export function ExtractionWorkspace() {
           ? 'Discover has a pending Lexicon approval proposal open.'
           : `Discover has ${curationCartRef.current?.items.length ?? 0} staged item(s) in the curation cart not yet approved.`,
     });
-  }, [globalSearch]);
+  }, [registerUnsavedGuard]);
 
   const selectedOccurrence = useMemo(() => {
     if (!run || !selectedOccurrenceId) return null;
