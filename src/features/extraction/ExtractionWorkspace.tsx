@@ -172,6 +172,7 @@ export function ExtractionWorkspace() {
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [advisoryRescanNotice, setAdvisoryRescanNotice] = useState(false);
   const [processingLimits, setProcessingLimits] = useState<ProcessingLimits>(DEFAULT_PROCESSING_LIMITS);
   const [processingLimitsReady, setProcessingLimitsReady] = useState(false);
   const [processingLimitsNotice, setProcessingLimitsNotice] = useState<import('@/features/ui-locale/locale-catalog').UiMessageKey | null>(null);
@@ -440,6 +441,7 @@ export function ExtractionWorkspace() {
     setPendingEntry(null);
     setRetainedRunLink(null);
     setRetentionConsent(false);
+    setAdvisoryRescanNotice(false);
     setAnalysisError(null);
   };
 
@@ -592,6 +594,7 @@ export function ExtractionWorkspace() {
     setAnalyzing(true);
     setAnalysisError(null);
     setStatusNotice(null);
+    setAdvisoryRescanNotice(false);
     setRun(null);
     setBlockCoverage(null);
     setCurationCart(null);
@@ -708,6 +711,7 @@ export function ExtractionWorkspace() {
     setRetentionTitle('');
     setRetentionConsent(false);
     setRetainedRunLink(null);
+    setAdvisoryRescanNotice(false);
     setAnalysisError(null);
     setStatusNotice('Session source text and unpersisted review state cleared.');
   };
@@ -1845,6 +1849,7 @@ export function ExtractionWorkspace() {
             limits: processingLimits,
             wholeRunOccurrenceLimit: blockCoverage?.wholeRunOccurrenceLimit,
             sessionResolvedMap,
+            enableEnglishAdvisoryMorphology: enableEnglishAdvisoryMorphology || undefined,
           });
           if (
             !mountedRef.current ||
@@ -1855,6 +1860,10 @@ export function ExtractionWorkspace() {
           }
           setRun(reconciledRun);
           setSessionExtractionRun(reconciledRun);
+          setAdvisoryRescanNotice(
+            enableEnglishAdvisoryMorphology ||
+              currentRun.algorithmVersion.includes('+en-morph-v1'),
+          );
 
           const currentCart = curationCartRef.current;
           if (currentCart && currentCart.forRunId === currentRun.id) {
@@ -2001,6 +2010,12 @@ export function ExtractionWorkspace() {
         {statusNotice && (
           <div className="banner banner-success" role="status">
             {presentScientificWorkflowNotice(locale, statusNotice)}
+          </div>
+        )}
+
+        {advisoryRescanNotice && run && (
+          <div className="banner banner-info small" role="status" data-testid="discover-advisory-rescan-notice">
+            {t('discover.advisoryMorphologyReconciledNotice')}
           </div>
         )}
 
