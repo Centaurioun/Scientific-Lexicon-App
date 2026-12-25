@@ -53,7 +53,10 @@ import {
   type StagingPromotionPlan,
   type StagingPromotionPreviewRow,
 } from './contracts';
-import { deriveExpectedCreateExprSpecs } from './expression-spec';
+import {
+  deriveExpectedCreateExprSpecs,
+  resolvePromotedExpressionClassKind,
+} from './expression-spec';
 import {
   buildStagedImportProvenanceRef,
   computeStagingEvaluationCompositeKey,
@@ -491,7 +494,7 @@ export function buildStagingPromotionPlan(params: {
             language: primaryLangUse,
             role: primarySpec.role,
             lexicalMetadata: {
-              classKind: row.isProtectedNotation ? 'scientific-symbol' : 'unknown',
+              classKind: resolvePromotedExpressionClassKind(primarySpec.text),
               allowlistedAlternates: [],
               blockedForms: [],
               note: '',
@@ -585,7 +588,7 @@ export function buildStagingPromotionPlan(params: {
             language: toLangUse(sec.lang),
             role: sec.role,
             lexicalMetadata: {
-              classKind: row.isProtectedNotation ? 'scientific-symbol' : 'unknown',
+              classKind: resolvePromotedExpressionClassKind(sec.text),
               allowlistedAlternates: [],
               blockedForms: [],
               note: '',
@@ -711,7 +714,7 @@ export function buildStagingPromotionPlan(params: {
             language: langUse,
             role: item.role,
             lexicalMetadata: {
-              classKind: row.isProtectedNotation ? 'scientific-symbol' : 'unknown',
+              classKind: resolvePromotedExpressionClassKind(item.text),
               allowlistedAlternates: [],
               blockedForms: [],
               note: '',
