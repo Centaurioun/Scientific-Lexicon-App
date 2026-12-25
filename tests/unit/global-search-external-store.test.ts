@@ -1,5 +1,5 @@
 import React from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToStaticMarkup, renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   computeGitBlobSha1Hex,
@@ -10,12 +10,14 @@ import { createEmptySnapshot } from '@/domain/schema';
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import * as globalSearchEngine from '@/features/global-search/global-search-engine';
 import {
+  createGlobalSearchStore,
   GlobalSearchProvider,
   shallowEqual,
   useGlobalSearch,
   useGlobalSearchSelector,
   useOptionalGlobalSearch,
   useOptionalGlobalSearchSelector,
+  type GlobalSearchContextValue,
 } from '@/features/global-search/GlobalSearchProvider';
 import type { GlobalSearchInventorySources } from '@/features/global-search/global-search-types';
 import {
@@ -234,6 +236,97 @@ describe('GlobalSearchProvider external store, selectors, isOpen gating, and dow
       '<span>null</span>',
     );
 
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('createGlobalSearchStore skips Object.is publishes and safely cleans up unsubscribed listeners', () => {
+    const snap1 = { isOpen: false, query: '' } as unknown as GlobalSearchContextValue;
+    const snap2 = { isOpen: true, query: 'alpha' } as unknown as GlobalSearchContextValue;
+    const snap3 = { isOpen: true, query: 'beta' } as unknown as GlobalSearchContextValue;
+
+    const store = createGlobalSearchStore(snap1);
+    expect(store.getSnapshot()).toBe(snap1);
+
+    let countA = 0;
+    let countB = 0;
+    let unsubA: (() => void) | null = null;
+    unsubA = store.subscribe(() => {
+      countA += 1;
+      // Unsubscribing during publish must not skip sibling listeners
+      unsubA?.();
+    });
+    const unsubB = store.subscribe(() => {
+      countB += 1;
+    });
+
+    // Publishing identical snapshot is a no-op
+    store.publish(snap1);
+    expect(countA).toBe(0);
+    expect(countB).toBe(0);
+
+    // Publishing snap2 notifies both A and B; A unsubscribes itself
+    store.publish(snap2);
+    expect(store.getSnapshot()).toBe(snap2);
+    expect(countA).toBe(1);
+    expect(countB).toBe(1);
+
+    // Publishing snap3 notifies only B
+    store.publish(snap3);
+    expect(store.getSnapshot()).toBe(snap3);
+    expect(countA).toBe(1);
+    expect(countB).toBe(2);
+
+    // After unsubscribing B, further publishes notify nobody
+    unsubB();
+    store.publish(snap1);
+    expect(countA).toBe(1);
+    expect(countB).toBe(2);
+  });
+
+  it('renderToString produces deterministic SSR markup with selector hooks and zero warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    function SsrConsumer() {
+      const slice = useGlobalSearchSelector((s) => ({
+        isOpen: s.isOpen,
+        query: s.query,
+      }));
+      return React.createElement(
+        'div',
+        { 'data-ssr-open': String(slice.isOpen), 'data-ssr-query': slice.query },
+        'ssr-ok',
+      );
+    }
+
+    const installer = new LocalModelInstallationController({ localHostBridge: null });
+    const inference = new LocalModelInferenceController(installer);
+    const html = renderToString(
+      React.createElement(
+        UiLocaleProvider,
+        null,
+        React.createElement(LocalModelProvider, {
+          controller: installer,
+          inferenceController: inference,
+          children: React.createElement(
+            DocumentContextProvider,
+            null,
+            React.createElement(
+              GlobalSearchProvider,
+              {
+                initialOpen: false,
+                sourcesOverride: makeSourcesOverride(),
+              },
+              React.createElement(SsrConsumer),
+            ),
+          ),
+        }),
+      ),
+    );
+
+    expect(html).toContain('data-ssr-open="false"');
+    expect(html).toContain('data-ssr-query=""');
     expect(errorSpy).not.toHaveBeenCalled();
     expect(warnSpy).not.toHaveBeenCalled();
   });

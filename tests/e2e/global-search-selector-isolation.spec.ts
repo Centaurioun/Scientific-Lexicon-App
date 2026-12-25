@@ -126,13 +126,28 @@ test('external store selectors isolate all 7 workspaces, HomeAction, and Writing
   }
 
   // 1. Open Global Search and type multiple keystrokes
+  const settingsPanelBeforeTyping = baseline.settingsRenderCount;
   await page.getByTestId('global-search-trigger').click();
   const searchInput = page.getByTestId('global-search-input');
   await expect(searchInput).toBeVisible();
+  const afterOpen = await page.evaluate(() =>
+    window.globalSearchIsolation!.getMetrics(),
+  );
   for (const text of ['t', 'te', 'ter', 'term', 'term-', 'term-1']) {
     await searchInput.fill(text);
   }
   await expect(page.getByTestId('global-search-option').first()).toBeVisible();
+  const afterKeystrokes = await page.evaluate(() =>
+    window.globalSearchIsolation!.getMetrics(),
+  );
+  // Incremental benefit over split-context legacy useGlobalSearch consumers:
+  // SettingsWorkspace (including its child AppHeader) and SettingsInformationPanel
+  // have 0 re-renders across all 6 search keystrokes.
+  expect(
+    afterKeystrokes.settingsWorkspaceRenderCount,
+    'SettingsWorkspace must have 0 re-renders across search keystrokes',
+  ).toBe(afterOpen.settingsWorkspaceRenderCount);
+
   await page.getByTestId('global-search-close').click();
   await expect(searchInput).toBeHidden();
 
@@ -145,6 +160,10 @@ test('external store selectors isolate all 7 workspaces, HomeAction, and Writing
       `${id} must have 0 re-renders during search open/typing/close`,
     ).toBe(1);
   }
+  expect(
+    afterTyping.settingsRenderCount,
+    'SettingsInformationPanel must have 0 re-renders during search open/typing/close',
+  ).toBe(settingsPanelBeforeTyping);
 
   // 2. Emit multiple model download progress updates
   await page.evaluate(() =>
@@ -194,7 +213,73 @@ test('external store selectors isolate all 7 workspaces, HomeAction, and Writing
     expect(afterIndexing.guardCleanups[name] ?? 0).toBe(0);
   }
 
-  // 4. Unmount workspaces and verify cleanup runs exactly once
+  // 4. Rapid same-tick setQuery and setSemanticOptIn regression tests
+  const rapidQuery = await page.evaluate(() =>
+    window.globalSearchIsolation!.runRapidSameTickQueryTests(),
+  );
+  expect(rapidQuery.afterRevertToEmpty).toBe('');
+  expect(rapidQuery.afterRevertToAlpha).toBe('alpha');
+  expect(rapidQuery.afterCloseReopenSetAlpha).toEqual({
+    isOpen: true,
+    query: 'alpha',
+  });
+
+  const rapidConsent = await page.evaluate(() =>
+    window.globalSearchIsolation!.runRapidSameTickConsentTests(),
+  );
+  expect(rapidConsent.afterGrantThenRevoke).toBe(false);
+  expect(rapidConsent.afterGrantRevokeGrant).toBe(true);
+  // SettingsWorkspace contains child SettingsInformationPanel, which re-renders exactly once
+  // for the net false -> true semanticStatus.enabled transition (0 renders for the canceled grant+revoke).
+  expect(rapidConsent.settingsWorkspaceRenderDelta).toBe(1);
+  expect(rapidConsent.settingsPanelRenderDelta).toBe(1);
+
+  // 5. Selector equalityFn switching & dynamic subscription cleanup
+  const eqSwitch = await page.evaluate(() =>
+    window.globalSearchIsolation!.runEqualityFnSwitchTest(),
+  );
+  expect(eqSwitch.valueWhileLoose).toBe('');
+  expect(eqSwitch.rendersWhileLoose).toBe(0);
+  expect(eqSwitch.valueAfterStrictSwitch).toBe('equality-switch-check');
+  expect(eqSwitch.rendersAfterStrictSwitch).toBeGreaterThan(0);
+
+  // 6. Concurrent startTransition interleaved with external store publishes
+  const concurrent = await page.evaluate(() =>
+    window.globalSearchIsolation!.runConcurrentTransitionTest(),
+  );
+  expect(concurrent).toEqual({
+    isOpen: false,
+    query: '',
+    transitionCount: 3,
+  });
+
+  // 7. Stale navigation & consent ref checks across route and runtime readiness transitions
+  const refFreshness = await page.evaluate(() =>
+    window.globalSearchIsolation!.runStaleNavigationAndConsentRefsTest(),
+  );
+  expect(refFreshness).toEqual({
+    sameNavigateRef: true,
+    sameConsentRef: true,
+    homeToLibraryAccepted: true,
+    writingModeRejectedOnLibrary: true,
+    sameRouteLibraryAccepted: true,
+    guardedLibraryToSettingsBlocked: true,
+    directConfirmVisible: true,
+    consentBlockedWhenUnavailable: true,
+    consentEnabledWhenAvailable: true,
+  });
+
+  // 8. SSR renderToString + hydrateRoot parity and post-hydration reactivity
+  const hydration = await page.evaluate(() =>
+    window.globalSearchIsolation!.runHydrationParityTest(),
+  );
+  expect(hydration.ssrHtmlValid).toBe(true);
+  expect(hydration.hydratedOpenAfterAction).toBe('true');
+  expect(hydration.hydratedQueryAfterAction).toBe('hydrated-query');
+  expect(hydration.hydrationErrors).toEqual([]);
+  expect(hydration.hydrationWarnings).toEqual([]);
+
+  // 9. Unmount workspaces and verify cleanup runs exactly once
   await page.evaluate(() =>
     window.globalSearchIsolation!.unmountWorkspaces(),
   );
@@ -206,7 +291,7 @@ test('external store selectors isolate all 7 workspaces, HomeAction, and Writing
     expect(afterUnmount.guardCleanups[name]).toBe(1);
   }
 
-  // 5. Zero React dev-mode useSyncExternalStore warnings or page errors
+  // 10. Zero React dev-mode useSyncExternalStore warnings or page errors
   expect(afterUnmount.consoleErrors).toEqual([]);
   expect(afterUnmount.consoleWarnings).toEqual([]);
   expect(pageErrors).toEqual([]);

@@ -176,7 +176,7 @@ export function shallowEqual<T>(a: T, b: T): boolean {
   return true;
 }
 
-function createGlobalSearchStore(
+export function createGlobalSearchStore(
   initialSnapshot: GlobalSearchContextValue,
 ): GlobalSearchStore {
   let snapshot = initialSnapshot;
@@ -286,21 +286,13 @@ export function GlobalSearchProvider({
     new Map(),
   );
   const routerRef = useRef(router);
-  routerRef.current = router;
   const pathnameRef = useRef(pathname);
-  pathnameRef.current = pathname;
   const isOpenRef = useRef(isOpen);
-  isOpenRef.current = isOpen;
   const queryRef = useRef(query);
-  queryRef.current = query;
   const sourcesOverrideRef = useRef(sourcesOverride);
-  sourcesOverrideRef.current = sourcesOverride;
   const loadingSourcesRef = useRef(loadingSources);
-  loadingSourcesRef.current = loadingSources;
   const librarySnapshotRef = useRef(librarySnapshot);
-  librarySnapshotRef.current = librarySnapshot;
   const libraryErrorRef = useRef(libraryError);
-  libraryErrorRef.current = libraryError;
 
   // Keep latest live canonical reads accessible for immediate revalidation
   const refreshCanonicalSources = useCallback(async (): Promise<{
@@ -371,7 +363,6 @@ export function GlobalSearchProvider({
   }, [sourcesOverride]);
 
   const refreshCanonicalSourcesRef = useRef(refreshCanonicalSources);
-  refreshCanonicalSourcesRef.current = refreshCanonicalSources;
 
   // Keep authoritative Lexicon freshness available even while the search dialog is closed
   // (Settings shares this readiness). Reads only; no model action or source persistence.
@@ -405,7 +396,6 @@ export function GlobalSearchProvider({
     discoverSession.epoch,
   );
   const currentDiscoverEpochRef = useRef(currentDiscoverEpoch);
-  currentDiscoverEpochRef.current = currentDiscoverEpoch;
   const currentRunId = discoverSession.runId ?? sharedSource?.runId ?? null;
   const currentSourceDocId = sharedSource?.documentId ?? null;
   const currentTargetDocId = sharedTarget?.documentId ?? null;
@@ -453,6 +443,7 @@ export function GlobalSearchProvider({
       cancelInFlightSemanticQuery();
       isOpenRef.current = false;
       setIsOpen(false);
+      queryRef.current = '';
       setQueryState('');
       setCategoryState('all');
       setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
@@ -552,15 +543,13 @@ export function GlobalSearchProvider({
   const semanticOptIn = semanticAvailable && optInIdentity!==null && acceptedSemanticIdentity===optInIdentity;
   const previousIdentity = useRef(optInIdentity);
   const semanticAvailableRef = useRef(semanticAvailable);
-  semanticAvailableRef.current = semanticAvailable;
   const optInIdentityRef = useRef(optInIdentity);
-  optInIdentityRef.current = optInIdentity;
   const acceptedSemanticIdentityRef = useRef(acceptedSemanticIdentity);
-  acceptedSemanticIdentityRef.current = acceptedSemanticIdentity;
 
   const setSemanticOptIn = useCallback((next:boolean)=>{
     const nextIdentity = next && semanticAvailableRef.current ? optInIdentityRef.current : null;
     if (acceptedSemanticIdentityRef.current === nextIdentity) return;
+    acceptedSemanticIdentityRef.current = nextIdentity;
     cancelInFlightSemanticQuery();
     setEphemeralQueryVector(null);
     setSemanticError(null);
@@ -571,6 +560,7 @@ export function GlobalSearchProvider({
     const changed = previousIdentity.current !== optInIdentity;
     previousIdentity.current = optInIdentity;
     if(!semanticAvailable||changed){
+      acceptedSemanticIdentityRef.current = null;
       cancelInFlightSemanticQuery();
       setEphemeralQueryVector(null);
       setAcceptedSemanticIdentity(null);
@@ -649,7 +639,6 @@ export function GlobalSearchProvider({
   ]);
 
   const liveSourcesRef = useRef(liveSources);
-  liveSourcesRef.current = liveSources;
 
   const activeQueryEmbedding = useMemo(() => {
     if (!semanticAvailable || !semanticOptIn || !compatibleDocumentScope || !ephemeralQueryVector ||
@@ -692,6 +681,7 @@ export function GlobalSearchProvider({
   const setQuery = useCallback((next: string) => {
     const sanitized = sanitizeGlobalSearchQuery(next);
     if (sanitized === queryRef.current) return;
+    queryRef.current = sanitized;
     cancelInFlightSemanticQuery();
     setEphemeralQueryVector(null); setSemanticError(null);
     setQueryState(sanitized);
@@ -1030,8 +1020,38 @@ export function GlobalSearchProvider({
   }
 
   useIsomorphicLayoutEffect(() => {
+    routerRef.current = router;
+    pathnameRef.current = pathname;
+    isOpenRef.current = isOpen;
+    queryRef.current = query;
+    sourcesOverrideRef.current = sourcesOverride;
+    loadingSourcesRef.current = loadingSources;
+    librarySnapshotRef.current = librarySnapshot;
+    libraryErrorRef.current = libraryError;
+    refreshCanonicalSourcesRef.current = refreshCanonicalSources;
+    currentDiscoverEpochRef.current = currentDiscoverEpoch;
+    semanticAvailableRef.current = semanticAvailable;
+    optInIdentityRef.current = optInIdentity;
+    acceptedSemanticIdentityRef.current = acceptedSemanticIdentity;
+    liveSourcesRef.current = liveSources;
     storeRef.current?.publish(value);
-  }, [value]);
+  }, [
+    acceptedSemanticIdentity,
+    currentDiscoverEpoch,
+    isOpen,
+    libraryError,
+    librarySnapshot,
+    liveSources,
+    loadingSources,
+    optInIdentity,
+    pathname,
+    query,
+    refreshCanonicalSources,
+    router,
+    semanticAvailable,
+    sourcesOverride,
+    value,
+  ]);
 
   return (
     <GlobalSearchStoreContext.Provider value={storeRef.current}>
@@ -1053,66 +1073,59 @@ function useStoreSelector<T>(
   selector: (state: GlobalSearchContextValue) => T,
   equalityFn: (a: T, b: T) => boolean,
 ): T | null {
-  const selectorRef = useRef(selector);
-  const equalityFnRef = useRef(equalityFn);
-  selectorRef.current = selector;
-  equalityFnRef.current = equalityFn;
-
-  const cacheRef = useRef<{
+  const instRef = useRef<{
     hasValue: boolean;
-    lastStore: GlobalSearchStore | null;
-    lastSnapshot: GlobalSearchContextValue | null;
-    lastSelector: ((state: GlobalSearchContextValue) => T) | null;
-    lastSelection: T | null;
+    store: GlobalSearchStore | null;
+    value: T | null;
   }>({
     hasValue: false,
-    lastStore: null,
-    lastSnapshot: null,
-    lastSelector: null,
-    lastSelection: null,
+    store: null,
+    value: null,
   });
 
-  const getSelection = useCallback((): T | null => {
-    if (!store) {
-      cacheRef.current = {
-        hasValue: true,
-        lastStore: null,
-        lastSnapshot: null,
-        lastSelector: null,
-        lastSelection: null,
-      };
-      return null;
-    }
-    const nextSnapshot = store.getSnapshot();
-    const currentSelector = selectorRef.current;
-    const cache = cacheRef.current;
-    if (
-      cache.hasValue &&
-      cache.lastStore === store &&
-      cache.lastSnapshot === nextSnapshot &&
-      cache.lastSelector === currentSelector
-    ) {
-      return cache.lastSelection;
-    }
-    const nextSelection = currentSelector(nextSnapshot);
-    if (
-      cache.hasValue &&
-      cache.lastStore === store &&
-      equalityFnRef.current(cache.lastSelection as T, nextSelection)
-    ) {
-      cache.lastSnapshot = nextSnapshot;
-      cache.lastSelector = currentSelector;
-      return cache.lastSelection;
-    }
-    cacheRef.current = {
-      hasValue: true,
-      lastStore: store,
-      lastSnapshot: nextSnapshot,
-      lastSelector: currentSelector,
-      lastSelection: nextSelection,
+  const [getSelection, getServerSelection] = useMemo(() => {
+    let hasMemo = false;
+    let memoizedSnapshot: GlobalSearchContextValue | null = null;
+    let memoizedSelection: T | null = null;
+
+    const memoizedSelector = (nextSnapshot: GlobalSearchContextValue): T => {
+      if (!hasMemo) {
+        hasMemo = true;
+        memoizedSnapshot = nextSnapshot;
+        const nextSelection = selector(nextSnapshot);
+        if (instRef.current.hasValue && instRef.current.store === store) {
+          const currentSelection = instRef.current.value as T;
+          if (equalityFn(currentSelection, nextSelection)) {
+            memoizedSelection = currentSelection;
+            return currentSelection;
+          }
+        }
+        memoizedSelection = nextSelection;
+        return nextSelection;
+      }
+
+      if (Object.is(memoizedSnapshot, nextSnapshot)) {
+        return memoizedSelection as T;
+      }
+
+      const nextSelection = selector(nextSnapshot);
+      if (equalityFn(memoizedSelection as T, nextSelection)) {
+        memoizedSnapshot = nextSnapshot;
+        return memoizedSelection as T;
+      }
+
+      memoizedSnapshot = nextSnapshot;
+      memoizedSelection = nextSelection;
+      return nextSelection;
     };
-    return nextSelection;
-  }, [store]);
+
+    const getSnapshot = (): T | null => {
+      if (!store) return null;
+      return memoizedSelector(store.getSnapshot());
+    };
+
+    return [getSnapshot, getSnapshot] as const;
+  }, [store, selector, equalityFn]);
 
   const subscribe = useCallback(
     (listener: () => void) => {
@@ -1122,7 +1135,19 @@ function useStoreSelector<T>(
     [store],
   );
 
-  return useSyncExternalStore(subscribe, getSelection, getSelection);
+  const value = useSyncExternalStore(
+    subscribe,
+    getSelection,
+    getServerSelection,
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    instRef.current.hasValue = true;
+    instRef.current.store = store;
+    instRef.current.value = value;
+  }, [store, value]);
+
+  return value;
 }
 
 export function useGlobalSearchSelector<T>(

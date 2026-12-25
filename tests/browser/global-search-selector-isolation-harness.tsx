@@ -1,5 +1,12 @@
-import React, { Profiler, useEffect, useState } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import React, {
+  Profiler,
+  startTransition,
+  useEffect,
+  useState,
+} from 'react';
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client';
+import { renderToString } from 'react-dom/server';
+import { useRouter } from 'next/navigation';
 import { InMemoryDerivedSemanticIndexStore } from '@/adapters/storage/derived-semantic-index';
 import {
   PINNED_EMBEDDING_DIMENSION,
@@ -10,8 +17,10 @@ import {
 import { DocumentContextProvider } from '@/features/document-context/DocumentContextProvider';
 import {
   GlobalSearchProvider,
+  shallowEqual,
   useGlobalSearchSelector,
   useOptionalGlobalSearchSelector,
+  type GlobalSearchContextValue,
 } from '@/features/global-search/GlobalSearchProvider';
 import type { GlobalSearchInventorySources } from '@/features/global-search/global-search-types';
 import { LocalModelInstallationController } from '@/features/local-model/local-model-installer';
@@ -27,8 +36,8 @@ import { LocalModelInferenceController } from '@/features/local-model/transforme
 import { SemanticIndexCoordinator } from '@/features/semantic-index/semantic-index-coordinator';
 import { SemanticIndexProvider } from '@/features/semantic-index/SemanticIndexProvider';
 import { SettingsInformationPanel } from '@/features/settings/SettingsInformationPanel';
+import { SettingsWorkspace } from '@/features/settings/SettingsWorkspace';
 import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
-import { AppHeader } from '@/components/AppHeader';
 import {
   conceptFixture,
   expressionFixture,
@@ -47,12 +56,53 @@ declare global {
 export interface GlobalSearchIsolationController {
   emitModelDownloadProgress: (steps: number) => Promise<void>;
   runSemanticIndexBatches: () => Promise<void>;
+  runRapidSameTickQueryTests: () => Promise<{
+    afterRevertToEmpty: string;
+    afterRevertToAlpha: string;
+    afterCloseReopenSetAlpha: { isOpen: boolean; query: string };
+  }>;
+  runRapidSameTickConsentTests: () => Promise<{
+    afterGrantThenRevoke: boolean;
+    afterGrantRevokeGrant: boolean;
+    settingsWorkspaceRenderDelta: number;
+    settingsPanelRenderDelta: number;
+  }>;
+  runEqualityFnSwitchTest: () => Promise<{
+    valueWhileLoose: string;
+    valueAfterStrictSwitch: string;
+    rendersWhileLoose: number;
+    rendersAfterStrictSwitch: number;
+  }>;
+  runConcurrentTransitionTest: () => Promise<{
+    isOpen: boolean;
+    query: string;
+    transitionCount: number;
+  }>;
+  runStaleNavigationAndConsentRefsTest: () => Promise<{
+    sameNavigateRef: boolean;
+    sameConsentRef: boolean;
+    homeToLibraryAccepted: boolean;
+    writingModeRejectedOnLibrary: boolean;
+    sameRouteLibraryAccepted: boolean;
+    guardedLibraryToSettingsBlocked: boolean;
+    directConfirmVisible: boolean;
+    consentBlockedWhenUnavailable: boolean;
+    consentEnabledWhenAvailable: boolean;
+  }>;
+  runHydrationParityTest: () => Promise<{
+    ssrHtmlValid: boolean;
+    hydratedOpenAfterAction: string | null;
+    hydratedQueryAfterAction: string | null;
+    hydrationErrors: string[];
+    hydrationWarnings: string[];
+  }>;
   unmountWorkspaces: () => Promise<void>;
   getMetrics: () => {
     renderCounts: Record<string, number>;
     guardRegistrations: Record<string, number>;
     guardCleanups: Record<string, number>;
     settingsRenderCount: number;
+    settingsWorkspaceRenderCount: number;
     batchCounter: number;
     consoleErrors: string[];
     consoleWarnings: string[];
@@ -127,6 +177,7 @@ export async function mount(): Promise<GlobalSearchIsolationController> {
   const guardRegistrations: Record<string, number> = {};
   const guardCleanups: Record<string, number> = {};
   let settingsRenderCount = 0;
+  let settingsWorkspaceRenderCount = 0;
 
   // 36 concepts -> 36+ eligible items -> 3 batches of DEFAULT_INDEX_BATCH_SIZE = 16 (16 + 16 + 4)
   const snapshot = buildFixtureSnapshot(36);
@@ -153,7 +204,7 @@ export async function mount(): Promise<GlobalSearchIsolationController> {
     installSourceKind: 'configured-local-dir',
     sourceGeneration: 1,
   };
-  const runtimeState: LocalModelRuntimeState = {
+  let runtimeState: LocalModelRuntimeState = {
     ...inference.getRuntimeState(),
     status: 'ready',
     backend: 'webgpu',
@@ -384,6 +435,94 @@ export async function mount(): Promise<GlobalSearchIsolationController> {
     );
   });
 
+  const MemoizedSettingsWorkspace = React.memo(
+    function MemoizedSettingsWorkspace() {
+      return (
+        <Profiler
+          id="SettingsWorkspace"
+          onRender={() => {
+            settingsWorkspaceRenderCount += 1;
+          }}
+        >
+          <SettingsWorkspace />
+        </Profiler>
+      );
+    },
+  );
+
+  let latestSnapshot: GlobalSearchContextValue | null = null;
+  let initialNavigateFromShell: GlobalSearchContextValue['navigateFromShell'] | null =
+    null;
+  let initialSetSemanticOptIn: GlobalSearchContextValue['setSemanticOptIn'] | null =
+    null;
+  let navRouter: ReturnType<typeof useRouter> | null = null;
+
+  const ControlBridge = React.memo(function ControlBridge() {
+    const router = useRouter();
+    navRouter = router;
+    const snap = useGlobalSearchSelector((s) => s, Object.is);
+    latestSnapshot = snap;
+    if (initialNavigateFromShell === null) {
+      initialNavigateFromShell = snap.navigateFromShell;
+    }
+    if (initialSetSemanticOptIn === null) {
+      initialSetSemanticOptIn = snap.setSemanticOptIn;
+    }
+    return null;
+  });
+
+  let setEqualityProbeState: React.Dispatch<
+    React.SetStateAction<{ mounted: boolean; strict: boolean }>
+  > | null = null;
+  let equalityProbeValue = '';
+  let equalityProbeRenders = 0;
+
+  const alwaysEqual = () => true;
+
+  function EqualitySwitchInner({ strict }: { strict: boolean }) {
+    const slice = useGlobalSearchSelector(
+      (s) => ({ query: s.query }),
+      strict ? shallowEqual : alwaysEqual,
+    );
+    equalityProbeValue = slice.query;
+    equalityProbeRenders += 1;
+    return <div data-testid="equality-probe">{slice.query}</div>;
+  }
+
+  const EqualitySwitchHost = React.memo(function EqualitySwitchHost() {
+    const [probeState, setProbeState] = useState({
+      mounted: false,
+      strict: false,
+    });
+    setEqualityProbeState = setProbeState;
+    if (!probeState.mounted) return null;
+    return <EqualitySwitchInner strict={probeState.strict} />;
+  });
+
+  let setTransitionCountFn: React.Dispatch<React.SetStateAction<number>> | null =
+    null;
+  let latestTransitionCount = 0;
+
+  const ConcurrentTransitionProbe = React.memo(
+    function ConcurrentTransitionProbe() {
+      const [count, setCount] = useState(0);
+      setTransitionCountFn = setCount;
+      latestTransitionCount = count;
+      const slice = useGlobalSearchSelector((s) => ({
+        isOpen: s.isOpen,
+        query: s.query,
+      }));
+      return (
+        <div
+          data-testid="concurrent-probe"
+          data-count={String(count)}
+          data-open={String(slice.isOpen)}
+          data-query={slice.query}
+        />
+      );
+    },
+  );
+
   const rootEl = document.getElementById('fixture-root')!;
   const root: Root = createRoot(rootEl);
 
@@ -393,9 +532,12 @@ export async function mount(): Promise<GlobalSearchIsolationController> {
         <DocumentContextProvider>
           <SemanticIndexProvider coordinator={coordinator}>
             <GlobalSearchProvider sourcesOverride={sources}>
-              <AppHeader />
+              <ControlBridge />
+              <MemoizedSettingsWorkspace />
               <MemoizedWorkspaceTree />
               <MemoizedSettingsPanel />
+              <EqualitySwitchHost />
+              <ConcurrentTransitionProbe />
             </GlobalSearchProvider>
           </SemanticIndexProvider>
         </DocumentContextProvider>
@@ -403,8 +545,9 @@ export async function mount(): Promise<GlobalSearchIsolationController> {
     </UiLocaleProvider>,
   );
 
+  const flush = (ms = 35) => new Promise((r) => setTimeout(r, ms));
   // Wait for initial mount & effects to flush
-  await new Promise((r) => setTimeout(r, 60));
+  await flush(60);
 
   return {
     async emitModelDownloadProgress(steps: number) {
@@ -415,7 +558,7 @@ export async function mount(): Promise<GlobalSearchIsolationController> {
           downloadedBytes: i * 1024,
         };
         for (const fn of installListeners) fn(installState);
-        await new Promise((r) => setTimeout(r, 15));
+        await flush(15);
       }
       installState = {
         ...installState,
@@ -423,15 +566,327 @@ export async function mount(): Promise<GlobalSearchIsolationController> {
         downloadedBytes: steps * 1024,
       };
       for (const fn of installListeners) fn(installState);
-      await new Promise((r) => setTimeout(r, 30));
+      await flush(30);
     },
     async runSemanticIndexBatches() {
       await coordinator.buildOrUpdateDurableIndex();
-      await new Promise((r) => setTimeout(r, 40));
+      await flush(40);
+    },
+    async runRapidSameTickQueryTests() {
+      const snap = latestSnapshot!;
+      snap.openSearch();
+      await flush();
+
+      // 1. Rapid same-tick setQuery('alpha') -> setQuery('') must revert to ''
+      latestSnapshot!.setQuery('alpha');
+      latestSnapshot!.setQuery('');
+      await flush();
+      const afterRevertToEmpty = latestSnapshot!.query;
+
+      // 2. Commit 'alpha', then same-tick setQuery('beta') -> setQuery('alpha') must stay 'alpha'
+      latestSnapshot!.setQuery('alpha');
+      await flush();
+      latestSnapshot!.setQuery('beta');
+      latestSnapshot!.setQuery('alpha');
+      await flush();
+      const afterRevertToAlpha = latestSnapshot!.query;
+
+      // 3. Same-tick closeSearch() -> openSearch() -> setQuery('alpha') must apply 'alpha'
+      latestSnapshot!.closeSearch({ restoreFocus: false });
+      latestSnapshot!.openSearch();
+      latestSnapshot!.setQuery('alpha');
+      await flush();
+      const afterCloseReopenSetAlpha = {
+        isOpen: latestSnapshot!.isOpen,
+        query: latestSnapshot!.query,
+      };
+
+      latestSnapshot!.closeSearch({ restoreFocus: false });
+      await flush();
+      return {
+        afterRevertToEmpty,
+        afterRevertToAlpha,
+        afterCloseReopenSetAlpha,
+      };
+    },
+    async runRapidSameTickConsentTests() {
+      const wsBefore = settingsWorkspaceRenderCount;
+      const panelBefore = settingsRenderCount;
+
+      // 1. Same-tick grant then revoke must leave semantic opt-in disabled
+      latestSnapshot!.setSemanticOptIn(true);
+      latestSnapshot!.setSemanticOptIn(false);
+      await flush();
+      const afterGrantThenRevoke = latestSnapshot!.semanticStatus.enabled;
+
+      // 2. Same-tick grant -> revoke -> grant must leave semantic opt-in enabled
+      latestSnapshot!.setSemanticOptIn(true);
+      latestSnapshot!.setSemanticOptIn(false);
+      latestSnapshot!.setSemanticOptIn(true);
+      await flush();
+      const afterGrantRevokeGrant = latestSnapshot!.semanticStatus.enabled;
+
+      const settingsWorkspaceRenderDelta =
+        settingsWorkspaceRenderCount - wsBefore;
+      const settingsPanelRenderDelta = settingsRenderCount - panelBefore;
+
+      // Reset consent off
+      latestSnapshot!.setSemanticOptIn(false);
+      await flush();
+
+      return {
+        afterGrantThenRevoke,
+        afterGrantRevokeGrant,
+        settingsWorkspaceRenderDelta,
+        settingsPanelRenderDelta,
+      };
+    },
+    async runEqualityFnSwitchTest() {
+      equalityProbeValue = '';
+      equalityProbeRenders = 0;
+      setEqualityProbeState?.({ mounted: true, strict: false });
+      await flush();
+
+      const rendersBeforeQuery = equalityProbeRenders;
+      latestSnapshot!.openSearch();
+      latestSnapshot!.setQuery('equality-switch-check');
+      await flush();
+      const valueWhileLoose = equalityProbeValue;
+      const rendersWhileLoose = equalityProbeRenders - rendersBeforeQuery;
+
+      // Switch equalityFn from loose (() => true) to shallowEqual without new store publish
+      setEqualityProbeState?.({ mounted: true, strict: true });
+      await flush();
+      const valueAfterStrictSwitch = equalityProbeValue;
+      const rendersAfterStrictSwitch = equalityProbeRenders - rendersBeforeQuery;
+
+      // Unmount dynamic subscriber and publish again to verify subscription cleanup
+      setEqualityProbeState?.({ mounted: false, strict: true });
+      await flush();
+      latestSnapshot!.setQuery('after-unmount');
+      latestSnapshot!.closeSearch({ restoreFocus: false });
+      await flush();
+
+      return {
+        valueWhileLoose,
+        valueAfterStrictSwitch,
+        rendersWhileLoose,
+        rendersAfterStrictSwitch,
+      };
+    },
+    async runConcurrentTransitionTest() {
+      for (let i = 1; i <= 3; i += 1) {
+        startTransition(() => {
+          setTransitionCountFn?.((c) => c + 1);
+        });
+        latestSnapshot!.openSearch();
+        latestSnapshot!.setQuery(`concurrent-${i}`);
+      }
+      latestSnapshot!.closeSearch({ restoreFocus: false });
+      await flush(50);
+      return {
+        isOpen: latestSnapshot!.isOpen,
+        query: latestSnapshot!.query,
+        transitionCount: latestTransitionCount,
+      };
+    },
+    async runStaleNavigationAndConsentRefsTest() {
+      const capturedNav = initialNavigateFromShell!;
+      const capturedConsent = initialSetSemanticOptIn!;
+      const sameNavigateRef = capturedNav === latestSnapshot!.navigateFromShell;
+      const sameConsentRef = capturedConsent === latestSnapshot!.setSemanticOptIn;
+
+      // Start at '/' so Home -> '/library' is a real route transition
+      navRouter!.push('/');
+      await flush();
+
+      const btn = document.createElement('button');
+      document.body.appendChild(btn);
+
+      // Register an unsaved guard on '/library'
+      const unsubGuard = latestSnapshot!.registerUnsavedGuard({
+        id: 'stale-nav-ref-guard',
+        route: '/library',
+        hasUnsavedChanges: () => true,
+        summary: () => 'Unsaved library edits',
+      });
+
+      // Navigate '/' -> '/library' using original captured navigateFromShell
+      const homeToLibraryAccepted = capturedNav(
+        { kind: 'workspace-route', route: '/library', label: 'Lexicon' },
+        btn,
+      );
+      await flush();
+
+      // Now on '/library': writingMode is Home-only -> MUST be rejected (pathnameRef not stale '/')
+      const writingModeRejectedOnLibrary = !capturedNav(
+        {
+          kind: 'workspace-route',
+          route: '/writing-qa',
+          label: 'Writing',
+          writingMode: 'single-document',
+        },
+        btn,
+      );
+
+      // Same-route '/library' -> MUST return true without triggering guard
+      const sameRouteLibraryAccepted = capturedNav(
+        { kind: 'workspace-route', route: '/library', label: 'Lexicon' },
+        btn,
+      );
+
+      // '/library' -> '/settings' with active '/library' guard -> MUST block and show confirmation
+      const guardedLibraryToSettingsBlocked = !capturedNav(
+        { kind: 'workspace-route', route: '/settings', label: 'Settings' },
+        btn,
+      );
+      await flush();
+      const directConfirmVisible =
+        document.querySelector('[data-testid="direct-navigation-confirmation"]') !== null;
+
+      // Clean up guard and dismiss confirmation by navigating back to '/settings'
+      unsubGuard();
+      navRouter!.push('/settings');
+      await flush();
+      btn.remove();
+
+      // Consent ref staleness check across runtimeState unavailable -> available transition
+      const prevRuntime = runtimeState;
+      runtimeState = { ...prevRuntime, status: 'error' };
+      for (const fn of runtimeListeners) fn(runtimeState);
+      await flush();
+
+      capturedConsent(true);
+      await flush();
+      const consentBlockedWhenUnavailable =
+        !latestSnapshot!.semanticStatus.enabled;
+
+      runtimeState = { ...prevRuntime, status: 'ready' };
+      for (const fn of runtimeListeners) fn(runtimeState);
+      await flush();
+
+      capturedConsent(true);
+      await flush();
+      const consentEnabledWhenAvailable =
+        latestSnapshot!.semanticStatus.enabled;
+
+      capturedConsent(false);
+      await flush();
+
+      return {
+        sameNavigateRef,
+        sameConsentRef,
+        homeToLibraryAccepted,
+        writingModeRejectedOnLibrary,
+        sameRouteLibraryAccepted,
+        guardedLibraryToSettingsBlocked,
+        directConfirmVisible,
+        consentBlockedWhenUnavailable,
+        consentEnabledWhenAvailable,
+      };
+    },
+    async runHydrationParityTest() {
+      const hydrationErrors: string[] = [];
+      const hydrationWarnings: string[] = [];
+      const prevErr = console.error;
+      const prevWarn = console.warn;
+      console.error = (...args: unknown[]) => {
+        hydrationErrors.push(args.map(String).join(' '));
+        prevErr(...args);
+      };
+      console.warn = (...args: unknown[]) => {
+        hydrationWarnings.push(args.map(String).join(' '));
+        prevWarn(...args);
+      };
+
+      let hydratedActions: {
+        openSearch: GlobalSearchContextValue['openSearch'];
+        setQuery: GlobalSearchContextValue['setQuery'];
+      } | null = null;
+
+      function HydratedProbe() {
+        const slice = useGlobalSearchSelector((s) => ({
+          isOpen: s.isOpen,
+          query: s.query,
+          openSearch: s.openSearch,
+          setQuery: s.setQuery,
+        }));
+        const optional = useOptionalGlobalSearchSelector((s) => s.isOpen);
+        hydratedActions = {
+          openSearch: slice.openSearch,
+          setQuery: slice.setQuery,
+        };
+        return (
+          <div
+            data-testid="hydrated-probe"
+            data-open={String(slice.isOpen)}
+            data-optional-open={String(optional)}
+            data-query={slice.query}
+          >
+            {slice.query || 'empty'}
+          </div>
+        );
+      }
+
+      const makeTree = () => {
+        const localInstaller = new LocalModelInstallationController({
+          localHostBridge: null,
+        });
+        const localInference = new LocalModelInferenceController(localInstaller);
+        return (
+          <UiLocaleProvider>
+            <LocalModelProvider
+              controller={localInstaller}
+              inferenceController={localInference}
+            >
+              <DocumentContextProvider>
+                <GlobalSearchProvider sourcesOverride={sources}>
+                  <HydratedProbe />
+                </GlobalSearchProvider>
+              </DocumentContextProvider>
+            </LocalModelProvider>
+          </UiLocaleProvider>
+        );
+      };
+
+      const ssrHtml = renderToString(makeTree());
+      const ssrHtmlValid =
+        ssrHtml.includes('data-open="false"') &&
+        ssrHtml.includes('data-optional-open="false"') &&
+        ssrHtml.includes('data-query=""');
+
+      const container = document.createElement('div');
+      container.innerHTML = ssrHtml;
+      document.body.appendChild(container);
+
+      const hydratedRoot = hydrateRoot(container, makeTree());
+      await flush(50);
+
+      hydratedActions!.openSearch();
+      hydratedActions!.setQuery('hydrated-query');
+      await flush(50);
+
+      const probeEl = container.querySelector('[data-testid="hydrated-probe"]');
+      const hydratedOpenAfterAction = probeEl?.getAttribute('data-open') ?? null;
+      const hydratedQueryAfterAction =
+        probeEl?.getAttribute('data-query') ?? null;
+
+      hydratedRoot.unmount();
+      container.remove();
+      console.error = prevErr;
+      console.warn = prevWarn;
+
+      return {
+        ssrHtmlValid,
+        hydratedOpenAfterAction,
+        hydratedQueryAfterAction,
+        hydrationErrors,
+        hydrationWarnings,
+      };
     },
     async unmountWorkspaces() {
       setMountedWorkspacesFn?.(false);
-      await new Promise((r) => setTimeout(r, 30));
+      await flush(30);
     },
     getMetrics() {
       return {
@@ -439,6 +894,7 @@ export async function mount(): Promise<GlobalSearchIsolationController> {
         guardRegistrations: { ...guardRegistrations },
         guardCleanups: { ...guardCleanups },
         settingsRenderCount,
+        settingsWorkspaceRenderCount,
         batchCounter,
         consoleErrors: [...consoleErrors],
         consoleWarnings: [...consoleWarnings],
