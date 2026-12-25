@@ -43,6 +43,43 @@ import {
 
 const STAGING_PAGE_SIZE = 50;
 
+export interface ConceptTargetOption {
+  id: string;
+  label: string;
+}
+
+/**
+ * Precomputes target-concept dropdown options in O(C + E) time by indexing
+ * up to two expression previews per conceptId in a single pass over
+ * snapshot.expressions before mapping snapshot.concepts once.
+ */
+export function buildConceptTargetOptions(
+  snapshot: Pick<LibrarySnapshot, 'concepts' | 'expressions'> | null | undefined,
+  noExpressionsLabel: string,
+): ConceptTargetOption[] {
+  if (!snapshot || snapshot.concepts.length === 0) {
+    return [];
+  }
+
+  const previewsByConcept = new Map<string, string[]>();
+  for (const expr of snapshot.expressions) {
+    const existing = previewsByConcept.get(expr.conceptId);
+    if (!existing) {
+      previewsByConcept.set(expr.conceptId, [expr.text]);
+    } else if (existing.length < 2) {
+      existing.push(expr.text);
+    }
+  }
+
+  return snapshot.concepts.map((c) => {
+    const preview = previewsByConcept.get(c.id)?.join(' / ') ?? '';
+    return {
+      id: c.id,
+      label: `${c.id.slice(0, 8)} (${preview || noExpressionsLabel})`,
+    };
+  });
+}
+
 interface DataOperationsPanelProps {
   snapshot: LibrarySnapshot | null;
   disabled: boolean;
@@ -413,6 +450,27 @@ export function DataOperationsPanel({
     await reconcilerRef.current.confirmFreshnessWithSnapshot(reloadFreshSnapshot);
     setFreshnessConfirmed(reconcilerRef.current.isFreshnessConfirmed());
   };
+
+  const noExpressionsLabel = t('intake.dynamic.row.noExpressions');
+  const conceptTargetOptions = useMemo(
+    () =>
+      snapshot?.concepts && snapshot?.expressions
+        ? buildConceptTargetOptions(
+            { concepts: snapshot.concepts, expressions: snapshot.expressions },
+            noExpressionsLabel,
+          )
+        : [],
+    [snapshot?.concepts, snapshot?.expressions, noExpressionsLabel],
+  );
+  const conceptOptionElements = useMemo(
+    () =>
+      conceptTargetOptions.map((option) => (
+        <option key={option.id} value={option.id}>
+          {option.label}
+        </option>
+      )),
+    [conceptTargetOptions],
+  );
 
   const filteredReviewedRows = useMemo(() => {
     if (!reviewEvaluation) return [];
@@ -984,18 +1042,7 @@ export function DataOperationsPanel({
                                 }
                               >
                                 <option value="">{t('intake.dynamic.row.selectTarget')}</option>
-                                {snapshot.concepts.map((c) => {
-                                  const exprPreview = snapshot.expressions
-                                    .filter((ex) => ex.conceptId === c.id)
-                                    .map((ex) => ex.text)
-                                    .slice(0, 2)
-                                    .join(' / ');
-                                  return (
-                                    <option key={c.id} value={c.id}>
-                                      {c.id.slice(0, 8)} ({exprPreview || t('intake.dynamic.row.noExpressions')})
-                                    </option>
-                                  );
-                                })}
+                                {conceptOptionElements}
                               </select>
                             )}
                           </div>
