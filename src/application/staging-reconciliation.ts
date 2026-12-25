@@ -11,6 +11,7 @@ import type {
 import {
   computeStagedRowReviewTargetDigestSync,
   getPrimaryDisplaySurface,
+  isProtectedScientificSymbolSurface,
   type StagedCollectionRow,
   type StagingCollectionRecord,
 } from '@/domain/staging-collections';
@@ -112,7 +113,9 @@ export function projectStagedRowToSharedReviewTarget(params: {
       coveredByReview: false,
       rationale: reconciliation.rationale,
       hasConflict: d.status === 'conflict' || reconciliation.inactiveCanonicalTarget,
-      isProtectedNotation: reconciliation.protectedNotation,
+      isProtectedNotation:
+        isProtectedScientificSymbolSurface(d.stagedValue) ||
+        isProtectedScientificSymbolSurface(d.existingValue),
       ...(d.status === 'conflict'
         ? {
             conflictReason: `Staged "${d.stagedValue}" conflicts with existing "${d.existingValue}".`,

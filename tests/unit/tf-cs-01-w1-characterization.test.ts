@@ -1155,61 +1155,56 @@ describe('CS-W1-E1 Independent Expected-Object Oracle (Non-Circular)', () => {
     const sourcesById = new Map(collection.sources.map((s) => [s.sourceId, s]));
     interface IndependentRowExpectation {
       readonly rowIndexInCollection: number;
-      readonly isProtected: boolean;
       readonly homonymReason?: string;
       readonly subjectField: string;
       readonly definition: string;
       readonly expressions: readonly [
-        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole },
-        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole },
-        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole },
+        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole; readonly classKind: 'scientific-symbol' | 'unknown' },
+        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole; readonly classKind: 'scientific-symbol' | 'unknown' },
+        { readonly fieldKind: 'en-expression' | 'tr-expression' | 'abbreviation'; readonly text: string; readonly lang: LanguageTag; readonly role: ExpressionRole; readonly classKind: 'scientific-symbol' | 'unknown' },
       ];
     }
 
     const pinnedFixtureExpectations: readonly IndependentRowExpectation[] = [
       {
         rowIndexInCollection: 0,
-        isProtected: true,
         homonymReason,
         subjectField: 'Oncology',
         definition: 'Tumor suppressor protein p53',
         expressions: [
-          { fieldKind: 'en-expression', text: 'p53', lang: 'en', role: 'preferred' },
-          { fieldKind: 'tr-expression', text: 'p53 proteini', lang: 'tr', role: 'preferred' },
-          { fieldKind: 'abbreviation', text: 'TP53', lang: 'en', role: 'abbreviation' },
+          { fieldKind: 'en-expression', text: 'p53', lang: 'en', role: 'preferred', classKind: 'scientific-symbol' },
+          { fieldKind: 'tr-expression', text: 'p53 proteini', lang: 'tr', role: 'preferred', classKind: 'scientific-symbol' },
+          { fieldKind: 'abbreviation', text: 'TP53', lang: 'en', role: 'abbreviation', classKind: 'scientific-symbol' },
         ],
       },
       {
         rowIndexInCollection: 1,
-        isProtected: true,
         subjectField: 'Immunology',
         definition: 'Pro-inflammatory cytokine',
         expressions: [
-          { fieldKind: 'en-expression', text: 'interleukin-6', lang: 'en', role: 'preferred' },
-          { fieldKind: 'tr-expression', text: 'interlökin-6', lang: 'tr', role: 'preferred' },
-          { fieldKind: 'abbreviation', text: 'IL-6', lang: 'en', role: 'abbreviation' },
+          { fieldKind: 'en-expression', text: 'interleukin-6', lang: 'en', role: 'preferred', classKind: 'unknown' },
+          { fieldKind: 'tr-expression', text: 'interlökin-6', lang: 'tr', role: 'preferred', classKind: 'unknown' },
+          { fieldKind: 'abbreviation', text: 'IL-6', lang: 'en', role: 'abbreviation', classKind: 'scientific-symbol' },
         ],
       },
       {
         rowIndexInCollection: 2,
-        isProtected: false,
         subjectField: 'Immunology',
         definition: 'Phenotypic macrophage differentiation',
         expressions: [
-          { fieldKind: 'en-expression', text: 'macrophage polarization', lang: 'en', role: 'preferred' },
-          { fieldKind: 'tr-expression', text: 'makrofaj polarizasyonu', lang: 'tr', role: 'preferred' },
-          { fieldKind: 'abbreviation', text: 'MP', lang: 'en', role: 'abbreviation' },
+          { fieldKind: 'en-expression', text: 'macrophage polarization', lang: 'en', role: 'preferred', classKind: 'unknown' },
+          { fieldKind: 'tr-expression', text: 'makrofaj polarizasyonu', lang: 'tr', role: 'preferred', classKind: 'unknown' },
+          { fieldKind: 'abbreviation', text: 'MP', lang: 'en', role: 'abbreviation', classKind: 'unknown' },
         ],
       },
       {
         rowIndexInCollection: 3,
-        isProtected: false,
         subjectField: 'Immunology',
         definition: 'Severe hyperinflammatory syndrome',
         expressions: [
-          { fieldKind: 'en-expression', text: 'cytokine storm', lang: 'en', role: 'preferred' },
-          { fieldKind: 'tr-expression', text: 'sitokin fırtınası', lang: 'tr', role: 'preferred' },
-          { fieldKind: 'abbreviation', text: 'CS', lang: 'en', role: 'abbreviation' },
+          { fieldKind: 'en-expression', text: 'cytokine storm', lang: 'en', role: 'preferred', classKind: 'unknown' },
+          { fieldKind: 'tr-expression', text: 'sitokin fırtınası', lang: 'tr', role: 'preferred', classKind: 'unknown' },
+          { fieldKind: 'abbreviation', text: 'CS', lang: 'en', role: 'abbreviation', classKind: 'unknown' },
         ],
       },
     ];
@@ -1261,7 +1256,7 @@ describe('CS-W1-E1 Independent Expected-Object Oracle (Non-Circular)', () => {
           language: { kind: 'language', tag: primary.lang },
           role: primary.role,
           lexicalMetadata: {
-            classKind: spec.isProtected ? 'scientific-symbol' : 'unknown',
+            classKind: primary.classKind,
             allowlistedAlternates: [],
             blockedForms: [],
             note: '',
@@ -1308,7 +1303,7 @@ describe('CS-W1-E1 Independent Expected-Object Oracle (Non-Circular)', () => {
             language: { kind: 'language', tag: sec.lang },
             role: sec.role,
             lexicalMetadata: {
-              classKind: spec.isProtected ? 'scientific-symbol' : 'unknown',
+              classKind: sec.classKind,
               allowlistedAlternates: [],
               blockedForms: [],
               note: '',

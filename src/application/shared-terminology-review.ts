@@ -46,6 +46,7 @@ import { MAX_CURATION_CART_OPS, type CurationCartItemDraft } from './curation-ca
 import type { GroundedAiGroupRecommendation } from './discover-ai-review';
 import type { ReviewGroup } from './review-groups';
 import { resolvePreferredConceptLabel } from './semantic-similarity';
+import { hasTurkishCaseSensitiveGuard } from '../domain/staging-collections';
 
 /**
  * TF-AI-01 G01 & G02 — Shared Terminology Review Engine & Field Decision Planner
@@ -81,10 +82,10 @@ const SENSITIVE_CASE_PAIRS: ReadonlyArray<readonly [string, string, string]> = [
 ];
 
 const GREEK_SCIENTIFIC_CHARS = /[αβγδεζηθικλμνξοπρστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ]/;
-const TURKISH_DOTTED_I_CHARS = /[İı]/;
 
 export interface ProtectedNotationCheckResult {
   readonly isProtected: boolean;
+  readonly hasTurkishCaseGuard?: boolean;
   readonly hasViolation: boolean;
   readonly reason?: string;
 }
@@ -125,9 +126,7 @@ export function verifyProtectedScientificNotation(params: {
 
   const hasGreek = GREEK_SCIENTIFIC_CHARS.test(orig);
   const hasChargeOrSuperscript = /[+²³⁺⁻]|\d\+/u.test(orig);
-  const hasTurkishI =
-    TURKISH_DOTTED_I_CHARS.test(orig) ||
-    (params.languageTag === 'tr' && /[İıI]/.test(orig));
+  const hasTurkishI = hasTurkishCaseSensitiveGuard(orig, params.languageTag);
   const matchedPair = SENSITIVE_CASE_PAIRS.find(
     ([a, b]) =>
       orig === a ||
@@ -138,11 +137,11 @@ export function verifyProtectedScientificNotation(params: {
   const isShortBiomedicalCode = /^[A-Za-z]{1,4}-?\d+[A-Za-z0-9+-]*$/.test(orig);
 
   const isProtected = Boolean(
-    hasGreek || hasChargeOrSuperscript || hasTurkishI || matchedPair || isShortBiomedicalCode,
+    hasGreek || hasChargeOrSuperscript || matchedPair || isShortBiomedicalCode,
   );
 
   if (!prop || prop === orig) {
-    return { isProtected, hasViolation: false };
+    return { isProtected, hasTurkishCaseGuard: hasTurkishI, hasViolation: false };
   }
 
   for (const [formA, formB, description] of SENSITIVE_CASE_PAIRS) {
@@ -186,14 +185,25 @@ export function verifyProtectedScientificNotation(params: {
 
   if (hasTurkishI) {
     const foldTrToAscii = (s: string) =>
-      s.replace(/İ/g, 'I').replace(/ı/g, 'i').toLowerCase();
+      s
+        .replace(/İ/g, 'I')
+        .replace(/ı/g, 'i')
+        .replace(/[Çç]/g, 'c')
+        .replace(/[Ğğ]/g, 'g')
+        .replace(/[Öö]/g, 'o')
+        .replace(/[Şş]/g, 's')
+        .replace(/[Üü]/g, 'u')
+        .toLowerCase();
+    const origISeq = (orig.match(/[İIıi]/g) ?? []).join('');
+    const propISeq = (prop.match(/[İIıi]/g) ?? []).join('');
     if (
       foldTrToAscii(orig) === foldTrToAscii(prop) &&
       orig !== prop &&
-      (orig.includes('İ') !== prop.includes('İ') || orig.includes('ı') !== prop.includes('ı'))
+      origISeq !== propISeq
     ) {
       return {
-        isProtected: true,
+        isProtected,
+        hasTurkishCaseGuard: true,
         hasViolation: true,
         reason: `Protected Turkish casing conflict: "${orig}" preserves distinct Turkish dotted/dotless I semantics and must not be folded to "${prop}".`,
       };
@@ -203,12 +213,13 @@ export function verifyProtectedScientificNotation(params: {
   if (isShortBiomedicalCode && orig.toLowerCase() === prop.toLowerCase() && orig !== prop) {
     return {
       isProtected: true,
+      hasTurkishCaseGuard: hasTurkishI,
       hasViolation: true,
       reason: `Protected scientific symbol casing conflict: "${orig}" must not be recased to "${prop}".`,
     };
   }
 
-  return { isProtected, hasViolation: false };
+  return { isProtected, hasTurkishCaseGuard: hasTurkishI, hasViolation: false };
 }
 
 export async function computeDiscoverGroupContentDigest(params: {
