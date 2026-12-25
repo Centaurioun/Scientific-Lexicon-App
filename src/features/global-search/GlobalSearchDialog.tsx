@@ -40,6 +40,13 @@ function formatExactBadge(item: GlobalSearchResultItem, copy: typeof SEARCH_COPY
   }
 }
 
+export function resolveActiveOptionIndex(activeIndex: number, itemCount: number): number {
+  if (itemCount <= 0) return -1;
+  if (activeIndex < 0) return 0;
+  if (activeIndex >= itemCount) return itemCount - 1;
+  return activeIndex;
+}
+
 export function GlobalSearchDialog() {
   const ctx = useOptionalGlobalSearch();
   const { locale } = useUiLocale();
@@ -56,6 +63,7 @@ export function GlobalSearchDialog() {
   const items = ctx?.response.items ?? [];
   const isOpen = ctx?.isOpen ?? false;
   const pendingConfirm = ctx?.pendingUnsavedConfirmation ?? null;
+  const effectiveActiveIndex = resolveActiveOptionIndex(activeIndex, items.length);
 
   // Reset active highlight when result set changes
   useEffect(() => {
@@ -63,10 +71,12 @@ export function GlobalSearchDialog() {
   }, [ctx?.query, ctx?.category, ctx?.includeArchived, isOpen]);
 
   useEffect(() => {
-    if (items.length > 0 && activeIndex >= items.length) {
-      setActiveIndex(items.length - 1);
-    }
-  }, [activeIndex, items.length]);
+    setActiveIndex((prev) => {
+      if (items.length === 0) return 0;
+      if (prev >= items.length) return items.length - 1;
+      return prev;
+    });
+  }, [items.length]);
 
   // Focus search input when dialog opens
   useEffect(() => {
@@ -84,13 +94,13 @@ export function GlobalSearchDialog() {
 
   // Keep active option visible inside scroll container
   useEffect(() => {
-    if (!isOpen || items.length === 0) return;
-    const optionId = `${baseId}-opt-${activeIndex}`;
+    if (!isOpen || effectiveActiveIndex < 0) return;
+    const optionId = `${baseId}-opt-${effectiveActiveIndex}`;
     const el = document.getElementById(optionId);
     if (el && typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ block: 'nearest' });
     }
-  }, [activeIndex, baseId, isOpen, items.length]);
+  }, [baseId, effectiveActiveIndex, isOpen]);
 
   const handleActivateIndex = useCallback(
     (index: number) => {
@@ -151,20 +161,24 @@ export function GlobalSearchDialog() {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         if (items.length > 0) {
-          setActiveIndex((prev) => (prev + 1) % items.length);
+          setActiveIndex((prev) => (resolveActiveOptionIndex(prev, items.length) + 1) % items.length);
         }
       } else if (event.key === 'ArrowUp') {
         event.preventDefault();
         if (items.length > 0) {
-          setActiveIndex((prev) => (prev - 1 + items.length) % items.length);
+          setActiveIndex(
+            (prev) => (resolveActiveOptionIndex(prev, items.length) - 1 + items.length) % items.length,
+          );
         }
       } else if (event.key === 'Enter') {
         if (pendingConfirm) return;
         event.preventDefault();
-        handleActivateIndex(activeIndex);
+        if (effectiveActiveIndex >= 0) {
+          handleActivateIndex(effectiveActiveIndex);
+        }
       }
     },
-    [activeIndex, ctx, handleActivateIndex, items.length, pendingConfirm],
+    [ctx, effectiveActiveIndex, handleActivateIndex, items.length, pendingConfirm],
   );
 
   const liveStatusMessage = useMemo(() => {
@@ -183,8 +197,8 @@ export function GlobalSearchDialog() {
 
   const hasResults = items.length > 0;
   const activeOptionId =
-    hasResults && activeIndex >= 0 && activeIndex < items.length
-      ? `${baseId}-opt-${activeIndex}`
+    effectiveActiveIndex >= 0
+      ? `${baseId}-opt-${effectiveActiveIndex}`
       : undefined;
 
   const coverage = ctx.response.retrievalCoverage;
@@ -404,7 +418,7 @@ export function GlobalSearchDialog() {
               aria-label={copy.results}
             >
               {items.map((item, idx) => {
-                const isSelected = idx === activeIndex;
+                const isSelected = idx === effectiveActiveIndex;
                 const exactBadge = formatExactBadge(item,copy);
                 const optionId = `${baseId}-opt-${idx}`;
                 return (

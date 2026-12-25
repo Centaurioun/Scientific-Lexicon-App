@@ -9,6 +9,7 @@ import {
 } from '@/application/hybrid-retrieval';
 import { projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
 import { AppHeader } from '@/components/AppHeader';
+import { resolveActiveOptionIndex } from '@/features/global-search/GlobalSearchDialog';
 import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
 import { collectTerminologyReadinessEvidence, deriveTerminologySearchReadiness } from '@/features/global-search/terminology-search-readiness';
 import { createEmptyCollectionCounts } from '@/features/semantic-index/semantic-index-types';
@@ -1099,6 +1100,7 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     expect(html).toContain('role="combobox"');
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toMatch(/aria-controls="[^"]*-listbox"/);
+    expect(html).not.toMatch(/aria-activedescendant=/);
     expect(html).not.toContain('role="listbox"');
     expect(html).toContain('data-testid="global-search-empty"');
     expect(html).toContain('aria-keyshortcuts="Escape"');
@@ -1111,13 +1113,36 @@ describe('FC-B07: Global Search & Quick Navigation Engine', () => {
     expect(html).toContain('Enter a scientific term');
     expect(html).not.toContain('nav:route:');
 
-    // 3. Matching query renders expanded combobox controlling a valid listbox with option children
+    // 3. No-match query also stays collapsed with no listbox, aria-controls, or aria-activedescendant
+    const noMatchHtml = renderDialogHtml('zzz_nonexistent_scientific_term_999');
+    expect(noMatchHtml).toContain('aria-expanded="false"');
+    expect(noMatchHtml).not.toMatch(/aria-controls="[^"]*-listbox"/);
+    expect(noMatchHtml).not.toMatch(/aria-activedescendant=/);
+    expect(noMatchHtml).not.toContain('role="listbox"');
+    expect(noMatchHtml).toContain('data-testid="global-search-empty"');
+
+    // 4. Matching query renders expanded combobox controlling a valid listbox with matching aria-activedescendant
     const populatedHtml = renderDialogHtml('p53');
     expect(populatedHtml).toContain('aria-expanded="true"');
-    expect(populatedHtml).toMatch(/aria-controls="[^"]*-listbox"/);
-    expect(populatedHtml).toContain('role="listbox"');
-    expect(populatedHtml).toContain('role="option"');
+    const controlsMatch = populatedHtml.match(/aria-controls="([^"]*-listbox)"/);
+    expect(controlsMatch).not.toBeNull();
+    expect(populatedHtml).toContain(`id="${controlsMatch![1]}" role="listbox"`);
+    const activeDescMatch = populatedHtml.match(/aria-activedescendant="([^"]*-opt-0)"/);
+    expect(activeDescMatch).not.toBeNull();
+    expect(populatedHtml).toContain(`id="${activeDescMatch![1]}" role="option" aria-selected="true"`);
     expect(populatedHtml).toContain('data-testid="global-search-option"');
     expect(populatedHtml).not.toContain('data-testid="global-search-empty"');
+  });
+
+  it('clamps active option index synchronously when async result sets shrink or clear', () => {
+    expect(resolveActiveOptionIndex(0, 0)).toBe(-1);
+    expect(resolveActiveOptionIndex(2, 0)).toBe(-1);
+    expect(resolveActiveOptionIndex(-1, 3)).toBe(0);
+    expect(resolveActiveOptionIndex(0, 3)).toBe(0);
+    expect(resolveActiveOptionIndex(2, 3)).toBe(2);
+    // Async result shrink from 3 -> 1 clamps immediately to 0 (no dangling aria-activedescendant)
+    expect(resolveActiveOptionIndex(2, 1)).toBe(0);
+    // Async result shrink from 4 -> 2 clamps immediately to 1
+    expect(resolveActiveOptionIndex(3, 2)).toBe(1);
   });
 });
