@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import type {
   HumanFieldDecisionKind,
   HumanSuitabilityDecision,
@@ -7,7 +8,7 @@ import type {
   SharedReviewTargetEvaluation,
   SuitabilityClassification,
 } from '@/domain/shared-terminology-review';
-import type { UiLocale } from '@/features/ui-locale/locale-catalog';
+import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 
 export const SHARED_REVIEW_FIELD_KIND_LABELS: Record<
   ReviewFieldKind,
@@ -255,7 +256,9 @@ export function SharedReviewTargetTable({
 
       {/* Wide Shared Terminology Review Table */}
       <div style={{ overflowX: 'auto' }}>
-        <table
+        <DataTable
+          caption={translate(locale, 'tableCaption.extractionSharedReviewTargets')}
+          className=""
           data-testid="shared-review-targets-table"
           style={{
             width: '100%',
@@ -266,19 +269,19 @@ export function SharedReviewTargetTable({
         >
           <thead>
             <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
-              <th style={{ padding: '0.5rem 0.6rem', minWidth: '170px' }}>
+              <DataTableHeaderCell style={{ padding: '0.5rem 0.6rem', minWidth: '170px' }}>
                 {locale === 'tr' ? 'Aday Terim ve Bağlam' : 'Target Term & Context'}
-              </th>
-              <th style={{ padding: '0.5rem 0.6rem', minWidth: '210px' }}>
+              </DataTableHeaderCell>
+              <DataTableHeaderCell style={{ padding: '0.5rem 0.6rem', minWidth: '210px' }}>
                 {locale === 'tr'
                   ? 'Bağımsız Uygunluk Değerlendirmesi'
                   : 'Independent Suitability Assessment'}
-              </th>
-              <th style={{ padding: '0.5rem 0.6rem', minWidth: '380px' }}>
+              </DataTableHeaderCell>
+              <DataTableHeaderCell style={{ padding: '0.5rem 0.6rem', minWidth: '380px' }}>
                 {locale === 'tr'
                   ? 'Alan Düzeyinde Öneriler ve Kararlar (Accept / Edit / Reject / Defer)'
                   : 'Field-Level Proposals & Decisions (Accept / Edit / Reject / Defer)'}
-              </th>
+              </DataTableHeaderCell>
             </tr>
           </thead>
           <tbody>
@@ -613,7 +616,7 @@ export function SharedReviewTargetTable({
               );
             })}
           </tbody>
-        </table>
+        </DataTable>
       </div>
     </>
   );

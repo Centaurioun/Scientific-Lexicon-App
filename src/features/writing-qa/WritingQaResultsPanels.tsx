@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentQaEngineCopy, presentQaConflictReason } from './qa-result-copy';
 
@@ -21,42 +22,40 @@ export function WritingQaGlossaryTabPanel({ result }: { readonly result: QaAudit
           </p>
         </div>
       ) : (
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>{t('qa.results.conceptId')}</th>
-                <th>{t('qa.results.observed')}</th>
-                <th>{t('qa.results.count')}</th>
-                <th>{t('qa.results.flags')}</th>
-                <th>{t('qa.results.forms')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {result.scopedGlossary.map((g) => (
-                <tr key={g.conceptId}>
-                  <td className="mono">{g.conceptId}</td>
-                  <td className="mono">{g.observedSurfaces.join(', ')}</td>
-                  <td className="mono">{g.occurrenceCount}</td>
-                  <td>
-                    <div className="row-inline">
-                      {g.ambiguous && <span className="tag tag-danger">{t('qa.results.ambiguous')}</span>}
-                      {g.hasProtectedExpression && <span className="tag tag-amber">{t('qa.results.protected')}</span>}
+        <DataTable wrapped caption={t('tableCaption.writingQaGlossary')}>
+          <thead>
+            <tr>
+              <DataTableHeaderCell>{t('qa.results.conceptId')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('qa.results.observed')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('qa.results.count')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('qa.results.flags')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('qa.results.forms')}</DataTableHeaderCell>
+            </tr>
+          </thead>
+          <tbody>
+            {result.scopedGlossary.map((g) => (
+              <tr key={g.conceptId}>
+                <td className="mono">{g.conceptId}</td>
+                <td className="mono">{g.observedSurfaces.join(', ')}</td>
+                <td className="mono">{g.occurrenceCount}</td>
+                <td>
+                  <div className="row-inline">
+                    {g.ambiguous && <span className="tag tag-danger">{t('qa.results.ambiguous')}</span>}
+                    {g.hasProtectedExpression && <span className="tag tag-amber">{t('qa.results.protected')}</span>}
+                  </div>
+                </td>
+                <td className="small">
+                  {g.expressions.map((e) => (
+                    <div key={e.expressionId}>
+                      <span className="mono">{e.text}</span> ({e.languageLabel}, {t(`termRole.${e.role}`)}
+                      {e.protectedByAssertion ? ', ' + t('qa.results.protected').toLocaleLowerCase() : ''})
                     </div>
-                  </td>
-                  <td className="small">
-                    {g.expressions.map((e) => (
-                      <div key={e.expressionId}>
-                        <span className="mono">{e.text}</span> ({e.languageLabel}, {t(`termRole.${e.role}`)}
-                        {e.protectedByAssertion ? ', ' + t('qa.results.protected').toLocaleLowerCase() : ''})
-                      </div>
-                    ))}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  ))}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
       )}
     </div>
   );
@@ -103,40 +102,38 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
   const { t, locale } = useUiLocale();
   return (
     <div className="stack-md" data-testid="qa-coverage-panel">
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>{t('qa.results.checkId')}</th>
-              <th>{t('qa.results.status')}</th>
-              <th>{t('qa.results.findings')}</th>
-              <th>{t('qa.results.summary')}</th>
+      <DataTable wrapped caption={t('tableCaption.writingQaCoverage')}>
+        <thead>
+          <tr>
+            <DataTableHeaderCell>{t('qa.results.checkId')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('qa.results.status')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('qa.results.findings')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('qa.results.summary')}</DataTableHeaderCell>
+          </tr>
+        </thead>
+        <tbody>
+          {result.coverage.map((c) => (
+            <tr key={c.checkId}>
+              <td className="small"><code>{c.checkId}</code>{locale === 'tr' && <div>{t(`qa.check.${c.checkId}`)}</div>}</td>
+              <td>
+                <span
+                  className={
+                    c.status === 'executed'
+                      ? 'tag tag-accent'
+                      : c.status === 'incomplete'
+                        ? 'tag tag-danger'
+                        : 'tag'
+                  }
+                >
+                  {t(`qa.coverageStatus.${c.status}`)}
+                </span>
+              </td>
+              <td className="mono">{c.findingCount}</td>
+              <td className="small">{presentQaEngineCopy(locale, c.summary)}</td>
             </tr>
-          </thead>
-          <tbody>
-            {result.coverage.map((c) => (
-              <tr key={c.checkId}>
-                <td className="small"><code>{c.checkId}</code>{locale === 'tr' && <div>{t(`qa.check.${c.checkId}`)}</div>}</td>
-                <td>
-                  <span
-                    className={
-                      c.status === 'executed'
-                        ? 'tag tag-accent'
-                        : c.status === 'incomplete'
-                          ? 'tag tag-danger'
-                          : 'tag'
-                    }
-                  >
-                    {t(`qa.coverageStatus.${c.status}`)}
-                  </span>
-                </td>
-                <td className="mono">{c.findingCount}</td>
-                <td className="small">{presentQaEngineCopy(locale, c.summary)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+          ))}
+        </tbody>
+      </DataTable>
 
       {result.conflicts.length > 0 && (
         <div className="banner banner-warning" style={{ marginBottom: 0 }}>

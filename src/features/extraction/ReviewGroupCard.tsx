@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 
@@ -263,19 +264,22 @@ export function ReviewSubgroupTable({
         />
       )}
 
-      <div className="table-wrap" style={{ overflowX: 'auto' }}>
-        <table className="data-table" style={{ tableLayout: 'auto', width: '100%' }}>
-          <thead>
-            <tr>
-              <th style={{ width: '34%' }}>{t('groups.span')}</th>
-              <th style={{ width: '18%' }}>{t('groups.state')}</th>
-              <th style={{ width: '22%' }}>{t('groups.links')}</th>
-              <th style={{ width: '26%' }}>{t('groups.actions')}</th>
-            </tr>
-          </thead>
-          <tbody>{occSlice.items.map(renderOccurrenceRow)}</tbody>
-        </table>
-      </div>
+      <DataTable
+        wrapped
+        wrapperStyle={{ overflowX: 'auto' }}
+        caption={t('tableCaption.extractionReviewGroupOccurrences')}
+        style={{ tableLayout: 'auto', width: '100%' }}
+      >
+        <thead>
+          <tr>
+            <DataTableHeaderCell style={{ width: '34%' }}>{t('groups.span')}</DataTableHeaderCell>
+            <DataTableHeaderCell style={{ width: '18%' }}>{t('groups.state')}</DataTableHeaderCell>
+            <DataTableHeaderCell style={{ width: '22%' }}>{t('groups.links')}</DataTableHeaderCell>
+            <DataTableHeaderCell style={{ width: '26%' }}>{t('groups.actions')}</DataTableHeaderCell>
+          </tr>
+        </thead>
+        <tbody>{occSlice.items.map(renderOccurrenceRow)}</tbody>
+      </DataTable>
     </div>
   );
 

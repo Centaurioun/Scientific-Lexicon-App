@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import { useEffect, useMemo, useState } from 'react';
@@ -161,37 +162,40 @@ export function ConceptRegister({
           )}
         </div>
       )}
-      <div className="table-wrap lexicon-register-wrap">
-        <table className="data-table lexicon-register">
-          <caption className="sr-only">{t('lexicon.b03.conceptsWithMatchingExpressionsUnderThe')}</caption>
-          <thead>
-            <tr>
-              {multiSelectEnabled && (
-                <th scope="col" style={{ width: '2.2rem' }}>
-                  <input
-                    type="checkbox"
-                    aria-label={locale === 'tr' ? 'Sayfadaki tüm kavramları seç' : 'Select all concepts on this page'}
-                    checked={allVisibleSelected}
-                    onChange={() => {
-                      if (allVisibleSelected) {
-                        for (const r of visible) {
-                          if (selectedConceptIds!.has(r.concept.id)) {
-                            onToggleConceptSelection!(r.concept.id);
-                          }
+      <DataTable
+        wrapped
+        wrapperClassName="lexicon-register-wrap"
+        className="data-table lexicon-register"
+        caption={t('lexicon.b03.conceptsWithMatchingExpressionsUnderThe')}
+      >
+        <thead>
+          <tr>
+            {multiSelectEnabled && (
+              <DataTableHeaderCell style={{ width: '2.2rem' }}>
+                <input
+                  type="checkbox"
+                  aria-label={locale === 'tr' ? 'Sayfadaki tüm kavramları seç' : 'Select all concepts on this page'}
+                  checked={allVisibleSelected}
+                  onChange={() => {
+                    if (allVisibleSelected) {
+                      for (const r of visible) {
+                        if (selectedConceptIds!.has(r.concept.id)) {
+                          onToggleConceptSelection!(r.concept.id);
                         }
-                      } else {
-                        onSelectConceptIds?.(visible.map((r) => r.concept.id));
                       }
-                    }}
-                  />
-                </th>
-              )}
-              <th scope="col">{t('lexicon.b03.scientificTerm')}</th>
-              <th scope="col">{t('discover.b03.language')}</th>
-              <th scope="col">{t('lexicon.b03.role')}</th>
-              <th scope="col">{t('lexicon.b03.reviewStatus')}</th>
-            </tr>
-          </thead>
+                    } else {
+                      onSelectConceptIds?.(visible.map((r) => r.concept.id));
+                    }
+                  }}
+                />
+              </DataTableHeaderCell>
+            )}
+            <DataTableHeaderCell>{t('lexicon.b03.scientificTerm')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('discover.b03.language')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('lexicon.b03.role')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('lexicon.b03.reviewStatus')}</DataTableHeaderCell>
+          </tr>
+        </thead>
           <tbody>
             {visible.map(row => (
               <tr key={row.concept.id} data-testid="lexicon-concept-row" data-selected={selectedConceptId === row.concept.id}>
@@ -217,8 +221,7 @@ export function ConceptRegister({
               </tr>
             ))}
           </tbody>
-        </table>
-      </div>
+      </DataTable>
       <div className="row-inline lexicon-register-footer">
         <span className="small muted" data-testid="lexicon-direct-match-count">{t('lexicon.b03.showing')} {safePage * PAGE_SIZE + 1}–{safePage * PAGE_SIZE + visible.length} {t('lexicon.b03.of')} {rows.length} {t('lexicon.b03.matchingConcepts')} · {matchedExpressions.length} {t('lexicon.b03.matchingExpressions')}</span>
         {pageCount > 1 && <div className="row-inline">

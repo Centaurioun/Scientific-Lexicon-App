@@ -1,3 +1,4 @@
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import type { ReviewComparisonSummary } from '@/domain/review-comparison';
 import { formatLanguageUse } from '@/domain/schema';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
@@ -49,18 +50,17 @@ export function EnrichmentComparisonView({
         </span>
       </div>
 
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>{t('review.selectProposal')}</th>
-              <th>{t('review.targetConcept')}</th>
-              <th>{t('review.proposedExpression')}</th>
-              <th>{t('review.slotVotes')}</th>
-              <th>{t('review.evidenceValidity')}</th>
-              <th>{t('review.claimedDetails')}</th>
-            </tr>
-          </thead>
+      <DataTable wrapped caption={t('tableCaption.enrichmentComparison')}>
+        <thead>
+          <tr>
+            <DataTableHeaderCell>{t('review.selectProposal')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('review.targetConcept')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('review.proposedExpression')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('review.slotVotes')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('review.evidenceValidity')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('review.claimedDetails')}</DataTableHeaderCell>
+          </tr>
+        </thead>
           <tbody>
             {pagedComparisonGroups.map((group, idx) => {
               const absoluteIdx = (safeComparisonPage - 1) * comparisonPageSize + idx;
@@ -141,8 +141,7 @@ export function EnrichmentComparisonView({
               );
             })}
           </tbody>
-        </table>
-      </div>
+      </DataTable>
 
       {comparisonTotalPages > 1 && (
         <div className="row-inline" style={{ justifyContent: 'space-between' }}>

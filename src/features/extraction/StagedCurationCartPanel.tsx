@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import React from 'react';
@@ -82,18 +83,21 @@ export function StagedCurationCartPanel({
         </p>
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="data-table" data-testid="curation-cart-table">
-              <thead>
-                <tr>
-                  <th>{t('cart.action')}</th>
-                  <th>{t('cart.surface')}</th>
-                  <th>{t('cart.language')}</th>
-                  <th>{t('cart.role')}</th>
-                  <th>{t('cart.target')}</th>
-                  <th>{t('cart.remove')}</th>
-                </tr>
-              </thead>
+          <DataTable
+            wrapped
+            caption={t('tableCaption.extractionCurationCart')}
+            data-testid="curation-cart-table"
+          >
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{t('cart.action')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('cart.surface')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('cart.language')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('cart.role')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('cart.target')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('cart.remove')}</DataTableHeaderCell>
+              </tr>
+            </thead>
               <tbody>
                 {curationCart.items.map((item) => (
                   <tr key={item.itemId} data-testid="curation-cart-row">
@@ -173,8 +177,7 @@ export function StagedCurationCartPanel({
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
 
           {(!retainedRunLink || retainedRunLink.forRunId !== run.id) && (
             <label className="checkbox-row">

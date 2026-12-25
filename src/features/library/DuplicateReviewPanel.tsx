@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
@@ -914,7 +915,9 @@ export function DuplicateReviewPanel({
                 )}
 
                 <div style={{ overflowX: 'auto', marginBottom: '0.7rem' }}>
-                  <table
+                  <DataTable
+                    caption={t('tableCaption.libraryDuplicateCluster')}
+                    className=""
                     style={{
                       width: '100%',
                       borderCollapse: 'collapse',
@@ -925,11 +928,11 @@ export function DuplicateReviewPanel({
                   >
                     <thead>
                       <tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.surface')}</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.languageRole')}</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.concept')}</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.lifecycle')}</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.actions')}</th>
+                        <DataTableHeaderCell style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.surface')}</DataTableHeaderCell>
+                        <DataTableHeaderCell style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.languageRole')}</DataTableHeaderCell>
+                        <DataTableHeaderCell style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.concept')}</DataTableHeaderCell>
+                        <DataTableHeaderCell style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.lifecycle')}</DataTableHeaderCell>
+                        <DataTableHeaderCell style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.actions')}</DataTableHeaderCell>
                       </tr>
                     </thead>
                     <tbody>
@@ -1014,7 +1017,7 @@ export function DuplicateReviewPanel({
                         )),
                       )}
                     </tbody>
-                  </table>
+                  </DataTable>
                 </div>
 
                 {cluster.concepts.length > 1 && (
