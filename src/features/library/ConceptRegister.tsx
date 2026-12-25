@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { LangText } from '@/components/LangText';
 
 import { useEffect, useMemo, useState } from 'react';
 import { formatLanguageUse, isExpressionProtected, type Expression, type LibrarySnapshot } from '@/domain/schema';
@@ -207,8 +208,16 @@ export function ConceptRegister({
                   </td>
                 )}
                 <td>
-                  <button type="button" className="lexicon-register-select" aria-pressed={selectedConceptId === row.concept.id}
-                    onClick={() => onSelectConcept(row.concept.id)}>{row.representative.text}</button>
+                  <LangText
+                    as="button"
+                    language={row.representative.language}
+                    type="button"
+                    className="lexicon-register-select"
+                    aria-pressed={selectedConceptId === row.concept.id}
+                    onClick={() => onSelectConcept(row.concept.id)}
+                  >
+                    {row.representative.text}
+                  </LangText>
                   {row.matches.length > 1 && <div className="small muted">{row.matches.length} {t('lexicon.b03.matchingExpressions')}</div>}
                 </td>
                 <td>{row.languages.join(' / ')}</td><td>{row.roles.map(role => t(`termRole.${role}`)).join(' / ')}</td>

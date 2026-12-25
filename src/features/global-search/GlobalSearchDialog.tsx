@@ -9,6 +9,7 @@ import { useOptionalGlobalSearch } from './GlobalSearchProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { SEARCH_COPY, readinessMessage } from './terminology-search-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
+import { LangText } from '@/components/LangText';
 
 function getFocusableElements(container: HTMLElement): HTMLElement[] {
   const selector = [
@@ -426,7 +427,9 @@ export function GlobalSearchDialog() {
                   </div>
                   <div className="global-search-option-body">
                     <div className="global-search-option-top">
-                      <span className="global-search-option-title">{item.title}</span>
+                      <LangText language={item.language} className="global-search-option-title">
+                        {item.title}
+                      </LangText>
                       <div className="global-search-option-badges">
                         <span className="tag">{item.recordKind==='lexicon-concept'?copy.concept:copy.expression}{item.archived?' · '+copy.archivedLabel:''}</span>
                         {item.language && item.language !== 'undetermined' && (
