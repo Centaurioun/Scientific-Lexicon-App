@@ -90,6 +90,15 @@ describe('BCP-47 normalizer and resolveContentLang', () => {
     expect(resolveContentLang({ kind: 'shared' }, 'tr')).toBeUndefined();
     expect(resolveContentLang('undetermined', 'tr')).toBeUndefined();
     expect(resolveContentLang({ kind: 'undetermined' }, 'tr')).toBeUndefined();
+    expect(resolveContentLang('mixed', 'en')).toBeUndefined();
+    expect(resolveContentLang('mixed', 'tr')).toBeUndefined();
+
+    // Decoupled activeLocale handling (regional strings, null/undefined/blank)
+    expect(resolveContentLang('en-GB', 'en-US')).toBeUndefined();
+    expect(resolveContentLang('tr', 'en-US')).toBe('tr');
+    expect(resolveContentLang('tr', null)).toBe('tr');
+    expect(resolveContentLang('en-GB', undefined)).toBe('en-GB');
+    expect(resolveContentLang('tr', '   ')).toBe('tr');
   });
 });
 
@@ -354,10 +363,11 @@ describe('Bilingual workspaces emit WCAG 3.1.2 lang attributes via LangText', ()
     expect(htmlTr).toContain('<strong>p &lt; 0.05</strong>');
   });
 
-  it('GlobalSearchDialog tags item.title with LangText for bilingual lexicon results', () => {
+  it('GlobalSearchDialog tags item.title with LangText for bilingual lexicon results and omits lang on mixed/shared concepts', () => {
     const c1 = conceptFixture('c-gs-tr');
     const c2 = conceptFixture('c-gs-en');
     const c3 = conceptFixture('c-gs-shared');
+    const c4 = conceptFixture('c-gs-mixed');
     const e1 = expressionFixture('e-gs-tr', 'c-gs-tr', 'beta ozmotik stres', {
       language: { kind: 'language', tag: 'tr' },
     });
@@ -367,7 +377,16 @@ describe('Bilingual workspaces emit WCAG 3.1.2 lang attributes via LangText', ()
     const e3 = expressionFixture('e-gs-shared', 'c-gs-shared', 'beta-NaCl', {
       language: { kind: 'shared' },
     });
-    const snapshot = snapshotFixture({ concepts: [c1, c2, c3], expressions: [e1, e2, e3] });
+    const e4En = expressionFixture('e-gs-mix-en', 'c-gs-mixed', 'beta-cytokine', {
+      language: { kind: 'language', tag: 'en' },
+    });
+    const e4Tr = expressionFixture('e-gs-mix-tr', 'c-gs-mixed', 'beta-sitokin', {
+      language: { kind: 'language', tag: 'tr' },
+    });
+    const snapshot = snapshotFixture({
+      concepts: [c1, c2, c3, c4],
+      expressions: [e1, e2, e3, e4En, e4Tr],
+    });
     const sources = {
       librarySnapshot: snapshot,
       phrasebankRecord: null,
@@ -399,11 +418,14 @@ describe('Bilingual workspaces emit WCAG 3.1.2 lang attributes via LangText', ()
     expect(htmlEn).toContain('<span class="global-search-option-title" lang="tr">beta ozmotik stres</span>');
     expect(htmlEn).toContain('<span class="global-search-option-title">beta osmotic stress</span>');
     expect(htmlEn).toContain('<span class="global-search-option-title">beta-NaCl</span>');
+    expect(htmlEn).toContain('<span class="global-search-option-title">beta-cytokine</span>');
 
     const htmlTr = renderSearch('tr');
     expect(htmlTr).toContain('<span class="global-search-option-title">beta ozmotik stres</span>');
     expect(htmlTr).toContain('<span class="global-search-option-title" lang="en-US">beta osmotic stress</span>');
     expect(htmlTr).toContain('<span class="global-search-option-title">beta-NaCl</span>');
+    // Bilingual concept result (language: 'mixed') must omit lang rather than inventing one
+    expect(htmlTr).toContain('<span class="global-search-option-title">beta-cytokine</span>');
   });
 
   it('TurkishResultsSection tags Turkish surfaces and candidate bases in en UI and omits lang in tr UI', async () => {
@@ -452,8 +474,14 @@ describe('Bilingual workspaces emit WCAG 3.1.2 lang attributes via LangText', ()
       onExport: () => {},
     };
 
-    const firstCombined = result.combinedSpans[0]!;
-    const firstExact = result.exactMatches[0]!;
+    const firstTrCombined = result.combinedSpans.find(
+      (item) =>
+        (item.exactMatchId &&
+          result.exactMatches.find((m) => m.id === item.exactMatchId)?.languageLabels.join(',') ===
+            'tr') ||
+        (!item.exactMatchId && item.morphologyHypothesisId !== null),
+    )!;
+    const firstTrExact = result.exactMatches.find((m) => m.languageLabels.join(',') === 'tr')!;
     const firstMorph = result.morphologyHypotheses[0]!;
     const firstMorphBase = firstMorph.analyses[0]!.baseText;
     const firstUnknown = result.unknownCandidates[0]!;
@@ -461,23 +489,33 @@ describe('Bilingual workspaces emit WCAG 3.1.2 lang attributes via LangText', ()
     // Combined tab
     const combinedEn = renderWithLocale(
       'en',
-      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'en', activeTab: 'combined' }),
+      React.createElement(TurkishResultsSection, {
+        ...baseProps,
+        pageItems: [firstTrCombined],
+        locale: 'en',
+        activeTab: 'combined',
+      }),
     );
-    expect(combinedEn).toContain(`lang="tr">${firstCombined.surface}</button>`);
+    expect(combinedEn).toContain(`lang="tr">${firstTrCombined.surface}</button>`);
 
     const combinedTr = renderWithLocale(
       'tr',
-      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'tr', activeTab: 'combined' }),
+      React.createElement(TurkishResultsSection, {
+        ...baseProps,
+        pageItems: [firstTrCombined],
+        locale: 'tr',
+        activeTab: 'combined',
+      }),
     );
     expect(combinedTr).not.toContain('lang="tr"');
-    expect(combinedTr).toContain(`>${firstCombined.surface}</button>`);
+    expect(combinedTr).toContain(`>${firstTrCombined.surface}</button>`);
 
     // Exact tab
     const exactEn = renderWithLocale(
       'en',
       React.createElement(TurkishResultsSection, { ...baseProps, locale: 'en', activeTab: 'exact' }),
     );
-    expect(exactEn).toContain(`<span lang="tr">${firstExact.surface}</span>`);
+    expect(exactEn).toContain(`<span lang="tr">${firstTrExact.surface}</span>`);
 
     const exactTr = renderWithLocale(
       'tr',
@@ -499,18 +537,153 @@ describe('Bilingual workspaces emit WCAG 3.1.2 lang attributes via LangText', ()
     );
     expect(morphTr).not.toContain('lang="tr"');
 
-    // Unknown tab
+    // Unknown tab: unregistered surfaces must never invent lang="tr"
     const unknownEn = renderWithLocale(
       'en',
       React.createElement(TurkishResultsSection, { ...baseProps, locale: 'en', activeTab: 'unknown' }),
     );
-    expect(unknownEn).toContain(`<span lang="tr">${firstUnknown.surface}</span>`);
+    expect(unknownEn).toContain(`<td class="mono">${firstUnknown.surface}</td>`);
+    expect(unknownEn).not.toContain('lang="tr"');
 
     const unknownTr = renderWithLocale(
       'tr',
       React.createElement(TurkishResultsSection, { ...baseProps, locale: 'tr', activeTab: 'unknown' }),
     );
     expect(unknownTr).not.toContain('lang="tr"');
+  });
+
+  it('TurkishResultsSection preserves unknown, shared, and mixed language semantics in mixed mode', async () => {
+    const cTr = conceptFixture('c-mix-tr');
+    const cEn = conceptFixture('c-mix-en');
+    const cShared = conceptFixture('c-mix-shared');
+    const cHomonymEn = conceptFixture('c-mix-hom-en');
+    const cHomonymTr = conceptFixture('c-mix-hom-tr');
+    const snapshot = snapshotFixture({
+      concepts: [cTr, cEn, cShared, cHomonymEn, cHomonymTr],
+      expressions: [
+        expressionFixture('e-mix-tr', 'c-mix-tr', 'hücre', {
+          language: { kind: 'language', tag: 'tr' },
+        }),
+        expressionFixture('e-mix-en', 'c-mix-en', 'haemolysis', {
+          language: { kind: 'language', tag: 'en-GB' },
+        }),
+        expressionFixture('e-mix-shared', 'c-mix-shared', 'ATP', {
+          language: { kind: 'shared' },
+        }),
+        expressionFixture('e-mix-hom-en', 'c-mix-hom-en', 'plasma', {
+          language: { kind: 'language', tag: 'en' },
+        }),
+        expressionFixture('e-mix-hom-tr', 'c-mix-hom-tr', 'plasma', {
+          language: { kind: 'language', tag: 'tr' },
+        }),
+      ],
+    });
+
+    const mixedText = 'hücre haemolysis ATP plasma bilinmeyenkelime';
+    const result = await runTurkishAnalysis({
+      request: {
+        schemaVersion: TURKISH_ANALYSIS_SCHEMA_VERSION,
+        mode: 'mixed',
+        format: 'txt',
+        text: mixedText,
+        includeMorphologyHypotheses: true,
+        includeUnknownDiscovery: true,
+        includeEnglishExactInMixed: true,
+        libraryRevision: snapshot.libraryRevision,
+        selectedExpressionIds: null,
+        maxOccurrences: TURKISH_LIMITS.defaultMaxOccurrences,
+      },
+      snapshot,
+    });
+
+    const baseProps = {
+      searchLabel: 'Filter',
+      text: mixedText,
+      result,
+      selectedItem: null,
+      onSelectTab: () => {},
+      surfaceFilter: '',
+      onChangeSurfaceFilter: () => {},
+      safePage: 1,
+      totalPages: 1,
+      onChangePage: () => {},
+      pageItems: result.combinedSpans,
+      onSelectSpanKey: () => {},
+      includeExcerpts: false,
+      onToggleIncludeExcerpts: () => {},
+      excerptConsent: false,
+      onToggleExcerptConsent: () => {},
+      exportError: null,
+      exportNotice: null,
+      onExport: () => {},
+    };
+
+    // Exact tab under en UI: only unambiguous tr gets lang="tr"; en-GB, shared, and multi-language (en, tr) omit lang
+    const exactEn = renderWithLocale(
+      'en',
+      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'en', activeTab: 'exact' }),
+    );
+    expect(exactEn).toContain('<span lang="tr">hücre</span>');
+    expect(exactEn).toContain('<span>haemolysis</span>');
+    expect(exactEn).toContain('<span>ATP</span>');
+    expect(exactEn).toContain('<span>plasma</span>');
+    expect(exactEn).not.toContain('lang="tr">haemolysis</span>');
+    expect(exactEn).not.toContain('lang="tr">ATP</span>');
+    expect(exactEn).not.toContain('lang="tr">plasma</span>');
+
+    // Exact tab under tr UI: only unambiguous en-GB gets lang="en-GB"; tr, shared, and multi-language omit lang
+    const exactTr = renderWithLocale(
+      'tr',
+      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'tr', activeTab: 'exact' }),
+    );
+    expect(exactTr).toContain('<span>hücre</span>');
+    expect(exactTr).toContain('<span lang="en-GB">haemolysis</span>');
+    expect(exactTr).toContain('<span>ATP</span>');
+    expect(exactTr).toContain('<span>plasma</span>');
+
+    // Combined tab: preserves exact language labels and omits lang on unknown candidates
+    const combinedEn = renderWithLocale(
+      'en',
+      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'en', activeTab: 'combined' }),
+    );
+    expect(combinedEn).toContain('lang="tr">hücre</button>');
+    expect(combinedEn).not.toContain('lang="tr">haemolysis</button>');
+    expect(combinedEn).not.toContain('lang="tr">ATP</button>');
+    expect(combinedEn).not.toContain('lang="tr">plasma</button>');
+    expect(combinedEn).not.toContain('lang="tr">bilinmeyenkelime</button>');
+
+    const combinedTr = renderWithLocale(
+      'tr',
+      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'tr', activeTab: 'combined' }),
+    );
+    expect(combinedTr).toContain('lang="en-GB">haemolysis</button>');
+    expect(combinedTr).not.toContain('lang="tr">hücre</button>');
+    expect(combinedTr).not.toContain('lang="tr">bilinmeyenkelime</button>');
+
+    // Unknown tab: omits lang completely
+    const unknownEn = renderWithLocale(
+      'en',
+      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'en', activeTab: 'unknown' }),
+    );
+    expect(unknownEn).toContain('<td class="mono">bilinmeyenkelime</td>');
+    expect(unknownEn).not.toContain('lang="tr"');
+
+    // Glossary tab: tags tr in en UI and en-GB in tr UI, omits shared
+    const glossaryEn = renderWithLocale(
+      'en',
+      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'en', activeTab: 'glossary' }),
+    );
+    expect(glossaryEn).toContain('<strong lang="tr">hücre</strong>');
+    expect(glossaryEn).toContain('<strong>haemolysis</strong>');
+    expect(glossaryEn).toContain('<strong>ATP</strong>');
+
+    const glossaryTr = renderWithLocale(
+      'tr',
+      React.createElement(TurkishResultsSection, { ...baseProps, locale: 'tr', activeTab: 'glossary' }),
+    );
+    expect(glossaryTr).toContain('<strong>hücre</strong>');
+    expect(glossaryTr).toContain('<strong lang="en-GB">haemolysis</strong>');
+    expect(glossaryTr).toContain('<strong>ATP</strong>');
   });
 
   it('TurkishWorkspace removes redundant lang on main and omits lang on textarea in default mixed mode', () => {

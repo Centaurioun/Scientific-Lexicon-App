@@ -1,6 +1,5 @@
 import type { LanguageTag, LanguageUse } from '@/domain/schema';
 import type { QaLanguage } from '@/domain/writing-qa';
-import type { UiLocale } from '@/features/ui-locale/locale-catalog';
 
 export type ContentLanguageInput =
   | LanguageUse
@@ -20,7 +19,7 @@ const CANONICAL_BCP47_TAGS: Readonly<Record<string, LanguageTag>> = {
 /**
  * Normalizes a LanguageUse, LanguageTag, QaLanguage, or raw language string
  * into a canonical BCP-47 tag supported by TermForge (`en`, `en-US`, `en-GB`, `tr`).
- * Returns `undefined` for `shared`, `undetermined`, empty, or unrecognized values.
+ * Returns `undefined` for `shared`, `undetermined`, `mixed`, empty, or unrecognized values.
  */
 export function normalizeBcp47Tag(input: ContentLanguageInput): LanguageTag | undefined {
   if (input == null) return undefined;
@@ -49,19 +48,22 @@ function extractPrimarySubtag(tag: string): string {
 /**
  * Resolves the HTML `lang` attribute value for bilingual content per WCAG 2.2 SC 3.1.2 / H58.
  * Returns a valid BCP-47 tag only when the content language is known and its primary subtag
- * differs from the active UI locale; returns `undefined` otherwise.
+ * differs from the active locale; returns `undefined` otherwise.
  */
 export function resolveContentLang(
   input: ContentLanguageInput,
-  uiLocale: UiLocale,
+  activeLocale: string | null | undefined,
 ): LanguageTag | undefined {
   const tag = normalizeBcp47Tag(input);
   if (!tag) return undefined;
 
-  const contentPrimary = extractPrimarySubtag(tag);
-  const activePrimary = extractPrimarySubtag(uiLocale);
-  if (contentPrimary === activePrimary) {
-    return undefined;
+  const trimmedActive = typeof activeLocale === 'string' ? activeLocale.trim() : '';
+  if (trimmedActive) {
+    const contentPrimary = extractPrimarySubtag(tag);
+    const activePrimary = extractPrimarySubtag(trimmedActive);
+    if (contentPrimary === activePrimary) {
+      return undefined;
+    }
   }
 
   return tag;

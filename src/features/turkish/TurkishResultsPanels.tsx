@@ -10,7 +10,27 @@ import type {
   TurkishAnalysisResult,
   TurkishCandidateKind,
   TurkishCombinedSpanItem,
+  TurkishExactMatch,
 } from '@/domain/turkish-analysis';
+
+function resolveExactMatchLanguage(languageLabels: readonly string[]): string | undefined {
+  if (languageLabels.length !== 1) return undefined;
+  return languageLabels[0];
+}
+
+function resolveCombinedItemLanguage(
+  item: TurkishCombinedSpanItem,
+  exactMatchById: ReadonlyMap<string, TurkishExactMatch>,
+): string | undefined {
+  if (item.exactMatchId) {
+    const exact = exactMatchById.get(item.exactMatchId);
+    return exact ? resolveExactMatchLanguage(exact.languageLabels) : undefined;
+  }
+  if (item.morphologyHypothesisId) {
+    return 'tr';
+  }
+  return undefined;
+}
 
 export type TurkishResultTab =
   | 'combined'
@@ -116,6 +136,10 @@ export function TurkishResultsSection({
   readonly onExport: (format: TurkishExportFormat) => void;
 }) {
   const presenter = useMemo(() => createTurkishResultPresenter(locale, result), [locale, result]);
+  const exactMatchById = useMemo(
+    () => new Map(result.exactMatches.map((m) => [m.id, m])),
+    [result.exactMatches],
+  );
   return (
     <section className="stack-md" data-testid="tr-results-section">
       {result.incomplete && (
@@ -174,7 +198,16 @@ export function TurkishResultsSection({
           <h3>{locale === 'tr' ? 'Seçili Öğe Ayrıntısı' : 'Selected Item Detail'}</h3>
           {selectedItem ? (
             <div className="stack-sm">
-              <div data-testid="tr-observed-surface"><p className="status-label">{locale === 'tr' ? 'Gözlenen yüzey' : 'Observed surface'}</p><strong>{selectedItem.surface}</strong></div>
+              <div data-testid="tr-observed-surface">
+                <p className="status-label">{locale === 'tr' ? 'Gözlenen yüzey' : 'Observed surface'}</p>
+                <LangText
+                  as="strong"
+                  language={resolveCombinedItemLanguage(selectedItem, exactMatchById)}
+                  uiLocale={locale}
+                >
+                  {selectedItem.surface}
+                </LangText>
+              </div>
               <div className="row-inline">
                 {selectedItem.kindsPresent.map((k) => {
                   const b = kindBadge(k, locale);
@@ -322,7 +355,7 @@ export function TurkishResultsSection({
                       <td>
                         <LangText
                           as="button"
-                          language="tr"
+                          language={resolveCombinedItemLanguage(item, exactMatchById)}
                           uiLocale={locale}
                           type="button"
                           className="btn btn-sm btn-subtle mono"
@@ -372,7 +405,12 @@ export function TurkishResultsSection({
                 {result.exactMatches.map((m) => (
                   <tr key={m.id} onClick={() => onSelectSpanKey(`${m.start}:${m.end}`)}>
                     <td className="mono">
-                      <LangText language="tr" uiLocale={locale}>{m.surface}</LangText>
+                      <LangText
+                        language={resolveExactMatchLanguage(m.languageLabels)}
+                        uiLocale={locale}
+                      >
+                        {m.surface}
+                      </LangText>
                     </td>
                     <td className="mono small">{m.conceptIds.join(', ')}</td>
                     <td className="small">{m.languageLabels.join(', ')}</td>
@@ -455,9 +493,7 @@ export function TurkishResultsSection({
               <tbody>
                 {result.unknownCandidates.slice(0, 100).map((u) => (
                   <tr key={u.id} onClick={() => onSelectSpanKey(`${u.start}:${u.end}`)}>
-                    <td className="mono">
-                      <LangText language="tr" uiLocale={locale}>{u.surface}</LangText>
-                    </td>
+                    <td className="mono">{u.surface}</td>
                     <td className="mono small">{u.tokenCount}</td>
                     <td className="mono small">{u.occurrenceCountInDoc}×</td>
                     <td className="small">
@@ -507,7 +543,10 @@ export function TurkishResultsSection({
                   <ul className="preview-list">
                     {g.expressions.map((e) => (
                       <li key={e.expressionId} className="small">
-                        <strong>{e.text}</strong> ({e.languageLabel} · {translate(locale, `termRole.${e.role}`)})
+                        <LangText as="strong" language={e.languageLabel} uiLocale={locale}>
+                          {e.text}
+                        </LangText>{' '}
+                        ({e.languageLabel} · {translate(locale, `termRole.${e.role}`)})
                         {e.protectedByAssertion
                           ? locale === 'tr'
                             ? ' [Korumalı]'
