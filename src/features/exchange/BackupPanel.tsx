@@ -567,7 +567,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
         </p>
 
         {!targetIsEmpty && snapshot && (
-          <StatusBanner variant="info">
+          <StatusBanner variant="info" live="off">
             {t('closure.backup.nonempty').replace('{revision}', () => String(snapshot.libraryRevision)).replace('{count}', () => String(snapshot.concepts.length))}
           </StatusBanner>
         )}

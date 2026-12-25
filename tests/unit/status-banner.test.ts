@@ -4,6 +4,10 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
+import {
+  createLiveAnnouncementScheduler,
+  LiveAnnouncerProvider,
+} from '@/components/LiveAnnouncerProvider';
 import { StatusBanner, type StatusBannerVariant } from '@/components/StatusBanner';
 import type { ProposedChange } from '@/domain/changes';
 import { UiLocaleProvider } from '@/features/ui-locale/UiLocaleProvider';
@@ -230,3 +234,104 @@ describe('StatusBanner live-region semantics (WCAG 2.2 SC 4.1.3)', () => {
     expect(violations).toEqual([]);
   });
 });
+
+describe('LiveAnnouncerProvider & createLiveAnnouncementScheduler (reconciled root announcer)', () => {
+  it('mounts sr-only polite and assertive aria-live regions without redundant status/alert roles', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(LiveAnnouncerProvider, null, React.createElement('main', null, 'Workspace')),
+    );
+
+    expect(html).toContain(
+      '<div class="sr-only" aria-live="polite" aria-atomic="true" data-testid="live-announcer-polite"></div>',
+    );
+    expect(html).toContain(
+      '<div class="sr-only" aria-live="assertive" aria-atomic="true" data-testid="live-announcer-assertive"></div>',
+    );
+    expect(html).not.toContain('role="status"');
+    expect(html).not.toContain('role="alert"');
+  });
+
+  it('coalesces rapid consecutive messages by canceling stale frames so only the latest message is emitted', () => {
+    const updates: string[] = [];
+    const scheduled = new Map<number, () => void>();
+    const cancelled: number[] = [];
+    let nextId = 1;
+
+    const scheduler = createLiveAnnouncementScheduler({
+      setMessage: (msg) => updates.push(msg),
+      scheduleFrame: (cb) => {
+        const id = nextId++;
+        scheduled.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id) => {
+        cancelled.push(id);
+        scheduled.delete(id);
+      },
+      now: () => 1000,
+    });
+
+    scheduler.announce('First status');
+    scheduler.announce('Second status');
+    scheduler.announce('Final status');
+
+    expect(cancelled).toEqual([1, 2]);
+    expect(scheduled.size).toBe(1);
+    const finalCb = scheduled.get(3);
+    expect(finalCb).toBeDefined();
+    finalCb?.();
+
+    expect(updates).toEqual(['', '', '', 'Final status']);
+  });
+
+  it('suppresses duplicate identical messages within dedupeWindowMs and re-announces after window or with force', () => {
+    const updates: string[] = [];
+    const callbacks: Array<() => void> = [];
+    let currentTime = 5000;
+
+    const scheduler = createLiveAnnouncementScheduler({
+      setMessage: (msg) => updates.push(msg),
+      scheduleFrame: (cb) => {
+        callbacks.push(cb);
+        return callbacks.length;
+      },
+      cancelFrame: () => {},
+      now: () => currentTime,
+      dedupeWindowMs: 1000,
+    });
+
+    scheduler.announce('Model test passed');
+    callbacks.pop()?.();
+    expect(updates).toEqual(['', 'Model test passed']);
+
+    // Duplicate within dedupe window (500ms later) is suppressed
+    currentTime = 5500;
+    scheduler.announce('Model test passed');
+    expect(callbacks.length).toBe(0);
+    expect(updates).toEqual(['', 'Model test passed']);
+
+    // Forced duplicate within window still clears and re-announces
+    scheduler.announce('Model test passed', { force: true });
+    callbacks.pop()?.();
+    expect(updates).toEqual(['', 'Model test passed', '', 'Model test passed']);
+
+    // Identical message after dedupe window (1200ms later) re-announces
+    currentTime = 6700;
+    scheduler.announce('Model test passed');
+    callbacks.pop()?.();
+    expect(updates).toEqual([
+      '',
+      'Model test passed',
+      '',
+      'Model test passed',
+      '',
+      'Model test passed',
+    ]);
+
+    // Blank message clears and cancels without scheduling
+    scheduler.announce('   ');
+    expect(callbacks.length).toBe(0);
+    expect(updates[updates.length - 1]).toBe('');
+  });
+});
+

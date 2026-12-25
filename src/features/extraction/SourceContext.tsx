@@ -296,7 +296,7 @@ export const SourceContext = memo(function SourceContext({
       </div>
 
       {active && (
-        <StatusBanner variant="info" style={{ marginBottom: 0 }}>
+        <StatusBanner variant="info" live="off" style={{ marginBottom: 0 }}>
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
             <div>
               <strong>{t('source.selected')}</strong> <span className="mono">{active.surface}</span>{' '}

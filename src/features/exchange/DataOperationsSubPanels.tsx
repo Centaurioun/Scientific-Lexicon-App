@@ -325,7 +325,7 @@ export function StagingMappingCard({
         </div>
       </div>
 
-      <StatusBanner variant="info" className="stack-sm" data-testid="unmapped-loss-summary">
+      <StatusBanner variant="info" live="off" className="stack-sm" data-testid="unmapped-loss-summary">
         <div>
           <strong>
             {t('intake.lossSummary').replace('{count}', String(stagedTable.unmappedColumns.length))}
@@ -420,6 +420,7 @@ export function ImportProposalCard({
       {isMultiBatch && (
         <StatusBanner
           variant="info"
+          live="off"
           className="stack-sm"
           data-testid="multi-batch-plan-summary"
         >

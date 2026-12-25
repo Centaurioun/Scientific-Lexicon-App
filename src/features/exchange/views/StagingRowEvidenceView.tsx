@@ -175,7 +175,7 @@ export function StagingRowEvidenceView({
               : 'Intra-Collection & Cross-Collection Matches'}
           </strong>
           {result.intraCollectionMatches.map((im) => (
-            <StatusBanner key={im.peerRowId} variant="warning" style={{ marginBottom: 0, padding: '0.45rem 0.65rem' }}>
+            <StatusBanner key={im.peerRowId} variant="warning" live="off" style={{ marginBottom: 0, padding: '0.45rem 0.65rem' }}>
               <span className="small">{im.detail}</span>
             </StatusBanner>
           ))}
@@ -183,6 +183,7 @@ export function StagingRowEvidenceView({
             <StatusBanner
               key={`${cm.collectionId}-${cm.rowId}`}
               variant={cm.hasFieldConflict ? 'error' : 'info'}
+              live="off"
               style={{ marginBottom: 0, padding: '0.45rem 0.65rem' }}
             >
               <span className="small">

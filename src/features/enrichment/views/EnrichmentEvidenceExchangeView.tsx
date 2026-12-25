@@ -77,7 +77,7 @@ export function EnrichmentEvidenceExchangeView({
           </select>
         </div>
 
-        <StatusBanner variant="info" compact data-testid="f3-source-policy-card">
+        <StatusBanner variant="info" live="off" compact data-testid="f3-source-policy-card">
           <div>
             <strong>{t('review.sourceRelease')}</strong> {selectedRegistryEntry.sourceRelease} ·{' '}
             <strong>{t('review.rightsVerified')}</strong>{' '}
@@ -185,7 +185,7 @@ export function EnrichmentEvidenceExchangeView({
 
         {packet && (
           <div className="stack-sm" data-testid="f4-packet-preview">
-            <StatusBanner variant="info" compact>
+            <StatusBanner variant="info" live="off" compact>
               <div>
                 <strong>{t('closure.review.taskId')}</strong>{' '}
                 <span className="mono">{packet.taskId}</span> ·{' '}

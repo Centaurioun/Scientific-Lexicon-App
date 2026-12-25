@@ -57,7 +57,8 @@ test.describe('StatusBanner live-region semantics across workspaces', () => {
       await expect(trNotice).toHaveCount(0);
     }
 
-    // Running local analysis dynamically renders discover-invalidation-warning with live semantics
+    // Running local analysis keeps static discover-invalidation-warning as live="off" (role="note")
+    // so it does not duplicate the primary local-analysis role="status" announcement.
     await page
       .getByLabel('Scientific source text')
       .fill('Periodontal ligament stem cells express TNF-α markers.');
@@ -65,15 +66,27 @@ test.describe('StatusBanner live-region semantics across workspaces', () => {
 
     const invalidationWarning = page.getByTestId('discover-invalidation-warning');
     await expect(invalidationWarning).toBeVisible();
-    await expect(invalidationWarning).toHaveAttribute('role', 'status');
-    await expect(invalidationWarning).toHaveAttribute('aria-atomic', 'true');
+    await expect(invalidationWarning).toHaveAttribute('role', 'note');
+    await expect(invalidationWarning).not.toHaveAttribute('aria-atomic', 'true');
     await expect(invalidationWarning).not.toHaveAttribute('aria-live', /.+/);
   });
 
-  test('static and dynamic banners in /enrichment and /exchange enforce live-region semantics', async ({
+  test('static banners omit live-region attributes and root LiveAnnouncerProvider mounts cleanly', async ({
     page,
   }) => {
     await page.goto('/enrichment');
+
+    // Root LiveAnnouncerProvider mounts persistent sr-only aria-live regions without redundant roles
+    const politeRoot = page.getByTestId('live-announcer-polite');
+    const assertiveRoot = page.getByTestId('live-announcer-assertive');
+    await expect(politeRoot).toHaveCount(1);
+    await expect(politeRoot).toHaveAttribute('aria-live', 'polite');
+    await expect(politeRoot).toHaveAttribute('aria-atomic', 'true');
+    await expect(politeRoot).not.toHaveAttribute('role', /status|alert/);
+    await expect(assertiveRoot).toHaveCount(1);
+    await expect(assertiveRoot).toHaveAttribute('aria-live', 'assertive');
+    await expect(assertiveRoot).toHaveAttribute('aria-atomic', 'true');
+    await expect(assertiveRoot).not.toHaveAttribute('role', /status|alert/);
 
     // Static synthetic gate banner uses live="off" (role="note")
     const syntheticGate = page.getByTestId('wp04-synthetic-gate-banner');
@@ -81,11 +94,11 @@ test.describe('StatusBanner live-region semantics across workspaces', () => {
     await expect(syntheticGate).toHaveAttribute('role', 'note');
     await expect(syntheticGate).not.toHaveAttribute('aria-atomic', 'true');
 
-    // Dynamic source policy card uses role="status" + aria-atomic="true"
+    // Static source policy card on initial load uses live="off"
     const sourcePolicyCard = page.getByTestId('f3-source-policy-card');
     await expect(sourcePolicyCard).toBeVisible();
-    await expect(sourcePolicyCard).toHaveAttribute('role', 'status');
-    await expect(sourcePolicyCard).toHaveAttribute('aria-atomic', 'true');
+    await expect(sourcePolicyCard).not.toHaveAttribute('role', /status|alert/);
+    await expect(sourcePolicyCard).not.toHaveAttribute('aria-atomic', 'true');
     await expect(sourcePolicyCard).not.toHaveAttribute('aria-live', /.+/);
 
     // Exchange workspace: static G4 boundary banner has live="off"

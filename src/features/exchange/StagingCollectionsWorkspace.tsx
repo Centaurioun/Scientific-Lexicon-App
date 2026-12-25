@@ -2609,12 +2609,12 @@ export function StagingCollectionsWorkspace({
                           {selectedEntry.result.rationale}
                         </p>
                         {selectedEntry.result.protectedCaseAdvisoryNotes.map((note, idx) => (
-                          <StatusBanner key={idx} variant="warning" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
+                          <StatusBanner key={idx} variant="warning" live="off" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
                             {note}
                           </StatusBanner>
                         ))}
                         {selectedEntry.result.isDecisionStale && selectedEntry.result.staleDecisionReason && (
-                          <StatusBanner variant="warning" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
+                          <StatusBanner variant="warning" live="off" style={{ marginBottom: 0, padding: '0.5rem 0.7rem' }}>
                             <strong>{tr ? 'Eski Karar:' : 'Stale Decision:'}</strong>{' '}
                             {selectedEntry.result.staleDecisionReason}
                           </StatusBanner>

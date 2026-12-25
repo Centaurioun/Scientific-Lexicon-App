@@ -30,7 +30,7 @@ export function EnrichmentComparisonView({
 
   return (
     <div className="stack-md" data-testid="f6-comparison-panel">
-      <StatusBanner variant="info" compact>
+      <StatusBanner variant="info" live="off" compact>
         {comparisonSummary.blindReviewLimitationDisclosure}
       </StatusBanner>
 

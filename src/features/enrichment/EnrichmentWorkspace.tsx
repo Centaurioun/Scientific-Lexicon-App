@@ -996,7 +996,7 @@ export function EnrichmentWorkspace() {
 
           {viewState.plannedEnrichment && (
             <div className="stack-md" data-testid="f7-planned-proposal-panel">
-              <StatusBanner variant="warning" compact>
+              <StatusBanner variant="warning" live="off" compact>
                 {viewState.plannedEnrichment.provenanceLimitationDisclosure}
               </StatusBanner>
 

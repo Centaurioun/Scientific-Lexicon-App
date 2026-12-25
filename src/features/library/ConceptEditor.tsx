@@ -409,7 +409,7 @@ export function ConceptEditor({
       <h2 id="editor-form-heading">{title}</h2>
 
       {isProtected && (
-        <StatusBanner variant="warning">
+        <StatusBanner variant="warning" live="off">
           <strong>{t('editor.protected')}</strong> {t('editor.text')} (
           <span className="mono">{mode.expression.text}</span>) {t('editor.andLanguage')} (
           <span className="mono">{formatLanguageUse(mode.expression.language)}</span>) — {t('editor.protectedBody')}

@@ -2011,7 +2011,7 @@ export function ExtractionWorkspace() {
           </div>
         )}
 
-        {run && <StatusBanner variant="warning" compact data-testid="discover-invalidation-warning">{t('discover.b03.editingTheSourceOrAnalysisPolicy')}</StatusBanner>}
+        {run && <StatusBanner variant="warning" live="off" role="note" compact data-testid="discover-invalidation-warning">{t('discover.b03.editingTheSourceOrAnalysisPolicy')}</StatusBanner>}
 
 
         {run && <div className="row-inline" style={{justifyContent:'space-between'}}>
