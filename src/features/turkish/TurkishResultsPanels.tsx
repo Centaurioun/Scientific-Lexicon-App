@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { useRovingTablist } from '@/components/useRovingTablist';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 import { createTurkishResultPresenter } from './turkish-result-copy';
 
@@ -11,14 +12,17 @@ import type {
   TurkishCombinedSpanItem,
 } from '@/domain/turkish-analysis';
 
-export type TurkishResultTab =
-  | 'combined'
-  | 'exact'
-  | 'morphology'
-  | 'unknown'
-  | 'glossary'
-  | 'coverage'
-  | 'export';
+const TURKISH_RESULT_TABS = [
+  'combined',
+  'exact',
+  'morphology',
+  'unknown',
+  'glossary',
+  'coverage',
+  'export',
+] as const;
+
+export type TurkishResultTab = (typeof TURKISH_RESULT_TABS)[number];
 
 function kindBadge(kind: TurkishCandidateKind, locale: UiLocale): { cls: string; label: string } {
   if (kind === 'exact-registered') {
@@ -115,6 +119,12 @@ export function TurkishResultsSection({
   readonly onExport: (format: TurkishExportFormat) => void;
 }) {
   const presenter = useMemo(() => createTurkishResultPresenter(locale, result), [locale, result]);
+  const resultsTablist = useRovingTablist({
+    idPrefix: 'turkish-results',
+    tabs: TURKISH_RESULT_TABS,
+    activeTab,
+    onSelectTab,
+  });
   return (
     <section className="stack-md" data-testid="tr-results-section">
       {result.incomplete && (
@@ -211,7 +221,7 @@ export function TurkishResultsSection({
         </div>
       </div>
 
-      <div className="tabs" role="tablist" aria-label={translate(locale, 'trResult.views')}>
+      <div className="tabs" {...resultsTablist.getTabListProps(translate(locale, 'trResult.views'))}>
         {(
           [
             [
@@ -247,15 +257,13 @@ export function TurkishResultsSection({
             ['coverage', locale === 'tr' ? 'Kapsam & Sınırlar' : 'Coverage & Limits'],
             ['export', locale === 'tr' ? 'Rapor Dışa Aktarım' : 'Export Report'],
           ] as const
-        ).map(([tabId, label]) => (
+        ).map(([tabId, label], index) => (
           <button
             key={tabId}
             type="button"
-            role="tab"
-            aria-selected={activeTab === tabId}
             className="tab-btn"
             data-testid={`tr-tab-${tabId}`}
-            onClick={() => onSelectTab(tabId)}
+            {...resultsTablist.getTabProps(tabId, index)}
           >
             {label}
           </button>
@@ -263,7 +271,7 @@ export function TurkishResultsSection({
       </div>
 
       {activeTab === 'combined' && (
-        <div className="panel stack-md">
+        <div className="panel stack-md" {...resultsTablist.getTabPanelProps('combined')}>
           <div className="toolbar" style={{ marginBottom: 0 }}>
             <div className="field field-grow">
               <label htmlFor="tr-surface-filter">{searchLabel}</label>
@@ -352,7 +360,7 @@ export function TurkishResultsSection({
       )}
 
       {activeTab === 'exact' && (
-        <div className="panel">
+        <div className="panel" {...resultsTablist.getTabPanelProps('exact')}>
           <div className="table-wrap">
             <table className="data-table">
               <thead>
@@ -383,7 +391,7 @@ export function TurkishResultsSection({
       )}
 
       {activeTab === 'morphology' && (
-        <div className="panel">
+        <div className="panel" {...resultsTablist.getTabPanelProps('morphology')}>
           <div className="table-wrap">
             <table className="data-table">
               <thead>
@@ -428,7 +436,7 @@ export function TurkishResultsSection({
       )}
 
       {activeTab === 'unknown' && (
-        <div className="panel">
+        <div className="panel" {...resultsTablist.getTabPanelProps('unknown')}>
           <div className="table-wrap">
             <table className="data-table">
               <thead>
@@ -465,7 +473,7 @@ export function TurkishResultsSection({
       )}
 
       {activeTab === 'glossary' && (
-        <div className="panel stack-sm">
+        <div className="panel stack-sm" {...resultsTablist.getTabPanelProps('glossary')}>
           <p className="muted small">
             {locale === 'tr'
               ? 'Yalnızca metinde gözlenen kavramların daraltılmış sözlükçe görünümü (salt okunur).'
@@ -510,7 +518,7 @@ export function TurkishResultsSection({
       )}
 
       {activeTab === 'coverage' && (
-        <div className="panel stack-md">
+        <div className="panel stack-md" {...resultsTablist.getTabPanelProps('coverage')}>
           <h3>{locale === 'tr' ? 'Aşama Kapsamı' : 'Stage Coverage'}</h3>
           <div className="table-wrap">
             <table className="data-table">
@@ -566,7 +574,7 @@ export function TurkishResultsSection({
       )}
 
       {activeTab === 'export' && (
-        <div className="panel stack-md">
+        <div className="panel stack-md" {...resultsTablist.getTabPanelProps('export')}>
           <h3>
             {locale === 'tr'
               ? 'Yerel Danışma Raporu Dışa Aktarım'

@@ -13,6 +13,7 @@ import {
 } from '@/application/exchange';
 import { listLibrary } from '@/application/library';
 import { AppHeader } from '@/components/AppHeader';
+import { useRovingTablist } from '@/components/useRovingTablist';
 import type { LibrarySnapshot } from '@/domain/schema';
 import { shouldApplySnapshotLoad } from '@/features/extraction/concurrency-controller';
 import { getSessionExtractionRun } from '@/features/extraction/session-run-store';
@@ -48,6 +49,14 @@ export type DataManagementTask = typeof DATA_TASKS[number];
 export function ExportWorkspace() {
   const {t,locale}=useUiLocale();
   const [task,setTask]=useState<DataManagementTask>('import');
+  const dataTaskTablist = useRovingTablist({
+    idPrefix: 'data',
+    tabIdPrefix: 'data-task',
+    panelIdPrefix: 'data-panel',
+    tabs: DATA_TASKS,
+    activeTab: task,
+    onSelectTab: setTask,
+  });
   const [importMode,setImportMode]=useState<'direct'|'staging-collections'>('direct');
   const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -193,15 +202,8 @@ export function ExportWorkspace() {
           </div>
         </div>
 
-        <div role="tablist" aria-label={t('data.tasks')} data-testid="data-management-task-cards" className="tabs" style={{flexWrap:'wrap'}}
-          onKeyDown={event=>{
-            const index=DATA_TASKS.indexOf(task);
-            const next=event.key==='ArrowRight'?(index+1)%DATA_TASKS.length:event.key==='ArrowLeft'?(index+DATA_TASKS.length-1)%DATA_TASKS.length:event.key==='Home'?0:event.key==='End'?DATA_TASKS.length-1:-1;
-            if(next<0)return;
-            event.preventDefault();const selected=DATA_TASKS[next];setTask(selected);
-            document.getElementById('data-task-'+selected)?.focus();
-          }}>
-          {DATA_TASKS.map(item=><button key={item} id={'data-task-'+item} data-testid={'data-task-'+item} type="button" role="tab" className="tab-btn" aria-selected={task===item} aria-controls={'data-panel-'+item} tabIndex={task===item?0:-1} onClick={()=>setTask(item)}>{t(`data.task.${item}`)}</button>)}
+        <div {...dataTaskTablist.getTabListProps(t('data.tasks'))} data-testid="data-management-task-cards" className="tabs" style={{flexWrap:'wrap'}}>
+          {DATA_TASKS.map((item, index)=><button key={item} data-testid={'data-task-'+item} type="button" className="tab-btn" {...dataTaskTablist.getTabProps(item, index)}>{t(`data.task.${item}`)}</button>)}
         </div>
 
         {storageError && (
@@ -210,7 +212,7 @@ export function ExportWorkspace() {
           </div>
         )}
 
-        <div role="tabpanel" id="data-panel-import" aria-labelledby="data-task-import" hidden={task!=='import'} inert={task!=='import'} style={task!=='import'?{display:'none'}:undefined}>
+        <div {...dataTaskTablist.getTabPanelProps('import')} hidden={task!=='import'} inert={task!=='import'} style={task!=='import'?{display:'none'}:undefined}>
           <div className="stack-md">
             <div
               className="row-inline"
@@ -275,7 +277,7 @@ export function ExportWorkspace() {
             </div>
           </div>
         </div>
-        <div role="tabpanel" id="data-panel-export" aria-labelledby="data-task-export" hidden={task!=='export'} inert={task!=='export'} style={task!=='export'?{display:'none'}:undefined}>
+        <div {...dataTaskTablist.getTabPanelProps('export')} hidden={task!=='export'} inert={task!=='export'} style={task!=='export'?{display:'none'}:undefined}>
           {/* C1 Presentation Exports */}
           <section className="panel stack-md" aria-labelledby="presentation-export-heading">
             <div>
@@ -388,7 +390,7 @@ export function ExportWorkspace() {
 
         </div>
         <BackupPanel snapshot={snapshot} disabled={loading || Boolean(storageError)} onRestored={loadSnapshot} task={task}/>
-        <div role="tabpanel" id="data-panel-quality" aria-labelledby="data-task-quality" hidden={task!=='quality'} inert={task!=='quality'} style={task!=='quality'?{display:'none'}:undefined}>
+        <div {...dataTaskTablist.getTabPanelProps('quality')} hidden={task!=='quality'} inert={task!=='quality'} style={task!=='quality'?{display:'none'}:undefined}>
           <QualityInspectorPanel snapshot={snapshot}/>
         </div>
       </main>

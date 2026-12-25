@@ -8,6 +8,7 @@ import { listLibrary } from '@/application/library';
 import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useRovingTablist } from '@/components/useRovingTablist';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentQaEngineCopy } from './qa-result-copy';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
@@ -38,7 +39,10 @@ import {
   type WritingQaControllerState,
 } from './writing-qa-controller';
 
-type ResultTab = 'findings' | 'glossary' | 'phrases' | 'coverage' | 'export';
+const QA_MODE_TABS = ['single-document', 'bilingual-pair'] as const;
+const QA_RESULT_TABS = ['findings', 'glossary', 'phrases', 'coverage', 'export'] as const;
+
+type ResultTab = (typeof QA_RESULT_TABS)[number];
 
 const FINDINGS_PAGE_SIZE = 25;
 
@@ -144,6 +148,19 @@ export function WritingQaWorkspace() {
 
   // Results inspection state
   const [resultTab, setResultTab] = useState<ResultTab>('findings');
+  const modeTablist = useRovingTablist({
+    idPrefix: 'qa-mode',
+    tabs: QA_MODE_TABS,
+    activeTab: state.mode,
+    onSelectTab: (mode) => controller.setMode(mode),
+    sharedPanelId: 'qa-mode-panel',
+  });
+  const resultTablist = useRovingTablist({
+    idPrefix: 'qa-result',
+    tabs: QA_RESULT_TABS,
+    activeTab: resultTab,
+    onSelectTab: setResultTab,
+  });
   const [findingsViewMode, setFindingsViewMode] = useState<'grouped' | 'table'>('grouped');
   const [categoryFilter, setCategoryFilter] = useState<QaFindingCategory | 'all'>('all');
   const [severityFilter, setSeverityFilter] = useState<QaFindingSeverity | 'all'>('all');
@@ -394,24 +411,20 @@ export function WritingQaWorkspace() {
 
         <section className="panel task-navigation stack-xs" aria-label={t('qa.workspace.tasks')}>
           <div className="row-inline task-navigation-row">
-            <div className="tabs" role="tablist" aria-label={t('qa.workspace.mode')}>
+            <div className="tabs" {...modeTablist.getTabListProps(t('qa.workspace.mode'))}>
               <button
                 type="button"
-                role="tab"
                 className="tab-btn"
-                aria-selected={state.mode === 'single-document'}
                 data-testid="qa-mode-single"
-                onClick={() => controller.setMode('single-document')}
+                {...modeTablist.getTabProps('single-document', 0)}
               >
                 {t('qa.singleTab')}
               </button>
               <button
                 type="button"
-                role="tab"
                 className="tab-btn"
-                aria-selected={state.mode === 'bilingual-pair'}
                 data-testid="qa-mode-bilingual"
-                onClick={() => controller.setMode('bilingual-pair')}
+                {...modeTablist.getTabProps('bilingual-pair', 1)}
               >
                 {t('qa.pairTab')}
               </button>
@@ -494,6 +507,7 @@ export function WritingQaWorkspace() {
         )}
 
         {/* Configuration & Input Workbench */}
+        <div {...modeTablist.getTabPanelProps()}>
         <section className="panel stack-md" aria-labelledby="qa-setup-heading">
           <div className="panel-header" style={{ marginBottom: 0 }}>
             <div>
@@ -968,6 +982,7 @@ export function WritingQaWorkspace() {
             </div>
           )}
         </section>
+        </div>
 
         {/* Results Workbench */}
         {state.result ? (
@@ -1099,54 +1114,44 @@ export function WritingQaWorkspace() {
             />
 
             {/* Result Sub-tabs */}
-            <div className="tabs" role="tablist" aria-label={t('qa.workspace.views')}>
+            <div className="tabs" {...resultTablist.getTabListProps(t('qa.workspace.views'))}>
               <button
                 type="button"
-                role="tab"
                 className="tab-btn"
-                aria-selected={resultTab === 'findings'}
                 data-testid="tab-qa-findings"
-                onClick={() => setResultTab('findings')}
+                {...resultTablist.getTabProps('findings', 0)}
               >
                 {t('qa.findings')} ({state.result.findings.length})
               </button>
               <button
                 type="button"
-                role="tab"
                 className="tab-btn"
-                aria-selected={resultTab === 'glossary'}
                 data-testid="tab-qa-glossary"
-                onClick={() => setResultTab('glossary')}
+                {...resultTablist.getTabProps('glossary', 1)}
               >
                 {t('qa.glossary')} ({state.result.scopedGlossary.length})
               </button>
               <button
                 type="button"
-                role="tab"
                 className="tab-btn"
-                aria-selected={resultTab === 'phrases'}
                 data-testid="tab-qa-phrases"
-                onClick={() => setResultTab('phrases')}
+                {...resultTablist.getTabProps('phrases', 2)}
               >
                 {t('qa.phrases')} ({state.result.phraseReferences.length})
               </button>
               <button
                 type="button"
-                role="tab"
                 className="tab-btn"
-                aria-selected={resultTab === 'coverage'}
                 data-testid="tab-qa-coverage"
-                onClick={() => setResultTab('coverage')}
+                {...resultTablist.getTabProps('coverage', 3)}
               >
                 {t('qa.coverage')}
               </button>
               <button
                 type="button"
-                role="tab"
                 className="tab-btn"
-                aria-selected={resultTab === 'export'}
                 data-testid="tab-qa-export"
-                onClick={() => setResultTab('export')}
+                {...resultTablist.getTabProps('export', 4)}
               >
                 {t('qa.export')}
               </button>
@@ -1154,48 +1159,64 @@ export function WritingQaWorkspace() {
 
             {/* Tab 1: Findings */}
             {resultTab === 'findings' && (
-              <WritingQaFindingsPanel
-                categoryFilter={categoryFilter}
-                severityFilter={severityFilter}
-                setCategoryFilter={setCategoryFilter}
-                setSeverityFilter={setSeverityFilter}
-                findingsViewMode={findingsViewMode}
-                setFindingsViewMode={setFindingsViewMode}
-                setFindingsPage={setFindingsPage}
-                groupedPageFindings={groupedPageFindings}
-                pageFindings={pageFindings}
-                filteredFindingCount={filteredFindings.length}
-                safePage={safePage}
-                totalPages={totalPages}
-                selectedFinding={selectedFinding}
-                onSelectFinding={key => controller.setSelectedFindingKey(key)}
-              />
+              <div {...resultTablist.getTabPanelProps('findings')}>
+                <WritingQaFindingsPanel
+                  categoryFilter={categoryFilter}
+                  severityFilter={severityFilter}
+                  setCategoryFilter={setCategoryFilter}
+                  setSeverityFilter={setSeverityFilter}
+                  findingsViewMode={findingsViewMode}
+                  setFindingsViewMode={setFindingsViewMode}
+                  setFindingsPage={setFindingsPage}
+                  groupedPageFindings={groupedPageFindings}
+                  pageFindings={pageFindings}
+                  filteredFindingCount={filteredFindings.length}
+                  safePage={safePage}
+                  totalPages={totalPages}
+                  selectedFinding={selectedFinding}
+                  onSelectFinding={key => controller.setSelectedFindingKey(key)}
+                />
+              </div>
             )}
 
             {/* Tab 2: Scoped Relevant Glossary (Read-Only) */}
-            {resultTab === 'glossary' && <WritingQaGlossaryTabPanel result={state.result} />}
+            {resultTab === 'glossary' && (
+              <div {...resultTablist.getTabPanelProps('glossary')}>
+                <WritingQaGlossaryTabPanel result={state.result} />
+              </div>
+            )}
 
             {/* Tab 3: Phrasebank References */}
-            {resultTab === 'phrases' && <WritingQaPhrasesTabPanel result={state.result} />}
+            {resultTab === 'phrases' && (
+              <div {...resultTablist.getTabPanelProps('phrases')}>
+                <WritingQaPhrasesTabPanel result={state.result} />
+              </div>
+            )}
 
             {/* Tab 4: Coverage, Conflicts & Limitations */}
-            {resultTab === 'coverage' && <WritingQaCoverageTabPanel result={state.result} />}
+            {resultTab === 'coverage' && (
+              <div {...resultTablist.getTabPanelProps('coverage')}>
+                <WritingQaCoverageTabPanel result={state.result} />
+              </div>
+            )}
 
             {/* Tab 5: Advisory Report Export */}
             {resultTab === 'export' && (
-              <WritingQaExportTabPanel
-                incomplete={state.result.incomplete}
-                includeExcerpts={includeExcerpts}
-                syntheticExcerptConsent={syntheticExcerptConsent}
-                exportNotice={exportNotice}
-                exportError={exportError}
-                onToggleIncludeExcerpts={(checked) => {
-                  setIncludeExcerpts(checked);
-                  if (!checked) setSyntheticExcerptConsent(false);
-                }}
-                onToggleExcerptConsent={(checked) => setSyntheticExcerptConsent(checked)}
-                onDownloadReport={(format) => handleDownloadReport(format)}
-              />
+              <div {...resultTablist.getTabPanelProps('export')}>
+                <WritingQaExportTabPanel
+                  incomplete={state.result.incomplete}
+                  includeExcerpts={includeExcerpts}
+                  syntheticExcerptConsent={syntheticExcerptConsent}
+                  exportNotice={exportNotice}
+                  exportError={exportError}
+                  onToggleIncludeExcerpts={(checked) => {
+                    setIncludeExcerpts(checked);
+                    if (!checked) setSyntheticExcerptConsent(false);
+                  }}
+                  onToggleExcerptConsent={(checked) => setSyntheticExcerptConsent(checked)}
+                  onDownloadReport={(format) => handleDownloadReport(format)}
+                />
+              </div>
             )}
           </section>
         ) : (
