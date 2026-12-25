@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalJson, cloneAndFreezeJson, digest } from './changes';
+import { canonicalJson, deepFreeze, digestCanonicalJson } from './changes';
 import {
   CANONICAL_SCHEMA_VERSION,
   LibrarySnapshotBaseSchema,
@@ -30,6 +30,16 @@ export const BackupEnvelopeV2Schema = z
     version: z.literal(BACKUP_VERSION),
     scope: z.literal('canonical-library-only'),
     snapshot: LibrarySnapshotBaseSchema,
+    digest: Sha256HexSchema,
+  })
+  .strict();
+
+const BackupEnvelopeV2OuterSchema = z
+  .object({
+    format: z.literal(BACKUP_FORMAT),
+    version: z.literal(BACKUP_VERSION),
+    scope: z.literal('canonical-library-only'),
+    snapshot: z.unknown(),
     digest: Sha256HexSchema,
   })
   .strict();
@@ -104,36 +114,83 @@ export function parseReplaceLibraryApproval(input: unknown): ReplaceLibraryAppro
   return ReplaceLibraryApprovalSchema.parse(input);
 }
 
+type TreeWalkFrame =
+  | { kind: 'visit'; node: unknown; depth: number }
+  | { kind: 'exit'; obj: object };
+
 function assertBoundedSafeJsonTree(value: unknown): void {
   let visitedKeys = 0;
-  const stack: Array<{ node: unknown; depth: number }> = [{ node: value, depth: 0 }];
+  const active = new Set<object>();
+  const stack: TreeWalkFrame[] = [{ kind: 'visit', node: value, depth: 0 }];
 
   while (stack.length > 0) {
     const current = stack.pop()!;
+    if (current.kind === 'exit') {
+      active.delete(current.obj);
+      continue;
+    }
+
     if (current.depth > MAX_BACKUP_JSON_DEPTH) {
       throw new Error(`Backup JSON exceeds maximum nesting depth of ${MAX_BACKUP_JSON_DEPTH}.`);
     }
-    const node = current.node;
-    if (node === null || typeof node !== 'object') continue;
 
-    if (Array.isArray(node)) {
-      for (let i = 0; i < node.length; i += 1) {
-        stack.push({ node: node[i], depth: current.depth + 1 });
+    const node = current.node;
+    if (node === null) continue;
+
+    const kind = typeof node;
+    if (kind === 'boolean' || kind === 'string') continue;
+    if (kind === 'number') {
+      if (!Number.isFinite(node)) {
+        throw new Error('Non-finite numbers (NaN/Infinity) are not valid canonical JSON');
+      }
+      continue;
+    }
+    if (kind !== 'object') {
+      throw new Error(`Value of type "${kind}" is not valid canonical JSON`);
+    }
+
+    const obj = node as object;
+    if (active.has(obj)) {
+      throw new Error('Circular structure is not valid canonical JSON');
+    }
+
+    if (Array.isArray(obj)) {
+      if (obj.length > 0) {
+        active.add(obj);
+        stack.push({ kind: 'exit', obj });
+        for (let i = obj.length - 1; i >= 0; i -= 1) {
+          stack.push({ kind: 'visit', node: obj[i], depth: current.depth + 1 });
+        }
       }
       continue;
     }
 
-    const keys = Object.keys(node as Record<string, unknown>);
+    const proto = Object.getPrototypeOf(obj);
+    if (proto !== Object.prototype && proto !== null) {
+      throw new Error('Non-plain object instances (such as Date/Map/Set) are not valid canonical JSON');
+    }
+
+    const record = obj as Record<string, unknown>;
+    const keys = Object.keys(record);
     visitedKeys += keys.length;
     if (visitedKeys > MAX_BACKUP_JSON_KEYS) {
       throw new Error(`Backup JSON exceeds maximum object key budget (${MAX_BACKUP_JSON_KEYS}).`);
     }
 
-    for (const key of keys) {
-      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
-        throw new Error(`Backup JSON contains forbidden prototype key "${key}".`);
+    if (keys.length > 0) {
+      active.add(obj);
+      stack.push({ kind: 'exit', obj });
+      for (let i = keys.length - 1; i >= 0; i -= 1) {
+        const key = keys[i];
+        if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+          throw new Error(`Backup JSON contains forbidden prototype key "${key}".`);
+        }
+        const propVal = record[key];
+        if (propVal === undefined) {
+          throw new Error(`Property "${key}" has undefined value, which is not valid canonical JSON`);
+        }
+        stack.push({ kind: 'visit', node: propVal, depth: current.depth + 1 });
       }
-      stack.push({ node: (node as Record<string, unknown>)[key], depth: current.depth + 1 });
     }
   }
 }
@@ -143,8 +200,9 @@ export async function createBackup(snapshot: LibrarySnapshot): Promise<BackupEnv
   if (validatedSnapshot.schemaVersion !== CANONICAL_SCHEMA_VERSION) {
     throw new Error(`Expected canonical schemaVersion ${CANONICAL_SCHEMA_VERSION}.`);
   }
-  const frozenSnapshot = cloneAndFreezeJson(validatedSnapshot);
-  const snapshotDigest = await digest(frozenSnapshot);
+  const canonicalSnapshot = canonicalJson(validatedSnapshot);
+  const snapshotDigest = await digestCanonicalJson(canonicalSnapshot);
+  const frozenSnapshot = deepFreeze(JSON.parse(canonicalSnapshot) as LibrarySnapshot);
   return Object.freeze({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -154,13 +212,11 @@ export async function createBackup(snapshot: LibrarySnapshot): Promise<BackupEnv
   });
 }
 
-export async function validateBackupV2(input: unknown): Promise<BackupEnvelopeV2> {
-  assertBoundedSafeJsonTree(input);
-  canonicalJson(input);
-
-  const envelope = BackupEnvelopeV2Schema.parse(input);
+async function validateBackupV2AfterTreeCheck(input: unknown): Promise<BackupEnvelopeV2> {
+  const envelope = BackupEnvelopeV2OuterSchema.parse(input);
   const validatedSnapshot = parseLibrarySnapshot(envelope.snapshot);
-  const recomputedDigest = await digest(validatedSnapshot);
+  const canonicalSnapshot = canonicalJson(validatedSnapshot);
+  const recomputedDigest = await digestCanonicalJson(canonicalSnapshot);
 
   if (recomputedDigest !== envelope.digest) {
     throw new Error(
@@ -168,13 +224,19 @@ export async function validateBackupV2(input: unknown): Promise<BackupEnvelopeV2
     );
   }
 
-  return cloneAndFreezeJson({
+  const frozenSnapshot = deepFreeze(JSON.parse(canonicalSnapshot) as LibrarySnapshot);
+  return Object.freeze({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
     scope: 'canonical-library-only' as const,
-    snapshot: validatedSnapshot,
+    snapshot: frozenSnapshot,
     digest: recomputedDigest,
   });
+}
+
+export async function validateBackupV2(input: unknown): Promise<BackupEnvelopeV2> {
+  assertBoundedSafeJsonTree(input);
+  return validateBackupV2AfterTreeCheck(input);
 }
 
 export async function validateBackup(input: unknown): Promise<BackupEnvelopeV2> {
@@ -199,7 +261,7 @@ export async function validateAnyBackup(input: unknown): Promise<AnyBackupEnvelo
     return validateBackupV1(input);
   }
   if (rec.version === BACKUP_VERSION) {
-    return validateBackupV2(input);
+    return validateBackupV2AfterTreeCheck(input);
   }
   throw new Error(`Unsupported backup version: ${String(rec.version)}. Supported versions: 1, 2.`);
 }
