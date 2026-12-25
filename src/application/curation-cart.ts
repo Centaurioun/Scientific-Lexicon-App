@@ -39,6 +39,10 @@ import {
   createProvenanceRecord,
 } from '@/domain/schema';
 import type { ReviewGroup } from './review-groups';
+import {
+  analyzeEnglishAdvisoryInflections,
+  ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION,
+} from './english-advisory-morphology';
 import type { RetainedRunMeta } from '@/features/extraction/concurrency-controller';
 
 export const MAX_CURATION_CART_OPS = 250;
@@ -942,6 +946,7 @@ export interface ReconcileExtractionRunInput {
   readonly wholeRunOccurrenceLimit?: number;
   readonly signal?: AbortSignal;
   readonly sessionResolvedMap?: ReadonlyMap<string, string>;
+  readonly enableEnglishAdvisoryMorphology?: boolean;
 }
 
 /**
@@ -1020,6 +1025,47 @@ export async function reconcileExtractionRunAfterOwnCommit(
       });
     } else {
       bySpan.set(`${occ.start}:${occ.end}`, occ);
+    }
+  }
+
+  const enableEnglishAdvisoryMorphology =
+    input.enableEnglishAdvisoryMorphology ??
+    input.run.algorithmVersion.includes(`+${ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION}`);
+
+  if (enableEnglishAdvisoryMorphology) {
+    const exactSpanKeys = new Set(bySpan.keys());
+    const enAdvisory = analyzeEnglishAdvisoryInflections({
+      snapshot: input.nextSnapshot,
+      text: input.run.text,
+      parsedDocument: input.run.parsedDocument,
+      exactSpanKeys,
+      occurrenceTracker,
+      signal: input.signal,
+    });
+    for (const hyp of enAdvisory.hypotheses) {
+      const key = `${hyp.start}:${hyp.end}`;
+      if (!bySpan.has(key)) {
+        const id = makeOccurrenceId(hyp.start, hyp.end);
+        const state = hyp.ambiguous ? 'ambiguous' : 'possible-new-form';
+        const conceptIds = [...hyp.possibleBaseConceptIds];
+        const sessionResolved = input.sessionResolvedMap?.get(id) ?? null;
+        const resolvedConceptId =
+          state === 'ambiguous'
+            ? sessionResolved && conceptIds.includes(sessionResolved)
+              ? sessionResolved
+              : null
+            : hyp.resolvedConceptId;
+        bySpan.set(key, {
+          id,
+          start: hyp.start,
+          end: hyp.end,
+          surface: hyp.surface,
+          expressionIds: [...hyp.possibleBaseExpressionIds],
+          conceptIds,
+          state,
+          resolvedConceptId,
+        });
+      }
     }
   }
 
