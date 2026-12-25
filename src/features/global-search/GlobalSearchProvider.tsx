@@ -5,9 +5,11 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -94,7 +96,108 @@ export interface GlobalSearchContextValue {
   ) => () => void;
 }
 
-const GlobalSearchContext = createContext<GlobalSearchContextValue | null>(null);
+export interface GlobalSearchStore {
+  readonly getSnapshot: () => GlobalSearchContextValue;
+  readonly subscribe: (listener: () => void) => () => void;
+  readonly publish: (next: GlobalSearchContextValue) => void;
+}
+
+const GlobalSearchStoreContext = createContext<GlobalSearchStore | null>(null);
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+const NOOP_SUBSCRIBE = () => () => {};
+
+const CLOSED_GLOBAL_SEARCH_RESPONSE: GlobalSearchResponse = {
+  query: '',
+  isEmptyQuery: true,
+  mode: 'exact-and-lexical-only',
+  spaceIdentity: null,
+  availability: {
+    lexicon: 'empty',
+    lexiconError: null,
+    phrasebank: 'empty',
+    phrasebankError: null,
+    discover: 'empty',
+    documents: 'empty',
+    retainedDocumentsUnavailable: false,
+    navigation: 'ready',
+  },
+  items: [],
+  totalMatchedCount: 0,
+  hasMore: false,
+  categoryCounts: {
+    all: 0,
+    lexicon: 0,
+    phrasebank: 0,
+    discover: 0,
+    documents: 0,
+    navigation: 0,
+  },
+  archivedExcludedCount: 0,
+  retrievalCoverage: null,
+};
+
+export function shallowEqual<T>(a: T, b: T): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    typeof a !== 'object' ||
+    a === null ||
+    typeof b !== 'object' ||
+    b === null
+  ) {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i += 1) {
+      if (!Object.is(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const keysA = Object.keys(a as Record<string, unknown>);
+  const keysB = Object.keys(b as Record<string, unknown>);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i]!;
+    if (
+      !Object.prototype.hasOwnProperty.call(b, key) ||
+      !Object.is(
+        (a as Record<string, unknown>)[key],
+        (b as Record<string, unknown>)[key],
+      )
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function createGlobalSearchStore(
+  initialSnapshot: GlobalSearchContextValue,
+): GlobalSearchStore {
+  let snapshot = initialSnapshot;
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    publish: (next: GlobalSearchContextValue) => {
+      if (Object.is(snapshot, next)) return;
+      snapshot = next;
+      for (const listener of Array.from(listeners)) {
+        listener();
+      }
+    },
+  };
+}
 
 export interface GlobalSearchProviderProps {
   readonly children?: React.ReactNode;
@@ -182,6 +285,14 @@ export function GlobalSearchProvider({
   const unsavedGuardsRef = useRef<Map<string, UnsavedNavigationGuardRegistration>>(
     new Map(),
   );
+  const routerRef = useRef(router);
+  const pathnameRef = useRef(pathname);
+  const isOpenRef = useRef(isOpen);
+  const queryRef = useRef(query);
+  const sourcesOverrideRef = useRef(sourcesOverride);
+  const loadingSourcesRef = useRef(loadingSources);
+  const librarySnapshotRef = useRef(librarySnapshot);
+  const libraryErrorRef = useRef(libraryError);
 
   // Keep latest live canonical reads accessible for immediate revalidation
   const refreshCanonicalSources = useCallback(async (): Promise<{
@@ -251,6 +362,8 @@ export function GlobalSearchProvider({
     };
   }, [sourcesOverride]);
 
+  const refreshCanonicalSourcesRef = useRef(refreshCanonicalSources);
+
   // Keep authoritative Lexicon freshness available even while the search dialog is closed
   // (Settings shares this readiness). Reads only; no model action or source persistence.
   useEffect(() => {
@@ -282,6 +395,7 @@ export function GlobalSearchProvider({
     sharedSource?.epoch ?? 0,
     discoverSession.epoch,
   );
+  const currentDiscoverEpochRef = useRef(currentDiscoverEpoch);
   const currentRunId = discoverSession.runId ?? sharedSource?.runId ?? null;
   const currentSourceDocId = sharedSource?.documentId ?? null;
   const currentTargetDocId = sharedTarget?.documentId ?? null;
@@ -327,7 +441,9 @@ export function GlobalSearchProvider({
     (options?: { readonly restoreFocus?: boolean }) => {
       const shouldRestore = options?.restoreFocus ?? true;
       cancelInFlightSemanticQuery();
+      isOpenRef.current = false;
       setIsOpen(false);
+      queryRef.current = '';
       setQueryState('');
       setCategoryState('all');
       setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
@@ -355,29 +471,31 @@ export function GlobalSearchProvider({
     [cancelInFlightSemanticQuery],
   );
 
-  const openSearch = useCallback(
-    (invoker?: HTMLElement | null) => {
-      if (directRequestRef.current || isOpen) return;
-      if (!sourcesOverride && !loadingSources && (!librarySnapshot || libraryError)) {
-        setLoadingSources(true);
-        void refreshCanonicalSources();
-      }
-      if (invoker) {
-        invokerRef.current = invoker;
-      } else if (
-        typeof document !== 'undefined' &&
-        document.activeElement instanceof HTMLElement
-      ) {
-        invokerRef.current = document.activeElement;
-      }
-      openTokenRef.current += 1;
-      setUnavailableNotice(null);
-      setPendingUnsavedConfirmation(null);
-      setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
-      setIsOpen(true);
-    },
-    [isOpen, sourcesOverride, loadingSources, librarySnapshot, libraryError, refreshCanonicalSources],
-  );
+  const openSearch = useCallback((invoker?: HTMLElement | null) => {
+    if (directRequestRef.current || isOpenRef.current) return;
+    if (
+      !sourcesOverrideRef.current &&
+      !loadingSourcesRef.current &&
+      (!librarySnapshotRef.current || libraryErrorRef.current)
+    ) {
+      setLoadingSources(true);
+      void refreshCanonicalSourcesRef.current();
+    }
+    if (invoker) {
+      invokerRef.current = invoker;
+    } else if (
+      typeof document !== 'undefined' &&
+      document.activeElement instanceof HTMLElement
+    ) {
+      invokerRef.current = document.activeElement;
+    }
+    openTokenRef.current += 1;
+    setUnavailableNotice(null);
+    setPendingUnsavedConfirmation(null);
+    setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
+    isOpenRef.current = true;
+    setIsOpen(true);
+  }, []);
 
   // Single root Cmd+K / Ctrl+K shortcut registration
   useEffect(() => {
@@ -424,20 +542,25 @@ export function GlobalSearchProvider({
   // Check authorization in the render itself, before a passive effect can run.
   const semanticOptIn = semanticAvailable && optInIdentity!==null && acceptedSemanticIdentity===optInIdentity;
   const previousIdentity = useRef(optInIdentity);
+  const semanticAvailableRef = useRef(semanticAvailable);
+  const optInIdentityRef = useRef(optInIdentity);
+  const acceptedSemanticIdentityRef = useRef(acceptedSemanticIdentity);
 
   const setSemanticOptIn = useCallback((next:boolean)=>{
-    const nextIdentity = next && semanticAvailable ? optInIdentity : null;
-    if (acceptedSemanticIdentity === nextIdentity) return;
+    const nextIdentity = next && semanticAvailableRef.current ? optInIdentityRef.current : null;
+    if (acceptedSemanticIdentityRef.current === nextIdentity) return;
+    acceptedSemanticIdentityRef.current = nextIdentity;
     cancelInFlightSemanticQuery();
     setEphemeralQueryVector(null);
     setSemanticError(null);
     setAcceptedSemanticIdentity(nextIdentity);
-  },[cancelInFlightSemanticQuery,semanticAvailable,optInIdentity,acceptedSemanticIdentity]);
+  },[cancelInFlightSemanticQuery]);
 
   useEffect(()=>{
     const changed = previousIdentity.current !== optInIdentity;
     previousIdentity.current = optInIdentity;
     if(!semanticAvailable||changed){
+      acceptedSemanticIdentityRef.current = null;
       cancelInFlightSemanticQuery();
       setEphemeralQueryVector(null);
       setAcceptedSemanticIdentity(null);
@@ -515,6 +638,8 @@ export function GlobalSearchProvider({
     sourcesOverride,
   ]);
 
+  const liveSourcesRef = useRef(liveSources);
+
   const activeQueryEmbedding = useMemo(() => {
     if (!semanticAvailable || !semanticOptIn || !compatibleDocumentScope || !ephemeralQueryVector ||
         ephemeralQueryVector.queryText !== trimmedQuery || ephemeralQueryVector.indexVersion!==currentIndexVersion ||
@@ -524,6 +649,9 @@ export function GlobalSearchProvider({
   }, [compatibleDocumentScope,currentIndexVersion,currentSourceGeneration,ephemeralQueryVector,semanticAvailable,semanticOptIn,trimmedQuery]);
 
   const response = useMemo<GlobalSearchResponse>(() => {
+    if (!isOpen) {
+      return CLOSED_GLOBAL_SEARCH_RESPONSE;
+    }
     return executeGlobalSearch({
       query,
       sources: liveSources,
@@ -542,6 +670,7 @@ export function GlobalSearchProvider({
     category,
     compatibleDocumentScope,
     includeArchived,
+    isOpen,
     liveSources,
     pageLimit,
     query,
@@ -551,14 +680,15 @@ export function GlobalSearchProvider({
 
   const setQuery = useCallback((next: string) => {
     const sanitized = sanitizeGlobalSearchQuery(next);
-    if (sanitized === query) return;
+    if (sanitized === queryRef.current) return;
+    queryRef.current = sanitized;
     cancelInFlightSemanticQuery();
     setEphemeralQueryVector(null); setSemanticError(null);
     setQueryState(sanitized);
     setPageLimit(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
     setUnavailableNotice(null);
     setPendingUnsavedConfirmation(null);
-  }, [cancelInFlightSemanticQuery, query]);
+  }, [cancelInFlightSemanticQuery]);
 
   const setCategory = useCallback((next: GlobalSearchCategory) => {
     setCategoryState(next === 'lexicon' ? 'lexicon' : 'all');
@@ -588,17 +718,18 @@ export function GlobalSearchProvider({
 
   const checkUnsavedGuardForRouteChange = useCallback(
     (targetRoute: string): string | null => {
-      if (targetRoute === pathname) return null;
+      const currentPathname = pathnameRef.current;
+      if (targetRoute === currentPathname) return null;
       const summaries: string[] = [];
       for (const guard of unsavedGuardsRef.current.values()) {
-        if (guard.route === pathname && guard.hasUnsavedChanges()) {
+        if (guard.route === currentPathname && guard.hasUnsavedChanges()) {
           summaries.push(guard.summary());
         }
       }
       if (summaries.length === 0) return null;
       return summaries.join(' ');
     },
-    [pathname],
+    [],
   );
 
   const cancelDirectNavigation = useCallback(() => {
@@ -623,12 +754,12 @@ export function GlobalSearchProvider({
   const setDirectFocusIntent = useCallback((intent: Extract<GlobalNavigationIntent, { kind: 'workspace-route' }>) => {
     const next: PendingGlobalFocusIntent | null = intent.writingMode === undefined ? null : {
       token: ++focusTokenRef.current,
-      issuedAtEpoch: currentDiscoverEpoch,
+      issuedAtEpoch: currentDiscoverEpochRef.current,
       intent,
     };
     pendingFocusIntentRef.current = next;
     setPendingFocusIntent(next);
-  }, [currentDiscoverEpoch]);
+  }, []);
 
   // Discard a Home task intent if navigation lands somewhere other than Home or its target.
   useEffect(() => {
@@ -644,24 +775,25 @@ export function GlobalSearchProvider({
   // a second click or an asynchronous store refresh cannot overwrite a guard.
   const navigateFromShell = useCallback(
     (intent: GlobalNavigationIntent, invoker: HTMLElement): boolean => {
-      if (isOpen || directRequestRef.current || !invoker.isConnected ||
+      const currentPathname = pathnameRef.current;
+      if (isOpenRef.current || directRequestRef.current || !invoker.isConnected ||
           intent.kind !== 'workspace-route' ||
-          !validateNavigationIntentTarget(intent, liveSources).valid) return false;
+          !validateNavigationIntentTarget(intent, liveSourcesRef.current).valid) return false;
       // Mode-specific entry is Home-only, never a same-route draft reset or a searchable action.
-      if (intent.writingMode !== undefined && pathname !== '/') return false;
-      if (pathname === intent.route) return true;
+      if (intent.writingMode !== undefined && currentPathname !== '/') return false;
+      if (currentPathname === intent.route) return true;
       const summary = checkUnsavedGuardForRouteChange(intent.route);
       if (summary) {
-        const pending = { intent, summary, origin: pathname, invoker };
+        const pending = { intent, summary, origin: currentPathname, invoker };
         directRequestRef.current = pending;
         setDirectRequest(pending);
         return false;
       }
       setDirectFocusIntent(intent);
-      router.push(intent.route);
+      routerRef.current.push(intent.route);
       return true;
     },
-    [checkUnsavedGuardForRouteChange, isOpen, liveSources, pathname, router, setDirectFocusIntent],
+    [checkUnsavedGuardForRouteChange, setDirectFocusIntent],
   );
 
   const confirmDirectNavigation = useCallback(() => {
@@ -882,8 +1014,47 @@ export function GlobalSearchProvider({
     ],
   );
 
+  const storeRef = useRef<GlobalSearchStore | null>(null);
+  if (storeRef.current === null) {
+    storeRef.current = createGlobalSearchStore(value);
+  }
+
+  useIsomorphicLayoutEffect(() => {
+    routerRef.current = router;
+    pathnameRef.current = pathname;
+    isOpenRef.current = isOpen;
+    queryRef.current = query;
+    sourcesOverrideRef.current = sourcesOverride;
+    loadingSourcesRef.current = loadingSources;
+    librarySnapshotRef.current = librarySnapshot;
+    libraryErrorRef.current = libraryError;
+    refreshCanonicalSourcesRef.current = refreshCanonicalSources;
+    currentDiscoverEpochRef.current = currentDiscoverEpoch;
+    semanticAvailableRef.current = semanticAvailable;
+    optInIdentityRef.current = optInIdentity;
+    acceptedSemanticIdentityRef.current = acceptedSemanticIdentity;
+    liveSourcesRef.current = liveSources;
+    storeRef.current?.publish(value);
+  }, [
+    acceptedSemanticIdentity,
+    currentDiscoverEpoch,
+    isOpen,
+    libraryError,
+    librarySnapshot,
+    liveSources,
+    loadingSources,
+    optInIdentity,
+    pathname,
+    query,
+    refreshCanonicalSources,
+    router,
+    semanticAvailable,
+    sourcesOverride,
+    value,
+  ]);
+
   return (
-    <GlobalSearchContext.Provider value={value}>
+    <GlobalSearchStoreContext.Provider value={storeRef.current}>
       {children}
       <GlobalSearchDialog />
       {directRequest && directRequest.origin === pathname && (
@@ -893,18 +1064,117 @@ export function GlobalSearchProvider({
           onLeave={confirmDirectNavigation}
         />
       )}
-    </GlobalSearchContext.Provider>
+    </GlobalSearchStoreContext.Provider>
   );
 }
 
-export function useGlobalSearch(): GlobalSearchContextValue {
-  const ctx = useContext(GlobalSearchContext);
-  if (!ctx) {
+function useStoreSelector<T>(
+  store: GlobalSearchStore | null,
+  selector: (state: GlobalSearchContextValue) => T,
+  equalityFn: (a: T, b: T) => boolean,
+): T | null {
+  const instRef = useRef<{
+    hasValue: boolean;
+    store: GlobalSearchStore | null;
+    value: T | null;
+  }>({
+    hasValue: false,
+    store: null,
+    value: null,
+  });
+
+  const [getSelection, getServerSelection] = useMemo(() => {
+    let hasMemo = false;
+    let memoizedSnapshot: GlobalSearchContextValue | null = null;
+    let memoizedSelection: T | null = null;
+
+    const memoizedSelector = (nextSnapshot: GlobalSearchContextValue): T => {
+      if (!hasMemo) {
+        hasMemo = true;
+        memoizedSnapshot = nextSnapshot;
+        const nextSelection = selector(nextSnapshot);
+        if (instRef.current.hasValue && instRef.current.store === store) {
+          const currentSelection = instRef.current.value as T;
+          if (equalityFn(currentSelection, nextSelection)) {
+            memoizedSelection = currentSelection;
+            return currentSelection;
+          }
+        }
+        memoizedSelection = nextSelection;
+        return nextSelection;
+      }
+
+      if (Object.is(memoizedSnapshot, nextSnapshot)) {
+        return memoizedSelection as T;
+      }
+
+      const nextSelection = selector(nextSnapshot);
+      if (equalityFn(memoizedSelection as T, nextSelection)) {
+        memoizedSnapshot = nextSnapshot;
+        return memoizedSelection as T;
+      }
+
+      memoizedSnapshot = nextSnapshot;
+      memoizedSelection = nextSelection;
+      return nextSelection;
+    };
+
+    const getSnapshot = (): T | null => {
+      if (!store) return null;
+      return memoizedSelector(store.getSnapshot());
+    };
+
+    return [getSnapshot, getSnapshot] as const;
+  }, [store, selector, equalityFn]);
+
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      if (!store) return NOOP_SUBSCRIBE();
+      return store.subscribe(listener);
+    },
+    [store],
+  );
+
+  const value = useSyncExternalStore(
+    subscribe,
+    getSelection,
+    getServerSelection,
+  );
+
+  useIsomorphicLayoutEffect(() => {
+    instRef.current.hasValue = true;
+    instRef.current.store = store;
+    instRef.current.value = value;
+  }, [store, value]);
+
+  return value;
+}
+
+export function useGlobalSearchSelector<T>(
+  selector: (state: GlobalSearchContextValue) => T,
+  equalityFn: (a: T, b: T) => boolean = shallowEqual,
+): T {
+  const store = useContext(GlobalSearchStoreContext);
+  if (!store) {
     throw new Error('GlobalSearchProvider is missing in the component tree.');
   }
-  return ctx;
+  return useStoreSelector(store, selector, equalityFn) as T;
+}
+
+export function useOptionalGlobalSearchSelector<T>(
+  selector: (state: GlobalSearchContextValue) => T,
+  equalityFn: (a: T, b: T) => boolean = shallowEqual,
+): T | null {
+  const store = useContext(GlobalSearchStoreContext);
+  return useStoreSelector(store, selector, equalityFn);
+}
+
+const identitySelector = (state: GlobalSearchContextValue) => state;
+
+export function useGlobalSearch(): GlobalSearchContextValue {
+  return useGlobalSearchSelector(identitySelector, Object.is);
 }
 
 export function useOptionalGlobalSearch(): GlobalSearchContextValue | null {
-  return useContext(GlobalSearchContext);
+  return useOptionalGlobalSearchSelector(identitySelector, Object.is);
 }
