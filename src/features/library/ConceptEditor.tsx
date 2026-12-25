@@ -80,6 +80,7 @@ export function ConceptEditor({
   const [homonymOverrideReason, setHomonymOverrideReason] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [textFieldError, setTextFieldError] = useState<string | null>(null);
+  const [homonymReasonError, setHomonymReasonError] = useState<string | null>(null);
   const [labelsJsonError, setLabelsJsonError] = useState<string | null>(null);
   const [definitionsJsonError, setDefinitionsJsonError] = useState<string | null>(null);
   const conceptForMetadata = mode.kind === 'edit-concept-metadata' ? mode.concept : null;
@@ -94,6 +95,7 @@ export function ConceptEditor({
   const [blockedForms, setBlockedForms] = useState(() => (expressionForMetadata?.lexicalMetadata.blockedForms ?? []).join('\n'));
   const [lexicalNote, setLexicalNote] = useState(() => expressionForMetadata?.lexicalMetadata.note ?? '');
   const textInputRef = useRef<HTMLInputElement | null>(null);
+  const homonymReasonInputRef = useRef<HTMLInputElement | null>(null);
   const labelsTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const definitionsTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -310,6 +312,7 @@ export function ConceptEditor({
     event.preventDefault();
     setLocalError(null);
     setTextFieldError(null);
+    setHomonymReasonError(null);
 
     if (text.trim().length === 0) {
       const msg = 'Expression text cannot be empty or whitespace-only.';
@@ -350,7 +353,9 @@ export function ConceptEditor({
           } else {
             const msg = `${duplicatePreflight.message} Link to the existing concept instead, or enter a distinct homonym override reason below.`;
             setLocalError(msg);
+            setHomonymReasonError(msg);
             onValidationError(msg);
+            homonymReasonInputRef.current?.focus();
             return;
           }
         }
@@ -541,21 +546,32 @@ export function ConceptEditor({
           )}
 
           {mode.kind === 'create-concept' && duplicatePreflight.canOverrideAsHomonym && (
-            <div className="field">
-              <label htmlFor="editor-homonym-override-reason">
-                {t('editor.homonymReason')}
-              </label>
-              <input
-                id="editor-homonym-override-reason"
-                type="text"
-                className="input"
-                data-testid="editor-homonym-override-input"
-                value={homonymOverrideReason}
-                onChange={(e) => setHomonymOverrideReason(e.target.value)}
-                placeholder={t('closure.editor.homonym')}
-                disabled={disabled}
-              />
-            </div>
+            <FormField
+              id="editor-homonym-override-reason"
+              label={t('editor.homonymReason')}
+              error={
+                homonymReasonError
+                  ? presentScientificWorkflowError(locale, homonymReasonError)
+                  : undefined
+              }
+            >
+              {(controlProps) => (
+                <input
+                  {...controlProps}
+                  ref={homonymReasonInputRef}
+                  type="text"
+                  className="input"
+                  data-testid="editor-homonym-override-input"
+                  value={homonymOverrideReason}
+                  onChange={(e) => {
+                    setHomonymOverrideReason(e.target.value);
+                    if (homonymReasonError) setHomonymReasonError(null);
+                  }}
+                  placeholder={t('closure.editor.homonym')}
+                  disabled={disabled}
+                />
+              )}
+            </FormField>
           )}
         </div>
       )}
@@ -582,6 +598,7 @@ export function ConceptEditor({
               onChange={(event) => {
                 setText(event.target.value);
                 if (textFieldError) setTextFieldError(null);
+                if (homonymReasonError) setHomonymReasonError(null);
               }}
               disabled={disabled}
               placeholder={t('closure.editor.example')}
