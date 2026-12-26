@@ -690,8 +690,7 @@ export function reconcileStagingCollectionCore(params: {
 
   for (const row of collection.rows) {
     const values = row.workingValues;
-    const protectedNotation =
-      row.isProtectedNotation || hasProtectedScientificNotationInValues(values);
+    const protectedNotation = hasProtectedScientificNotationInValues(values);
     if (protectedNotation) protectedNotationCount += 1;
 
     // Decision freshness check against row digest, source/mapping, collection generation,

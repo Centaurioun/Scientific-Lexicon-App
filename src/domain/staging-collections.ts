@@ -331,29 +331,74 @@ export function createStagingId(prefix: string): string {
   return `${prefix}-${raw}`;
 }
 
-const PROTECTED_NOTATION_RE =
-  /(?:^[a-z]{1,4}\d+[a-z0-9+-]*$|^[A-Z]{1,4}\d+[+-]*$|[+-]{1,2}$|α|β|γ|δ|μ|κ|λ|\bCo\b|\bCO\b|\bp53\b|\bP53\b|\bCD\d+\+{1,2}\b|\bNa\+\/K\+\b|\bIL-\d+[αβγ]?\b|\bTNF-[αβ]\b|İ|\bI[şsçğöüı])/;
+const SCIENTIFIC_SYMBOL_NOTATION_RE =
+  /(?:^[a-z]{1,4}\d+[a-z0-9+-]*$|^[A-Z]{1,4}\d+[+-]*$|[+-]{1,2}$|α|β|γ|δ|μ|κ|λ|\bCo\b|\bCO\b|\bp53\b|\bP53\b|\bCD\d+\+{1,2}\b|\bNa\+\/K\+\b|\bIL-\d+[αβγ]?\b|\bTNF-[αβ]\b)/;
 
-export function hasProtectedScientificNotationInValues(values: StagingFieldValues): boolean {
-  const candidates = [
-    values.enExpression,
-    values.trExpression,
-    values.abbreviation,
-  ].filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+const TURKISH_CASE_SENSITIVE_RE = /(?:İ|ı|\bI[şsçğöüı])/;
+const TURKISH_SPECIFIC_LETTER_RE = /[çğıöşüÇĞİÖŞÜ]/;
+const ORDINARY_TR_PROSE_WORD_RE =
+  /^(?:[a-zçğıöşü]{2,}|[A-ZÇĞİÖŞÜ][a-zçğıöşü]{2,}|[ÇĞİÖŞÜ][a-zçğıöşü]|[A-Z][çğıöşü])$/;
 
-  for (const raw of candidates) {
-    const trimmed = raw.trim();
-    if (PROTECTED_NOTATION_RE.test(trimmed)) return true;
-    const classified = classifyReviewGroupSurface(trimmed);
-    if (
-      classified.familyKind === 'exact' &&
-      /[A-Z]/.test(trimmed) &&
-      /[a-z0-9+\-αβγδμκλ]/.test(trimmed)
-    ) {
-      return true;
+function isOrdinaryTurkishProseSurface(trimmed: string): boolean {
+  if (!TURKISH_SPECIFIC_LETTER_RE.test(trimmed)) return false;
+  if (/[^\S ]| {2,}/.test(trimmed)) return false;
+  const tokens = trimmed.split(' ');
+  if (tokens.length === 0) return false;
+  for (let i = 0; i < tokens.length; i += 1) {
+    const token = tokens[i]!;
+    if (tokens.length >= 3 && i > 0 && i < tokens.length - 1 && /^[a-zçğıöşü]$/.test(token)) {
+      continue;
+    }
+    if (!ORDINARY_TR_PROSE_WORD_RE.test(token)) {
+      return false;
     }
   }
+  return true;
+}
+
+/**
+ * Pure per-expression detector for genuine scientific symbol notation
+ * (e.g., `p53`, `P53`, `Na+/K+`, `CD4+`, `IL-6`, `TNF-α`, `Co`, `CO`, `mRNA`).
+ * Deliberately excludes ordinary Turkish prose terms such as `İmmünoloji` or `Işık mikroskobu`.
+ */
+export function isProtectedScientificSymbolSurface(surface: string | null | undefined): boolean {
+  if (typeof surface !== 'string') return false;
+  const trimmed = surface.trim();
+  if (!trimmed) return false;
+  if (SCIENTIFIC_SYMBOL_NOTATION_RE.test(trimmed)) return true;
+  if (isOrdinaryTurkishProseSurface(trimmed)) return false;
+  const classified = classifyReviewGroupSurface(trimmed);
+  if (
+    classified.familyKind === 'exact' &&
+    /[A-Z]/.test(trimmed) &&
+    /[a-z0-9+\-αβγδμκλ]/.test(trimmed)
+  ) {
+    return true;
+  }
   return false;
+}
+
+/**
+ * Pure per-expression guard for Turkish dotted/dotless `İ`/`I`/`ı`/`i` case-sensitivity.
+ * Used in AI review and normalization checks without classifying prose as a scientific symbol.
+ */
+export function hasTurkishCaseSensitiveGuard(
+  surface: string | null | undefined,
+  languageTag?: LanguageTag,
+): boolean {
+  if (typeof surface !== 'string') return false;
+  const trimmed = surface.trim();
+  if (!trimmed) return false;
+  if (TURKISH_CASE_SENSITIVE_RE.test(trimmed)) return true;
+  return languageTag === 'tr' && /[İıI]/.test(trimmed);
+}
+
+export function hasProtectedScientificNotationInValues(values: StagingFieldValues): boolean {
+  return (
+    isProtectedScientificSymbolSurface(values.enExpression) ||
+    isProtectedScientificSymbolSurface(values.trExpression) ||
+    isProtectedScientificSymbolSurface(values.abbreviation)
+  );
 }
 
 export function getPrimaryDisplaySurface(values: StagingFieldValues): string {
@@ -994,6 +1039,8 @@ export async function mapDelimitedStageToCollectionRows(params: {
     if (isValid) validRowCount += 1;
     else invalidRowCount += 1;
 
+    const workingValues: StagingFieldValues = { ...originalValues };
+
     rows.push({
       rowId: `${sourceId}:r${rawRow.rowNumber}`,
       collectionId,
@@ -1004,10 +1051,10 @@ export async function mapDelimitedStageToCollectionRows(params: {
       endLine: rawRow.endLine,
       groupKey,
       originalValues,
-      workingValues: { ...originalValues },
+      workingValues,
       wasTransformedOnImport: wasTransformed,
       hasFormulaWarning,
-      isProtectedNotation: hasProtectedScientificNotationInValues(originalValues),
+      isProtectedNotation: hasProtectedScientificNotationInValues(workingValues),
       unmappedCellCount,
       issues: issues.slice(0, STAGING_LIMITS.maxIssuesPerRow),
       isValid,
@@ -1147,9 +1194,7 @@ export async function updateStagedRowWorkingValues(params: {
       // originalValues is strictly untouched!
       groupKey: nextWorking.groupKey,
       workingValues: nextWorking,
-      isProtectedNotation:
-        hasProtectedScientificNotationInValues(row.originalValues) ||
-        hasProtectedScientificNotationInValues(nextWorking),
+      isProtectedNotation: hasProtectedScientificNotationInValues(nextWorking),
       isValid: !hasBlockingParse && hasPrimary,
       updatedAtIso: nowIso,
     };

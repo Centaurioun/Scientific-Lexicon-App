@@ -38,6 +38,7 @@ import type {
 import {
   createStagingId,
   getPrimaryDisplaySurface,
+  isProtectedScientificSymbolSurface,
   sha256Utf8Sync,
   type StagingCollectionRecord,
   type StagingExpectedCanonicalOpSpec,
@@ -491,7 +492,9 @@ export function buildStagingPromotionPlan(params: {
             language: primaryLangUse,
             role: primarySpec.role,
             lexicalMetadata: {
-              classKind: row.isProtectedNotation ? 'scientific-symbol' : 'unknown',
+              classKind: isProtectedScientificSymbolSurface(primarySpec.text)
+                ? 'scientific-symbol'
+                : 'unknown',
               allowlistedAlternates: [],
               blockedForms: [],
               note: '',
@@ -585,7 +588,9 @@ export function buildStagingPromotionPlan(params: {
             language: toLangUse(sec.lang),
             role: sec.role,
             lexicalMetadata: {
-              classKind: row.isProtectedNotation ? 'scientific-symbol' : 'unknown',
+              classKind: isProtectedScientificSymbolSurface(sec.text)
+                ? 'scientific-symbol'
+                : 'unknown',
               allowlistedAlternates: [],
               blockedForms: [],
               note: '',
@@ -711,7 +716,9 @@ export function buildStagingPromotionPlan(params: {
             language: langUse,
             role: item.role,
             lexicalMetadata: {
-              classKind: row.isProtectedNotation ? 'scientific-symbol' : 'unknown',
+              classKind: isProtectedScientificSymbolSurface(item.text)
+                ? 'scientific-symbol'
+                : 'unknown',
               allowlistedAlternates: [],
               blockedForms: [],
               note: '',

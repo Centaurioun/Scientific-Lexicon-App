@@ -20,7 +20,11 @@ import type {
   SharedReviewTargetEvaluation,
   SuitabilityClassification,
 } from '../../domain/shared-terminology-review';
-import type { StagingCollectionRecord } from '../../domain/staging-collections';
+import {
+  hasProtectedScientificNotationInValues,
+  isProtectedScientificSymbolSurface,
+  type StagingCollectionRecord,
+} from '../../domain/staging-collections';
 import type { CanonicalCandidateMatchEvidence } from '../staging-reconciliation/contracts';
 import type { StagingAiReviewTarget } from './contracts';
 import { resolveRequestedFieldsForStagingObjective } from './coverage';
@@ -131,11 +135,19 @@ function evaluateSingleStagingFieldProposal(params: {
   const isBlockedInvalid =
     !isLocalDeterministic && (injectionCheck.detected || recTopLevelInjectionDetected);
 
+  const hasWorking = spec.workingValue !== null && spec.workingValue.trim().length > 0;
+  const canonicalExisting = canonicalDiff?.existingValue ?? null;
+  const effectiveOriginal = canonicalExisting ?? spec.workingValue;
+
   const notationCheck = verifyProtectedScientificNotation({
-    originalSurface: spec.workingValue ?? target.displaySurface,
+    originalSurface: spec.workingValue ?? canonicalExisting ?? '',
     proposedSurface: trimmedCandidate,
     languageTag: spec.languageTag ?? target.languageTag,
   });
+  const isFieldScientificSymbol =
+    notationCheck.isProtected ||
+    isProtectedScientificSymbolSurface(spec.workingValue) ||
+    isProtectedScientificSymbolSurface(canonicalExisting);
 
   const advisoryMatch = matchDecisionMemoryAdvisory({
     surface: trimmedCandidate ?? spec.workingValue ?? target.displaySurface,
@@ -147,9 +159,6 @@ function evaluateSingleStagingFieldProposal(params: {
     snapshot,
   });
 
-  const hasWorking = spec.workingValue !== null && spec.workingValue.trim().length > 0;
-  const canonicalExisting = canonicalDiff?.existingValue ?? null;
-  const effectiveOriginal = canonicalExisting ?? spec.workingValue;
   const isSameAsWorking =
     hasWorking &&
     trimmedCandidate !== null &&
@@ -234,7 +243,7 @@ function evaluateSingleStagingFieldProposal(params: {
     } else if ((hasWorking || canonicalExisting !== null) && trimmedCandidate !== null) {
       hasConflict = true;
       conflictReason =
-        row.isProtectedNotation || notationCheck.hasViolation
+        isFieldScientificSymbol || notationCheck.hasViolation
           ? notationCheck.reason ??
             `Protected scientific notation present; confirm before replacing "${effectiveOriginal}".`
           : `Existing value "${effectiveOriginal}" differs from AI proposal "${trimmedCandidate}"; decide explicitly.`;
@@ -284,10 +293,7 @@ function evaluateSingleStagingFieldProposal(params: {
             : 'Existing staged/canonical value preserved under fill-missing mode.'
           : rec?.rationale || reconciliation.rationale),
     hasConflict,
-    isProtectedNotation:
-      notationCheck.isProtected ||
-      notationCheck.hasViolation ||
-      row.isProtectedNotation,
+    isProtectedNotation: isFieldScientificSymbol || notationCheck.hasViolation,
     conflictReason,
     targetConceptId:
       reconciliation.primaryTargetConceptId ?? undefined,
@@ -511,8 +517,7 @@ export function buildSharedReviewEvaluationsFromStagingReview(params: {
       isFullyFieldCovered,
       hasAnyConflict: fieldProposals.some((fp) => fp.hasConflict),
       isProtected:
-        row.isProtectedNotation ||
-        reconciliation.protectedNotation ||
+        hasProtectedScientificNotationInValues(row.workingValues) ||
         fieldProposals.some((fp) => fp.isProtectedNotation),
       humanTargetStatus: 'awaiting-review',
       canonicalApplicationStatus: 'staged',

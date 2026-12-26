@@ -14,6 +14,14 @@ import type {
   SharedReviewInboxItem,
 } from './review-inbox-projection-types';
 
+function hasActiveFieldConflictOrProtectedWarning(
+  fp: SharedReviewTargetEvaluation['fieldProposals'][number],
+): boolean {
+  if (fp.hasConflict) return true;
+  if (!fp.isProtectedNotation) return false;
+  return fp.status === 'proposed' || fp.status === 'conflict-flagged';
+}
+
 function classifyHumanDecisionBucket(
   ev: SharedReviewTargetEvaluation | undefined,
   resultNotRetained: boolean,
@@ -140,7 +148,7 @@ function projectSavedLexiconInboxItem(args: {
         ev.suitability.humanDecision === 'pending',
     );
     const hasConflictOrProtectedWarning = Boolean(
-      ev?.fieldProposals.some((fp) => fp.hasConflict || fp.isProtectedNotation) ||
+      ev?.fieldProposals.some(hasActiveFieldConflictOrProtectedWarning) ||
         target.hasProtectedExpression,
     );
     const hasPartialCoverage = Boolean(
@@ -220,7 +228,7 @@ function projectLiveEvaluationInboxItem(args: {
         ev.suitability.classification !== 'suitable' &&
         ev.suitability.humanDecision === 'pending',
       hasConflictOrProtectedWarning: ev.fieldProposals.some(
-        (fp) => fp.hasConflict || fp.isProtectedNotation,
+        hasActiveFieldConflictOrProtectedWarning,
       ),
       hasPartialCoverage: !ev.isFullyFieldCovered,
       missingFields: ev.fieldProposals
