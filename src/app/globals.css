@@ -797,6 +797,50 @@ h3 {
   word-break: break-word;
 }
 
+.review-group-title-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.review-group-title-btn:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.qa-grouped-finding-btn {
+  appearance: none;
+  display: block;
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  padding: 0.55rem 0.7rem;
+  border-radius: 6px;
+  border: 1px solid var(--d-border);
+  background-color: #ffffff;
+}
+
+.concept-graph-node:focus-visible {
+  outline: none;
+}
+
+.concept-graph-node:focus-visible > circle {
+  stroke: var(--accent);
+  stroke-width: 5;
+  paint-order: fill stroke;
+}
+
 .review-group-detail {
   border-top: 1px solid var(--line);
   padding: 0.75rem 0.85rem 0.85rem;
