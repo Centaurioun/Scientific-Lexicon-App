@@ -38,6 +38,7 @@ import {
   createExpressionRecord,
   createProvenanceRecord,
 } from '@/domain/schema';
+import { ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION } from './english-advisory-morphology';
 import type { ReviewGroup } from './review-groups';
 import type { RetainedRunMeta } from '@/features/extraction/concurrency-controller';
 
@@ -942,6 +943,7 @@ export interface ReconcileExtractionRunInput {
   readonly wholeRunOccurrenceLimit?: number;
   readonly signal?: AbortSignal;
   readonly sessionResolvedMap?: ReadonlyMap<string, string>;
+  readonly enableEnglishAdvisoryMorphology?: boolean;
 }
 
 /**
@@ -986,6 +988,11 @@ export async function reconcileExtractionRunAfterOwnCommit(
     occurrenceTracker = new OccurrenceLimitTracker(limits.maxCandidateOccurrences);
   }
   const activeExpressions = activeCanonicalExpressions(input.nextSnapshot);
+  const activeExpressionById = new Map(activeExpressions.map((expr) => [expr.id, expr]));
+  const activeConceptIds = new Set(activeExpressions.map((expr) => expr.conceptId));
+  const advisoryMorphologyEnabled =
+    input.enableEnglishAdvisoryMorphology ??
+    input.run.algorithmVersion.includes(`+${ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION}`);
 
   const knownOccurrences =
     input.matcher instanceof RevisionCachedRegisteredMatcher
@@ -1028,8 +1035,67 @@ export async function reconcileExtractionRunAfterOwnCommit(
     const key = `${prevOcc.start}:${prevOcc.end}`;
     if (!bySpan.has(key)) {
       occurrenceTracker.add(prevOcc.start, prevOcc.end);
+      const occId = makeOccurrenceId(prevOcc.start, prevOcc.end);
+
+      if (
+        advisoryMorphologyEnabled &&
+        (prevOcc.state === 'possible-new-form' || prevOcc.state === 'ambiguous')
+      ) {
+        const seenExprIds = new Set<string>();
+        const filteredExpressionIds: string[] = [];
+        const backedConceptIds = new Set<string>();
+        for (const exprId of prevOcc.expressionIds) {
+          const activeExpr = activeExpressionById.get(exprId);
+          if (activeExpr && !seenExprIds.has(exprId)) {
+            seenExprIds.add(exprId);
+            filteredExpressionIds.push(exprId);
+            backedConceptIds.add(activeExpr.conceptId);
+          }
+        }
+
+        const seenConceptIds = new Set<string>();
+        const filteredConceptIds: string[] = [];
+        for (const conceptId of prevOcc.conceptIds) {
+          if (
+            activeConceptIds.has(conceptId) &&
+            backedConceptIds.has(conceptId) &&
+            !seenConceptIds.has(conceptId)
+          ) {
+            seenConceptIds.add(conceptId);
+            filteredConceptIds.push(conceptId);
+          }
+        }
+
+        if (filteredExpressionIds.length > 0 && filteredConceptIds.length > 0) {
+          const isSingleConcept = filteredConceptIds.length === 1;
+          const sessionResolved =
+            input.sessionResolvedMap?.get(occId) ??
+            input.sessionResolvedMap?.get(prevOcc.id) ??
+            null;
+          const resolvedConceptId = isSingleConcept
+            ? filteredConceptIds[0]!
+            : sessionResolved && filteredConceptIds.includes(sessionResolved)
+              ? sessionResolved
+              : prevOcc.resolvedConceptId && filteredConceptIds.includes(prevOcc.resolvedConceptId)
+                ? prevOcc.resolvedConceptId
+                : null;
+
+          bySpan.set(key, {
+            id: occId,
+            start: prevOcc.start,
+            end: prevOcc.end,
+            surface: prevOcc.surface,
+            expressionIds: filteredExpressionIds,
+            conceptIds: filteredConceptIds,
+            state: isSingleConcept ? 'possible-new-form' : 'ambiguous',
+            resolvedConceptId,
+          });
+          continue;
+        }
+      }
+
       bySpan.set(key, {
-        id: makeOccurrenceId(prevOcc.start, prevOcc.end),
+        id: occId,
         start: prevOcc.start,
         end: prevOcc.end,
         surface: prevOcc.surface,
