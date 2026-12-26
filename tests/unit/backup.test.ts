@@ -1,15 +1,29 @@
-import { describe, expect, it } from 'vitest';
-import { digest } from '@/domain/changes';
+import { describe, expect, it, vi } from 'vitest';
+import * as changesModule from '@/domain/changes';
+import { canonicalJson, digest, digestCanonicalJson } from '@/domain/changes';
 import {
   createBackup,
   MAX_BACKUP_FILE_BYTES,
+  MAX_BACKUP_JSON_DEPTH,
+  MAX_BACKUP_JSON_KEYS,
   parseBackupFileText,
   serializeBackupFile,
+  validateAnyBackup,
   validateBackup,
+  validateBackupV2,
 } from '@/domain/backup';
 import { formatExport, selectExportRows } from '@/application/exchange';
-import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
+import {
+  createEmptySnapshot,
+  LibrarySnapshotBaseSchema,
+  type Concept,
+  type Expression,
+  type LibrarySnapshot,
+  type Provenance,
+} from '@/domain/schema';
 import { assertionFixture, conceptFixture, expressionFixture, FIXTURE_GENERATION, provenanceFixture, snapshotFixture } from '../fixtures/canonical-v2';
+
+vi.mock('@/domain/changes', { spy: true });
 
 const TS = '2026-11-26T12:00:00.000Z';
 
@@ -203,4 +217,235 @@ describe('complete portable backup validation (C2)', () => {
     };
     await expect(validateBackup({ ...backup, snapshot: badHistSnap })).rejects.toThrow(/revision/i);
   });
+
+  it('computes identical SHA-256 hex digest via digestCanonicalJson and digest', async () => {
+    const snap = makeRichSnapshot();
+    const canonical = canonicalJson(snap);
+    const directDigest = await digest(snap);
+    const fromCanonical = await digestCanonicalJson(canonical);
+
+    expect(fromCanonical).toBe(directDigest);
+    expect(fromCanonical).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('executes canonicalJson once in createBackup and returns a deeply frozen envelope with exact pretty-printed output', async () => {
+    const snap = makeRichSnapshot();
+    const canonicalSpy = vi.mocked(changesModule.canonicalJson);
+    const digestCanonicalSpy = vi.mocked(changesModule.digestCanonicalJson);
+    const schemaParseSpy = vi.spyOn(LibrarySnapshotBaseSchema, 'parse');
+
+    canonicalSpy.mockClear();
+    digestCanonicalSpy.mockClear();
+    schemaParseSpy.mockClear();
+
+    const backup = await createBackup(snap);
+
+    expect(canonicalSpy).toHaveBeenCalledTimes(1);
+    expect(digestCanonicalSpy).toHaveBeenCalledTimes(1);
+    expect(schemaParseSpy).toHaveBeenCalledTimes(1);
+    expect(Object.isFrozen(backup)).toBe(true);
+    expect(Object.isFrozen(backup.snapshot)).toBe(true);
+    expect(Object.isFrozen(backup.snapshot.concepts)).toBe(true);
+    expect(Object.isFrozen(backup.snapshot.concepts[0])).toBe(true);
+    expect(serializeBackupFile(backup)).toBe(JSON.stringify(backup, null, 2));
+    expect(backup.digest).toBe(await digest(backup.snapshot));
+
+    schemaParseSpy.mockRestore();
+  });
+
+  it('executes single tree walk, single LibrarySnapshotBaseSchema.parse, and single canonicalJson in validateAnyBackup and validateBackupV2', async () => {
+    const snap = makeRichSnapshot();
+    const backup = await createBackup(snap);
+
+    const makeInstrumentedEnvelope = () => {
+      const clone = JSON.parse(JSON.stringify(backup)) as Record<string, unknown>;
+      let scopeReads = 0;
+      let leafReads = 0;
+      Object.defineProperty(clone, 'scope', {
+        enumerable: true,
+        get() {
+          scopeReads += 1;
+          return 'canonical-library-only';
+        },
+      });
+      const snapObj = clone.snapshot as Record<string, unknown>;
+      const generationValue = snapObj.libraryGeneration;
+      Object.defineProperty(snapObj, 'libraryGeneration', {
+        enumerable: true,
+        get() {
+          leafReads += 1;
+          return generationValue;
+        },
+      });
+      return {
+        envelope: clone,
+        getCounts: () => ({ scopeReads, leafReads }),
+      };
+    };
+
+    const canonicalSpy = vi.mocked(changesModule.canonicalJson);
+    const digestCanonicalSpy = vi.mocked(changesModule.digestCanonicalJson);
+    const schemaParseSpy = vi.spyOn(LibrarySnapshotBaseSchema, 'parse');
+
+    // validateAnyBackup: 1 tree walk + 1 outer parse (scopeReads = 2), 1 tree walk + 1 snapshot parse (leafReads = 2)
+    canonicalSpy.mockClear();
+    digestCanonicalSpy.mockClear();
+    schemaParseSpy.mockClear();
+    const anyTarget = makeInstrumentedEnvelope();
+    const validatedAny = await validateAnyBackup(anyTarget.envelope);
+
+    expect(canonicalSpy).toHaveBeenCalledTimes(1);
+    expect(digestCanonicalSpy).toHaveBeenCalledTimes(1);
+    expect(schemaParseSpy).toHaveBeenCalledTimes(1);
+    expect(anyTarget.getCounts()).toEqual({ scopeReads: 2, leafReads: 2 });
+    expect(Object.isFrozen(validatedAny)).toBe(true);
+    expect(Object.isFrozen(validatedAny.snapshot)).toBe(true);
+    expect(validatedAny.digest).toBe(backup.digest);
+    expect(validatedAny.snapshot).toEqual(backup.snapshot);
+
+    // Direct validateBackupV2: exact same single-pass traversal counts
+    canonicalSpy.mockClear();
+    digestCanonicalSpy.mockClear();
+    schemaParseSpy.mockClear();
+    const directTarget = makeInstrumentedEnvelope();
+    const validatedDirect = await validateBackupV2(directTarget.envelope);
+
+    expect(canonicalSpy).toHaveBeenCalledTimes(1);
+    expect(digestCanonicalSpy).toHaveBeenCalledTimes(1);
+    expect(schemaParseSpy).toHaveBeenCalledTimes(1);
+    expect(directTarget.getCounts()).toEqual({ scopeReads: 2, leafReads: 2 });
+    expect(validatedDirect.digest).toBe(backup.digest);
+    expect(validatedDirect.snapshot).toEqual(backup.snapshot);
+
+    schemaParseSpy.mockRestore();
+  });
+
+  it('rejects depth, key-budget, forbidden prototype keys, non-plain objects, non-finite numbers, undefined properties, and circular structures fail-closed across validateBackup, validateBackupV2, and validateAnyBackup', async () => {
+    const snap = makeRichSnapshot();
+    const backup = await createBackup(snap);
+    const validators = [validateBackup, validateBackupV2, validateAnyBackup];
+
+    // Excessive nesting depth (> MAX_BACKUP_JSON_DEPTH)
+    let deepNode: Record<string, unknown> = { leaf: 1 };
+    for (let i = 0; i <= MAX_BACKUP_JSON_DEPTH; i += 1) {
+      deepNode = { child: deepNode };
+    }
+
+    // Excessive object key budget (> MAX_BACKUP_JSON_KEYS) via repeated shared non-circular object
+    const hundredKeys: Record<string, number> = {};
+    for (let i = 0; i < 100; i += 1) {
+      hundredKeys[`k${i}`] = i;
+    }
+    const repeatCount = Math.floor(MAX_BACKUP_JSON_KEYS / 100) + 1;
+    const tooManyKeys = { ...backup, extra: Array.from({ length: repeatCount }, () => hundredKeys) };
+
+    // Forbidden prototype keys
+    const protoPayload = JSON.parse(
+      `{"format":"termforge-backup","version":2,"scope":"canonical-library-only","digest":"${backup.digest}","snapshot":{"__proto__":{}}}`,
+    );
+    const constructorPayload = { ...backup, constructor: 'bad' };
+    const prototypePayload = { ...backup, prototype: 'bad' };
+
+    // Non-finite numbers
+    const nanPayload = { ...backup, snapshot: { ...snap, libraryRevision: Number.NaN } };
+    const infPayload = { ...backup, snapshot: { ...snap, libraryRevision: Number.POSITIVE_INFINITY } };
+
+    // Undefined property value
+    const undefinedPropPayload = { ...backup, extraUndef: undefined };
+
+    // Non-plain object instances
+    const datePayload = { ...backup, badDate: new Date() };
+    const mapPayload = { ...backup, badMap: new Map() };
+    const setPayload = { ...backup, badSet: new Set() };
+
+    // Unsupported JS primitive/function types
+    const fnPayload = { ...backup, badFn: () => 1 };
+
+    // Circular object and circular array
+    const circularObj: Record<string, unknown> = { ...backup };
+    circularObj.self = circularObj;
+    const circularArr: unknown[] = [];
+    circularArr.push(circularArr);
+    const circularArrPayload = { ...backup, cycle: circularArr };
+
+    for (const validator of validators) {
+      await expect(validator({ ...backup, deep: deepNode })).rejects.toThrow(/nesting depth/i);
+      await expect(validator(tooManyKeys)).rejects.toThrow(/key budget/i);
+      await expect(validator(protoPayload)).rejects.toThrow(/forbidden prototype key/i);
+      await expect(validator(constructorPayload)).rejects.toThrow(/forbidden prototype key/i);
+      await expect(validator(prototypePayload)).rejects.toThrow(/forbidden prototype key/i);
+      await expect(validator(nanPayload)).rejects.toThrow(/non-finite/i);
+      await expect(validator(infPayload)).rejects.toThrow(/non-finite/i);
+      await expect(validator(undefinedPropPayload)).rejects.toThrow(/undefined/i);
+      await expect(validator(datePayload)).rejects.toThrow(/non-plain object/i);
+      await expect(validator(mapPayload)).rejects.toThrow(/non-plain object/i);
+      await expect(validator(setPayload)).rejects.toThrow(/non-plain object/i);
+      await expect(validator(fnPayload)).rejects.toThrow(/function/i);
+      await expect(validator(circularObj)).rejects.toThrow(/circular/i);
+      await expect(validator(circularArrPayload)).rejects.toThrow(/circular/i);
+    }
+  });
+
+  it('benchmarks single-pass createBackup and validateAnyBackup on a 10,000-expression synthetic snapshot', async () => {
+    const expressionCount = 10_000;
+    const conceptCount = expressionCount / 2;
+    const concepts: Concept[] = new Array(conceptCount);
+    const expressions: Expression[] = new Array(expressionCount);
+    const provenance: Provenance[] = new Array(expressionCount);
+
+    for (let i = 0; i < conceptCount; i += 1) {
+      const cid = `c-${String(i).padStart(6, '0')}`;
+      concepts[i] = conceptFixture(cid, { revision: 1, createdAt: TS });
+      const eidEn = `e-${String(i).padStart(6, '0')}-en`;
+      const eidTr = `e-${String(i).padStart(6, '0')}-tr`;
+      expressions[i * 2] = expressionFixture(eidEn, cid, `Synthetic_Periodontal_Biomarker_${i}_EN`, { createdAt: TS });
+      provenance[i * 2] = provenanceFixture(`p-${eidEn}`, eidEn, { createdAt: TS });
+      expressions[i * 2 + 1] = expressionFixture(eidTr, cid, `Sentetik_Periodontal_Biyobelirteç_${i}_TR`, {
+        language: { kind: 'language', tag: 'tr' },
+        createdAt: TS,
+      });
+      provenance[i * 2 + 1] = provenanceFixture(`p-${eidTr}`, eidTr, { createdAt: TS });
+    }
+
+    const snap10k: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 42,
+      concepts,
+      expressions,
+      provenance,
+    };
+
+    const canonicalSpy = vi.mocked(changesModule.canonicalJson);
+    const schemaParseSpy = vi.spyOn(LibrarySnapshotBaseSchema, 'parse');
+
+    canonicalSpy.mockClear();
+    schemaParseSpy.mockClear();
+    const t0Create = performance.now();
+    const backup = await createBackup(snap10k);
+    const createMs = performance.now() - t0Create;
+    expect(canonicalSpy).toHaveBeenCalledTimes(1);
+    expect(schemaParseSpy).toHaveBeenCalledTimes(1);
+
+    const parsedInput = JSON.parse(serializeBackupFile(backup));
+
+    canonicalSpy.mockClear();
+    schemaParseSpy.mockClear();
+    const t0Validate = performance.now();
+    const validated = await validateAnyBackup(parsedInput);
+    const validateMs = performance.now() - t0Validate;
+    expect(canonicalSpy).toHaveBeenCalledTimes(1);
+    expect(schemaParseSpy).toHaveBeenCalledTimes(1);
+
+    expect(validated.digest).toBe(backup.digest);
+    expect(validated.snapshot.expressions).toHaveLength(10_000);
+    console.info(
+      JSON.stringify({
+        benchmark: 'BACKUP_SINGLE_PASS_10K',
+        createBackupMs: Math.round(createMs),
+        validateAnyBackupMs: Math.round(validateMs),
+      }),
+    );
+
+    schemaParseSpy.mockRestore();
+  }, 30000);
 });
