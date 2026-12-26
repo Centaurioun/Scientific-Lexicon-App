@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   computeAiReviewConsentKey,
@@ -175,6 +175,8 @@ export function StagingPromotionAndAiPanel({
 }: StagingPromotionAndAiPanelProps) {
   const { locale } = useUiLocale();
   const tr = locale === 'tr';
+  const packetSelectId = useId();
+  const packetJsonId = useId();
   const aiSession = useAiSession();
 
   // Scope & objective state (RAM-only staging review)
@@ -1804,9 +1806,11 @@ export function StagingPromotionAndAiPanel({
                   style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}
                 >
                   <span className="small">
-                    <strong>
-                      {tr ? 'Tam Seri Hale Getirilmiş Paket' : 'Exact Serialized Outbound Packet'}
-                    </strong>{' '}
+                    <label htmlFor={packetJsonId}>
+                      <strong>
+                        {tr ? 'Tam Seri Hale Getirilmiş Paket' : 'Exact Serialized Outbound Packet'}
+                      </strong>
+                    </label>{' '}
                     · Plan <code>{activePlan.planDigest.slice(0, 12)}…</code> · Digest{' '}
                     <code>
                       {(
@@ -1818,23 +1822,30 @@ export function StagingPromotionAndAiPanel({
                     · {(inspectedPacketItem.byteLength / 1024).toFixed(1)} KiB
                   </span>
                   {activePlan.packets.length > 1 && (
-                    <select
-                      className="select"
-                      style={{ width: 'auto' }}
-                      value={safeInspectedPacketIdx}
-                      onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
-                    >
-                      {activePlan.packets.map((pkt, idx) => (
-                        <option key={pkt.packet.packetDigest} value={idx}>
-                          {tr
-                            ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} satır)`
-                            : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} rows)`}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="row-inline" style={{ gap: '0.35rem' }}>
+                      <label htmlFor={packetSelectId} className="small">
+                        {tr ? 'Paket:' : 'Packet:'}
+                      </label>
+                      <select
+                        id={packetSelectId}
+                        className="select"
+                        style={{ width: 'auto' }}
+                        value={safeInspectedPacketIdx}
+                        onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
+                      >
+                        {activePlan.packets.map((pkt, idx) => (
+                          <option key={pkt.packet.packetDigest} value={idx}>
+                            {tr
+                              ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} satır)`
+                              : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} rows)`}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   )}
                 </div>
                 <textarea
+                  id={packetJsonId}
                   readOnly
                   className="textarea mono"
                   data-testid="staging-ai-packet-json-preview"

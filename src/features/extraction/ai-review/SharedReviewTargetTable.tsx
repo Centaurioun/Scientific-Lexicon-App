@@ -570,6 +570,11 @@ export function SharedReviewTargetTable({
                                   type="text"
                                   className="input"
                                   data-testid={`shared-review-field-edit-input-${prop.proposalId}`}
+                                  aria-label={
+                                    locale === 'tr'
+                                      ? `${labelMeta.tr} önerisini düzenle`
+                                      : `Edit ${labelMeta.en} proposal`
+                                  }
                                   value={editingProposalText}
                                   onChange={(e) => onEditingProposalTextChange(e.target.value)}
                                   style={{

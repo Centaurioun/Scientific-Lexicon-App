@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import {
   buildStagingCollectionExportEnvelope,
@@ -150,6 +150,7 @@ export function StagingCollectionsWorkspace({
 }: StagingCollectionsWorkspaceProps) {
   const { locale } = useUiLocale();
   const tr = locale === 'tr';
+  const renameInputId = useId();
 
   // Store & persistence state (RAM-only by default — zero durable writes until explicit opt-in)
   const [persistenceMode, setPersistenceMode] = useState<StagingPersistenceMode>('ram-only');
@@ -2161,11 +2162,20 @@ export function StagingCollectionsWorkspace({
 
           {activeCollection && (
             <div className="field">
-              <label>{tr ? 'Koleksiyon İşlemleri' : 'Collection Actions'}</label>
+              {isRenaming ? (
+                <label htmlFor={renameInputId}>
+                  {tr ? 'Koleksiyon Adı' : 'Collection Name'}
+                </label>
+              ) : (
+                <span className="field-label">
+                  {tr ? 'Koleksiyon İşlemleri' : 'Collection Actions'}
+                </span>
+              )}
               <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
                 {isRenaming ? (
                   <>
                     <input
+                      id={renameInputId}
                       type="text"
                       className="input"
                       data-testid="staging-rename-input"
@@ -2983,6 +2993,11 @@ export function StagingCollectionsWorkspace({
                                             type="text"
                                             className="input"
                                             data-testid={`staging-ai-field-edit-input-${fp.fieldKind}`}
+                                            aria-label={
+                                              tr
+                                                ? `${getReviewFieldLabel(fp.fieldKind, locale)} önerisini düzenle`
+                                                : `Edit ${getReviewFieldLabel(fp.fieldKind, locale)} proposal`
+                                            }
                                             value={editingAiDraftValue}
                                             onChange={(e) =>
                                               setEditingAiDraftValue(e.target.value)

@@ -1,5 +1,6 @@
 'use client';
 
+import { useId } from 'react';
 import type { DiscoverAiMultiPacketPlan } from '@/application/discover-ai-review';
 import type { DiscoverAiReviewPacketV1 } from '@/domain/discover-ai-review';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
@@ -25,6 +26,9 @@ export function DiscoverAiReviewPacketInspector({
   onImportTextChange,
   onImportResponse,
 }: DiscoverAiReviewPacketInspectorProps) {
+  const previewTextareaId = useId();
+  const importTextareaId = useId();
+
   return (
     <div
       data-testid="ai-review-packet-inspector"
@@ -43,7 +47,9 @@ export function DiscoverAiReviewPacketInspector({
           className="row-inline"
           style={{ justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}
         >
-          <strong className="small">{t('aiReview.preview')}</strong>
+          <label htmlFor={previewTextareaId} className="small" style={{ fontWeight: 700 }}>
+            {t('aiReview.preview')}
+          </label>
           {packetPlan && packetPlan.packets.length > 1 && (
             <label className="small">
               Packet:{' '}
@@ -63,6 +69,7 @@ export function DiscoverAiReviewPacketInspector({
           )}
         </div>
         <textarea
+          id={previewTextareaId}
           readOnly
           className="input mono"
           value={activePacket ? JSON.stringify(activePacket, null, 2) : ''}
@@ -71,10 +78,15 @@ export function DiscoverAiReviewPacketInspector({
         />
       </div>
       <div>
-        <strong className="small">
-          Import Structured Response JSON (DiscoverAiReviewResponseV1):
-        </strong>
+        <label
+          htmlFor={importTextareaId}
+          className="small"
+          style={{ fontWeight: 700, display: 'block' }}
+        >
+          {t('aiReview.importResponseLabel')}
+        </label>
         <textarea
+          id={importTextareaId}
           className="input mono"
           data-testid="ai-review-import-textarea"
           placeholder={t('aiReview.jsonPlaceholder')}

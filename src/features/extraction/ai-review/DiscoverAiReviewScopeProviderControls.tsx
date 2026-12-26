@@ -219,6 +219,11 @@ export function DiscoverAiReviewScopeProviderControls({
             min={1}
             max={Math.max(1, resolvedScope.readyForAiPoolCount)}
             data-testid="ai-review-count-slider"
+            aria-label={
+              locale === 'tr'
+                ? 'Gönderilecek öğe sayısı kaydırıcısı'
+                : 'Target item count slider'
+            }
             style={{ flex: '1 1 110px' }}
             value={
               maxSelectedCount === 'all'
