@@ -27,6 +27,8 @@ import {
   type StagingPendingPromotionRowOutcomeSpec,
   type StagingPersistenceMode,
   type StagingPromotionBatchReceipt,
+  type StagingPromotionFieldAttributionEntry,
+  type StagingPromotionFieldOrigin,
   type StagingRowPromotionStatus,
   type StagingSourceReceipt,
   type StagingStoreErrorCode,
@@ -1236,6 +1238,162 @@ function validatePromotionReceiptsAllowlist(
           errorMessage: 'recoveredFromCanonicalAudit must be a boolean.',
         };
       }
+      if (
+        rObj.nonCanonicalReceipt !== undefined &&
+        rObj.nonCanonicalReceipt !== true
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'nonCanonicalReceipt must be true when present.',
+        };
+      }
+      if (
+        rObj.receiptPersistenceScope !== undefined &&
+        rObj.receiptPersistenceScope !== 'persisted-staging-noncanonical'
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage: 'receiptPersistenceScope must be "persisted-staging-noncanonical" when present.',
+        };
+      }
+      if (
+        rObj.fieldAttributionStatus !== undefined &&
+        rObj.fieldAttributionStatus !== 'recorded' &&
+        rObj.fieldAttributionStatus !== 'unavailable-after-recovery'
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage:
+            'fieldAttributionStatus must be "recorded" or "unavailable-after-recovery" when present.',
+        };
+      }
+      if (
+        rObj.fieldAttributionStatus === 'unavailable-after-recovery' &&
+        rObj.fieldAttributions !== undefined
+      ) {
+        return {
+          ok: false,
+          errorCode: 'VALIDATION_ERROR',
+          errorMessage:
+            'Promotion receipt with fieldAttributionStatus "unavailable-after-recovery" must not carry inferred fieldAttributions.',
+        };
+      }
+      const allowedOpIds = new Set(opIdsRes.data);
+      let fieldAttributions: StagingPromotionFieldAttributionEntry[] | undefined;
+      if (rObj.fieldAttributions !== undefined) {
+        if (!Array.isArray(rObj.fieldAttributions) || rObj.fieldAttributions.length > 1250) {
+          return {
+            ok: false,
+            errorCode: 'VALIDATION_ERROR',
+            errorMessage: 'Promotion receipt fieldAttributions must be a bounded array of at most 1250 entries.',
+          };
+        }
+        const parsedAttributions: StagingPromotionFieldAttributionEntry[] = [];
+        for (const rawAttr of rObj.fieldAttributions) {
+          if (!rawAttr || typeof rawAttr !== 'object' || Array.isArray(rawAttr)) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions entry must be an object.',
+            };
+          }
+          const aObj = rawAttr as Record<string, unknown>;
+          const fieldOrigin = aObj.fieldOrigin;
+          if (
+            !isNonEmptyString(aObj.rowId, 160) ||
+            !isNonEmptyString(aObj.targetConceptId, 160) ||
+            typeof aObj.fieldKind !== 'string' ||
+            !VALID_FIELD_KINDS.has(aObj.fieldKind as ReviewFieldKind) ||
+            (fieldOrigin !== 'raw-import' &&
+              fieldOrigin !== 'staging-ai-accepted' &&
+              fieldOrigin !== 'human-edited')
+          ) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions entry has invalid rowId, targetConceptId, fieldKind, or fieldOrigin.',
+            };
+          }
+          if (aObj.opId !== undefined) {
+            if (!isNonEmptyString(aObj.opId, 160) || !allowedOpIds.has(aObj.opId)) {
+              return {
+                ok: false,
+                errorCode: 'VALIDATION_ERROR',
+                errorMessage:
+                  'Promotion receipt fieldAttributions opId must match a committed opId in receipt.opIds.',
+              };
+            }
+          }
+          if (
+            aObj.attributionKind !== undefined &&
+            aObj.attributionKind !== 'staging-ai-accepted' &&
+            aObj.attributionKind !== 'staging-ai-edited'
+          ) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage:
+                'Promotion receipt fieldAttributions attributionKind must be "staging-ai-accepted" or "staging-ai-edited" when present.',
+            };
+          }
+          if (
+            (fieldOrigin === 'raw-import' && aObj.attributionKind !== undefined) ||
+            (fieldOrigin === 'staging-ai-accepted' && aObj.attributionKind === 'staging-ai-edited') ||
+            (fieldOrigin === 'human-edited' && aObj.attributionKind === 'staging-ai-accepted')
+          ) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage:
+                'Promotion receipt fieldAttributions attributionKind is inconsistent with fieldOrigin.',
+            };
+          }
+          if (aObj.providerId !== undefined && !isNonEmptyString(aObj.providerId, 80)) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions providerId must be a bounded non-empty string.',
+            };
+          }
+          if (aObj.modelId !== undefined && !isNonEmptyString(aObj.modelId, 160)) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions modelId must be a bounded non-empty string.',
+            };
+          }
+          if (aObj.proposalId !== undefined && !isNonEmptyString(aObj.proposalId, 200)) {
+            return {
+              ok: false,
+              errorCode: 'VALIDATION_ERROR',
+              errorMessage: 'Promotion receipt fieldAttributions proposalId must be a bounded non-empty string.',
+            };
+          }
+          parsedAttributions.push({
+            rowId: aObj.rowId,
+            targetConceptId: aObj.targetConceptId,
+            fieldKind: aObj.fieldKind as ReviewFieldKind,
+            fieldOrigin: fieldOrigin as StagingPromotionFieldOrigin,
+            ...(aObj.opId !== undefined ? { opId: aObj.opId } : {}),
+            ...(aObj.attributionKind !== undefined
+              ? {
+                  attributionKind: aObj.attributionKind as
+                    | 'staging-ai-accepted'
+                    | 'staging-ai-edited',
+                }
+              : {}),
+            ...(aObj.providerId !== undefined ? { providerId: aObj.providerId } : {}),
+            ...(aObj.modelId !== undefined ? { modelId: aObj.modelId } : {}),
+            ...(aObj.proposalId !== undefined ? { proposalId: aObj.proposalId } : {}),
+          });
+        }
+        if (parsedAttributions.length > 0) {
+          fieldAttributions = parsedAttributions;
+        }
+      }
       parsedReceipts.push({
         promotionRunId: rObj.promotionRunId,
         batchId: rObj.batchId,
@@ -1254,6 +1412,20 @@ function validatePromotionReceiptsAllowlist(
         ...(rObj.recoveredFromCanonicalAudit !== undefined
           ? { recoveredFromCanonicalAudit: rObj.recoveredFromCanonicalAudit }
           : {}),
+        ...(rObj.nonCanonicalReceipt === true
+          ? { nonCanonicalReceipt: true }
+          : {}),
+        ...(rObj.receiptPersistenceScope === 'persisted-staging-noncanonical'
+          ? { receiptPersistenceScope: 'persisted-staging-noncanonical' }
+          : {}),
+        ...(rObj.fieldAttributionStatus !== undefined
+          ? {
+              fieldAttributionStatus: rObj.fieldAttributionStatus as
+                | 'recorded'
+                | 'unavailable-after-recovery',
+            }
+          : {}),
+        ...(fieldAttributions ? { fieldAttributions } : {}),
       });
     }
     if (parsedReceipts.length > 0) {

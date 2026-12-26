@@ -6,6 +6,7 @@ import type {
   LanguageUse,
 } from '../../domain/schema';
 import type {
+  CanonicalTargetApplicationReceipt,
   FieldProposal,
   SharedReviewFieldPreviewRow,
 } from '../../domain/shared-terminology-review';
@@ -40,6 +41,7 @@ export interface SharedReviewCanonicalApplicationPlan {
   readonly previewRows: readonly SharedReviewFieldPreviewRow[];
   readonly affectedTargetIds: readonly string[];
   readonly totalOperationsCount: number;
+  readonly targetApplicationReceipts?: readonly CanonicalTargetApplicationReceipt[];
 }
 
 export interface WorkingConceptPlanState {

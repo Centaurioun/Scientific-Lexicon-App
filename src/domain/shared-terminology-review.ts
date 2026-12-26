@@ -179,13 +179,32 @@ export type CanonicalApplicationReceiptStatus =
   | 'failed-or-cancelled'
   | 'stale-revision';
 
+export type SharedReviewReceiptFieldOrigin =
+  | 'shared-ai-review'
+  | 'human-edited';
+
+export interface CanonicalTargetApplicationFieldAttribution {
+  readonly proposalId: string;
+  readonly fieldKind: ReviewFieldKind;
+  readonly fieldOrigin: SharedReviewReceiptFieldOrigin;
+}
+
 export interface CanonicalTargetApplicationReceipt {
   readonly targetId: string;
   readonly status: CanonicalApplicationReceiptStatus;
   readonly batchId?: string;
+  readonly appliedLibraryGeneration?: string;
   readonly appliedLibraryRevision?: number;
+  readonly committedOpIds?: readonly string[];
   readonly appliedProposalIds: readonly string[];
   readonly reason?: string;
+  /** Non-canonical session-only attribution metadata (never travels in Schema v2 backups). */
+  readonly nonCanonicalSessionRecord?: true;
+  readonly attributionKind?: 'shared-ai-review';
+  readonly providerId?: DiscoverAiProviderId;
+  readonly modelId?: string;
+  readonly responseDigest?: string;
+  readonly fieldOrigins?: readonly CanonicalTargetApplicationFieldAttribution[];
 }
 
 export interface SharedReviewTargetEvaluation {

@@ -1421,7 +1421,12 @@ export type {
   SharedReviewBatchGroup,
   SharedReviewCanonicalApplicationPlan,
 } from './shared-terminology-review/planning-contracts';
-export { planSharedReviewCanonicalApplication } from './shared-terminology-review/canonical-planning';
+export {
+  buildCanonicalTargetApplicationReceipts,
+  computeSharedReviewResponseDigest,
+  finalizeCanonicalTargetApplicationReceiptsForBatchCommit,
+  planSharedReviewCanonicalApplication,
+} from './shared-terminology-review/canonical-planning';
 
 /**
  * Reconciles a planned ChangePayload batch against the latest committed LibrarySnapshot

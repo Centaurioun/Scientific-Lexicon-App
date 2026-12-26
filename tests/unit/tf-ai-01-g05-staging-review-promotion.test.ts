@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { InMemoryReviewInboxStore } from '@/adapters/storage/review-inbox-store';
+import { validateAndBuildAllowlistedCollection } from '@/adapters/storage/staging-collections-allowlist';
 import { InMemoryStagingCollectionsStore } from '@/adapters/storage/staging-collections-store';
+import { createBackup } from '@/application/exchange';
+import { validateAnyBackup } from '@/domain/backup';
 import {
   computeAiReviewConsentKey,
   extractOrderedTargetIdsFromPlan,
@@ -65,9 +68,12 @@ import {
   createEmptyStagingCollection,
   inferDefaultCollectionColumnMapping,
   mapDelimitedStageToCollectionRows,
+  MAX_PERSISTED_STAGING_PROMOTION_RECEIPTS,
+  recordStagingPromotionBatchReceiptOnCollection,
   updateStagedRowReconciliationDecision,
   updateStagedRowWorkingValues,
   type StagingCollectionRecord,
+  type StagingPromotionBatchReceipt,
 } from '@/domain/staging-collections';
 
 const NOW = '2026-12-08T14:00:00.000Z';
@@ -1565,6 +1571,500 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
     expect(unverifiedPlan.excludedRows[0]!.reason).toContain(
       'unverified source receipt provenance',
     );
+  });
+
+  it('9. Logs non-canonical persisted staging field-origin attribution bound to committed ops/generation/revision while separating accept vs edit/fallback and excluding receipts from portable Lexicon backups', async () => {
+    const snapshot = buildSeededSnapshot();
+    const repo = new InMemoryLibraryRepo(snapshot);
+    const store = new InMemoryStagingCollectionsStore();
+
+    const csv = [
+      'en_term,tr_term,abbr,subject_field,definition',
+      'Osteoclastogenesis,,,,',
+    ].join('\n');
+    const col = await createCollectionFromCsv('AI Attribution Receipt Collection', csv);
+    const row = col.rows[0]!;
+
+    const decidedCol = await updateStagedRowReconciliationDecision({
+      collection: col,
+      rowIds: [row.rowId],
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: 'Promote with AI-accepted TR, human-edited definition, and accept-fallback subject field',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(row),
+      },
+      nowIso: NOW,
+    });
+
+    const report = reconcileStagingCollection({ collection: decidedCol, snapshot });
+    const scope = selectStagingAiReviewScope({
+      collection: decidedCol,
+      reconciliationReport: report,
+      snapshot,
+      scopeMode: 'all-valid',
+      objective: 'comprehensive',
+      providerId: 'claude',
+      modelId: 'claude-sonnet-4-20250514',
+    });
+    const baseEval = runLocalDeterministicStagingReview({
+      collection: decidedCol,
+      targets: scope.selectedTargets,
+      snapshot,
+      objective: 'comprehensive',
+    })[0]!;
+
+    let aiEval: SharedReviewTargetEvaluation = {
+      ...baseEval,
+      providerId: 'claude',
+      modelId: 'claude-sonnet-4-20250514',
+      fieldProposals: baseEval.fieldProposals.map((fp) => {
+        if (fp.fieldKind === 'tr-expression') {
+          return {
+            ...fp,
+            status: 'proposed',
+            proposedValue: 'osteoklastogenez',
+            rationale: 'RAW_AI_RATIONALE_SENTINEL_DO_NOT_STORE',
+          };
+        }
+        if (fp.fieldKind === 'definition') {
+          return {
+            ...fp,
+            status: 'proposed',
+            proposedValue: 'AI draft definition for osteoclast formation.',
+          };
+        }
+        if (fp.fieldKind === 'subject-field') {
+          // Simulate accept fallback: proposedValue is null, editedValue is human-authored
+          return {
+            ...fp,
+            status: 'proposed',
+            proposedValue: null,
+            editedValue: 'Bone Biology',
+            humanDecision: 'accept',
+          };
+        }
+        return fp;
+      }),
+    };
+
+    const trProp = aiEval.fieldProposals.find((fp) => fp.fieldKind === 'tr-expression')!;
+    const defProp = aiEval.fieldProposals.find((fp) => fp.fieldKind === 'definition')!;
+    const subjProp = aiEval.fieldProposals.find((fp) => fp.fieldKind === 'subject-field')!;
+    aiEval = setFieldProposalDecision(aiEval, trProp.proposalId, 'accept');
+    aiEval = setFieldProposalDecision(
+      aiEval,
+      defProp.proposalId,
+      'edit',
+      'Curated definition of osteoclast differentiation.',
+    );
+
+    const evalMap = new Map<string, SharedReviewTargetEvaluation>([[row.rowId, aiEval]]);
+    const plan = buildStagingPromotionPlan({
+      collection: decidedCol,
+      snapshot,
+      reconciliationReport: report,
+      evaluationsByRowIdRAM: evalMap,
+      nowIso: NOW,
+    });
+
+    expect(plan.batches).toHaveLength(1);
+    const backupOffer = await createStagingPromotionBackupOffer({
+      snapshot,
+      plan,
+      nowIso: NOW,
+    });
+    const planApproval = approveStagingPromotionPlan({
+      plan,
+      collection: decidedCol,
+      snapshot,
+      backupProof: backupOffer.proof,
+      preCommitBackupAcknowledged: true,
+      nowIso: NOW,
+    });
+
+    const initRead = await store.readAll();
+    expect(initRead.ok).toBe(true);
+    if (!initRead.ok) throw new Error(initRead.errorMessage);
+    const savedMode = await store.enableSavedModeWithCollections({
+      collections: [decidedCol],
+      expectedStoreEpoch: initRead.data.meta.storeEpoch,
+      expectedPersistenceMode: 'ram-only',
+    });
+    expect(savedMode.ok).toBe(true);
+    if (!savedMode.ok) throw new Error(savedMode.errorMessage);
+    let currentStoreEpoch = savedMode.data.meta.storeEpoch;
+
+    const execRes = await executeStagingPromotionPlan({
+      repo,
+      plan,
+      collection: decidedCol,
+      planApproval,
+      evaluationsByRowIdRAM: evalMap,
+      persistCollectionUpdate: async (nextCol, expectedRev) => {
+        const res = await store.saveCollection({
+          expectedStoreEpoch: currentStoreEpoch,
+          expectedCollectionRevision: expectedRev,
+          expectedCollectionGeneration: nextCol.collectionGeneration,
+          writeMode: 'update-existing',
+          collection: nextCol,
+        });
+        if (!res.ok) return { ok: false, errorMessage: res.errorMessage };
+        currentStoreEpoch = res.data.storeEpoch;
+        return {
+          ok: true,
+          collection: {
+            ...nextCol,
+            collectionRevision: res.data.collectionRevision,
+          },
+          storeEpoch: res.data.storeEpoch,
+        };
+      },
+    });
+
+    expect(execRes.status).toBe('completed');
+    expect(execRes.committedReceipts).toHaveLength(1);
+
+    const receipt = execRes.committedReceipts[0]!;
+    const finalSnap = await repo.snapshot();
+    expect(receipt.nonCanonicalReceipt).toBe(true);
+    expect(receipt.receiptPersistenceScope).toBe('persisted-staging-noncanonical');
+    expect(receipt.fieldAttributionStatus).toBe('recorded');
+    expect(receipt.committedLibraryGeneration).toBe(finalSnap.libraryGeneration);
+    expect(receipt.committedLibraryRevision).toBe(finalSnap.libraryRevision);
+    expect(receipt.fieldAttributions).toBeDefined();
+
+    // Every fieldAttribution entry must be bound to an actual committed opId in receipt.opIds
+    const receiptOpIdSet = new Set(receipt.opIds);
+    for (const attr of receipt.fieldAttributions!) {
+      expect(attr.opId).toBeDefined();
+      expect(receiptOpIdSet.has(attr.opId!)).toBe(true);
+    }
+
+    expect(receipt.fieldAttributions).toEqual(
+      expect.arrayContaining([
+        // Raw CSV import cell has raw-import origin and no AI attributionKind
+        expect.objectContaining({
+          rowId: row.rowId,
+          targetConceptId: receipt.createdConceptIds[0]!,
+          fieldKind: 'en-expression',
+          fieldOrigin: 'raw-import',
+        }),
+        // Verbatim accepted AI proposal has staging-ai-accepted origin + attributionKind
+        expect.objectContaining({
+          rowId: row.rowId,
+          targetConceptId: receipt.createdConceptIds[0]!,
+          fieldKind: 'tr-expression',
+          fieldOrigin: 'staging-ai-accepted',
+          attributionKind: 'staging-ai-accepted',
+          providerId: 'claude',
+          modelId: 'claude-sonnet-4-20250514',
+          proposalId: trProp.proposalId,
+        }),
+        // Human-edited AI proposal records human-edited origin + staging-ai-edited (NOT staging-ai-accepted)
+        expect.objectContaining({
+          rowId: row.rowId,
+          targetConceptId: receipt.createdConceptIds[0]!,
+          fieldKind: 'definition',
+          fieldOrigin: 'human-edited',
+          attributionKind: 'staging-ai-edited',
+          providerId: 'claude',
+          modelId: 'claude-sonnet-4-20250514',
+          proposalId: defProp.proposalId,
+        }),
+        // Accept fallback to editedValue when proposedValue is empty must be human-edited / staging-ai-edited (NOT staging-ai-accepted)
+        expect.objectContaining({
+          rowId: row.rowId,
+          targetConceptId: receipt.createdConceptIds[0]!,
+          fieldKind: 'subject-field',
+          fieldOrigin: 'human-edited',
+          attributionKind: 'staging-ai-edited',
+          providerId: 'claude',
+          modelId: 'claude-sonnet-4-20250514',
+          proposalId: subjProp.proposalId,
+        }),
+      ]),
+    );
+
+    // Receipt must never leak raw AI rationale or prompt text
+    expect(JSON.stringify(receipt)).not.toContain('RAW_AI_RATIONALE_SENTINEL_DO_NOT_STORE');
+
+    // Verify receipt survived local staging storage allowlist round-trip intact
+    const persistedAfter = await store.readAll();
+    expect(persistedAfter.ok).toBe(true);
+    if (persistedAfter.ok) {
+      const persistedReceipt = persistedAfter.data.collections[0]!.promotionReceipts?.[0];
+      expect(persistedReceipt?.nonCanonicalReceipt).toBe(true);
+      expect(persistedReceipt?.receiptPersistenceScope).toBe('persisted-staging-noncanonical');
+      expect(persistedReceipt?.fieldAttributionStatus).toBe('recorded');
+      expect(persistedReceipt?.fieldAttributions).toEqual(receipt.fieldAttributions);
+    }
+
+    // Export/restore verification: portable Lexicon backup preserves canonical staged-import Provenance
+    // and excludes all non-canonical StagingPromotionBatchReceipt / fieldAttributions metadata
+    const portableBackup = await createBackup(finalSnap);
+    const backupJson = JSON.stringify(portableBackup);
+    expect(backupJson).not.toContain('nonCanonicalReceipt');
+    expect(backupJson).not.toContain('fieldAttributions');
+    expect(backupJson).not.toContain('persisted-staging-noncanonical');
+    const validatedBackup = await validateAnyBackup(portableBackup);
+    expect(validatedBackup.version).toBe(2);
+    if (validatedBackup.version === 2) {
+      const restoredSnap = validatedBackup.snapshot;
+      const createdConceptId = receipt.createdConceptIds[0]!;
+      const createdExprIds = new Set(
+        restoredSnap.expressions
+          .filter((e) => e.conceptId === createdConceptId)
+          .map((e) => e.id),
+      );
+      const createdProvs = restoredSnap.provenance.filter((p) =>
+        createdExprIds.has(p.expressionId),
+      );
+      expect(createdProvs.length).toBeGreaterThanOrEqual(2);
+      for (const prov of createdProvs) {
+        expect(prov.kind).toBe('staged-import');
+        expect(prov.externalRef?.origin).toBe('staged-import');
+      }
+    }
+  });
+
+  it('10. Qualifies receipt lifecycle across crash/recovery missing-attribution disclosure, failed batches, bounded 200-receipt retention, and fail-closed allowlist invariants', async () => {
+    const snapshot = buildSeededSnapshot();
+    const repo = new InMemoryLibraryRepo(snapshot);
+
+    const csv = [
+      'en_term,tr_term,abbr,subject_field,definition',
+      'Periodontal Ligament Fiber,Periodontal Ligament Lifi,PLF,Periodontology,Connective tissue fiber anchoring tooth root.',
+    ].join('\n');
+    const col = await createCollectionFromCsv('Lifecycle Qualification Collection', csv);
+    const row = col.rows[0]!;
+    const decidedCol = await updateStagedRowReconciliationDecision({
+      collection: col,
+      rowIds: [row.rowId],
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: 'Approve for lifecycle test',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(row),
+      },
+      nowIso: NOW,
+    });
+
+    const prePlan = buildStagingPromotionPlan({
+      collection: decidedCol,
+      snapshot,
+      nowIso: NOW,
+    });
+    const backupOffer = await createStagingPromotionBackupOffer({
+      snapshot,
+      plan: prePlan,
+      nowIso: NOW,
+    });
+    const plan = buildStagingPromotionPlan({
+      collection: decidedCol,
+      snapshot,
+      backupProof: backupOffer.proof,
+      nowIso: NOW,
+    });
+    const planApproval = approveStagingPromotionPlan({
+      plan,
+      collection: decidedCol,
+      snapshot,
+      backupProof: backupOffer.proof,
+      preCommitBackupAcknowledged: true,
+      nowIso: NOW,
+    });
+
+    // 1a. Cancelled per-batch human confirmation must emit zero committed receipts
+    const cancelledRes = await executeStagingPromotionPlan({
+      repo,
+      plan,
+      planApproval,
+      collection: decidedCol,
+      confirmBatchApproval: async () => null,
+      persistCollectionUpdate: async (nextCol) => ({ ok: true, collection: nextCol }),
+    });
+    expect(cancelledRes.status).toBe('stale-blocked');
+    expect(cancelledRes.committedReceipts).toHaveLength(0);
+    expect(repo.current.libraryRevision).toBe(snapshot.libraryRevision);
+
+    // 1b. Failed canonical apply (conflict) must emit zero committed receipts
+    const failingRepo: LibraryRepository = {
+      snapshot: () => repo.snapshot(),
+      apply: async () => ({
+        status: 'conflict',
+        reason: 'Simulated canonical conflict.',
+      }),
+    };
+    const failedApplyRes = await executeStagingPromotionPlan({
+      repo: failingRepo,
+      plan,
+      planApproval,
+      collection: decidedCol,
+      persistCollectionUpdate: async (nextCol) => ({ ok: true, collection: nextCol }),
+    });
+    expect(failedApplyRes.status).toBe('stale-blocked');
+    expect(failedApplyRes.committedReceipts).toHaveLength(0);
+    expect(failedApplyRes.failedBatchId).toBe(plan.batches[0]!.batchId);
+
+    // 2. Crash after canonical commit before staging receipt persists -> recovery discloses missing attribution rather than inferring it
+    let colWithManifest: StagingCollectionRecord = decidedCol;
+    const crashedRes = await executeStagingPromotionPlan({
+      repo,
+      plan,
+      planApproval,
+      collection: decidedCol,
+      persistPendingManifest: async (nextCol) => {
+        colWithManifest = nextCol;
+        return { ok: true, collection: nextCol };
+      },
+      persistCollectionUpdate: async () => ({
+        ok: false,
+        errorMessage: 'Simulated crash before staging receipt write.',
+      }),
+    });
+    expect(crashedRes.status).toBe('partial-failed');
+
+    const manifestRecovered = await recoverPendingPromotionManifestFromSnapshot({
+      collection: colWithManifest,
+      snapshot: repo.current,
+    });
+    expect(manifestRecovered.recoveredReceipts).toHaveLength(1);
+    const recoveredFromManifest = manifestRecovered.recoveredReceipts[0]!;
+    expect(recoveredFromManifest.recoveredFromCanonicalAudit).toBe(true);
+    expect(recoveredFromManifest.nonCanonicalReceipt).toBe(true);
+    expect(recoveredFromManifest.receiptPersistenceScope).toBe('persisted-staging-noncanonical');
+    expect(recoveredFromManifest.fieldAttributionStatus).toBe('unavailable-after-recovery');
+    expect(recoveredFromManifest.fieldAttributions).toBeUndefined();
+
+    const reconciledRecovery = reconcileStagingPromotionWithCanonicalSnapshot({
+      collection: decidedCol,
+      plan,
+      snapshot: repo.current,
+    });
+    expect(reconciledRecovery.recoveredReceipts).toHaveLength(1);
+    const recoveredFromReconcile = reconciledRecovery.recoveredReceipts[0]!.receipt;
+    expect(recoveredFromReconcile.recoveredFromCanonicalAudit).toBe(true);
+    expect(recoveredFromReconcile.nonCanonicalReceipt).toBe(true);
+    expect(recoveredFromReconcile.receiptPersistenceScope).toBe('persisted-staging-noncanonical');
+    expect(recoveredFromReconcile.fieldAttributionStatus).toBe('unavailable-after-recovery');
+    expect(recoveredFromReconcile.fieldAttributions).toBeUndefined();
+
+    // 3. Retention cap: recording > 200 receipts retains newest 200 (FIFO) and passes allowlist validation
+    const seedReceipts: StagingPromotionBatchReceipt[] = Array.from(
+      { length: MAX_PERSISTED_STAGING_PROMOTION_RECEIPTS },
+      (_, idx) => ({
+        promotionRunId: `run-${idx}`,
+        batchId: `batch-ret-${idx}`,
+        batchIndex: idx + 1,
+        opIds: [`op-ret-${idx}`],
+        promotedRowIds: [row.rowId],
+        createdConceptIds: [`c-ret-${idx}`],
+        updatedConceptIds: [],
+        committedLibraryGeneration: snapshot.libraryGeneration,
+        committedLibraryRevision: idx + 1,
+        committedAtIso: NOW,
+        nonCanonicalReceipt: true,
+        receiptPersistenceScope: 'persisted-staging-noncanonical',
+      }),
+    );
+    const colAtCap: StagingCollectionRecord = {
+      ...decidedCol,
+      promotionReceipts: seedReceipts,
+    };
+    const nextColAfterCap = await recordStagingPromotionBatchReceiptOnCollection({
+      collection: colAtCap,
+      receipt: recoveredFromManifest,
+      rowOutcomes: new Map([
+        [
+          row.rowId,
+          {
+            status: 'promoted-new',
+            conceptId: recoveredFromManifest.createdConceptIds[0]!,
+          },
+        ],
+      ]),
+      nowIso: NOW,
+    });
+    expect(nextColAfterCap.promotionReceipts).toHaveLength(
+      MAX_PERSISTED_STAGING_PROMOTION_RECEIPTS,
+    );
+    expect(nextColAfterCap.promotionReceipts![0]!.batchId).toBe('batch-ret-1');
+    expect(
+      nextColAfterCap.promotionReceipts![MAX_PERSISTED_STAGING_PROMOTION_RECEIPTS - 1]!.batchId,
+    ).toBe(recoveredFromManifest.batchId);
+    const allowlistCapRes = validateAndBuildAllowlistedCollection(nextColAfterCap);
+    expect(allowlistCapRes.ok).toBe(true);
+
+    // 4. Allowlist rejects fail-closed: (a) unavailable-after-recovery + inferred fieldAttributions, (b) unknown opId, (c) human-edited + staging-ai-accepted
+    const invalidInferredRecovery = validateAndBuildAllowlistedCollection({
+      ...decidedCol,
+      promotionReceipts: [
+        {
+          ...recoveredFromManifest,
+          fieldAttributionStatus: 'unavailable-after-recovery',
+          fieldAttributions: [
+            {
+              rowId: row.rowId,
+              targetConceptId: recoveredFromManifest.createdConceptIds[0]!,
+              fieldKind: 'en-expression',
+              fieldOrigin: 'raw-import',
+              opId: recoveredFromManifest.opIds[0]!,
+            },
+          ],
+        },
+      ],
+    });
+    expect(invalidInferredRecovery.ok).toBe(false);
+
+    const invalidUnknownOpId = validateAndBuildAllowlistedCollection({
+      ...decidedCol,
+      promotionReceipts: [
+        {
+          ...recoveredFromManifest,
+          fieldAttributionStatus: 'recorded',
+          fieldAttributions: [
+            {
+              rowId: row.rowId,
+              targetConceptId: recoveredFromManifest.createdConceptIds[0]!,
+              fieldKind: 'en-expression',
+              fieldOrigin: 'raw-import',
+              opId: 'op-nonexistent-forged',
+            },
+          ],
+        },
+      ],
+    });
+    expect(invalidUnknownOpId.ok).toBe(false);
+
+    const invalidMismatchedOrigin = validateAndBuildAllowlistedCollection({
+      ...decidedCol,
+      promotionReceipts: [
+        {
+          ...recoveredFromManifest,
+          fieldAttributionStatus: 'recorded',
+          fieldAttributions: [
+            {
+              rowId: row.rowId,
+              targetConceptId: recoveredFromManifest.createdConceptIds[0]!,
+              fieldKind: 'definition',
+              fieldOrigin: 'human-edited',
+              attributionKind: 'staging-ai-accepted',
+              opId: recoveredFromManifest.opIds[0]!,
+            },
+          ],
+        },
+      ],
+    });
+    expect(invalidMismatchedOrigin.ok).toBe(false);
   });
 });
 

@@ -184,6 +184,37 @@ export interface StagingExpectedCanonicalOpSpec {
   readonly fieldKind?: ReviewFieldKind;
 }
 
+export type StagingPromotionFieldOrigin =
+  | 'raw-import'
+  | 'staging-ai-accepted'
+  | 'human-edited';
+
+export type StagingPromotionAttributionKind =
+  | 'staging-ai-accepted'
+  | 'staging-ai-edited';
+
+export type StagingPromotionReceiptPersistenceScope =
+  | 'persisted-staging-noncanonical';
+
+export type StagingPromotionFieldAttributionStatus =
+  | 'recorded'
+  | 'unavailable-after-recovery';
+
+export const MAX_PERSISTED_STAGING_PROMOTION_RECEIPTS = 200;
+
+export interface StagingPromotionFieldAttributionEntry {
+  readonly rowId: string;
+  readonly targetConceptId: string;
+  readonly fieldKind: ReviewFieldKind;
+  readonly fieldOrigin: StagingPromotionFieldOrigin;
+  /** Committed canonical ChangeOp opId this field attribution is bound to. */
+  readonly opId?: string;
+  readonly attributionKind?: StagingPromotionAttributionKind;
+  readonly providerId?: string;
+  readonly modelId?: string;
+  readonly proposalId?: string;
+}
+
 export interface StagingPromotionBatchReceipt {
   readonly promotionRunId: string;
   readonly batchId: string;
@@ -198,6 +229,20 @@ export interface StagingPromotionBatchReceipt {
   readonly committedLibraryRevision: number;
   readonly committedAtIso: string;
   readonly recoveredFromCanonicalAudit?: boolean;
+  /**
+   * Non-canonical staging receipt metadata: may persist in the local staging collections
+   * store (and staging exports), but is never part of Canonical Schema v2 or portable
+   * Lexicon backups.
+   */
+  readonly nonCanonicalReceipt?: true;
+  readonly receiptPersistenceScope?: StagingPromotionReceiptPersistenceScope;
+  /**
+   * Explicitly discloses whether per-field attribution was recorded at commit time
+   * or is unavailable because the receipt was reconstructed from canonical audit logs
+   * after crash/reload (never inferred).
+   */
+  readonly fieldAttributionStatus?: StagingPromotionFieldAttributionStatus;
+  readonly fieldAttributions?: readonly StagingPromotionFieldAttributionEntry[];
 }
 
 export interface StagingPendingPromotionRowOutcomeSpec {
@@ -1350,9 +1395,15 @@ export async function recordStagingPromotionBatchReceiptOnCollection(params: {
   const alreadyRecorded = existingReceipts.some(
     (r) => r.batchId === params.receipt.batchId,
   );
-  const nextReceipts = alreadyRecorded
+  const appendedReceipts = alreadyRecorded
     ? existingReceipts
     : [...existingReceipts, params.receipt];
+  const nextReceipts =
+    appendedReceipts.length > MAX_PERSISTED_STAGING_PROMOTION_RECEIPTS
+      ? appendedReceipts.slice(
+          appendedReceipts.length - MAX_PERSISTED_STAGING_PROMOTION_RECEIPTS,
+        )
+      : appendedReceipts;
 
   const nextRows = params.collection.rows.map((row) => {
     const outcome = params.rowOutcomes.get(row.rowId);

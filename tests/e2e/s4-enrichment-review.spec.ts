@@ -102,6 +102,33 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
     await page.getByTestId('build-enrichment-proposal-btn').click();
     await expect(page.getByTestId('f7-planned-proposal-panel')).toBeVisible();
 
+    // Verify downloaded non-canonical session evidence report warning aligns with UI provenance disclosure
+    const uiDisclosureText =
+      (
+        await page
+          .getByTestId('f7-planned-proposal-panel')
+          .locator('.banner-warning')
+          .first()
+          .textContent()
+      )?.trim() ?? '';
+    expect(uiDisclosureText).toMatch(/structured provenance/i);
+    const evidenceReportDownloadPromise = page.waitForEvent('download');
+    await page.getByTestId('download-evidence-report-btn').click();
+    const evidenceReportDownload = await evidenceReportDownloadPromise;
+    expect(evidenceReportDownload.suggestedFilename()).toMatch(
+      /termforge-non-canonical-evidence-.*\.json/i,
+    );
+    const evidenceReportPath = await evidenceReportDownload.path();
+    expect(evidenceReportPath).toBeTruthy();
+    const evidenceReportJson = JSON.parse(await readFile(evidenceReportPath!, 'utf8')) as {
+      readonly reportFormat: string;
+      readonly warning: string;
+    };
+    expect(evidenceReportJson.reportFormat).toBe('NON_CANONICAL_SESSION_EVIDENCE_REPORT');
+    expect(evidenceReportJson.warning).toContain(uiDisclosureText);
+    expect(evidenceReportJson.warning).toMatch(/reviewed-enrichment/i);
+    expect(evidenceReportJson.warning).not.toContain('manual/source:null');
+
     // Verify Cancel proposal clears unapproved proposal without mutating library
     await page.getByTestId('cancel-enrichment-proposal-btn').click();
     await expect(page.getByTestId('f7-planned-proposal-panel')).toHaveCount(0);
