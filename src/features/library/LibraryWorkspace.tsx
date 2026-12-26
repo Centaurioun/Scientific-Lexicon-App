@@ -52,7 +52,10 @@ import {
   shouldApplyLibrarySnapshot,
 } from './library-guards';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
-import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import {
+  useGlobalSearchFocusIntent,
+  useOptionalGlobalSearchActions,
+} from '@/features/global-search/GlobalSearchProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import { useOptionalReviewInbox } from '@/features/review-inbox/ReviewInboxProvider';
 import { filterUncommittedSharedReviewBatches } from '@/application/review-inbox';
@@ -104,7 +107,10 @@ export function LibraryWorkspace() {
   const [pendingProposal, setPendingProposal] = useState<ProposedChange | null>(null);
   const [applying, setApplying] = useState(false);
 
-  const globalSearch = useOptionalGlobalSearch();
+  const globalSearchActions = useOptionalGlobalSearchActions();
+  const pendingFocusIntent = useGlobalSearchFocusIntent();
+  const consumeFocusIntent = globalSearchActions?.consumeFocusIntent;
+  const registerUnsavedGuard = globalSearchActions?.registerUnsavedGuard;
   const reviewInbox = useOptionalReviewInbox();
   const editorModeRef = useRef<EditorMode>(editorMode);
   editorModeRef.current = editorMode;
@@ -241,10 +247,10 @@ export function LibraryWorkspace() {
   }, []);
 
   // FC-B07: Consume one-shot RAM-only Global Search focus intents for exact concepts/expressions
-  const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
+  const pendingFocusToken = pendingFocusIntent?.token ?? null;
   useEffect(() => {
-    if (!globalSearch || !snapshot || pendingFocusToken === null) return;
-    const intent = globalSearch.consumeFocusIntent(
+    if (!consumeFocusIntent || !snapshot || pendingFocusToken === null) return;
+    const intent = consumeFocusIntent(
       (
         candidate,
       ): candidate is Extract<
@@ -303,12 +309,12 @@ export function LibraryWorkspace() {
       setFocusedExpressionId(targetExpr.id);
       setViewMode('expressions');
     }
-  }, [globalSearch, pendingFocusToken, snapshot]);
+  }, [consumeFocusIntent, pendingFocusToken, snapshot]);
 
   // FC-B07: Register unsaved-state navigation guard for open editor or pending change proposal
   useEffect(() => {
-    if (!globalSearch) return;
-    return globalSearch.registerUnsavedGuard({
+    if (!registerUnsavedGuard) return;
+    return registerUnsavedGuard({
       id: 'library-workspace',
       route: '/library',
       hasUnsavedChanges: () =>
@@ -318,7 +324,7 @@ export function LibraryWorkspace() {
           ? 'Lexicon has a pending change proposal awaiting approval.'
           : 'Lexicon has an open concept/expression editor with unsaved changes.',
     });
-  }, [globalSearch]);
+  }, [registerUnsavedGuard]);
 
   const filteredExpressions = useMemo(() => {
     if (!snapshot) return [];

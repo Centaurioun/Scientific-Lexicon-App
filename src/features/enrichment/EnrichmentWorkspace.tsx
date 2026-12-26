@@ -33,7 +33,7 @@ import {
 } from '@/domain/source-registry';
 import { shouldApplySnapshotLoad } from '@/features/extraction/concurrency-controller';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
-import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useOptionalGlobalSearchActions } from '@/features/global-search/GlobalSearchProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import {
   createInitialEnrichmentViewState,
@@ -226,11 +226,12 @@ export function EnrichmentWorkspace() {
     };
   }, [loadSnapshot, reloadFreshSnapshot]);
 
-  const globalSearch = useOptionalGlobalSearch();
+  const globalSearchActions = useOptionalGlobalSearchActions();
+  const registerUnsavedGuard = globalSearchActions?.registerUnsavedGuard;
 
   useEffect(() => {
-    if (!globalSearch) return;
-    return globalSearch.registerUnsavedGuard({
+    if (!registerUnsavedGuard) return;
+    return registerUnsavedGuard({
       id: 'enrichment-workspace',
       route: '/enrichment',
       hasUnsavedChanges: () => {
@@ -245,7 +246,7 @@ export function EnrichmentWorkspace() {
       summary: () =>
         'Enrichment Studio has uncommitted session evidence, review packets, or an unapproved enrichment proposal in memory.',
     });
-  }, [globalSearch]);
+  }, [registerUnsavedGuard]);
 
   useEffect(() => {
     const rev = snapshot?.libraryRevision ?? null;
