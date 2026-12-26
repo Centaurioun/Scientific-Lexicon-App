@@ -58,6 +58,8 @@ export function SharedReviewApplicationBar({
             type="button"
             className="btn btn-sm"
             data-testid="shared-review-toggle-diff-btn"
+            aria-expanded={showDiffPreview}
+            aria-controls={showDiffPreview ? 'shared-review-diff-preview' : undefined}
             onClick={onToggleDiffPreview}
           >
             {showDiffPreview
@@ -91,6 +93,7 @@ export function SharedReviewApplicationBar({
 
       {showDiffPreview && (
         <div
+          id="shared-review-diff-preview"
           data-testid="shared-review-diff-preview"
           style={{
             marginTop: '0.45rem',

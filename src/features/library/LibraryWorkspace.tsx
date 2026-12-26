@@ -868,6 +868,7 @@ export function LibraryWorkspace() {
               type="button"
               className={viewMode === 'ai-review' ? 'btn btn-primary' : 'btn'}
               data-testid="lexicon-open-ai-review-btn"
+              aria-pressed={viewMode === 'ai-review'}
               disabled={storageUnavailable || applying}
               onClick={() =>
                 handleOpenAiReview(

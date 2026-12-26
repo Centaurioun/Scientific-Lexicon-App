@@ -243,7 +243,13 @@ export function DiscoverAiReviewPacketControls({
           {t('aiReview.copy')}
         </button>
 
-        <button type="button" className="btn btn-sm" onClick={onTogglePacketInspector}>
+        <button
+          type="button"
+          className="btn btn-sm"
+          aria-expanded={showPacketInspector}
+          aria-controls={showPacketInspector ? 'discover-ai-review-packet-inspector' : undefined}
+          onClick={onTogglePacketInspector}
+        >
           {showPacketInspector ? t('aiReview.hidePacket') : t('aiReview.inspectPacket')}
         </button>
       </div>

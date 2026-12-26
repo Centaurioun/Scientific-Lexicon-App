@@ -508,7 +508,7 @@ export function SharedReviewTargetTable({
                                       prop.humanDecision === 'accept' ? 'btn-primary' : ''
                                     }`}
                                     data-testid={`shared-review-field-accept-${prop.proposalId}`}
-                                    style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
+                                    aria-pressed={prop.humanDecision === 'accept'}
                                     onClick={() =>
                                       onFieldDecision(targetId, prop.proposalId, 'accept')
                                     }
@@ -521,7 +521,7 @@ export function SharedReviewTargetTable({
                                       prop.humanDecision === 'edit' ? 'btn-primary' : ''
                                     }`}
                                     data-testid={`shared-review-field-edit-${prop.proposalId}`}
-                                    style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
+                                    aria-pressed={prop.humanDecision === 'edit'}
                                     onClick={() =>
                                       onStartEditProposal(
                                         prop.proposalId,
@@ -537,7 +537,7 @@ export function SharedReviewTargetTable({
                                       prop.humanDecision === 'reject' ? 'btn-primary' : ''
                                     }`}
                                     data-testid={`shared-review-field-reject-${prop.proposalId}`}
-                                    style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
+                                    aria-pressed={prop.humanDecision === 'reject'}
                                     onClick={() =>
                                       onFieldDecision(targetId, prop.proposalId, 'reject')
                                     }
@@ -550,7 +550,7 @@ export function SharedReviewTargetTable({
                                       prop.humanDecision === 'defer' ? 'btn-primary' : ''
                                     }`}
                                     data-testid={`shared-review-field-defer-${prop.proposalId}`}
-                                    style={{ padding: '0.1rem 0.4rem', fontSize: '0.72rem' }}
+                                    aria-pressed={prop.humanDecision === 'defer'}
                                     onClick={() =>
                                       onFieldDecision(targetId, prop.proposalId, 'defer')
                                     }
@@ -582,7 +582,6 @@ export function SharedReviewTargetTable({
                                   type="button"
                                   className="btn btn-sm btn-primary"
                                   data-testid={`shared-review-field-edit-save-${prop.proposalId}`}
-                                  style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
                                   onClick={() =>
                                     onFieldDecision(
                                       targetId,
@@ -597,7 +596,6 @@ export function SharedReviewTargetTable({
                                 <button
                                   type="button"
                                   className="btn btn-sm"
-                                  style={{ padding: '0.1rem 0.45rem', fontSize: '0.72rem' }}
                                   onClick={onCancelEditProposal}
                                 >
                                   {locale === 'tr' ? 'İptal' : 'Cancel'}

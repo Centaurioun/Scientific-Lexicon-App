@@ -1343,6 +1343,8 @@ export function SavedLexiconAiReviewPanel({
             <button
               type="button"
               className="btn btn-sm btn-subtle"
+              aria-expanded={showManualExchange}
+              aria-controls={showManualExchange ? 'saved-review-manual-exchange' : undefined}
               onClick={() => setShowManualExchange((v) => !v)}
             >
               {locale === 'tr' ? 'Manuel Paket Dışa/İçe Aktar' : 'Manual Packet Exchange'}
@@ -1389,6 +1391,12 @@ export function SavedLexiconAiReviewPanel({
                   type="button"
                   className="btn btn-sm"
                   data-testid="saved-review-toggle-packet-inspector-btn"
+                  aria-expanded={Boolean(showPacketInspector && activePlan && inspectedPacketItem)}
+                  aria-controls={
+                    showPacketInspector && activePlan && inspectedPacketItem
+                      ? 'saved-review-packet-inspector'
+                      : undefined
+                  }
                   disabled={!activePlan || activePlan.packets.length === 0}
                   onClick={() => setShowPacketInspector((v) => !v)}
                 >
@@ -1512,6 +1520,7 @@ export function SavedLexiconAiReviewPanel({
 
             {showPacketInspector && activePlan && inspectedPacketItem && (
               <div
+                id="saved-review-packet-inspector"
                 className="collapsible-drawer stack-xs"
                 data-testid="saved-review-packet-inspector"
               >
@@ -1556,7 +1565,11 @@ export function SavedLexiconAiReviewPanel({
         )}
 
         {showManualExchange && (
-          <div className="stack-sm" style={{ borderTop: '1px solid var(--d-border)', paddingTop: '0.5rem' }}>
+          <div
+            id="saved-review-manual-exchange"
+            className="stack-sm"
+            style={{ borderTop: '1px solid var(--d-border)', paddingTop: '0.5rem' }}
+          >
             <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -1657,6 +1670,8 @@ export function SavedLexiconAiReviewPanel({
                 type="button"
                 className="btn btn-sm"
                 data-testid="saved-review-toggle-diff-btn"
+                aria-expanded={showDiffPreview}
+                aria-controls={showDiffPreview ? 'saved-review-diff-preview' : undefined}
                 onClick={() => setShowDiffPreview((v) => !v)}
               >
                 {showDiffPreview
@@ -1684,7 +1699,11 @@ export function SavedLexiconAiReviewPanel({
 
         {/* Before / After Canonical Preview */}
         {showDiffPreview && canonicalPlan.previewRows.length > 0 && (
-          <div className="collapsible-drawer stack-xs" data-testid="saved-review-diff-preview">
+          <div
+            id="saved-review-diff-preview"
+            className="collapsible-drawer stack-xs"
+            data-testid="saved-review-diff-preview"
+          >
             <strong className="small">
               {locale === 'tr'
                 ? 'Kanonik Önce/Sonra Önizlemesi (Henüz Kaydedilmedi)'

@@ -1577,6 +1577,12 @@ export function StagingPromotionAndAiPanel({
               type="button"
               className="btn btn-sm btn-subtle"
               data-testid="staging-ai-manual-toggle-btn"
+              aria-expanded={showManualExchange || providerId === 'manual-packet'}
+              aria-controls={
+                showManualExchange || providerId === 'manual-packet'
+                  ? 'staging-ai-manual-exchange'
+                  : undefined
+              }
               onClick={() => setShowManualExchange((v) => !v)}
             >
               {tr ? 'Manuel Paket Dışa/İçe Aktar' : 'Manual Packet Exchange'}
@@ -1641,6 +1647,12 @@ export function StagingPromotionAndAiPanel({
                   type="button"
                   className="btn btn-sm"
                   data-testid="staging-ai-toggle-payload-btn"
+                  aria-expanded={Boolean(showPacketInspector && activePlan && inspectedPacketItem)}
+                  aria-controls={
+                    showPacketInspector && activePlan && inspectedPacketItem
+                      ? 'staging-ai-packet-inspector'
+                      : undefined
+                  }
                   disabled={!activePlan || activePlan.packets.length === 0}
                   onClick={() => setShowPacketInspector((v) => !v)}
                 >
@@ -1798,7 +1810,11 @@ export function StagingPromotionAndAiPanel({
             )}
 
             {showPacketInspector && activePlan && inspectedPacketItem && (
-              <div className="stack-xs" data-testid="staging-ai-packet-inspector">
+              <div
+                id="staging-ai-packet-inspector"
+                className="stack-xs"
+                data-testid="staging-ai-packet-inspector"
+              >
                 <div
                   className="row-inline"
                   style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}
@@ -1849,6 +1865,7 @@ export function StagingPromotionAndAiPanel({
         {/* Manual Offline Packet Export / Response Import */}
         {(showManualExchange || providerId === 'manual-packet') && (
           <div
+            id="staging-ai-manual-exchange"
             className="collapsible-drawer stack-sm"
             data-testid="staging-ai-manual-exchange"
           >

@@ -115,6 +115,8 @@ export function StagingPromotionPreviewView({
             type="button"
             className="btn btn-sm"
             data-testid="staging-promotion-toggle-excluded-btn"
+            aria-expanded={showExcludedDetails}
+            aria-controls={showExcludedDetails ? 'staging-promotion-excluded-list' : undefined}
             onClick={onToggleExcludedDetails}
           >
             {showExcludedDetails
@@ -127,6 +129,7 @@ export function StagingPromotionPreviewView({
           </button>
           {showExcludedDetails && (
             <ul
+              id="staging-promotion-excluded-list"
               className="small stack-xs"
               data-testid="staging-promotion-excluded-list"
               style={{ margin: 0, paddingLeft: '1.2rem' }}

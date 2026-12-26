@@ -748,6 +748,8 @@ export function ContextualLlmAdvisoryPanel({
               type="button"
               className="btn btn-sm"
               data-testid="toggle-studio-local-context-btn"
+              aria-expanded={localLookupOpen}
+              aria-controls={localLookupOpen ? 'studio-local-context-drawer' : undefined}
               onClick={() => setLocalLookupOpen((v) => !v)}
             >
               {localLookupOpen ? t('studio.hideLocal') : t('studio.showLocal')}
@@ -756,7 +758,11 @@ export function ContextualLlmAdvisoryPanel({
         </div>
 
         {localLookupOpen && (
-          <div className="stack-sm" data-testid="studio-local-context-drawer">
+          <div
+            id="studio-local-context-drawer"
+            className="stack-sm"
+            data-testid="studio-local-context-drawer"
+          >
             <div
               className="row-inline"
               style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
@@ -877,6 +883,8 @@ export function ContextualLlmAdvisoryPanel({
             type="button"
             className="btn btn-sm"
             data-testid="toggle-studio-llm-advisory-btn"
+            aria-expanded={isOpen}
+            aria-controls={isOpen ? 'studio-llm-advisory-drawer' : undefined}
             onClick={() => setIsOpen((prev) => !prev)}
           >
             {isOpen ? t('studio.hideAdvisory') : t('studio.openAdvisory')}
@@ -885,7 +893,11 @@ export function ContextualLlmAdvisoryPanel({
       </div>
 
       {isOpen && (
-        <div className="stack-sm" data-testid="studio-llm-advisory-drawer">
+        <div
+          id="studio-llm-advisory-drawer"
+          className="stack-sm"
+          data-testid="studio-llm-advisory-drawer"
+        >
           <div
             className="row-inline"
             style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
@@ -897,13 +909,19 @@ export function ContextualLlmAdvisoryPanel({
               type="button"
               className="btn btn-sm"
               data-testid="studio-manage-ai-connections-btn"
+              aria-expanded={showConnectionSettings}
+              aria-controls={showConnectionSettings ? 'studio-ai-connection-settings' : undefined}
               onClick={() => setShowConnectionSettings((v) => !v)}
             >
               {showConnectionSettings ? t('studio.hideConnections') : t('studio.manageConnections')}
             </button>
           </div>
 
-          {showConnectionSettings && <AiConnectionSettingsPanel compact />}
+          {showConnectionSettings && (
+            <div id="studio-ai-connection-settings">
+              <AiConnectionSettingsPanel compact />
+            </div>
+          )}
 
           {statusChecked && (!badge.readyForDirectInvocation || openAiMissingCredential) && (
             <div

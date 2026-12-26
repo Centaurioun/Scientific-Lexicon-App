@@ -2322,6 +2322,8 @@ export function AiReviewPanel({
           <button
             type="button"
             className="btn btn-sm"
+            aria-expanded={showConnectionSettings}
+            aria-controls={showConnectionSettings ? 'ai-review-connection-settings' : undefined}
             onClick={() => setShowConnectionSettings((v) => !v)}
           >
             {showConnectionSettings ? t('aiReview.hideConnections') : t('aiReview.manageConnections')}
@@ -2359,7 +2361,11 @@ export function AiReviewPanel({
       />
 
       {/* Consolidated Frame 17 AI Connection Settings drawer */}
-      {showConnectionSettings && <AiConnectionSettingsPanel />}
+      {showConnectionSettings && (
+        <div id="ai-review-connection-settings">
+          <AiConnectionSettingsPanel />
+        </div>
+      )}
 
       {/* Frame 05 Left / Right cards: Local rule review & External model / transmission preview */}
       <div
@@ -2449,16 +2455,18 @@ export function AiReviewPanel({
       </div>
 
       {showPacketInspector && (
-        <DiscoverAiReviewPacketInspector
-          activePacket={activePacket}
-          packetPlan={packetPlan}
-          safeInspectedIdx={safeInspectedIdx}
-          importJsonText={importJsonText}
-          t={t}
-          onSelectPacket={setInspectedPacketIdx}
-          onImportTextChange={setImportJsonText}
-          onImportResponse={() => void handleImportResponseJson()}
-        />
+        <div id="discover-ai-review-packet-inspector">
+          <DiscoverAiReviewPacketInspector
+            activePacket={activePacket}
+            packetPlan={packetPlan}
+            safeInspectedIdx={safeInspectedIdx}
+            importJsonText={importJsonText}
+            t={t}
+            onSelectPacket={setInspectedPacketIdx}
+            onImportTextChange={setImportJsonText}
+            onImportResponse={() => void handleImportResponseJson()}
+          />
+        </div>
       )}
 
       {errorMessage && (
