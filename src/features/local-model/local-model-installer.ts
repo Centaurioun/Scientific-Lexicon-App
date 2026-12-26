@@ -39,6 +39,7 @@ import {
 } from './local-model-types';
 
 export const DEFAULT_ASSET_FETCH_TIMEOUT_MS = 120_000 as const;
+export const DOWNLOAD_PROGRESS_THROTTLE_MS = 100 as const;
 
 export type LocalModelFetchFn = (
   input: string,
@@ -1216,6 +1217,8 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
         const reader = response.body.getReader();
         const buffer = new Uint8Array(entry.sizeBytes);
         let offset = 0;
+        let lastProgressEmitAt: number | null = null;
+        let lastEmittedBytes = -1;
 
         try {
           while (true) {
@@ -1233,7 +1236,16 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
 
             buffer.set(value, offset);
             offset += value.byteLength;
-            onBytesProgress(offset);
+            const now = Date.now();
+            if (
+              offset === entry.sizeBytes ||
+              lastProgressEmitAt === null ||
+              now - lastProgressEmitAt >= DOWNLOAD_PROGRESS_THROTTLE_MS
+            ) {
+              lastProgressEmitAt = now;
+              lastEmittedBytes = offset;
+              onBytesProgress(offset);
+            }
           }
         } finally {
           reader.releaseLock();
@@ -1244,6 +1256,10 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
             'SIZE_MISMATCH',
             `Incomplete stream for "${entry.path}": expected ${entry.sizeBytes} bytes, received ${offset} bytes.`,
           );
+        }
+
+        if (lastEmittedBytes !== offset) {
+          onBytesProgress(offset);
         }
 
         return buffer;

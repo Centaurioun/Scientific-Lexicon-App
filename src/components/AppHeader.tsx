@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
-import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useOptionalGlobalSearchSelector } from '@/features/global-search/GlobalSearchProvider';
 import { isAllowedWorkspaceRoute } from '@/features/global-search/global-search-types';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
@@ -30,7 +30,11 @@ export function AppHeader({
   revision?: number | null;
 }) {
   const pathname = usePathname();
-  const globalSearch = useOptionalGlobalSearch();
+  const globalSearch = useOptionalGlobalSearchSelector((s) => ({
+    isOpen: s.isOpen,
+    openSearch: s.openSearch,
+    navigateFromShell: s.navigateFromShell,
+  }));
   const { state: modelState, runtimeState } = useLocalModel();
   const { locale, setLocale, t } = useUiLocale();
   const [menuOpen, setMenuOpen] = useState(false);

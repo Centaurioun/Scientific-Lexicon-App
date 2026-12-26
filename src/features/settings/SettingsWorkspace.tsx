@@ -8,7 +8,7 @@ import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPane
 import { LocalModelInstallCard } from '@/components/LocalModelInstallCard';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
-import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useGlobalSearchSelector } from '@/features/global-search/GlobalSearchProvider';
 import type { GlobalNavigationIntent } from '@/features/global-search/global-search-types';
 import { SemanticIndexSettingsPanel } from './SemanticIndexSettingsPanel';
 import { getInventoryPresentation } from './settings-index-presentation';
@@ -20,13 +20,16 @@ const SECTIONS = ['general','local-model-settings','semantic-index','ai-connecti
 
 export function SettingsWorkspace() {
   const {t,locale}=useUiLocale();
-  const globalSearch = useGlobalSearch();
+  const { token, consumeFocusIntent, readinessReason } = useGlobalSearchSelector((s) => ({
+    token: s.pendingFocusIntent?.token ?? null,
+    consumeFocusIntent: s.consumeFocusIntent,
+    readinessReason: s.semanticStatus.readiness.reason,
+  }));
   const { state, runtimeState } = useLocalModel();
   const semanticIdx = useOptionalSemanticIndex();
   const [section, setSection] = useState<SettingsSection>('general');
   const heading = useRef<HTMLHeadingElement>(null);
   const [focusRequest, setFocusRequest] = useState<number | null>(null);
-  const token = globalSearch.pendingFocusIntent?.token ?? null;
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -41,14 +44,14 @@ export function SettingsWorkspace() {
   }, []);
   useEffect(() => {
     if (token === null) return;
-    const intent = globalSearch.consumeFocusIntent(
+    const intent = consumeFocusIntent(
       (candidate): candidate is SettingsIntent =>
         candidate.kind === 'settings-panel' && candidate.route === '/settings',
     );
     if (!intent) return;
     setSection(intent.panel);
     setFocusRequest(token);
-  }, [globalSearch.consumeFocusIntent, token]);
+  }, [consumeFocusIntent, token]);
   useEffect(() => {
     if (focusRequest !== null) heading.current?.focus();
   }, [focusRequest]);
@@ -90,7 +93,7 @@ export function SettingsWorkspace() {
                   <dt>{t('settings.runtime')}</dt><dd>{t(`runtime.${runtimeState.status}`)}</dd>
                   <dt>{t('settings.backend')}</dt><dd>{runtimeState.backend === 'none' ? t('settings.none') : runtimeState.backend.toUpperCase()}</dd>
                   <dt>{t('settings.coverage')}</dt><dd>{semanticIdx ? getInventoryPresentation(semanticIdx.state,locale).label : t('qa.unavailable')}</dd>
-                  <dt>{t('settings.searchReadiness')}</dt><dd>{readinessMessage(locale,globalSearch.semanticStatus.readiness.reason)}</dd>
+                  <dt>{t('settings.searchReadiness')}</dt><dd>{readinessMessage(locale,readinessReason)}</dd>
                   <dt>{t('settings.source')}</dt><dd>{t(`model.source.${state.installSourceKind}`)}</dd>
                 </dl>
                 <LocalModelInstallCard includeSemanticIndex={false} />

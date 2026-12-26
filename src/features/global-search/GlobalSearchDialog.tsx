@@ -5,7 +5,7 @@ import { MAX_GLOBAL_SEARCH_QUERY_LENGTH } from './global-search-engine';
 import type {
   GlobalSearchResultItem,
 } from './global-search-types';
-import { useOptionalGlobalSearch } from './GlobalSearchProvider';
+import { useOptionalGlobalSearchSelector } from './GlobalSearchProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { SEARCH_COPY, readinessMessage } from './terminology-search-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
@@ -40,8 +40,35 @@ function formatExactBadge(item: GlobalSearchResultItem, copy: typeof SEARCH_COPY
   }
 }
 
-export function GlobalSearchDialog() {
-  const ctx = useOptionalGlobalSearch();
+export const GlobalSearchDialog = React.memo(function GlobalSearchDialog() {
+  const isOpen = useOptionalGlobalSearchSelector((s) => s.isOpen) ?? false;
+  if (!isOpen) {
+    return null;
+  }
+  return <GlobalSearchDialogContent />;
+});
+
+function GlobalSearchDialogContent() {
+  const ctx = useOptionalGlobalSearchSelector((s) => ({
+    isOpen: s.isOpen,
+    query: s.query,
+    category: s.category,
+    includeArchived: s.includeArchived,
+    loadingSources: s.loadingSources,
+    response: s.response,
+    semanticStatus: s.semanticStatus,
+    unavailableNotice: s.unavailableNotice,
+    pendingUnsavedConfirmation: s.pendingUnsavedConfirmation,
+    closeSearch: s.closeSearch,
+    setQuery: s.setQuery,
+    setIncludeArchived: s.setIncludeArchived,
+    setSemanticOptIn: s.setSemanticOptIn,
+    showMoreResults: s.showMoreResults,
+    selectIntent: s.selectIntent,
+    confirmPendingUnsavedNavigation: s.confirmPendingUnsavedNavigation,
+    cancelPendingUnsavedNavigation: s.cancelPendingUnsavedNavigation,
+    clearUnavailableNotice: s.clearUnavailableNotice,
+  }));
   const { locale } = useUiLocale();
   const copy = SEARCH_COPY[locale];
   const baseId = useId();

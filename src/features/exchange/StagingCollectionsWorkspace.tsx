@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
-import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
+import { useOptionalGlobalSearchSelector } from '@/features/global-search/GlobalSearchProvider';
 import {
   buildStagingCollectionExportEnvelope,
   computeUsageStats,
@@ -311,7 +311,7 @@ export function StagingCollectionsWorkspace({
     [collections],
   );
 
-  const globalSearch = useOptionalGlobalSearch();
+  const registerUnsavedGuard = useOptionalGlobalSearchSelector((s) => s.registerUnsavedGuard);
   const stagingDirtyRef = useRef({
     hasImportPreview: false,
     hasRamAiEvaluations: false,
@@ -325,8 +325,8 @@ export function StagingCollectionsWorkspace({
   };
 
   useEffect(() => {
-    if (!globalSearch) return;
-    return globalSearch.registerUnsavedGuard({
+    if (!registerUnsavedGuard) return;
+    return registerUnsavedGuard({
       id: 'staging-collections-workspace',
       route: '/exchange',
       hasUnsavedChanges: () =>
@@ -336,7 +336,7 @@ export function StagingCollectionsWorkspace({
       summary: () =>
         'Staging Collections has uncommitted import previews, RAM-only AI review proposals, or session-only collections in memory.',
     });
-  }, [globalSearch]);
+  }, [registerUnsavedGuard]);
 
   // Auto-invalidate bound import preview if target collection, generation, or revision changes
   useEffect(() => {
