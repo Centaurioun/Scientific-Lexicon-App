@@ -832,13 +832,18 @@ export function validateLibrarySnapshotIntegrity(snapshot: LibrarySnapshot): voi
 }
 
 export function sortSnapshotCollections(snapshot: LibrarySnapshot): LibrarySnapshot {
+  const sortedAssertions = [...snapshot.assertions]
+    .sort((a, b) => compareCodeUnits(a.id, b.id))
+    .map((assertion) => (Object.isFrozen(assertion) ? assertion : Object.freeze({ ...assertion })));
+  Object.freeze(sortedAssertions);
+
   return {
     schemaVersion: CANONICAL_SCHEMA_VERSION,
     libraryGeneration: snapshot.libraryGeneration,
     libraryRevision: snapshot.libraryRevision,
     concepts: [...snapshot.concepts].sort((a, b) => compareCodeUnits(a.id, b.id)),
     expressions: [...snapshot.expressions].sort((a, b) => compareCodeUnits(a.id, b.id)),
-    assertions: [...snapshot.assertions].sort((a, b) => compareCodeUnits(a.id, b.id)),
+    assertions: sortedAssertions,
     provenance: [...snapshot.provenance].sort((a, b) => compareCodeUnits(a.id, b.id)),
     evidence: [...snapshot.evidence].sort((a, b) => compareCodeUnits(a.id, b.id)),
     relations: [...snapshot.relations].sort((a, b) => compareCodeUnits(a.id, b.id)),
@@ -1018,10 +1023,63 @@ export function isExpressionActive(expression: Pick<Expression, 'lifecycleStatus
   return expression.lifecycleStatus === 'active';
 }
 
+const EXPRESSION_PROTECTION_INDEX_THRESHOLD = 32;
+
+const activeTextAssertionIndexCache = new WeakMap<
+  readonly VerificationAssertion[],
+  Map<string, Set<string>>
+>();
+
+function getActiveTextAssertionIndex(
+  assertions: readonly VerificationAssertion[],
+): Map<string, Set<string>> | null {
+  const cached = activeTextAssertionIndexCache.get(assertions);
+  if (cached) {
+    return cached;
+  }
+
+  const index = new Map<string, Set<string>>();
+  for (let i = 0; i < assertions.length; i += 1) {
+    const assertion = assertions[i];
+    if (!Object.isFrozen(assertion)) {
+      return null;
+    }
+    if (assertion.status === 'active' && assertion.field === 'text') {
+      let values = index.get(assertion.expressionId);
+      if (!values) {
+        values = new Set<string>();
+        index.set(assertion.expressionId, values);
+      }
+      values.add(assertion.value);
+    }
+  }
+
+  activeTextAssertionIndexCache.set(assertions, index);
+  return index;
+}
+
+/**
+ * Returns true when `assertions` contains an active `'text'` verification
+ * assertion matching `expression.id` and `expression.text`.
+ *
+ * For deeply frozen arrays at or above {@link EXPRESSION_PROTECTION_INDEX_THRESHOLD}
+ * (such as canonical snapshots produced by {@link parseLibrarySnapshot} and
+ * {@link sortSnapshotCollections}), an active-text index is memoized per
+ * `assertions` array reference in a module `WeakMap`. Unfrozen arrays or arrays
+ * containing unfrozen assertion records bypass the cache and scan linearly so
+ * in-place array or record mutations never return stale results.
+ */
 export function isExpressionProtected(
   expression: Pick<Expression, 'id' | 'text'>,
   assertions: readonly VerificationAssertion[],
 ): boolean {
+  if (assertions.length >= EXPRESSION_PROTECTION_INDEX_THRESHOLD && Object.isFrozen(assertions)) {
+    const index = getActiveTextAssertionIndex(assertions);
+    if (index) {
+      return index.get(expression.id)?.has(expression.text) ?? false;
+    }
+  }
+
   return assertions.some(
     (assertion) =>
       assertion.status === 'active' &&
