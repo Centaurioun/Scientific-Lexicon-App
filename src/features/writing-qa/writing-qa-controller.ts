@@ -75,6 +75,7 @@ export class WritingQaSessionController {
   private runToken = 0;
   private policyEpoch = 0;
   private sessionEpoch = 0;
+  private nextPairSeq = 0;
   private disposed = false;
 
   constructor() {
@@ -202,11 +203,33 @@ export class WritingQaSessionController {
     this.invalidateResult({ pairedSegments: [...pairedSegments] });
   }
 
+  private allocatePairedSegmentId(): string {
+    const activeIds = new Set<string>();
+    let maxSeq = this.nextPairSeq;
+    for (const seg of this.state.pairedSegments) {
+      activeIds.add(seg.id);
+      const match = /^pair-(\d+)$/.exec(seg.id);
+      if (match) {
+        const parsed = Number.parseInt(match[1], 10);
+        if (Number.isSafeInteger(parsed) && parsed > maxSeq) {
+          maxSeq = parsed;
+        }
+      }
+    }
+    let seq = maxSeq + 1;
+    let candidate = `pair-${String(seq).padStart(2, '0')}`;
+    while (activeIds.has(candidate)) {
+      seq += 1;
+      candidate = `pair-${String(seq).padStart(2, '0')}`;
+    }
+    this.nextPairSeq = seq;
+    return candidate;
+  }
+
   addPairedSegment(): void {
     if (this.state.pairedSegments.length >= WRITING_QA_LIMITS.maxPairedSegments) return;
-    const idx = this.state.pairedSegments.length + 1;
     const next: QaPairedSegment = {
-      id: `pair-${String(idx).padStart(2, '0')}`,
+      id: this.allocatePairedSegmentId(),
       section: this.state.declaredSection,
       sourceText: '',
       targetText: '',
@@ -418,6 +441,7 @@ export class WritingQaSessionController {
   clearSession(browserSnapshot: LibrarySnapshot | null): void {
     this.sessionEpoch += 1;
     this.policyEpoch += 1;
+    this.nextPairSeq = 0;
     this.invalidateResult({
       singleText: '',
       pairedSegments: [],
