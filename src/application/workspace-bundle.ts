@@ -35,6 +35,10 @@ export interface WorkspaceBundleEnvelopeV1 {
       'temporary-document-session',
       'ai-review-drafts',
     ];
+    readonly excludedOptionalPersistentStores?: readonly [
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
+    ];
   };
   readonly restorePolicy: {
     readonly combinedCrossStoreDestructiveRestoreEnabled: false;
@@ -135,6 +139,10 @@ export async function createWorkspaceBundleEnvelope(params: {
       excludedSessionOnlyData: [
         'temporary-document-session',
         'ai-review-drafts',
+      ] as const,
+      excludedOptionalPersistentStores: [
+        'termforge-staging-v1',
+        'termforge-review-inbox-v1',
       ] as const,
     },
     restorePolicy: {
@@ -283,8 +291,9 @@ export async function captureConsistentWorkspaceBundle(
 
 /**
  * H01: Bounded, strict workspace bundle parser & validator.
- * Independently verifies envelope digest, Lexicon canonical backup digest/schema,
- * optional Phrasebank portable digest/schema, coverage metadata, and fail-closed
+ * Independently verifies the outer SHA-256 integrity digest (not an authenticated
+ * cryptographic signature), Lexicon canonical backup digest/schema, optional
+ * Phrasebank portable digest/schema, coverage metadata, and fail-closed
  * cross-store restore policy.
  */
 export async function parseAndValidateWorkspaceBundle(
@@ -385,6 +394,24 @@ export async function parseAndValidateWorkspaceBundle(
     throw new Error('Workspace bundle coverage manifest is malformed or incomplete.');
   }
 
+  const hasExcludedOptionalPersistentStores = Object.prototype.hasOwnProperty.call(
+    coverage,
+    'excludedOptionalPersistentStores',
+  );
+  if (hasExcludedOptionalPersistentStores) {
+    const excludedPersistent = coverage.excludedOptionalPersistentStores;
+    if (
+      !Array.isArray(excludedPersistent) ||
+      excludedPersistent.length !== 2 ||
+      excludedPersistent[0] !== 'termforge-staging-v1' ||
+      excludedPersistent[1] !== 'termforge-review-inbox-v1'
+    ) {
+      throw new Error(
+        'Workspace bundle coverage.excludedOptionalPersistentStores is malformed or tampered.',
+      );
+    }
+  }
+
   // 1. Verify outer bundle digest over canonical unsigned payload
   const { bundleDigest, ...unsignedPayload } = obj;
   const expectedBundleDigest = await digest(unsignedPayload);
@@ -437,6 +464,14 @@ export async function parseAndValidateWorkspaceBundle(
       phrasebankIncluded: validatedPhrasebank !== null,
       phrasebankDigest: validatedPhrasebank ? validatedPhrasebank.digest : null,
       excludedSessionOnlyData: ['temporary-document-session', 'ai-review-drafts'],
+      ...(hasExcludedOptionalPersistentStores
+        ? {
+            excludedOptionalPersistentStores: [
+              'termforge-staging-v1',
+              'termforge-review-inbox-v1',
+            ] as const,
+          }
+        : {}),
     },
     restorePolicy: {
       combinedCrossStoreDestructiveRestoreEnabled: false,
