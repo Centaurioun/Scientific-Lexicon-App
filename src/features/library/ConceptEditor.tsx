@@ -408,7 +408,7 @@ export function ConceptEditor({
       <h2 id="editor-form-heading">{title}</h2>
 
       {isProtected && (
-        <div className="banner banner-warning">
+        <div className="banner banner-warning" role="status">
           <strong>{t('editor.protected')}</strong> {t('editor.text')} (
           <span className="mono">{mode.expression.text}</span>) {t('editor.andLanguage')} (
           <span className="mono">{formatLanguageUse(mode.expression.language)}</span>) — {t('editor.protectedBody')}
@@ -422,6 +422,11 @@ export function ConceptEditor({
               ? 'banner-error'
               : 'banner-warning'
           } stack-sm`}
+          role={
+            duplicatePreflight.status === 'same-concept-exact-duplicate'
+              ? 'alert'
+              : 'status'
+          }
           data-testid="editor-duplicate-preflight-panel"
         >
           <div>

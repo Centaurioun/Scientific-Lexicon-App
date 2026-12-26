@@ -9,7 +9,7 @@ test('processing preferences bound the unified run and rejected analyses expose 
 
   await page.getByLabel('Maximum candidate occurrences').fill('100');
   await page.getByRole('button', { name: 'Save processing limits' }).click();
-  await expect(page.getByRole('status')).toContainText(/processing limits saved/i);
+  await expect(page.getByRole('status').filter({ hasText: /processing limits saved/i })).toBeVisible();
   const saved = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? 'null'), PROCESSING_LIMITS_STORAGE_KEY);
   expect(saved.maxCandidateOccurrences).toBe(100);
 
@@ -58,7 +58,7 @@ test('the provisional 10,000 hard ceiling is configurable and renders without tr
     await page.getByTestId('toggle-advanced-settings-btn').click();
   await page.getByLabel('Maximum candidate occurrences').fill('10000');
   await page.getByRole('button', { name: 'Save processing limits' }).click();
-  await expect(page.getByRole('status')).toContainText(/processing limits saved/i);
+  await expect(page.getByRole('status').filter({ hasText: /processing limits saved/i })).toBeVisible();
   await page.getByLabel('Scientific source text').fill('CD4+. '.repeat(10_000));
   const startedAt = Date.now();
   await page.getByRole('button', { name: 'Analyze locally' }).click();
@@ -82,7 +82,7 @@ test('cancellation during bounded analysis leaves no actionable partial run', as
   await page.getByLabel('Scientific source text').fill('CD4+. '.repeat(30_000));
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await page.getByRole('button', { name: 'Cancel analysis' }).click();
-  await expect(page.getByRole('status')).toContainText(/cancelled/i);
+  await expect(page.getByRole('status').filter({ hasText: /cancelled/i })).toBeVisible();
   await expect(page.getByTestId('occurrence-total')).toHaveCount(0);
   await expect(page.getByTestId('candidate-row')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create concept' })).toHaveCount(0);

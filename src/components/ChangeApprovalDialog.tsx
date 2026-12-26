@@ -142,7 +142,7 @@ export function ChangeApprovalDialog({
         </div>
 
         {batchProgress && batchProgress.totalBatches > 1 && (
-          <div className="banner banner-info" data-testid="approval-batch-progress">
+          <div className="banner banner-info" role="status" data-testid="approval-batch-progress">
             <strong>
               {locale==='tr'?`Çok gruplu onay (${batchProgress.totalBatches} gruptan ${batchProgress.currentBatch}.):`:`Multi-batch approval (${batchProgress.currentBatch} of ${batchProgress.totalBatches}):`}
             </strong>{' '}
@@ -196,7 +196,7 @@ export function ChangeApprovalDialog({
               <strong>{proposal.payload.ops.length}</strong>
             </div>
           </div>
-          <div className="banner banner-info" style={{ marginTop: '0.5rem', marginBottom: 0 }}>
+          <div className="banner banner-info" role="status" style={{ marginTop: '0.5rem', marginBottom: 0 }}>
             <strong>{t('approval.digest')}</strong>{' '}
             <span className="mono" style={{ wordBreak: 'break-all' }}>
               {proposal.digest}

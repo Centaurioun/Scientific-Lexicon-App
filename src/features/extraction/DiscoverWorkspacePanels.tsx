@@ -99,7 +99,7 @@ export function DiscoverDocumentSetup({
             description={t('discover.b03.markdownExcludesCodeFencesInlineCode')}/>
         </div>
       </div>
-      {sourceLanguage!=='en'&&<div className="banner banner-warning small" data-testid="discover-turkish-language-notice">
+      {sourceLanguage!=='en'&&<div className="banner banner-warning small" role="status" data-testid="discover-turkish-language-notice">
         {t('discover.b03.turkishAndMixedCandidatesUseLanguage')}
       </div>}
       <div className="row-inline">

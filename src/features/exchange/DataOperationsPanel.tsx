@@ -455,7 +455,7 @@ export function DataOperationsPanel({
       </div>
 
       {/* Prominent G4 Synthetic-Only Gate & Bounded Safety Limits Banner (OP07a / F09) */}
-      <div className="banner banner-warning" data-testid="wp03-synthetic-only-banner">
+      <div className="banner banner-warning" role="status" data-testid="wp03-synthetic-only-banner">
         <strong>{t('import.boundary')}</strong>{' '}
         {t('import.boundaryBody')}
         <details><summary>{t('shell.details')}</summary>
@@ -786,7 +786,7 @@ export function DataOperationsPanel({
             </div>
 
             {reviewEvaluation.blockingReasons.length > 0 && (
-              <div className="banner banner-warning" data-testid="staging-blocking-reasons">
+              <div className="banner banner-warning" role="alert" data-testid="staging-blocking-reasons">
                 <strong>{t('intake.audit.review')}</strong>
                 <ul style={{ margin: '0.35rem 0 0 1.2rem', padding: 0 }}>
                   {reviewEvaluation.blockingReasons.map((reason) => (

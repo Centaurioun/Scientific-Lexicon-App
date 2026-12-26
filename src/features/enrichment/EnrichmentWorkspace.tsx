@@ -935,7 +935,7 @@ export function EnrichmentWorkspace() {
                 />
               </div>
               {viewState.rejectedResponseErrors.length > 0 && (
-                <div className="banner banner-error small" data-testid="f5-rejected-summary">
+                <div className="banner banner-error small" role="alert" data-testid="f5-rejected-summary">
                   <strong>{t('notice.review.rejectedCount').replace('{count}', String(viewState.rejectedResponseErrors.length))}</strong>{' '}
                   {presentRejectedResponse(locale, viewState.rejectedResponseErrors[viewState.rejectedResponseErrors.length - 1])}
                 </div>
@@ -993,7 +993,7 @@ export function EnrichmentWorkspace() {
 
           {viewState.plannedEnrichment && (
             <div className="stack-md" data-testid="f7-planned-proposal-panel">
-              <div className="banner banner-warning small">
+              <div className="banner banner-warning small" role="status">
                 {viewState.plannedEnrichment.provenanceLimitationDisclosure}
               </div>
 
@@ -1031,6 +1031,7 @@ export function EnrichmentWorkspace() {
               {!viewState.backupProof && (
                 <div
                   className="banner banner-warning small"
+                  role="status"
                   data-testid="enrichment-backup-required-banner"
                 >
                   <strong>{t('review.backupRequired')}</strong> {t('review.backupBody')}{' '}
@@ -1041,6 +1042,7 @@ export function EnrichmentWorkspace() {
               {viewState.preCommitBackupNotice && (
                 <div
                   className="banner banner-info small"
+                  role="status"
                   data-testid="enrichment-backup-notice"
                 >
                   {presentScientificWorkflowNotice(locale, viewState.preCommitBackupNotice)}

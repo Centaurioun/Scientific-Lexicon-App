@@ -84,7 +84,7 @@ export function SettingsWorkspace() {
 
             {section === 'local-model-settings' ? (
               <>
-                <div className="banner banner-info small">{t('settings.modelPurpose')}</div>
+                <div className="banner banner-info small" role="status">{t('settings.modelPurpose')}</div>
                 <dl className="settings-status-list" data-testid="settings-model-summary">
                   <dt>{t('settings.installation')}</dt><dd>{t(`install.${state.status}`)}</dd>
                   <dt>{t('settings.runtime')}</dt><dd>{t(`runtime.${runtimeState.status}`)}</dd>

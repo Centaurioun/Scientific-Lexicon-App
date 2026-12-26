@@ -104,7 +104,7 @@ export function PhrasebankEditorialTabPanel({
           <span className="tag tag-amber">{t('pb.secondary.advisoryOnly')}</span>
         </div>
 
-        <div className="banner banner-info" style={{ marginBottom: 0 }}>
+        <div className="banner banner-info" role="status" style={{ marginBottom: 0 }}>
           {t('pb.secondary.profilesBody')}
         </div>
 
@@ -474,7 +474,7 @@ export function PhrasebankNgramDemoTabPanel({
         </div>
       </div>
 
-      <div className="banner banner-info" style={{ marginBottom: 0 }}>
+      <div className="banner banner-info" role="status" style={{ marginBottom: 0 }}>
         {t('pb.secondary.ngramBody')}
       </div>
 
@@ -778,7 +778,7 @@ export function PhrasebankPortableExportTabPanel({
 
         {state.lastExportResult && (
           <div className="stack-sm" data-testid="export-loss-report">
-            <div className="banner banner-warning" style={{ marginBottom: 0 }}>
+            <div className="banner banner-warning" role="status" style={{ marginBottom: 0 }}>
               <strong>{t('pb.secondary.lossReport')}</strong>{' '}
               {state.lastExportResult.lossReport.disclosure}
             </div>

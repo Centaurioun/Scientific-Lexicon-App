@@ -76,7 +76,7 @@ export function EnrichmentEvidenceExchangeView({
           </select>
         </div>
 
-        <div className="banner banner-info small" data-testid="f3-source-policy-card">
+        <div className="banner banner-info small" role="status" data-testid="f3-source-policy-card">
           <div>
             <strong>{t('review.sourceRelease')}</strong> {selectedRegistryEntry.sourceRelease} ·{' '}
             <strong>{t('review.rightsVerified')}</strong>{' '}
@@ -184,7 +184,7 @@ export function EnrichmentEvidenceExchangeView({
 
         {packet && (
           <div className="stack-sm" data-testid="f4-packet-preview">
-            <div className="banner banner-info small">
+            <div className="banner banner-info small" role="status">
               <div>
                 <strong>{t('closure.review.taskId')}</strong>{' '}
                 <span className="mono">{packet.taskId}</span> ·{' '}
