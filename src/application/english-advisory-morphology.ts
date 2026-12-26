@@ -1,6 +1,6 @@
 import { isSpanEligibleInDocument, type ParsedDocument } from '@/domain/document-input';
 import { checkScientificBoundary } from '@/domain/extraction';
-import { OccurrenceLimitTracker } from '@/domain/processing-limits';
+import type { OccurrenceSpanTracker } from '@/domain/processing-limits';
 import {
   compareCodeUnits,
   activeCanonicalExpressions,
@@ -54,7 +54,7 @@ export interface AnalyzeEnglishAdvisoryInput {
   readonly parsedDocument?: ParsedDocument;
   readonly selectedExpressions?: readonly Expression[];
   readonly exactSpanKeys?: ReadonlySet<string>;
-  readonly occurrenceTracker?: OccurrenceLimitTracker;
+  readonly occurrenceTracker?: OccurrenceSpanTracker;
   readonly maxScanOpsBudget?: number;
   readonly signal?: AbortSignal;
 }

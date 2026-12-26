@@ -22,6 +22,9 @@ import {
   type CurationCartState,
 } from '@/application/curation-cart';
 import {
+  ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION,
+} from '@/application/english-advisory-morphology';
+import {
   selectCandidates,
 } from '@/application/extraction';
 import {
@@ -209,7 +212,12 @@ export function ExtractionWorkspace() {
   const [inputFormat, setInputFormat] = useState<Exclude<DocumentFormat, 'docx'>>('txt');
   const [rankMode, setRankMode] = useState<RankMode>('source-order');
   const [groupedView, setGroupedView] = useState(true);
-  const [enableEnglishAdvisoryMorphology, setEnableEnglishAdvisoryMorphology] = useState(false);
+  const [enableEnglishAdvisoryMorphology, setEnableEnglishAdvisoryMorphology] = useState<boolean>(
+    () =>
+      getSessionExtractionRun()?.algorithmVersion.includes(
+        `+${ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION}`,
+      ) ?? false,
+  );
   const [enableAcademicMarkupExclusion, setEnableAcademicMarkupExclusion] = useState(false);
   const [dictionaryPack, setDictionaryPack] = useState<DictionaryPack | null>(() =>
     getSessionDictionaryPack(),
@@ -1845,6 +1853,7 @@ export function ExtractionWorkspace() {
             limits: processingLimits,
             wholeRunOccurrenceLimit: blockCoverage?.wholeRunOccurrenceLimit,
             sessionResolvedMap,
+            enableEnglishAdvisoryMorphology,
           });
           if (
             !mountedRef.current ||
