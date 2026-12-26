@@ -232,13 +232,14 @@ export function WritingQaFindingsPanel({
       ) : (
         <div className="table-wrap">
           <table className="data-table">
+            <caption className="sr-only">{t('table.caption.qaFindings')}</caption>
             <thead>
               <tr>
-                <th>{t('qa.findings.severityKind')}</th>
-                <th>{t('qa.findings.location')}</th>
-                <th>{t('qa.findings.observed')}</th>
-                <th>{t('qa.findings.suggestionHeader')}</th>
-                <th>{t('qa.findings.rationale')}</th>
+                <th scope="col">{t('qa.findings.severityKind')}</th>
+                <th scope="col">{t('qa.findings.location')}</th>
+                <th scope="col">{t('qa.findings.observed')}</th>
+                <th scope="col">{t('qa.findings.suggestionHeader')}</th>
+                <th scope="col">{t('qa.findings.rationale')}</th>
               </tr>
             </thead>
             <tbody>

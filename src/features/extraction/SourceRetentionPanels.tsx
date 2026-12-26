@@ -109,13 +109,14 @@ export function PersistedRetainedSourcesPanel({
       ) : (
         <div className="table-wrap">
           <table className="data-table">
+            <caption className="sr-only">{t('table.caption.retainedSources')}</caption>
             <thead>
               <tr>
-                <th>{t('discover.b03.title')}</th>
-                <th>{t('discover.b03.length')}</th>
-                <th>{t('discover.b03.retainedRuns')}</th>
-                <th>{t('discover.b03.created')}</th>
-                <th>{t('discover.b03.action')}</th>
+                <th scope="col">{t('discover.b03.title')}</th>
+                <th scope="col">{t('discover.b03.length')}</th>
+                <th scope="col">{t('discover.b03.retainedRuns')}</th>
+                <th scope="col">{t('discover.b03.created')}</th>
+                <th scope="col">{t('discover.b03.action')}</th>
               </tr>
             </thead>
             <tbody>

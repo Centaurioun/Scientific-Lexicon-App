@@ -23,13 +23,14 @@ export function WritingQaGlossaryTabPanel({ result }: { readonly result: QaAudit
       ) : (
         <div className="table-wrap">
           <table className="data-table">
+            <caption className="sr-only">{t('table.caption.qaGlossary')}</caption>
             <thead>
               <tr>
-                <th>{t('qa.results.conceptId')}</th>
-                <th>{t('qa.results.observed')}</th>
-                <th>{t('qa.results.count')}</th>
-                <th>{t('qa.results.flags')}</th>
-                <th>{t('qa.results.forms')}</th>
+                <th scope="col">{t('qa.results.conceptId')}</th>
+                <th scope="col">{t('qa.results.observed')}</th>
+                <th scope="col">{t('qa.results.count')}</th>
+                <th scope="col">{t('qa.results.flags')}</th>
+                <th scope="col">{t('qa.results.forms')}</th>
               </tr>
             </thead>
             <tbody>
@@ -105,12 +106,13 @@ export function WritingQaCoverageTabPanel({ result }: { readonly result: QaAudit
     <div className="stack-md" data-testid="qa-coverage-panel">
       <div className="table-wrap">
         <table className="data-table">
+          <caption className="sr-only">{t('table.caption.qaCoverage')}</caption>
           <thead>
             <tr>
-              <th>{t('qa.results.checkId')}</th>
-              <th>{t('qa.results.status')}</th>
-              <th>{t('qa.results.findings')}</th>
-              <th>{t('qa.results.summary')}</th>
+              <th scope="col">{t('qa.results.checkId')}</th>
+              <th scope="col">{t('qa.results.status')}</th>
+              <th scope="col">{t('qa.results.findings')}</th>
+              <th scope="col">{t('qa.results.summary')}</th>
             </tr>
           </thead>
           <tbody>

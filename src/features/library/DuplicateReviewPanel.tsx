@@ -923,13 +923,14 @@ export function DuplicateReviewPanel({
                       border: '1px solid #e2e8f0',
                     }}
                   >
+                    <caption className="sr-only">{t('table.caption.duplicateAuditExpressions')}</caption>
                     <thead>
                       <tr style={{ backgroundColor: '#f1f5f9', textAlign: 'left' }}>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.surface')}</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.languageRole')}</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.concept')}</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.lifecycle')}</th>
-                        <th style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.actions')}</th>
+                        <th scope="col" style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.surface')}</th>
+                        <th scope="col" style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.languageRole')}</th>
+                        <th scope="col" style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.concept')}</th>
+                        <th scope="col" style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.lifecycle')}</th>
+                        <th scope="col" style={{ padding: '0.4rem 0.6rem' }}>{t('duplicate.audit.actions')}</th>
                       </tr>
                     </thead>
                     <tbody>

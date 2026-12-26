@@ -264,17 +264,22 @@ export function SharedReviewTargetTable({
             border: '1px solid var(--d-border)',
           }}
         >
+          <caption className="sr-only">
+            {locale === 'tr'
+              ? 'Paylaşılan terim inceleme hedefleri ve alan önerileri'
+              : 'Shared terminology review targets and field proposals'}
+          </caption>
           <thead>
             <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
-              <th style={{ padding: '0.5rem 0.6rem', minWidth: '170px' }}>
+              <th scope="col" style={{ padding: '0.5rem 0.6rem', minWidth: '170px' }}>
                 {locale === 'tr' ? 'Aday Terim ve Bağlam' : 'Target Term & Context'}
               </th>
-              <th style={{ padding: '0.5rem 0.6rem', minWidth: '210px' }}>
+              <th scope="col" style={{ padding: '0.5rem 0.6rem', minWidth: '210px' }}>
                 {locale === 'tr'
                   ? 'Bağımsız Uygunluk Değerlendirmesi'
                   : 'Independent Suitability Assessment'}
               </th>
-              <th style={{ padding: '0.5rem 0.6rem', minWidth: '380px' }}>
+              <th scope="col" style={{ padding: '0.5rem 0.6rem', minWidth: '380px' }}>
                 {locale === 'tr'
                   ? 'Alan Düzeyinde Öneriler ve Kararlar (Accept / Edit / Reject / Defer)'
                   : 'Field-Level Proposals & Decisions (Accept / Edit / Reject / Defer)'}

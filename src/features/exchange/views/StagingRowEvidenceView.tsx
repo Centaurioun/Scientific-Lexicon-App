@@ -127,12 +127,15 @@ export function StagingRowEvidenceView({
         {result.fieldDiffs.length > 0 && (
           <div className="table-wrap">
             <table className="data-table" data-testid="staging-field-diffs-table">
+              <caption className="sr-only">
+                {tr ? 'Hazırlık satırı alan farkları' : 'Staging row field differences'}
+              </caption>
               <thead>
                 <tr>
-                  <th>{tr ? 'Alan' : 'Field'}</th>
-                  <th>{tr ? 'Sözlükte' : 'Canonical'}</th>
-                  <th>{tr ? 'Hazırlıkta' : 'Staged'}</th>
-                  <th>{tr ? 'Durum' : 'Status'}</th>
+                  <th scope="col">{tr ? 'Alan' : 'Field'}</th>
+                  <th scope="col">{tr ? 'Sözlükte' : 'Canonical'}</th>
+                  <th scope="col">{tr ? 'Hazırlıkta' : 'Staged'}</th>
+                  <th scope="col">{tr ? 'Durum' : 'Status'}</th>
                 </tr>
               </thead>
               <tbody>

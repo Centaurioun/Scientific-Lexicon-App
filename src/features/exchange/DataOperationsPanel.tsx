@@ -815,14 +815,15 @@ export function DataOperationsPanel({
 
             <div className="table-wrap">
               <table className="data-table" data-testid="staging-review-table">
+                <caption className="sr-only">{t('table.caption.stagingReview')}</caption>
                 <thead>
                   <tr>
-                    <th>{t('import.row')}</th>
-                    <th>{t('import.raw')}</th>
-                    <th>{t('import.langRole')}</th>
-                    <th>{t('import.group')}</th>
-                    <th>{t('import.flags')}</th>
-                    <th>{t('import.decision')}</th>
+                    <th scope="col">{t('import.row')}</th>
+                    <th scope="col">{t('import.raw')}</th>
+                    <th scope="col">{t('import.langRole')}</th>
+                    <th scope="col">{t('import.group')}</th>
+                    <th scope="col">{t('import.flags')}</th>
+                    <th scope="col">{t('import.decision')}</th>
                   </tr>
                 </thead>
                 <tbody>

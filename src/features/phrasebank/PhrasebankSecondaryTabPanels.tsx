@@ -168,14 +168,15 @@ export function PhrasebankEditorialTabPanel({
         {workspace.rules.length > 0 && (
           <div className="table-wrap">
             <table className="data-table">
+              <caption className="sr-only">{t('table.caption.editorialRules')}</caption>
               <thead>
                 <tr>
-                  <th>{t('pb.secondary.kind')}</th>
-                  <th>{t('pb.secondary.languageScope')}</th>
-                  <th>{t('pb.secondary.targetReplacement')}</th>
-                  <th>{t('pb.secondary.case')}</th>
-                  <th>{t('pb.secondary.status')}</th>
-                  <th>{t('pb.secondary.action')}</th>
+                  <th scope="col">{t('pb.secondary.kind')}</th>
+                  <th scope="col">{t('pb.secondary.languageScope')}</th>
+                  <th scope="col">{t('pb.secondary.targetReplacement')}</th>
+                  <th scope="col">{t('pb.secondary.case')}</th>
+                  <th scope="col">{t('pb.secondary.status')}</th>
+                  <th scope="col">{t('pb.secondary.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -538,14 +539,15 @@ export function PhrasebankNgramDemoTabPanel({
           </p>
           <div className="table-wrap">
             <table className="data-table">
+              <caption className="sr-only">{t('table.caption.ngramCandidates')}</caption>
               <thead>
                 <tr>
-                  <th>{t('pb.secondary.surface')}</th>
-                  <th>{t('pb.secondary.tokens')}</th>
-                  <th>{t('pb.secondary.localCount')}</th>
-                  <th>{t('pb.secondary.sections')}</th>
-                  <th>{t('pb.secondary.spans')}</th>
-                  <th>{t('pb.secondary.nested')}</th>
+                  <th scope="col">{t('pb.secondary.surface')}</th>
+                  <th scope="col">{t('pb.secondary.tokens')}</th>
+                  <th scope="col">{t('pb.secondary.localCount')}</th>
+                  <th scope="col">{t('pb.secondary.sections')}</th>
+                  <th scope="col">{t('pb.secondary.spans')}</th>
+                  <th scope="col">{t('pb.secondary.nested')}</th>
                 </tr>
               </thead>
               <tbody>

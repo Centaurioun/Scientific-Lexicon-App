@@ -84,14 +84,15 @@ export function StagedCurationCartPanel({
         <>
           <div className="table-wrap">
             <table className="data-table" data-testid="curation-cart-table">
+              <caption className="sr-only">{t('table.caption.curationCart')}</caption>
               <thead>
                 <tr>
-                  <th>{t('cart.action')}</th>
-                  <th>{t('cart.surface')}</th>
-                  <th>{t('cart.language')}</th>
-                  <th>{t('cart.role')}</th>
-                  <th>{t('cart.target')}</th>
-                  <th>{t('cart.remove')}</th>
+                  <th scope="col">{t('cart.action')}</th>
+                  <th scope="col">{t('cart.surface')}</th>
+                  <th scope="col">{t('cart.language')}</th>
+                  <th scope="col">{t('cart.role')}</th>
+                  <th scope="col">{t('cart.target')}</th>
+                  <th scope="col">{t('cart.remove')}</th>
                 </tr>
               </thead>
               <tbody>

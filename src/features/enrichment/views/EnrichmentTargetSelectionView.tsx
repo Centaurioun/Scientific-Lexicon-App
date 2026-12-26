@@ -154,13 +154,14 @@ export function EnrichmentTargetSelectionView({
         <>
           <div className="table-wrap">
             <table className="data-table">
+              <caption className="sr-only">{t('table.caption.enrichmentTargets')}</caption>
               <thead>
                 <tr>
-                  <th>{t('review.select')}</th>
-                  <th>{t('review.recordDetails')}</th>
-                  <th>{t('review.currentExpressions')}</th>
-                  <th>{t('review.eligibleNeeds')}</th>
-                  <th>{t('review.status')}</th>
+                  <th scope="col">{t('review.select')}</th>
+                  <th scope="col">{t('review.recordDetails')}</th>
+                  <th scope="col">{t('review.currentExpressions')}</th>
+                  <th scope="col">{t('review.eligibleNeeds')}</th>
+                  <th scope="col">{t('review.status')}</th>
                 </tr>
               </thead>
               <tbody>

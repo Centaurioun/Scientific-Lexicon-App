@@ -122,13 +122,18 @@ export function SharedReviewApplicationBar({
             </span>
           ) : (
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+              <caption className="sr-only">
+                {locale === 'tr'
+                  ? 'Kabul edilen ve düzenlenen alan önerileri özeti'
+                  : 'Accepted and edited field proposals summary'}
+              </caption>
               <thead>
                 <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--d-border)' }}>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>Target</th>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>Field</th>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>Before</th>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>After</th>
-                  <th style={{ padding: '0.25rem 0.4rem' }}>Operation</th>
+                  <th scope="col" style={{ padding: '0.25rem 0.4rem' }}>Target</th>
+                  <th scope="col" style={{ padding: '0.25rem 0.4rem' }}>Field</th>
+                  <th scope="col" style={{ padding: '0.25rem 0.4rem' }}>Before</th>
+                  <th scope="col" style={{ padding: '0.25rem 0.4rem' }}>After</th>
+                  <th scope="col" style={{ padding: '0.25rem 0.4rem' }}>Operation</th>
                 </tr>
               </thead>
               <tbody>

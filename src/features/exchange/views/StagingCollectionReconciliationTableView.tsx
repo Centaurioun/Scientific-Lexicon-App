@@ -64,15 +64,20 @@ export function StagingCollectionReconciliationTableView({
     <>
       <div className="table-wrap">
         <table className="data-table" data-testid="staging-reconciliation-table">
+          <caption className="sr-only">
+            {tr
+              ? 'Hazırlık koleksiyonu uzlaştırma satırları'
+              : 'Staging collection reconciliation rows'}
+          </caption>
           <thead>
             <tr>
-              <th style={{ width: '2.2rem' }}>
+              <th scope="col" style={{ width: '2.2rem' }}>
                 <span className="sr-only">{tr ? 'Seç' : 'Select'}</span>
               </th>
-              <th>{tr ? 'Satır / Kaynak' : 'Row / Source'}</th>
-              <th>{tr ? 'Çalışma Değerleri' : 'Working Values'}</th>
-              <th>{tr ? 'Uzlaştırma Durumu' : 'Reconciliation'}</th>
-              <th>{tr ? 'Hazırlık Kararı' : 'Staged Decision'}</th>
+              <th scope="col">{tr ? 'Satır / Kaynak' : 'Row / Source'}</th>
+              <th scope="col">{tr ? 'Çalışma Değerleri' : 'Working Values'}</th>
+              <th scope="col">{tr ? 'Uzlaştırma Durumu' : 'Reconciliation'}</th>
+              <th scope="col">{tr ? 'Hazırlık Kararı' : 'Staged Decision'}</th>
             </tr>
           </thead>
           <tbody>

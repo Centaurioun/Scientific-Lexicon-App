@@ -274,14 +274,15 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-duplicates">
+              <caption className="sr-only">{t('table.caption.qualityDuplicates')}</caption>
               <thead>
                 <tr>
-                  <th>{t('quality.conceptId')}</th>
-                  <th>{t('quality.exactSurface')}</th>
-                  <th>{t('quality.language')}</th>
-                  <th>{t('quality.role')}</th>
-                  <th>{t('quality.dupIds')}</th>
-                  <th>{t('quality.action')}</th>
+                  <th scope="col">{t('quality.conceptId')}</th>
+                  <th scope="col">{t('quality.exactSurface')}</th>
+                  <th scope="col">{t('quality.language')}</th>
+                  <th scope="col">{t('quality.role')}</th>
+                  <th scope="col">{t('quality.dupIds')}</th>
+                  <th scope="col">{t('quality.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -318,12 +319,13 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-homonyms">
+              <caption className="sr-only">{t('table.caption.qualityHomonyms')}</caption>
               <thead>
                 <tr>
-                  <th>{t('quality.sharedSurface')}</th>
-                  <th>{t('quality.distinctConcepts')}</th>
-                  <th>{t('quality.classification')}</th>
-                  <th>{t('quality.inspectConcepts')}</th>
+                  <th scope="col">{t('quality.sharedSurface')}</th>
+                  <th scope="col">{t('quality.distinctConcepts')}</th>
+                  <th scope="col">{t('quality.classification')}</th>
+                  <th scope="col">{t('quality.inspectConcepts')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -367,14 +369,15 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-coverage">
+              <caption className="sr-only">{t('table.caption.qualityCoverage')}</caption>
               <thead>
                 <tr>
-                  <th>{t('quality.conceptId')}</th>
-                  <th>{t('quality.expressions')}</th>
-                  <th>{t('quality.langCoverage')}</th>
-                  <th>{t('quality.preferred')}</th>
-                  <th>{t('quality.coverageFlags')}</th>
-                  <th>{t('quality.action')}</th>
+                  <th scope="col">{t('quality.conceptId')}</th>
+                  <th scope="col">{t('quality.expressions')}</th>
+                  <th scope="col">{t('quality.langCoverage')}</th>
+                  <th scope="col">{t('quality.preferred')}</th>
+                  <th scope="col">{t('quality.coverageFlags')}</th>
+                  <th scope="col">{t('quality.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -419,14 +422,15 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-advisories">
+              <caption className="sr-only">{t('table.caption.qualityAdvisories')}</caption>
               <thead>
                 <tr>
-                  <th>{t('quality.expressionId')}</th>
-                  <th>{t('quality.conceptId')}</th>
-                  <th>{t('quality.literalText')}</th>
-                  <th>{t('quality.langRole')}</th>
-                  <th>{t('quality.advisoryFlags')}</th>
-                  <th>{t('quality.action')}</th>
+                  <th scope="col">{t('quality.expressionId')}</th>
+                  <th scope="col">{t('quality.conceptId')}</th>
+                  <th scope="col">{t('quality.literalText')}</th>
+                  <th scope="col">{t('quality.langRole')}</th>
+                  <th scope="col">{t('quality.advisoryFlags')}</th>
+                  <th scope="col">{t('quality.action')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -473,14 +477,15 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
             </div>
           ) : (
             <table className="data-table" data-testid="quality-table-protected">
+              <caption className="sr-only">{t('table.caption.qualityProtected')}</caption>
               <thead>
                 <tr>
-                  <th>{t('quality.expressionId')}</th>
-                  <th>{t('quality.conceptId')}</th>
-                  <th>{t('quality.protectedText')}</th>
-                  <th>{t('quality.assertionId')}</th>
-                  <th>{t('quality.assertedAt')}</th>
-                  <th>{t('quality.action')}</th>
+                  <th scope="col">{t('quality.expressionId')}</th>
+                  <th scope="col">{t('quality.conceptId')}</th>
+                  <th scope="col">{t('quality.protectedText')}</th>
+                  <th scope="col">{t('quality.assertionId')}</th>
+                  <th scope="col">{t('quality.assertedAt')}</th>
+                  <th scope="col">{t('quality.action')}</th>
                 </tr>
               </thead>
               <tbody>

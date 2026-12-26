@@ -33,14 +33,19 @@ export function StagingPromotionPreviewView({
           </strong>
           <div className="table-wrap" style={{ maxHeight: '22rem', overflowY: 'auto' }}>
             <table className="data-table" data-testid="staging-promotion-diff-table">
+              <caption className="sr-only">
+                {tr
+                  ? 'Kanonik yükseltme önizleme farkları'
+                  : 'Canonical promotion preview differences'}
+              </caption>
               <thead>
                 <tr>
-                  <th>{tr ? 'Satır' : 'Row'}</th>
-                  <th>{tr ? 'İfade' : 'Surface'}</th>
-                  <th>{tr ? 'İşlem' : 'Action'}</th>
-                  <th>{tr ? 'Alan' : 'Field'}</th>
-                  <th>{tr ? 'Önce (Sözlük)' : 'Before (Lexicon)'}</th>
-                  <th>{tr ? 'Sonra (Onaylı Seçim)' : 'After (Human Final)'}</th>
+                  <th scope="col">{tr ? 'Satır' : 'Row'}</th>
+                  <th scope="col">{tr ? 'İfade' : 'Surface'}</th>
+                  <th scope="col">{tr ? 'İşlem' : 'Action'}</th>
+                  <th scope="col">{tr ? 'Alan' : 'Field'}</th>
+                  <th scope="col">{tr ? 'Önce (Sözlük)' : 'Before (Lexicon)'}</th>
+                  <th scope="col">{tr ? 'Sonra (Onaylı Seçim)' : 'After (Human Final)'}</th>
                 </tr>
               </thead>
               <tbody>

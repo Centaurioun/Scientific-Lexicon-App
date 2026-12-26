@@ -999,11 +999,12 @@ export function EnrichmentWorkspace() {
 
               <div className="table-wrap">
                 <table className="data-table">
+                  <caption className="sr-only">{t('table.caption.enrichmentPreview')}</caption>
                   <thead>
                     <tr>
-                      <th>{t('review.targetConcept')}</th>
-                      <th>{t('review.beforeExpressions')}</th>
-                      <th>{t('review.afterAddition')}</th>
+                      <th scope="col">{t('review.targetConcept')}</th>
+                      <th scope="col">{t('review.beforeExpressions')}</th>
+                      <th scope="col">{t('review.afterAddition')}</th>
                     </tr>
                   </thead>
                   <tbody>

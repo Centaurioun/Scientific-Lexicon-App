@@ -1692,12 +1692,17 @@ export function SavedLexiconAiReviewPanel({
             </strong>
             <div className="table-wrap">
               <table className="data-table">
+                <caption className="sr-only">
+                  {locale === 'tr'
+                    ? 'Kanonik önce ve sonra önizleme tablosu'
+                    : 'Canonical before and after preview'}
+                </caption>
                 <thead>
                   <tr>
-                    <th>{locale === 'tr' ? 'Kavram' : 'Concept'}</th>
-                    <th>{locale === 'tr' ? 'Alan' : 'Field'}</th>
-                    <th>{locale === 'tr' ? 'Önce' : 'Before'}</th>
-                    <th>{locale === 'tr' ? 'Sonra' : 'After'}</th>
+                    <th scope="col">{locale === 'tr' ? 'Kavram' : 'Concept'}</th>
+                    <th scope="col">{locale === 'tr' ? 'Alan' : 'Field'}</th>
+                    <th scope="col">{locale === 'tr' ? 'Önce' : 'Before'}</th>
+                    <th scope="col">{locale === 'tr' ? 'Sonra' : 'After'}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1853,13 +1858,18 @@ export function SavedLexiconAiReviewPanel({
                       {/* Field-Level Proposals Table */}
                       <div className="table-wrap">
                         <table className="data-table">
+                          <caption className="sr-only">
+                            {locale === 'tr'
+                              ? 'Alan düzeyinde AI önerileri ve kararlar'
+                              : 'Field-level AI proposals and decisions'}
+                          </caption>
                           <thead>
                             <tr>
-                              <th>{locale === 'tr' ? 'Alan' : 'Field'}</th>
-                              <th>{locale === 'tr' ? 'Mevcut' : 'Current'}</th>
-                              <th>{locale === 'tr' ? 'Öneri / Durum' : 'Proposal / Status'}</th>
-                              <th>{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
-                              <th>{locale === 'tr' ? 'Karar' : 'Decision'}</th>
+                              <th scope="col">{locale === 'tr' ? 'Alan' : 'Field'}</th>
+                              <th scope="col">{locale === 'tr' ? 'Mevcut' : 'Current'}</th>
+                              <th scope="col">{locale === 'tr' ? 'Öneri / Durum' : 'Proposal / Status'}</th>
+                              <th scope="col">{locale === 'tr' ? 'Gerekçe' : 'Rationale'}</th>
+                              <th scope="col">{locale === 'tr' ? 'Karar' : 'Decision'}</th>
                             </tr>
                           </thead>
                           <tbody>
