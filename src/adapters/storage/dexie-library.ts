@@ -224,6 +224,20 @@ function readAllStores(db: IDBDatabase, names: readonly string[]): Promise<Recor
   });
 }
 
+function readSingleMetaRecord(db: IDBDatabase): Promise<MetaRecord | null> {
+  return new Promise((resolve, reject) => {
+    try {
+      const tx = db.transaction(['meta'], 'readonly');
+      const request = tx.objectStore('meta').get('library');
+      tx.onabort = () => reject(tx.error ?? new Error('Metadata read aborted.'));
+      tx.onerror = () => reject(tx.error ?? new Error('Metadata read failed.'));
+      request.onsuccess = () => resolve((request.result as MetaRecord | undefined) ?? null);
+    } catch (error) {
+      reject(error);
+    }
+  });
+}
+
 export class DexieLibraryRepository implements RecoveryRepository {
   protected readonly db: TermForgeDatabase;
   protected readonly dbName: string;
@@ -538,6 +552,48 @@ export class DexieLibraryRepository implements RecoveryRepository {
     if (state.status === 'ready-v2' || state.status === 'fresh-empty') return;
     if (state.status === 'migration-required-v1') throw new Error('A populated v1 library requires backup download and explicit migration consent.');
     throw new Error(state.status === 'unsupported-future-version' ? state.reason : `Library storage is unavailable: ${state.reason}`);
+  }
+
+  async readRevisionMeta(): Promise<{ libraryRevision: number; libraryGeneration: string } | null> {
+    const idbProbe = probeIndexedDbAccess();
+    if (!idbProbe.available) {
+      throw new Error(idbProbe.reason ?? 'IndexedDB is unavailable in this runtime environment.');
+    }
+    const db = await openExistingDatabase(this.dbName);
+    if (!db) return null;
+    try {
+      if (db.version > CANONICAL_NATIVE_VERSION) {
+        throw new Error('Database was created by a newer TermForge schema.');
+      }
+      if (db.version === LEGACY_NATIVE_VERSION) {
+        return null;
+      }
+      if (db.version !== CANONICAL_NATIVE_VERSION) {
+        throw new Error(`Unsupported native database version ${db.version}.`);
+      }
+      if (!db.objectStoreNames.contains('meta')) {
+        throw new Error('Unexpected v2 object-store layout.');
+      }
+      const meta = await readSingleMetaRecord(db);
+      if (!meta) return null;
+      if (
+        meta.key !== 'library' ||
+        meta.schemaVersion !== 2 ||
+        typeof meta.libraryGeneration !== 'string' ||
+        meta.libraryGeneration.length === 0 ||
+        typeof meta.libraryRevision !== 'number' ||
+        !Number.isInteger(meta.libraryRevision) ||
+        meta.libraryRevision < 0
+      ) {
+        throw new Error('Malformed v2 library metadata.');
+      }
+      return {
+        libraryRevision: meta.libraryRevision,
+        libraryGeneration: meta.libraryGeneration,
+      };
+    } finally {
+      db.close();
+    }
   }
 
   async snapshot(): Promise<LibrarySnapshot> {

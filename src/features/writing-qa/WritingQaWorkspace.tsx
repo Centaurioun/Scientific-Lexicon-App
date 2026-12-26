@@ -4,8 +4,8 @@ import { ContextualHelp } from '@/components/ContextualHelp';
 import { QaTestFileInput } from './QaTestFileInput';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
-import { listLibrary } from '@/application/library';
 import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
+import { useCanonicalSnapshotSync } from '@/features/library/useCanonicalSnapshotSync';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
@@ -21,7 +21,6 @@ import {
   WritingQaGlossaryTabPanel,
   WritingQaPhrasesTabPanel,
 } from './WritingQaResultsPanels';
-import type { LibrarySnapshot } from '@/domain/schema';
 import {
   WRITING_QA_LIMITS,
   type QaCheckId,
@@ -133,8 +132,7 @@ export function WritingQaWorkspace() {
   const [state, setState] = useState<WritingQaControllerState>(() => controller.getState());
   const alignmentDraftRef=useRef(false);
   const [alignmentReset,setAlignmentReset]=useState(0);
-  const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
-  const [libraryLoadError, setLibraryLoadError] = useState<string | null>(null);
+  const [lexiconUpdatedRevision, setLexiconUpdatedRevision] = useState<number | null>(null);
   const [focusedSessionDocBanner, setFocusedSessionDocBanner] = useState<'qa.workspace.sourceFocus' | 'qa.workspace.targetFocus' | null>(null);
 
   // Policy portable upload state
@@ -237,29 +235,26 @@ export function WritingQaWorkspace() {
     resetAlignment();controller.loadSyntheticBilingualPairFixture();
   };
 
-  // Read-only canonical snapshot load from browser IndexedDB (ZERO writes!)
-  useEffect(() => {
-    let active = true;
-    const loadReadOnlyCanonical = async () => {
-      try {
-        const repo = getBrowserLibraryRepository();
-        const loaded = await listLibrary(repo);
-        if (!active) return;
-        setBrowserSnapshot(loaded);
-        controller.setCanonicalSnapshot(loaded);
-        setLibraryLoadError(null);
-      } catch (err) {
-        if (!active) return;
-        setLibraryLoadError(
-          err instanceof Error ? err.message : 'Unable to read local canonical library.',
-        );
+  // Read-only canonical snapshot sync from browser IndexedDB (ZERO writes!)
+  const {
+    snapshot: browserSnapshot,
+    loading: libraryLoading,
+    error: libraryLoadError,
+    stale: libraryStale,
+    refresh: refreshCanonicalSnapshot,
+  } = useCanonicalSnapshotSync({
+    defaultErrorMessage: 'Unable to read local canonical library.',
+    onSnapshot: ({ snapshot: loaded, changed }) => {
+      const prevState = controller.getState();
+      const hadSavedResultOrInFlight =
+        (prevState.result !== null || prevState.status === 'running') &&
+        !prevState.usingSyntheticDemoSnapshot;
+      controller.setCanonicalSnapshot(loaded);
+      if (changed && hadSavedResultOrInFlight) {
+        setLexiconUpdatedRevision(loaded.libraryRevision);
       }
-    };
-    void loadReadOnlyCanonical();
-    return () => {
-      active = false;
-    };
-  }, [controller]);
+    },
+  });
 
   // Reset pagination & export notices whenever result changes
   const resultDigest = state.result?.inputDigest ?? null;
@@ -267,6 +262,9 @@ export function WritingQaWorkspace() {
     setFindingsPage(1);
     setExportNotice(null);
     setExportError(null);
+    if (resultDigest !== null) {
+      setLexiconUpdatedRevision(null);
+    }
   }, [resultDigest]);
 
   const filteredFindings = useMemo(() => {
@@ -472,9 +470,37 @@ export function WritingQaWorkspace() {
           <details><summary>{t('shell.details')}</summary>G4 NOT READY · G5 NOT ESTABLISHED</details>
         </div>
 
-        {libraryLoadError && (
-          <div className="banner banner-error" role="alert" style={{ marginBottom: 0 }}>
-            <strong>{t('qa.workspace.libraryError')}</strong> {libraryLoadError}
+        {(libraryLoadError || libraryStale) && (
+          <div
+            className="banner banner-error"
+            role="alert"
+            data-testid="qa-lexicon-error-banner"
+            style={{ marginBottom: 0 }}
+          >
+            <strong>{t('qa.workspace.libraryError')}</strong>{' '}
+            {libraryLoadError ?? t('lexiconSync.staleUnavailable')}
+          </div>
+        )}
+
+        {lexiconUpdatedRevision !== null && (
+          <div
+            className="banner banner-info"
+            role="status"
+            data-testid="qa-lexicon-updated-banner"
+            style={{ marginBottom: 0 }}
+          >
+            <div className="row-inline" style={{ justifyContent: 'space-between', width: '100%' }}>
+              <span>
+                {t('lexiconSync.qaUpdated').replace('{revision}', String(lexiconUpdatedRevision))}
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setLexiconUpdatedRevision(null)}
+              >
+                {t('qa.workspace.dismiss')}
+              </button>
+            </div>
           </div>
         )}
 
@@ -701,11 +727,25 @@ export function WritingQaWorkspace() {
             </div>
           </div>
           {/* Termbase Source & Explicit Synthetic Fixtures Bar */}
-          <div className="row-inline">
+          <div className="row-inline" style={{ flexWrap: 'wrap' }}>
             <span className="tag tag-indigo" data-testid="qa-termbase-badge">
               {state.usingSyntheticDemoSnapshot?t('qa.exampleTerms'):t('qa.savedTerms')}{' '}
               {state.canonicalSnapshot? `(${state.canonicalSnapshot.expressions.length} ${t('qa.expressions')})`:`(${t('qa.unavailable')})`}
             </span>
+            {browserSnapshot && (
+              <span className="tag tag-mono" data-testid="qa-canonical-revision-tag">
+                Rev {browserSnapshot.libraryRevision}
+              </span>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              data-testid="qa-refresh-lexicon-btn"
+              disabled={libraryLoading}
+              onClick={() => void refreshCanonicalSnapshot()}
+            >
+              {libraryLoading ? t('lexiconSync.refreshing') : t('lexiconSync.refresh')}
+            </button>
             <button
               type="button"
               className="btn btn-sm"
@@ -758,6 +798,7 @@ export function WritingQaWorkspace() {
                 onClick={() => {
                   resetAlignment();
                   controller.clearSession(browserSnapshot);
+                  setLexiconUpdatedRevision(null);
                   setPolicyStatusNotice(null);
                   setPolicyError(null);
                 }}
