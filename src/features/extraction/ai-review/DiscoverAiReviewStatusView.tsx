@@ -5,6 +5,11 @@ import type {
   DiscoverAiReviewScopeSelection,
 } from '@/application/discover-ai-review';
 import type { AiReviewLedgerSummary } from '@/features/extraction/ai-review-controller';
+import {
+  SegmentedCoverageBar,
+  coverageSegmentClassName,
+  type CoverageBarSegment,
+} from '@/components/SegmentedCoverageBar';
 import type { UiLocale, UiMessageKey } from '@/features/ui-locale/locale-catalog';
 
 export interface DiscoverAiHumanDecisionCounts {
@@ -42,6 +47,53 @@ export function DiscoverAiReviewStatusView({
   locale,
   t,
 }: DiscoverAiReviewStatusViewProps) {
+  const pendingTotal = coverageSummary.pendingCount + coverageSummary.runningCount;
+  const reviewedLabel = t('closure26.ai.reviewed').replace(
+    '{count}',
+    String(coverageSummary.reviewedCount),
+  );
+  const pendingLabel = t('closure26.ai.pending').replace('{count}', String(pendingTotal));
+  const failedLabel = t('closure26.ai.failed').replace(
+    '{count}',
+    String(coverageSummary.failedCount),
+  );
+  const excludedLabel = t('closure26.ai.excluded').replace(
+    '{count}',
+    String(coverageSummary.excludedOrCancelledCount),
+  );
+  const coverageSegments: readonly CoverageBarSegment[] = [
+    {
+      kind: 'reviewed',
+      count: coverageSummary.reviewedCount,
+      percentage: reviewedPct,
+      label: reviewedLabel,
+    },
+    {
+      kind: 'pending',
+      count: pendingTotal,
+      percentage: pendingPct,
+      label: pendingLabel,
+    },
+    {
+      kind: 'failed',
+      count: coverageSummary.failedCount,
+      percentage: failedPct,
+      label: failedLabel,
+    },
+    {
+      kind: 'excluded',
+      count: coverageSummary.excludedOrCancelledCount,
+      percentage: excludedPct,
+      label: excludedLabel,
+    },
+  ];
+  const coverageAriaValueText = t('closure26.ai.coverageProgressValue')
+    .replace('{reviewed}', String(coverageSummary.reviewedCount))
+    .replace('{total}', String(coverageSummary.totalEligibleGroups))
+    .replace('{pending}', String(pendingTotal))
+    .replace('{failed}', String(coverageSummary.failedCount))
+    .replace('{excluded}', String(coverageSummary.excludedOrCancelledCount));
+
   return (
     <div
       data-testid="ai-review-coverage-bar"
@@ -82,6 +134,7 @@ export function DiscoverAiReviewStatusView({
               : ''}
         </strong>
         <span
+          className="coverage-legend-item"
           style={{
             fontSize: '0.85rem',
             fontWeight: 600,
@@ -89,12 +142,24 @@ export function DiscoverAiReviewStatusView({
               coverageSummary.reviewedCount > 0 ? 'var(--d-primary)' : 'var(--d-muted)',
           }}
         >
-          {t('closure26.ai.reviewed').replace('{count}', String(coverageSummary.reviewedCount))}
-        </span>
-        <span style={{ fontSize: '0.85rem', color: 'var(--d-text)' }}>
-          {t('closure26.ai.pending').replace('{count}', String(coverageSummary.pendingCount + coverageSummary.runningCount))}
+          <span
+            className={`coverage-swatch ${coverageSegmentClassName('reviewed')}`}
+            aria-hidden="true"
+          />
+          {reviewedLabel}
         </span>
         <span
+          className="coverage-legend-item"
+          style={{ fontSize: '0.85rem', color: 'var(--d-text)' }}
+        >
+          <span
+            className={`coverage-swatch ${coverageSegmentClassName('pending')}`}
+            aria-hidden="true"
+          />
+          {pendingLabel}
+        </span>
+        <span
+          className="coverage-legend-item"
           style={{
             fontSize: '0.85rem',
             fontWeight: coverageSummary.failedCount > 0 ? 600 : 400,
@@ -102,56 +167,31 @@ export function DiscoverAiReviewStatusView({
               coverageSummary.failedCount > 0 ? 'var(--d-warning)' : 'var(--d-muted)',
           }}
         >
-          {t('closure26.ai.failed').replace('{count}', String(coverageSummary.failedCount))}
+          <span
+            className={`coverage-swatch ${coverageSegmentClassName('failed')}`}
+            aria-hidden="true"
+          />
+          {failedLabel}
         </span>
-        <span style={{ fontSize: '0.85rem', color: 'var(--d-muted)' }}>
-          {t('closure26.ai.excluded').replace('{count}', String(coverageSummary.excludedOrCancelledCount))}
+        <span
+          className="coverage-legend-item"
+          style={{ fontSize: '0.85rem', color: 'var(--d-muted)' }}
+        >
+          <span
+            className={`coverage-swatch ${coverageSegmentClassName('excluded')}`}
+            aria-hidden="true"
+          />
+          {excludedLabel}
         </span>
       </div>
 
-      <div
-        style={{
-          display: 'flex',
-          height: '8px',
-          width: '100%',
-          borderRadius: '4px',
-          overflow: 'hidden',
-          backgroundColor: '#e2e8dc',
-        }}
-      >
-        {reviewedPct > 0 && (
-          <div
-            style={{
-              width: `${reviewedPct}%`,
-              backgroundColor: 'var(--d-primary)',
-            }}
-          />
-        )}
-        {pendingPct > 0 && (
-          <div
-            style={{
-              width: `${pendingPct}%`,
-              backgroundColor: '#cbd5cb',
-            }}
-          />
-        )}
-        {failedPct > 0 && (
-          <div
-            style={{
-              width: `${failedPct}%`,
-              backgroundColor: 'var(--d-warning)',
-            }}
-          />
-        )}
-        {excludedPct > 0 && (
-          <div
-            style={{
-              width: `${excludedPct}%`,
-              backgroundColor: '#94a3b8',
-            }}
-          />
-        )}
-      </div>
+      <SegmentedCoverageBar
+        segments={coverageSegments}
+        total={coverageSummary.totalEligibleGroups}
+        reviewedCount={coverageSummary.reviewedCount}
+        ariaLabel={t('closure26.ai.coverageProgressLabel')}
+        ariaValueText={coverageAriaValueText}
+      />
 
       <div
         className="row-inline"

@@ -35,6 +35,16 @@
   --indigo-soft: #eaf0f8;
   --amber: var(--d-warning);
   --amber-soft: var(--d-warning-surface);
+  --occ-known-border: #3b6ea5;
+  --occ-new-border: #2d7a5e;
+  --occ-ambiguous-border: #9a6318;
+  --coverage-track-bg: #e2e8dc;
+  --coverage-track-border: #6b7b70;
+  --coverage-gap: #ffffff;
+  --coverage-reviewed: #22634C;
+  --coverage-pending: #54675D;
+  --coverage-failed: #8A5A20;
+  --coverage-excluded: #526071;
   --danger: #a32929;
   --danger-hover: #831f1f;
   --danger-soft: #fbecec;
@@ -877,31 +887,139 @@ h3 {
   border-radius: 0.2rem;
   padding: 0.05rem 0.16rem;
   border: 1px solid transparent;
+  border-bottom-width: 2px;
   cursor: pointer;
   background: transparent;
   font: inherit;
-  color: inherit;
+  color: var(--ink);
 }
 
 .occ-known {
   background: var(--indigo-soft);
-  border-color: #acc3e0;
+  border: 1px solid var(--occ-known-border);
+  border-bottom-width: 2px;
 }
 
 .occ-new {
   background: var(--accent-soft);
-  border-color: #a4d2bc;
+  border: 1px dashed var(--occ-new-border);
+  border-bottom-width: 2px;
 }
 
 .occ-ambiguous {
   background: var(--amber-soft);
-  border-color: #dfc18a;
+  border: 1px dotted var(--occ-ambiguous-border);
+  border-bottom-width: 2px;
 }
 
 .occ-active {
   outline: 2px solid var(--ink);
   outline-offset: 1px;
   font-weight: 700;
+}
+
+.occ-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.occ-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.16rem 0.5rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 0.76rem;
+  line-height: 1.3;
+}
+
+.occ-legend-swatch {
+  display: inline-block;
+  width: 1.25rem;
+  height: 0.85rem;
+  border-radius: 0.15rem;
+  flex-shrink: 0;
+}
+
+/* Accessible segmented coverage progress bar */
+.coverage-bar-track {
+  display: flex;
+  align-items: stretch;
+  height: 12px;
+  width: 100%;
+  border-radius: 4px;
+  border: 1px solid var(--coverage-track-border);
+  overflow: hidden;
+  background-color: var(--coverage-track-bg);
+}
+
+.coverage-bar-segment {
+  height: 100%;
+  min-width: 4px;
+  flex-grow: 0;
+  flex-shrink: 1;
+}
+
+.coverage-bar-gap {
+  width: 2px;
+  min-width: 2px;
+  flex: 0 0 2px;
+  background-color: var(--coverage-gap);
+}
+
+.coverage-swatch {
+  display: inline-block;
+  width: 0.9rem;
+  height: 0.75rem;
+  border-radius: 0.15rem;
+  border: 1px solid var(--coverage-track-border);
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.coverage-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.coverage-segment-reviewed {
+  background-color: var(--coverage-reviewed);
+}
+
+.coverage-segment-pending {
+  background-color: var(--coverage-pending);
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--coverage-pending) 0 4px,
+    #26332c 4px 6px
+  );
+}
+
+.coverage-segment-failed {
+  background-color: var(--coverage-failed);
+  background-image: repeating-linear-gradient(
+    135deg,
+    var(--coverage-failed) 0 4px,
+    #4f310e 4px 7px
+  );
+}
+
+.coverage-segment-excluded {
+  background-color: var(--coverage-excluded);
+  background-image: repeating-linear-gradient(
+    90deg,
+    var(--coverage-excluded) 0 3px,
+    #28313d 3px 5px
+  );
 }
 
 /* Modal dialog */
@@ -1839,4 +1957,84 @@ footer {
 @media (max-width: 640px) {
   .unified-topbar .header-meta { width: 100%; justify-content: flex-start; }
   .unified-topbar .global-search-kbd { display: none; }
+}
+
+@media (forced-colors: active) {
+  .occ-mark,
+  .occ-legend-swatch {
+    forced-color-adjust: auto;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .occ-known {
+    border: 1px solid CanvasText;
+    border-bottom-width: 2px;
+  }
+
+  .occ-new {
+    border: 1px dashed CanvasText;
+    border-bottom-width: 2px;
+  }
+
+  .occ-ambiguous {
+    border: 1px dotted CanvasText;
+    border-bottom-width: 2px;
+  }
+
+  .occ-active {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+    font-weight: 700;
+  }
+
+  .occ-legend-item {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .coverage-bar-track {
+    border-color: CanvasText;
+    background: Canvas;
+  }
+
+  .coverage-bar-segment,
+  .coverage-swatch {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+  }
+
+  .coverage-segment-reviewed {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .coverage-segment-pending {
+    background: repeating-linear-gradient(
+      45deg,
+      CanvasText 0 2px,
+      Canvas 2px 5px
+    );
+  }
+
+  .coverage-segment-failed {
+    background: repeating-linear-gradient(
+      135deg,
+      CanvasText 0 2px,
+      Canvas 2px 5px
+    );
+  }
+
+  .coverage-segment-excluded {
+    background: repeating-linear-gradient(
+      90deg,
+      CanvasText 0 2px,
+      Canvas 2px 4px
+    );
+  }
+
+  .coverage-bar-gap {
+    background: Canvas;
+  }
 }

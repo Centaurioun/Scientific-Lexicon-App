@@ -18,7 +18,8 @@ import {
 } from './pagination';
 import {
   buildDisplaySegments,
-  classForOccurrenceState as classForState,
+  getOccurrencePresentation,
+  OCCURRENCE_LEGEND_ITEMS,
 } from './source-segments';
 
 interface SourceContextProps {
@@ -123,17 +124,21 @@ export const SourceContext = memo(function SourceContext({
             {readingMode ? t('source.readingView') : t('source.annotated')}
           </h2>
         </div>
-        <div className="row-inline small">
-          <span className="tag tag-indigo" title={t('source.knownHelp')}>
-            {t('source.known')}
-          </span>
-          <span className="tag tag-accent" title={t('source.newHelp')}>
-            {t('source.new')}
-          </span>
-          <span className="tag tag-amber" title={t('source.ambiguousHelp')}>
-            {t('source.ambiguous')}
-          </span>
-        </div>
+        <ul className="occ-legend" aria-label={t('source.legend')}>
+          {OCCURRENCE_LEGEND_ITEMS.map((item) => (
+            <li
+              key={item.semanticState}
+              className="occ-legend-item"
+              data-occurrence-state={item.semanticState}
+            >
+              <span
+                className={`occ-legend-swatch ${item.className.replace('occ-mark ', '')}`}
+                aria-hidden="true"
+              />
+              <span>{t(item.helpKey)}</span>
+            </li>
+          ))}
+        </ul>
       </div>
 
       <div
@@ -274,24 +279,26 @@ export const SourceContext = memo(function SourceContext({
             : undefined
         }
       >
-        {currentChunk.segments.map((seg) =>
-          seg.occurrence ? (
+        {currentChunk.segments.map((seg) => {
+          if (!seg.occurrence) {
+            return <span key={seg.key}>{seg.text}</span>;
+          }
+          const isSelected = seg.occurrence.id === selectedOccurrenceId;
+          const presentation = getOccurrencePresentation(seg.occurrence.state, isSelected);
+          return (
             <button
               key={seg.key}
               type="button"
-              className={classForState(
-                seg.occurrence.state,
-                seg.occurrence.id === selectedOccurrenceId,
-              )}
+              className={presentation.className}
+              aria-pressed={isSelected}
+              data-occurrence-state={seg.occurrence.state}
               onClick={() => onSelectOccurrence(seg.occurrence!.id)}
-              title={`${seg.occurrence.state} [${seg.occurrence.start}, ${seg.occurrence.end})`}
             >
               {seg.text}
+              <span className="sr-only"> ({t(presentation.helpKey)})</span>
             </button>
-          ) : (
-            <span key={seg.key}>{seg.text}</span>
-          ),
-        )}
+          );
+        })}
       </div>
 
       {active && (
