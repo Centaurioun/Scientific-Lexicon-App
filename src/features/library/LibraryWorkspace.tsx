@@ -28,6 +28,7 @@ import {
   type SemanticRequestIdentity,
 } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
+import { EmptyState } from '@/components/EmptyState';
 import { ChangeApprovalDialog } from '@/components/ChangeApprovalDialog';
 import type { ChangePayload, ProposedChange } from '@/domain/changes';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
@@ -969,10 +970,11 @@ export function LibraryWorkspace() {
                   <p>{t('lexicon.b03.loadingSavedTerminology')}</p>
                 </div>
               ) : !snapshot ? (
-                <div className="empty-state">
-                  <h3>{t('lexicon.b03.libraryInaccessible')}</h3>
-                  <p>{t('lexicon.b03.localIndexeddbCouldNotBeOpened')}</p>
-                </div>
+                <EmptyState
+                  headingLevel="h2"
+                  title={t('lexicon.b03.libraryInaccessible')}
+                  description={t('lexicon.b03.localIndexeddbCouldNotBeOpened')}
+                />
               ) : viewMode === 'ai-review' ? (
                 <SavedLexiconAiReviewPanel
                   snapshot={snapshot}
@@ -1003,10 +1005,12 @@ export function LibraryWorkspace() {
                   onPropose={handlePropose}
                 />
               ) : viewMode === 'graph' && snapshot.concepts.length === 0 ? (
-                <div className="empty-state" data-testid="lexicon-empty-graph">
-                  <h3>{t('lexicon.b03.noActiveConceptsToConnect')}</h3>
-                  <p>{t('lexicon.b03.addOrRestoreActiveConceptsBefore')}</p>
-                </div>
+                <EmptyState
+                  headingLevel="h2"
+                  testId="lexicon-empty-graph"
+                  title={t('lexicon.b03.noActiveConceptsToConnect')}
+                  description={t('lexicon.b03.addOrRestoreActiveConceptsBefore')}
+                />
               ) : viewMode === 'graph' ? (
                 <div className="stack-md">
                   <div className="collapsible-drawer stack-sm">
@@ -1061,11 +1065,11 @@ export function LibraryWorkspace() {
                   />
                 </div>
               ) : snapshot.concepts.length === 0 ? (
-                <div className="empty-state">
-                  <h3>{t('lexicon.b03.yourTerminologyLibraryIsEmpty')}</h3>
-                  <p>
-                    {t('lexicon.b03.noConceptsOrExpressionsAreSaved')}
-                  </p>
+                <EmptyState
+                  headingLevel="h2"
+                  title={t('lexicon.b03.yourTerminologyLibraryIsEmpty')}
+                  description={t('lexicon.b03.noConceptsOrExpressionsAreSaved')}
+                >
                   <button
                     type="button"
                     className="btn btn-primary"
@@ -1078,7 +1082,7 @@ export function LibraryWorkspace() {
                   >
                     {t('lexicon.b03.createFirstConcept')}
                   </button>
-                </div>
+                </EmptyState>
               ) : (
                 <div className="stack-md">
                   <div className="row-inline lexicon-view-heading">
