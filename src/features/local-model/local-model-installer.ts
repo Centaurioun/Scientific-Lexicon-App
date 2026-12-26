@@ -30,6 +30,7 @@ import {
   DEFAULT_LOCAL_MODEL_STORAGE_SCOPE_NOTE,
   type LocalDirectorySourceBridge,
   type LocalHostBridgeStatus,
+  type LocalHostManagedInstallProgress,
   type LocalModelAssetReadResult,
   type LocalModelAssetResolver,
   type LocalModelInstallSourceKind,
@@ -39,6 +40,9 @@ import {
 } from './local-model-types';
 
 export const DEFAULT_ASSET_FETCH_TIMEOUT_MS = 120_000 as const;
+const MAX_MANAGED_STREAM_RECONNECT_ATTEMPTS = 2 as const;
+const MANAGED_STREAM_RECONNECT_BASE_MS = 250 as const;
+const MANAGED_STREAM_FALLBACK_STATUS_DELAY_MS = 500 as const;
 
 export type LocalModelFetchFn = (
   input: string,
@@ -220,7 +224,11 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
   private activeAbortController: AbortController | null = null;
   private activeOperation: Promise<LocalModelInstallState> | null = null;
   private lastHostStatus: LocalHostBridgeStatus | null = null;
-  private managedPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private managedStreamUnsubscribe: (() => void) | null = null;
+  private managedStreamReconnectTimer: ReturnType<typeof setTimeout> | null =
+    null;
+  private managedStreamReconnectAttempts = 0;
+  private managedStreamSession = 0;
 
   constructor(options?: LocalModelInstallerOptions) {
     this.manifest = options?.manifest ?? PINNED_EMBEDDING_GEMMA2_MANIFEST;
@@ -264,11 +272,22 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
     }
   }
 
-  private clearManagedPollTimer(): void {
-    if (this.managedPollTimer !== null) {
-      clearTimeout(this.managedPollTimer);
-      this.managedPollTimer = null;
+  private detachManagedProgressStream(): void {
+    this.managedStreamSession += 1;
+    if (this.managedStreamReconnectTimer !== null) {
+      clearTimeout(this.managedStreamReconnectTimer);
+      this.managedStreamReconnectTimer = null;
     }
+    if (this.managedStreamUnsubscribe !== null) {
+      const unsubscribe = this.managedStreamUnsubscribe;
+      this.managedStreamUnsubscribe = null;
+      unsubscribe();
+    }
+    this.managedStreamReconnectAttempts = 0;
+  }
+
+  dispose(): void {
+    this.detachManagedProgressStream();
   }
 
   subscribe(listener: (state: LocalModelInstallState) => void): () => void {
@@ -640,11 +659,13 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
    */
   async initializeCheck(options?: {
     readonly refreshLocal?: boolean;
+    readonly errorOverride?: { code: string; message: string };
   }): Promise<LocalModelInstallState> {
     if (this.activeOperation) {
       return this.state;
     }
 
+    this.detachManagedProgressStream();
     const env = this.getEnv();
     const manifestCheck = validateLocalModelManifest(this.manifest);
     if (!manifestCheck.valid) {
@@ -711,23 +732,160 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
       quota,
       hostStatus,
       env,
+      errorOverride: options?.errorOverride,
     });
     this.setState(next);
 
     if (next.activeDownloadTarget === 'managed-local-dir') {
-      this.scheduleManagedInstallPoll();
+      this.attachManagedProgressStream();
     } else {
-      this.clearManagedPollTimer();
+      this.detachManagedProgressStream();
     }
 
     return next;
   }
 
-  private scheduleManagedInstallPoll(): void {
-    this.clearManagedPollTimer();
-    this.managedPollTimer = setTimeout(() => {
+  private buildActiveManagedProgressState(
+    progress: LocalHostManagedInstallProgress,
+    env: BrowserModelCacheEnv,
+  ): LocalModelInstallState {
+    const base = buildBaseState(
+      this.manifest,
+      env,
+      this.sourceGeneration,
+      true,
+    );
+    const status: LocalModelInstallStatus =
+      progress.status === 'validating' ? 'validating' : 'downloading';
+    return {
+      ...base,
+      status,
+      statusLabel: describeInstallStatusLabel(status),
+      storageSupported: true,
+      storageScopeNote: DEFAULT_LOCAL_MODEL_DISK_SCOPE_NOTE,
+      quotaEstimate: this.state.quotaEstimate,
+      verifiedBytes: progress.verifiedBytes,
+      downloadedBytes: progress.downloadedBytes,
+      verifiedFiles: progress.verifiedFiles,
+      missingOrInvalidFiles: progress.missingOrInvalidFiles,
+      currentFilePath: progress.currentFilePath,
+      lastVerifiedIso: null,
+      errorCode: null,
+      errorMessage: null,
+      installSourceKind: 'none',
+      sourceLabel: 'Managed local installation (TermForge app cache)',
+      sourceReadOnly: false,
+      loopbackHostEnabled: true,
+      activeDownloadTarget: 'managed-local-dir',
+      managedDiskHasPartialOrInstalled: true,
+      browserCacheHasPartialOrInstalled:
+        this.state.browserCacheHasPartialOrInstalled,
+      inferenceImplemented: true,
+    };
+  }
+
+  private attachManagedProgressStream(): void {
+    this.detachManagedProgressStream();
+    const session = ++this.managedStreamSession;
+    this.openManagedProgressStream(session);
+  }
+
+  private openManagedProgressStream(session: number): void {
+    if (session !== this.managedStreamSession) {
+      return;
+    }
+
+    if (
+      !this.localHostBridge?.isLoopbackContextSupported() ||
+      typeof this.localHostBridge.subscribeManagedProgress !== 'function'
+    ) {
+      this.scheduleSingleFallbackStatusCheck(session);
+      return;
+    }
+
+    let receivedTerminal = false;
+    this.managedStreamUnsubscribe =
+      this.localHostBridge.subscribeManagedProgress({
+        onProgress: (progress) => {
+          if (session !== this.managedStreamSession) return;
+          if (
+            progress.status === 'downloading' ||
+            progress.status === 'validating'
+          ) {
+            this.managedStreamReconnectAttempts = 0;
+            this.setState(
+              this.buildActiveManagedProgressState(progress, this.getEnv()),
+            );
+            return;
+          }
+
+          receivedTerminal = true;
+          this.detachManagedProgressStream();
+          const errorOverride =
+            progress.status === 'error'
+              ? {
+                  code: progress.errorCode ?? 'MANAGED_INSTALL_FAILED',
+                  message:
+                    progress.errorMessage ??
+                    'Managed local model installation failed.',
+                }
+              : undefined;
+          void this.initializeCheck({ errorOverride });
+        },
+        onError: () => {
+          if (session !== this.managedStreamSession || receivedTerminal) return;
+          this.handleManagedStreamDisconnect(session);
+        },
+        onClose: () => {
+          if (session !== this.managedStreamSession || receivedTerminal) return;
+          this.handleManagedStreamDisconnect(session);
+        },
+      });
+  }
+
+  private handleManagedStreamDisconnect(session: number): void {
+    if (session !== this.managedStreamSession) return;
+    if (this.state.activeDownloadTarget !== 'managed-local-dir') return;
+
+    this.managedStreamUnsubscribe = null;
+
+    if (
+      this.managedStreamReconnectAttempts <
+      MAX_MANAGED_STREAM_RECONNECT_ATTEMPTS
+    ) {
+      this.managedStreamReconnectAttempts += 1;
+      const delayMs =
+        MANAGED_STREAM_RECONNECT_BASE_MS * this.managedStreamReconnectAttempts;
+      this.managedStreamReconnectTimer = setTimeout(() => {
+        this.managedStreamReconnectTimer = null;
+        if (
+          session !== this.managedStreamSession ||
+          this.state.activeDownloadTarget !== 'managed-local-dir'
+        ) {
+          return;
+        }
+        this.openManagedProgressStream(session);
+      }, delayMs);
+      return;
+    }
+
+    this.scheduleSingleFallbackStatusCheck(session);
+  }
+
+  private scheduleSingleFallbackStatusCheck(session: number): void {
+    if (this.managedStreamReconnectTimer !== null) {
+      clearTimeout(this.managedStreamReconnectTimer);
+    }
+    this.managedStreamReconnectTimer = setTimeout(() => {
+      this.managedStreamReconnectTimer = null;
+      if (
+        session !== this.managedStreamSession ||
+        this.state.activeDownloadTarget !== 'managed-local-dir'
+      ) {
+        return;
+      }
       void this.initializeCheck();
-    }, 350);
+    }, MANAGED_STREAM_FALLBACK_STATUS_DELAY_MS);
   }
 
   /**
@@ -742,6 +900,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
       return this.activeOperation;
     }
 
+    this.detachManagedProgressStream();
     const env = this.getEnv();
     const manifestCheck = validateLocalModelManifest(this.manifest);
     if (!manifestCheck.valid) {
@@ -1129,6 +1288,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
       return this.state;
     }
 
+    this.detachManagedProgressStream();
     this.operationToken++;
     const genAtStart = ++this.sourceGeneration;
     const hostStatus = await this.localHostBridge.manageManagedDisk(mode);
@@ -1137,6 +1297,23 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
     }
     this.lastHostStatus = hostStatus;
     const env = this.getEnv();
+
+    if (
+      hostStatus?.loopbackHostEnabled &&
+      !hostStatus.activeSource &&
+      hostStatus.managedInstall &&
+      (hostStatus.managedInstall.status === 'downloading' ||
+        hostStatus.managedInstall.status === 'validating')
+    ) {
+      const next = this.buildActiveManagedProgressState(
+        hostStatus.managedInstall,
+        env,
+      );
+      this.setState(next);
+      this.attachManagedProgressStream();
+      return next;
+    }
+
     const cacheInspection = await inspectModelCacheInventory(this.manifest, env);
     const quota = await readStorageQuotaEstimate(env, 0);
     const next = this.mapCombinedStatusToState({
@@ -1147,9 +1324,9 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
     });
     this.setState(next);
     if (next.activeDownloadTarget === 'managed-local-dir') {
-      this.scheduleManagedInstallPoll();
+      this.attachManagedProgressStream();
     } else {
-      this.clearManagedPollTimer();
+      this.detachManagedProgressStream();
     }
     return next;
   }
@@ -1276,7 +1453,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
   }
 
   async cancelActiveOperation(): Promise<LocalModelInstallState> {
-    this.clearManagedPollTimer();
+    this.detachManagedProgressStream();
     this.operationToken++;
     const genAtCancel = ++this.sourceGeneration;
     const previousTarget = this.state.activeDownloadTarget;
@@ -1364,7 +1541,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
    * namespace. Never touches any disk model directory or unrelated caches.
    */
   async clearInstalledModel(): Promise<LocalModelInstallState> {
-    this.clearManagedPollTimer();
+    this.detachManagedProgressStream();
     const myToken = ++this.operationToken;
     const myGeneration = ++this.sourceGeneration;
     const previousAbort = this.activeAbortController;
@@ -1426,7 +1603,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
       return this.state;
     }
 
-    this.clearManagedPollTimer();
+    this.detachManagedProgressStream();
     this.operationToken++;
     const genAtClear = ++this.sourceGeneration;
     const hostStatus = await this.localHostBridge.manageManagedDisk('clear', {

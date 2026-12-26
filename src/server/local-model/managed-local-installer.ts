@@ -15,6 +15,7 @@ import {
   isForbiddenVipDirectory,
   resolveDefaultAppOwnedModelDir,
   type LocalDiskSourceDescriptor,
+  type SanitizedLocalSourceSummary,
 } from './local-model-filesystem';
 
 export const MAX_MANAGED_REDIRECT_HOPS = 5 as const;
@@ -39,6 +40,26 @@ export interface ManagedDiskInstallState {
   readonly missingOrInvalidFiles: readonly string[];
   readonly errorCode: string | null;
   readonly errorMessage: string | null;
+}
+
+export type ManagedDiskInstallListener = (
+  state: ManagedDiskInstallState,
+) => void;
+
+export function isActiveManagedInstallStatus(
+  status: ManagedDiskInstallStatus,
+): boolean {
+  return status === 'downloading' || status === 'validating';
+}
+
+function createImmutableInstallState(
+  state: ManagedDiskInstallState,
+): ManagedDiskInstallState {
+  return Object.freeze({
+    ...state,
+    verifiedFiles: Object.freeze([...state.verifiedFiles]),
+    missingOrInvalidFiles: Object.freeze([...state.missingOrInvalidFiles]),
+  });
 }
 
 export type ManagedFetchFn = (
@@ -201,6 +222,7 @@ export class ManagedLocalDiskInstaller {
   private activeAbortController: AbortController | null = null;
   private activePromise: Promise<ManagedDiskInstallState> | null = null;
   private activeStagingDir: string | null = null;
+  private readonly listeners = new Set<ManagedDiskInstallListener>();
   private state: ManagedDiskInstallState;
 
   constructor(options?: ManagedInstallerOptions) {
@@ -213,7 +235,7 @@ export class ManagedLocalDiskInstaller {
     this.perFileTimeoutMs =
       options?.perFileTimeoutMs ?? DEFAULT_MANAGED_ASSET_TIMEOUT_MS;
 
-    this.state = {
+    this.state = createImmutableInstallState({
       status: 'idle',
       currentFilePath: null,
       downloadedBytes: 0,
@@ -223,11 +245,35 @@ export class ManagedLocalDiskInstaller {
       missingOrInvalidFiles: this.manifest.assets.map((a) => a.path),
       errorCode: null,
       errorMessage: null,
-    };
+    });
   }
 
   getState(): ManagedDiskInstallState {
     return this.state;
+  }
+
+  subscribe(listener: ManagedDiskInstallListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  getListenerCount(): number {
+    return this.listeners.size;
+  }
+
+  private setState(next: ManagedDiskInstallState): ManagedDiskInstallState {
+    const snapshot = createImmutableInstallState(next);
+    this.state = snapshot;
+    for (const listener of Array.from(this.listeners)) {
+      try {
+        listener(snapshot);
+      } catch {
+        // Isolate subscriber errors so active installs are never disrupted.
+      }
+    }
+    return snapshot;
   }
 
   private getManagedDescriptor(): LocalDiskSourceDescriptor {
@@ -261,6 +307,51 @@ export class ManagedLocalDiskInstaller {
     };
   }
 
+  syncStateFromSummary(
+    summary: SanitizedLocalSourceSummary,
+    options?: { readonly preserveError?: boolean },
+  ): ManagedDiskInstallState {
+    if (this.activePromise || isActiveManagedInstallStatus(this.state.status)) {
+      return this.state;
+    }
+
+    if (
+      options?.preserveError &&
+      this.state.status === 'error' &&
+      !summary.complete
+    ) {
+      return this.setState({
+        status: 'error',
+        currentFilePath: null,
+        downloadedBytes: summary.verifiedBytes,
+        verifiedBytes: summary.verifiedBytes,
+        totalBytesRequired: this.manifest.totalRequiredBytes,
+        verifiedFiles: summary.verifiedFiles,
+        missingOrInvalidFiles: summary.missingOrInvalidFiles,
+        errorCode: this.state.errorCode,
+        errorMessage: this.state.errorMessage,
+      });
+    }
+
+    const nextStatus: ManagedDiskInstallStatus = summary.complete
+      ? 'installed'
+      : summary.verifiedFiles.length > 0
+        ? 'repair-required'
+        : 'idle';
+
+    return this.setState({
+      status: nextStatus,
+      currentFilePath: null,
+      downloadedBytes: summary.verifiedBytes,
+      verifiedBytes: summary.verifiedBytes,
+      totalBytesRequired: this.manifest.totalRequiredBytes,
+      verifiedFiles: summary.verifiedFiles,
+      missingOrInvalidFiles: summary.missingOrInvalidFiles,
+      errorCode: summary.errorCode,
+      errorMessage: summary.errorMessage,
+    });
+  }
+
   async refreshStateFromDisk(): Promise<ManagedDiskInstallState> {
     if (this.activePromise) {
       return this.state;
@@ -273,24 +364,7 @@ export class ManagedLocalDiskInstaller {
       platform: this.platform,
     });
 
-    const nextStatus: ManagedDiskInstallStatus = summary.complete
-      ? 'installed'
-      : summary.verifiedFiles.length > 0
-        ? 'repair-required'
-        : 'idle';
-
-    this.state = {
-      status: nextStatus,
-      currentFilePath: null,
-      downloadedBytes: summary.verifiedBytes,
-      verifiedBytes: summary.verifiedBytes,
-      totalBytesRequired: this.manifest.totalRequiredBytes,
-      verifiedFiles: summary.verifiedFiles,
-      missingOrInvalidFiles: summary.missingOrInvalidFiles,
-      errorCode: summary.errorCode,
-      errorMessage: summary.errorMessage,
-    };
-    return this.state;
+    return this.syncStateFromSummary(summary);
   }
 
   startInstallOrRepair(): Promise<ManagedDiskInstallState> {
@@ -300,21 +374,21 @@ export class ManagedLocalDiskInstaller {
 
     const manifestCheck = validateLocalModelManifest(this.manifest);
     if (!manifestCheck.valid) {
-      this.state = {
+      const blocked = this.setState({
         ...this.state,
         status: 'error',
         errorCode: 'ARTIFACT_METADATA_BLOCKED',
         errorMessage:
           manifestCheck.errorMessage ?? 'Local model manifest is blocked.',
-      };
-      return Promise.resolve(this.state);
+      });
+      return Promise.resolve(blocked);
     }
 
     let descriptor: LocalDiskSourceDescriptor;
     try {
       descriptor = this.getManagedDescriptor();
     } catch (err) {
-      this.state = {
+      const blocked = this.setState({
         ...this.state,
         status: 'error',
         errorCode:
@@ -325,8 +399,8 @@ export class ManagedLocalDiskInstaller {
           err instanceof Error
             ? err.message
             : 'Managed install destination blocked.',
-      };
-      return Promise.resolve(this.state);
+      });
+      return Promise.resolve(blocked);
     }
 
     const myToken = ++this.operationToken;
@@ -353,7 +427,7 @@ export class ManagedLocalDiskInstaller {
         }
 
         if (initialSummary.complete) {
-          this.state = {
+          return this.setState({
             status: 'installed',
             currentFilePath: null,
             downloadedBytes: initialSummary.verifiedBytes,
@@ -363,8 +437,7 @@ export class ManagedLocalDiskInstaller {
             missingOrInvalidFiles: [],
             errorCode: null,
             errorMessage: null,
-          };
-          return this.state;
+          });
         }
 
         await fsPromises.mkdir(stagingDir, { recursive: true });
@@ -383,7 +456,7 @@ export class ManagedLocalDiskInstaller {
             break;
           }
 
-          this.state = {
+          this.setState({
             status: 'downloading',
             currentFilePath: entry.path,
             downloadedBytes: verifiedBytes,
@@ -393,7 +466,7 @@ export class ManagedLocalDiskInstaller {
             missingOrInvalidFiles: Array.from(remainingMissing),
             errorCode: null,
             errorMessage: null,
-          };
+          });
 
           const stagedFilePath = path.join(
             stagingDir,
@@ -407,12 +480,12 @@ export class ManagedLocalDiskInstaller {
               if (myToken !== this.operationToken || abortController.signal.aborted) {
                 return;
               }
-              this.state = {
+              this.setState({
                 ...this.state,
                 status: 'downloading',
                 downloadedBytes: verifiedBytes + received,
                 currentFilePath: entry.path,
-              };
+              });
             },
           );
 
@@ -420,12 +493,12 @@ export class ManagedLocalDiskInstaller {
             break;
           }
 
-          this.state = {
+          this.setState({
             ...this.state,
             status: 'validating',
             downloadedBytes: verifiedBytes + verifiedAssetBytes.byteLength,
             currentFilePath: entry.path,
-          };
+          });
 
           const check = await verifyAssetBytesAgainstEntry(
             entry,
@@ -471,7 +544,7 @@ export class ManagedLocalDiskInstaller {
           return this.state;
         }
 
-        this.state = {
+        return this.setState({
           status: finalSummary.complete ? 'installed' : 'error',
           currentFilePath: null,
           downloadedBytes: finalSummary.verifiedBytes,
@@ -483,8 +556,7 @@ export class ManagedLocalDiskInstaller {
           errorMessage: finalSummary.complete
             ? null
             : 'Managed disk installation finished with missing or invalid files.',
-        };
-        return this.state;
+        });
       } catch (err) {
         if (myToken !== this.operationToken || abortController.signal.aborted) {
           return this.state;
@@ -509,7 +581,7 @@ export class ManagedLocalDiskInstaller {
             ? err.message
             : 'Managed local model installation failed.';
 
-        this.state = {
+        return this.setState({
           status: 'error',
           currentFilePath: null,
           downloadedBytes: afterFailure?.verifiedBytes ?? 0,
@@ -521,8 +593,7 @@ export class ManagedLocalDiskInstaller {
             this.manifest.assets.map((a) => a.path),
           errorCode: code,
           errorMessage: message,
-        };
-        return this.state;
+        });
       } finally {
         await fsPromises
           .rm(stagingDir, { recursive: true, force: true })
@@ -693,7 +764,7 @@ export class ManagedLocalDiskInstaller {
       platform: this.platform,
     }).catch(() => null);
 
-    this.state = {
+    return this.setState({
       status: 'cancelled',
       currentFilePath: null,
       downloadedBytes: after?.verifiedBytes ?? 0,
@@ -705,8 +776,7 @@ export class ManagedLocalDiskInstaller {
       errorCode: 'USER_CANCELLED',
       errorMessage:
         'Managed local disk install cancelled. Staging cleaned; verified files kept for repair.',
-    };
-    return this.state;
+    });
   }
 
   async clearManagedDirectory(confirmClear: boolean): Promise<ManagedDiskInstallState> {
@@ -722,7 +792,7 @@ export class ManagedLocalDiskInstaller {
     await fsPromises.rm(descriptor.rootPath, { recursive: true, force: true });
     clearLocalModelFsMemoForTests();
 
-    this.state = {
+    return this.setState({
       status: 'idle',
       currentFilePath: null,
       downloadedBytes: 0,
@@ -732,8 +802,7 @@ export class ManagedLocalDiskInstaller {
       missingOrInvalidFiles: this.manifest.assets.map((a) => a.path),
       errorCode: null,
       errorMessage: null,
-    };
-    return this.state;
+    });
   }
 }
 
