@@ -3,7 +3,7 @@
 import { ContextualHelp } from '@/components/ContextualHelp';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
-import { listLibrary } from '@/application/library';
+import { ReadOnlyLibraryRefresher } from '@/application/read-only-library-refresh';
 import type { TurkishExportFormat } from '@/application/turkish-export';
 import { AppHeader } from '@/components/AppHeader';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
@@ -120,6 +120,8 @@ export function TurkishWorkspace() {
   const [state, setState] = useState<TurkishControllerState>(() => controller.getState());
   const [browserSnapshot, setBrowserSnapshot] = useState<LibrarySnapshot | null>(null);
   const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [refreshingLibrary, setRefreshingLibrary] = useState(false);
+  const libraryRefresherRef = useRef<ReadOnlyLibraryRefresher | null>(null);
 
   const [activeTab, setActiveTab] = useState<ResultTab>('combined');
   const [surfaceFilter, setSurfaceFilter] = useState('');
@@ -158,29 +160,33 @@ export function TurkishWorkspace() {
     };
   }, [controller]);
 
-  // Read-only browser IndexedDB snapshot load (ZERO writes!)
+  // Read-only browser IndexedDB snapshot load & manual refresh (ZERO writes!)
   useEffect(() => {
-    let active = true;
-    const loadReadOnly = async () => {
-      try {
-        const repo = getBrowserLibraryRepository();
-        const loaded = await listLibrary(repo);
-        if (!active) return;
+    const refresher = new ReadOnlyLibraryRefresher({
+      getRepository: getBrowserLibraryRepository,
+      onSnapshot: (loaded) => {
         setBrowserSnapshot(loaded);
         controller.setCanonicalSnapshot(loaded);
         setLibraryError(null);
-      } catch (err) {
-        if (!active) return;
+      },
+      onError: (err) => {
         setLibraryError(
           err instanceof Error ? err.message : 'Yerel IndexedDB kütüphanesi okunamadı.',
         );
-      }
-    };
-    void loadReadOnly();
+      },
+      onLoadingChange: setRefreshingLibrary,
+    });
+    libraryRefresherRef.current = refresher;
+    void refresher.refresh();
     return () => {
-      active = false;
+      libraryRefresherRef.current = null;
+      refresher.dispose();
     };
   }, [controller]);
+
+  const handleRefreshLexicon = () => {
+    void libraryRefresherRef.current?.refresh();
+  };
 
   const digest = state.result?.inputDigest ?? null;
   useEffect(() => {
@@ -304,6 +310,15 @@ export function TurkishWorkspace() {
                 onClick={() => {if(state.text.trim()&&!window.confirm(ui('qa.replaceSingle')))return;controller.loadSyntheticMarkdownFixture();}}
               >
                 {t.loadFixture}
+              </button>
+              <button
+                type="button"
+                className="btn btn-subtle"
+                data-testid="tr-refresh-lexicon-btn"
+                disabled={refreshingLibrary}
+                onClick={handleRefreshLexicon}
+              >
+                {refreshingLibrary ? ui('lexicon.refreshing') : ui('lexicon.refresh')}
               </button>
             </div>
 
