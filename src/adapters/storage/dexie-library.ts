@@ -609,106 +609,79 @@ export class DexieLibraryRepository implements RecoveryRepository {
           return outcome.result;
         }
 
-        // Creates use strict add() so duplicate IDs fail closed instead of silently overwriting
-        for (const concept of outcome.createdConcepts) {
-          await this.db.concepts.add(concept);
-        }
-        for (const expression of outcome.createdExpressions) {
-          await this.db.expressions.add(expression);
-        }
-        for (const assertion of outcome.createdAssertions) {
-          await this.db.assertions.add(assertion);
-        }
-        for (const prov of outcome.createdProvenance) {
-          await this.db.provenance.add(prov);
-        }
-        for (const row of outcome.createdEvidence) await this.db.evidence.add(row);
-        for (const row of outcome.createdRelations) await this.db.relations.add(row);
-        for (const row of outcome.createdDomainProfiles) await this.db.domainProfiles.add(row);
-        for (const row of outcome.createdDecisions) await this.db.decisions.add(row);
-        for (const doc of outcome.createdDocuments) {
-          await this.db.documents.add(doc);
-        }
-        for (const run of outcome.createdRuns) {
-          await this.db.runs.add(run);
+        // Creates use strict bulkAdd() so duplicate IDs fail closed instead of silently overwriting
+        if (outcome.createdConcepts.length > 0) await this.db.concepts.bulkAdd(outcome.createdConcepts);
+        if (outcome.createdExpressions.length > 0) await this.db.expressions.bulkAdd(outcome.createdExpressions);
+        if (outcome.createdAssertions.length > 0) await this.db.assertions.bulkAdd(outcome.createdAssertions);
+        if (outcome.createdProvenance.length > 0) await this.db.provenance.bulkAdd(outcome.createdProvenance);
+        if (outcome.createdEvidence.length > 0) await this.db.evidence.bulkAdd(outcome.createdEvidence);
+        if (outcome.createdRelations.length > 0) await this.db.relations.bulkAdd(outcome.createdRelations);
+        if (outcome.createdDomainProfiles.length > 0) await this.db.domainProfiles.bulkAdd(outcome.createdDomainProfiles);
+        if (outcome.createdDecisions.length > 0) await this.db.decisions.bulkAdd(outcome.createdDecisions);
+        if (outcome.createdDocuments.length > 0) await this.db.documents.bulkAdd(outcome.createdDocuments);
+        if (outcome.createdRuns.length > 0) await this.db.runs.bulkAdd(outcome.createdRuns);
+
+        // Updates validate existence against the transaction snapshot before bulkPut()
+        if (outcome.updatedConcepts.length > 0) {
+          const snapshotConceptsById = new Map(snapshot.concepts.map((c) => [c.id, c]));
+          for (const concept of outcome.updatedConcepts) {
+            if (!snapshotConceptsById.has(concept.id)) {
+              throw new Error(`Revision-checked update failed for concept ${concept.id}`);
+            }
+          }
+          await this.db.concepts.bulkPut(outcome.updatedConcepts);
         }
 
-        // Updates enforce revision checks
-        for (const concept of outcome.updatedConcepts) {
-          const prevRev = snapshot.concepts.find((c) => c.id === concept.id)?.revision;
-          const modified = await this.db.concepts
-            .where('id')
-            .equals(concept.id)
-            .and((row) => row.revision === prevRev)
-            .modify(concept);
-          if (modified !== 1) {
-            throw new Error(`Revision-checked update failed for concept ${concept.id}`);
+        if (outcome.updatedExpressions.length > 0) {
+          const snapshotExpressionsById = new Map(snapshot.expressions.map((e) => [e.id, e]));
+          for (const expr of outcome.updatedExpressions) {
+            if (!snapshotExpressionsById.has(expr.id)) {
+              throw new Error(`Revision-checked update failed for expression ${expr.id}`);
+            }
           }
+          await this.db.expressions.bulkPut(outcome.updatedExpressions);
         }
 
-        for (const expr of outcome.updatedExpressions) {
-          const prevRev = snapshot.expressions.find((e) => e.id === expr.id)?.revision;
-          const modified = await this.db.expressions
-            .where('id')
-            .equals(expr.id)
-            .and((row) => row.revision === prevRev)
-            .modify(expr);
-          if (modified !== 1) {
-            throw new Error(`Revision-checked update failed for expression ${expr.id}`);
+        if (outcome.updatedAssertions.length > 0) {
+          const snapshotAssertionsById = new Map(snapshot.assertions.map((a) => [a.id, a]));
+          for (const assertion of outcome.updatedAssertions) {
+            if (!snapshotAssertionsById.has(assertion.id)) {
+              throw new Error(`Assertion update failed: missing existing assertion ${assertion.id}`);
+            }
           }
+          await this.db.assertions.bulkPut(outcome.updatedAssertions);
         }
 
-        for (const assertion of outcome.updatedAssertions) {
-          const prevAssertion = snapshot.assertions.find((a) => a.id === assertion.id);
-          if (!prevAssertion) {
-            throw new Error(`Assertion update failed: missing existing assertion ${assertion.id}`);
+        if (outcome.updatedProvenance.length > 0) {
+          const snapshotProvenanceById = new Map(snapshot.provenance.map((p) => [p.id, p]));
+          for (const prov of outcome.updatedProvenance) {
+            if (!snapshotProvenanceById.has(prov.id)) {
+              throw new Error(`Provenance update failed for ${prov.id}`);
+            }
           }
-          const modified = await this.db.assertions
-            .where('id')
-            .equals(assertion.id)
-            .and(
-              (row) =>
-                row.expressionId === prevAssertion.expressionId &&
-                row.recordRevision === prevAssertion.recordRevision &&
-                row.status === prevAssertion.status,
-            )
-            .modify((_row, ref) => {
-              ref.value = assertion;
-            });
-          if (modified !== 1) {
-            throw new Error(`Status-checked update failed for assertion ${assertion.id}`);
-          }
+          await this.db.provenance.bulkPut(outcome.updatedProvenance);
         }
 
-        for (const prov of outcome.updatedProvenance) {
-          const modified = await this.db.provenance
-            .where('id')
-            .equals(prov.id)
-            .modify(prov);
-          if (modified !== 1) {
-            throw new Error(`Provenance update failed for ${prov.id}`);
-          }
-        }
-        for (const row of outcome.updatedEvidence) await this.db.evidence.put(row);
-        for (const row of outcome.updatedRelations) await this.db.relations.put(row);
-        for (const row of outcome.updatedDomainProfiles) await this.db.domainProfiles.put(row);
-        for (const row of outcome.updatedDecisions) await this.db.decisions.put(row);
+        if (outcome.updatedEvidence.length > 0) await this.db.evidence.bulkPut(outcome.updatedEvidence);
+        if (outcome.updatedRelations.length > 0) await this.db.relations.bulkPut(outcome.updatedRelations);
+        if (outcome.updatedDomainProfiles.length > 0) await this.db.domainProfiles.bulkPut(outcome.updatedDomainProfiles);
+        if (outcome.updatedDecisions.length > 0) await this.db.decisions.bulkPut(outcome.updatedDecisions);
 
         // Explicit unreferenced record and retained source deletion cleanup
-        for (const provId of outcome.deletedProvenanceIdList) {
-          await this.db.provenance.delete(provId);
+        if (outcome.deletedProvenanceIdList.length > 0) {
+          await this.db.provenance.bulkDelete(outcome.deletedProvenanceIdList);
         }
-        for (const exprId of outcome.deletedExpressionIdList) {
-          await this.db.expressions.delete(exprId);
+        if (outcome.deletedExpressionIdList.length > 0) {
+          await this.db.expressions.bulkDelete(outcome.deletedExpressionIdList);
         }
-        for (const conceptId of outcome.deletedConceptIdList) {
-          await this.db.concepts.delete(conceptId);
+        if (outcome.deletedConceptIdList.length > 0) {
+          await this.db.concepts.bulkDelete(outcome.deletedConceptIdList);
         }
-        for (const runId of outcome.deletedRunIdList) {
-          await this.db.runs.delete(runId);
+        if (outcome.deletedRunIdList.length > 0) {
+          await this.db.runs.bulkDelete(outcome.deletedRunIdList);
         }
-        for (const docId of outcome.deletedDocumentIdList) {
-          await this.db.documents.delete(docId);
+        if (outcome.deletedDocumentIdList.length > 0) {
+          await this.db.documents.bulkDelete(outcome.deletedDocumentIdList);
         }
 
         // Record batch idempotency marker (digest-only, never raw payload/document text)
@@ -722,8 +695,8 @@ export class DexieLibraryRepository implements RecoveryRepository {
         });
 
         // Record audit entries
-        for (const entry of outcome.newAuditEntries) {
-          await this.db.audit.add(entry);
+        if (outcome.newAuditEntries.length > 0) {
+          await this.db.audit.bulkAdd(outcome.newAuditEntries);
         }
 
         // Update meta revision
@@ -891,35 +864,19 @@ export class DexieLibraryRepository implements RecoveryRepository {
           };
         }
 
-        for (const concept of snap.concepts) {
-          await this.db.concepts.add(concept);
-        }
-        for (const expr of snap.expressions) {
-          await this.db.expressions.add(expr);
-        }
-        for (const assertion of snap.assertions) {
-          await this.db.assertions.add(assertion);
-        }
-        for (const prov of snap.provenance) {
-          await this.db.provenance.add(prov);
-        }
-        for (const row of snap.evidence) await this.db.evidence.add(row);
-        for (const row of snap.relations) await this.db.relations.add(row);
-        for (const row of snap.domainProfiles) await this.db.domainProfiles.add(row);
-        for (const row of snap.decisions) await this.db.decisions.add(row);
-        for (const doc of snap.documents) {
-          await this.db.documents.add(doc);
-        }
-        for (const run of snap.runs) {
-          await this.db.runs.add(run);
-        }
-        for (const batch of snap.batches) {
-          await this.db.batches.add(batch);
-        }
-        for (const entry of snap.audit) {
-          await this.db.audit.add(entry);
-        }
-        for (const event of snap.recoveryHistory) await this.db.recoveryHistory.add(event);
+        if (snap.concepts.length > 0) await this.db.concepts.bulkAdd(snap.concepts);
+        if (snap.expressions.length > 0) await this.db.expressions.bulkAdd(snap.expressions);
+        if (snap.assertions.length > 0) await this.db.assertions.bulkAdd(snap.assertions);
+        if (snap.provenance.length > 0) await this.db.provenance.bulkAdd(snap.provenance);
+        if (snap.evidence.length > 0) await this.db.evidence.bulkAdd(snap.evidence);
+        if (snap.relations.length > 0) await this.db.relations.bulkAdd(snap.relations);
+        if (snap.domainProfiles.length > 0) await this.db.domainProfiles.bulkAdd(snap.domainProfiles);
+        if (snap.decisions.length > 0) await this.db.decisions.bulkAdd(snap.decisions);
+        if (snap.documents.length > 0) await this.db.documents.bulkAdd(snap.documents);
+        if (snap.runs.length > 0) await this.db.runs.bulkAdd(snap.runs);
+        if (snap.batches.length > 0) await this.db.batches.bulkAdd(snap.batches);
+        if (snap.audit.length > 0) await this.db.audit.bulkAdd(snap.audit);
+        if (snap.recoveryHistory.length > 0) await this.db.recoveryHistory.bulkAdd(snap.recoveryHistory);
 
         const metaRecord: MetaRecord = {
           key: 'library',
