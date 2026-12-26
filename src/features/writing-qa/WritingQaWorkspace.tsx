@@ -8,6 +8,7 @@ import { listLibrary } from '@/application/library';
 import { groupQaFindingsBySpan } from '@/application/writing-qa-grouping';
 import type { WritingQaExportFormat } from '@/application/writing-qa-export';
 import { AppHeader } from '@/components/AppHeader';
+import { WorkspaceTabList, WorkspaceTabPanel } from '@/components/WorkspaceTabs';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentQaEngineCopy } from './qa-result-copy';
 import { useDocumentContext } from '@/features/document-context/DocumentContextProvider';
@@ -394,28 +395,25 @@ export function WritingQaWorkspace() {
 
         <section className="panel task-navigation stack-xs" aria-label={t('qa.workspace.tasks')}>
           <div className="row-inline task-navigation-row">
-            <div className="tabs" role="tablist" aria-label={t('qa.workspace.mode')}>
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={state.mode === 'single-document'}
-                data-testid="qa-mode-single"
-                onClick={() => controller.setMode('single-document')}
-              >
-                {t('qa.singleTab')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={state.mode === 'bilingual-pair'}
-                data-testid="qa-mode-bilingual"
-                onClick={() => controller.setMode('bilingual-pair')}
-              >
-                {t('qa.pairTab')}
-              </button>
-            </div>
+            <WorkspaceTabList
+              idPrefix="qa-mode"
+              activationMode="manual"
+              ariaLabel={t('qa.workspace.mode')}
+              activeValue={state.mode}
+              onChange={(mode) => controller.setMode(mode)}
+              tabs={[
+                {
+                  value: 'single-document',
+                  label: t('qa.singleTab'),
+                  testId: 'qa-mode-single',
+                },
+                {
+                  value: 'bilingual-pair',
+                  label: t('qa.pairTab'),
+                  testId: 'qa-mode-bilingual',
+                },
+              ]}
+            />
           </div>
           <p className="small muted">{t('qa.taskBody')}</p>
         </section>
@@ -552,8 +550,12 @@ export function WritingQaWorkspace() {
 
           </div>
           {/* Input Text Editor */}
-          {state.mode === 'single-document' ? (
-            <div className="field">
+          <WorkspaceTabPanel
+            idPrefix="qa-mode"
+            value="single-document"
+            activeValue={state.mode}
+            className="field"
+          >
               {documentContext.source && (
                 <div className="row-inline">
                   <button type="button" className="button button-secondary" onClick={() => { if(controller.getState().singleText.trim()&&!window.confirm(t('qa.replaceSingle')))return; controller.setFormat(documentContext.source!.parsedDocument.format as QaDocumentFormat); controller.setSingleText(documentContext.source!.parsedDocument.text); }}>
@@ -581,9 +583,13 @@ export function WritingQaWorkspace() {
                 <button type="button" className="btn btn-sm" data-testid="load-synthetic-single-btn" onClick={loadSingleExample}>{t('qa.loadSingle')}</button>
               </div>
               <QaTestFileInput side="single" captureGuard={captureSingleGuard} onAccept={(text,format)=>{controller.setFormat(format);controller.setSingleText(text);}}/>
-            </div>
-          ) : null}
-          <div hidden={state.mode!=='bilingual-pair'} style={state.mode==='bilingual-pair'?undefined:{display:'none'}}>
+          </WorkspaceTabPanel>
+          <WorkspaceTabPanel
+            idPrefix="qa-mode"
+            value="bilingual-pair"
+            activeValue={state.mode}
+            keepMounted
+          >
             <div className="stack-sm">
               <button type="button" className="btn btn-sm" data-testid="load-synthetic-bilingual-btn" onClick={loadPairExample}>{t('qa.loadPair')}</button>
               <BilingualAlignmentPanel
@@ -699,7 +705,7 @@ export function WritingQaWorkspace() {
                 </div>
               )}
             </div>
-          </div>
+          </WorkspaceTabPanel>
           {/* Termbase Source & Explicit Synthetic Fixtures Bar */}
           <div className="row-inline">
             <span className="tag tag-indigo" data-testid="qa-termbase-badge">
@@ -1099,61 +1105,42 @@ export function WritingQaWorkspace() {
             />
 
             {/* Result Sub-tabs */}
-            <div className="tabs" role="tablist" aria-label={t('qa.workspace.views')}>
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={resultTab === 'findings'}
-                data-testid="tab-qa-findings"
-                onClick={() => setResultTab('findings')}
-              >
-                {t('qa.findings')} ({state.result.findings.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={resultTab === 'glossary'}
-                data-testid="tab-qa-glossary"
-                onClick={() => setResultTab('glossary')}
-              >
-                {t('qa.glossary')} ({state.result.scopedGlossary.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={resultTab === 'phrases'}
-                data-testid="tab-qa-phrases"
-                onClick={() => setResultTab('phrases')}
-              >
-                {t('qa.phrases')} ({state.result.phraseReferences.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={resultTab === 'coverage'}
-                data-testid="tab-qa-coverage"
-                onClick={() => setResultTab('coverage')}
-              >
-                {t('qa.coverage')}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                className="tab-btn"
-                aria-selected={resultTab === 'export'}
-                data-testid="tab-qa-export"
-                onClick={() => setResultTab('export')}
-              >
-                {t('qa.export')}
-              </button>
-            </div>
+            <WorkspaceTabList
+              idPrefix="qa-result"
+              ariaLabel={t('qa.workspace.views')}
+              activeValue={resultTab}
+              onChange={setResultTab}
+              tabs={[
+                {
+                  value: 'findings',
+                  label: `${t('qa.findings')} (${state.result.findings.length})`,
+                  testId: 'tab-qa-findings',
+                },
+                {
+                  value: 'glossary',
+                  label: `${t('qa.glossary')} (${state.result.scopedGlossary.length})`,
+                  testId: 'tab-qa-glossary',
+                },
+                {
+                  value: 'phrases',
+                  label: `${t('qa.phrases')} (${state.result.phraseReferences.length})`,
+                  testId: 'tab-qa-phrases',
+                },
+                {
+                  value: 'coverage',
+                  label: t('qa.coverage'),
+                  testId: 'tab-qa-coverage',
+                },
+                {
+                  value: 'export',
+                  label: t('qa.export'),
+                  testId: 'tab-qa-export',
+                },
+              ]}
+            />
 
             {/* Tab 1: Findings */}
-            {resultTab === 'findings' && (
+            <WorkspaceTabPanel idPrefix="qa-result" value="findings" activeValue={resultTab}>
               <WritingQaFindingsPanel
                 categoryFilter={categoryFilter}
                 severityFilter={severityFilter}
@@ -1170,19 +1157,25 @@ export function WritingQaWorkspace() {
                 selectedFinding={selectedFinding}
                 onSelectFinding={key => controller.setSelectedFindingKey(key)}
               />
-            )}
+            </WorkspaceTabPanel>
 
             {/* Tab 2: Scoped Relevant Glossary (Read-Only) */}
-            {resultTab === 'glossary' && <WritingQaGlossaryTabPanel result={state.result} />}
+            <WorkspaceTabPanel idPrefix="qa-result" value="glossary" activeValue={resultTab}>
+              <WritingQaGlossaryTabPanel result={state.result} />
+            </WorkspaceTabPanel>
 
             {/* Tab 3: Phrasebank References */}
-            {resultTab === 'phrases' && <WritingQaPhrasesTabPanel result={state.result} />}
+            <WorkspaceTabPanel idPrefix="qa-result" value="phrases" activeValue={resultTab}>
+              <WritingQaPhrasesTabPanel result={state.result} />
+            </WorkspaceTabPanel>
 
             {/* Tab 4: Coverage, Conflicts & Limitations */}
-            {resultTab === 'coverage' && <WritingQaCoverageTabPanel result={state.result} />}
+            <WorkspaceTabPanel idPrefix="qa-result" value="coverage" activeValue={resultTab}>
+              <WritingQaCoverageTabPanel result={state.result} />
+            </WorkspaceTabPanel>
 
             {/* Tab 5: Advisory Report Export */}
-            {resultTab === 'export' && (
+            <WorkspaceTabPanel idPrefix="qa-result" value="export" activeValue={resultTab}>
               <WritingQaExportTabPanel
                 incomplete={state.result.incomplete}
                 includeExcerpts={includeExcerpts}
@@ -1196,7 +1189,7 @@ export function WritingQaWorkspace() {
                 onToggleExcerptConsent={(checked) => setSyntheticExcerptConsent(checked)}
                 onDownloadReport={(format) => handleDownloadReport(format)}
               />
-            )}
+            </WorkspaceTabPanel>
           </section>
         ) : (
           <section className="empty-state" data-testid="qa-empty-results">

@@ -4,6 +4,7 @@ import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
+import { WorkspaceTabList, WorkspaceTabPanel } from '@/components/WorkspaceTabs';
 import {
   inspectLibraryQuality,
   paginateQualityItems,
@@ -191,58 +192,39 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
       </div>
 
       <div className="toolbar" style={{ alignItems: 'flex-end', justifyContent: 'space-between' }}>
-        <div className="tabs" role="tablist" aria-label={t('quality.categories')}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'duplicates'}
-            className="tab-btn"
-            onClick={() => handleSelectTab('duplicates')}
-            data-testid="quality-tab-duplicates"
-          >
-            {t('quality.duplicates')} ({filteredDuplicates.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'homonyms'}
-            className="tab-btn"
-            onClick={() => handleSelectTab('homonyms')}
-            data-testid="quality-tab-homonyms"
-          >
-            {t('quality.homonyms')} ({filteredHomonyms.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'coverage'}
-            className="tab-btn"
-            onClick={() => handleSelectTab('coverage')}
-            data-testid="quality-tab-coverage"
-          >
-            {t('quality.coverage')} ({filteredCoverage.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'advisories'}
-            className="tab-btn"
-            onClick={() => handleSelectTab('advisories')}
-            data-testid="quality-tab-advisories"
-          >
-            {t('quality.advisory')} ({filteredAdvisories.length})
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'protected'}
-            className="tab-btn"
-            onClick={() => handleSelectTab('protected')}
-            data-testid="quality-tab-protected"
-          >
-            {t('quality.protected')} ({filteredProtected.length})
-          </button>
-        </div>
+        <WorkspaceTabList
+          idPrefix="quality-inspector"
+          ariaLabel={t('quality.categories')}
+          activeValue={activeTab}
+          onChange={handleSelectTab}
+          tabs={[
+            {
+              value: 'duplicates',
+              label: `${t('quality.duplicates')} (${filteredDuplicates.length})`,
+              testId: 'quality-tab-duplicates',
+            },
+            {
+              value: 'homonyms',
+              label: `${t('quality.homonyms')} (${filteredHomonyms.length})`,
+              testId: 'quality-tab-homonyms',
+            },
+            {
+              value: 'coverage',
+              label: `${t('quality.coverage')} (${filteredCoverage.length})`,
+              testId: 'quality-tab-coverage',
+            },
+            {
+              value: 'advisories',
+              label: `${t('quality.advisory')} (${filteredAdvisories.length})`,
+              testId: 'quality-tab-advisories',
+            },
+            {
+              value: 'protected',
+              label: `${t('quality.protected')} (${filteredProtected.length})`,
+              testId: 'quality-tab-protected',
+            },
+          ]}
+        />
 
         <div className="field" style={{ minWidth: '240px' }}>
           <label htmlFor="quality-inspector-search">{t('quality.filter')}</label>
@@ -266,8 +248,12 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
         </div>
       </div>
 
-      {activeTab === 'duplicates' && (
-        <div className="table-wrap">
+      <WorkspaceTabPanel
+        idPrefix="quality-inspector"
+        value="duplicates"
+        activeValue={activeTab}
+        className="table-wrap"
+      >
           {duplicatesPage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-duplicates">
               <p>{t('quality.emptyDuplicates')}</p>
@@ -307,11 +293,14 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               </tbody>
             </table>
           )}
-        </div>
-      )}
+      </WorkspaceTabPanel>
 
-      {activeTab === 'homonyms' && (
-        <div className="table-wrap">
+      <WorkspaceTabPanel
+        idPrefix="quality-inspector"
+        value="homonyms"
+        activeValue={activeTab}
+        className="table-wrap"
+      >
           {homonymsPage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-homonyms">
               <p>{t('quality.emptyHomonyms')}</p>
@@ -356,11 +345,14 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               </tbody>
             </table>
           )}
-        </div>
-      )}
+      </WorkspaceTabPanel>
 
-      {activeTab === 'coverage' && (
-        <div className="table-wrap">
+      <WorkspaceTabPanel
+        idPrefix="quality-inspector"
+        value="coverage"
+        activeValue={activeTab}
+        className="table-wrap"
+      >
           {coveragePage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-coverage">
               <p>{t('quality.emptyCoverage')}</p>
@@ -408,11 +400,14 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               </tbody>
             </table>
           )}
-        </div>
-      )}
+      </WorkspaceTabPanel>
 
-      {activeTab === 'advisories' && (
-        <div className="table-wrap">
+      <WorkspaceTabPanel
+        idPrefix="quality-inspector"
+        value="advisories"
+        activeValue={activeTab}
+        className="table-wrap"
+      >
           {advisoriesPage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-advisories">
               <p>{t('quality.emptyAdvisories')}</p>
@@ -462,11 +457,14 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               </tbody>
             </table>
           )}
-        </div>
-      )}
+      </WorkspaceTabPanel>
 
-      {activeTab === 'protected' && (
-        <div className="table-wrap">
+      <WorkspaceTabPanel
+        idPrefix="quality-inspector"
+        value="protected"
+        activeValue={activeTab}
+        className="table-wrap"
+      >
           {protectedPage.items.length === 0 ? (
             <div className="empty-state" data-testid="quality-empty-protected">
               <p>{t('quality.emptyProtected')}</p>
@@ -506,8 +504,7 @@ export function QualityInspectorPanel({ snapshot }: QualityInspectorPanelProps) 
               </tbody>
             </table>
           )}
-        </div>
-      )}
+      </WorkspaceTabPanel>
 
       {activePageMeta.totalPages > 1 && (
         <div className="row-inline" style={{ justifyContent: 'space-between' }} data-testid="quality-pagination">

@@ -3,6 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentRetrievalRejection } from '@/features/ui-locale/retrieval-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
+import { WorkspaceTabList } from '@/components/WorkspaceTabs';
 
 import type { Dispatch, SetStateAction } from 'react';
 import type { LibraryLanguageFilter, LookupMode } from '@/application/library';
@@ -10,6 +11,7 @@ import type { TerminologyRetrievalReport } from '@/application/semantic-similari
 import { EXPRESSION_ROLES, type ExpressionRole, type LibrarySnapshot } from '@/domain/schema';
 
 export type LexiconPrimaryView = 'concepts' | 'expressions' | 'duplicates' | 'graph' | 'ai-review';
+export const LIBRARY_VIEW_TABS_ID_PREFIX = 'library-view';
 
 /** Display-only snapshot summary; never reads or mutates persistence. */
 export function LibraryMetrics({ snapshot, duplicateClusterCount }: {
@@ -167,57 +169,33 @@ export function LibrarySearchToolbar({
         </select>
       </div>
     
-      <div className="tabs" role="tablist" aria-label={t('lexicon.b03.libraryViewMode')}>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={viewMode === 'concepts'}
-          className="tab-btn"
-          onClick={() => setViewMode('concepts')}
-        >
-          {t('lexicon.b03.concepts')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={viewMode === 'expressions'}
-          className="tab-btn"
-          onClick={() => setViewMode('expressions')}
-        >
-          {t('lexicon.b03.expressions')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-testid="lexicon-tab-duplicates"
-          aria-selected={viewMode === 'duplicates'}
-          className="tab-btn"
-          onClick={() => setViewMode('duplicates')}
-        >
-          {t('lexicon.b03.duplicates')} ({duplicateClusterCount})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-testid="lexicon-tab-graph"
-          aria-selected={viewMode === 'graph'}
-          className="tab-btn"
-          onClick={() => setViewMode('graph')}
-        >
-          {t('lexicon.b03.relations')} ({relationCount})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          data-testid="lexicon-tab-ai-review"
-          aria-selected={viewMode === 'ai-review'}
-          className="tab-btn"
-          onClick={() => setViewMode('ai-review')}
-        >
-          {locale === 'tr' ? 'AI İnceleme & Gelen Kutusu' : 'Review with AI & Inbox'}
-          {inboxPendingCount > 0 ? ` (${inboxPendingCount})` : ''}
-        </button>
-      </div>
+      <WorkspaceTabList
+        idPrefix={LIBRARY_VIEW_TABS_ID_PREFIX}
+        sharedPanel
+        activationMode="manual"
+        ariaLabel={t('lexicon.b03.libraryViewMode')}
+        activeValue={viewMode}
+        onChange={setViewMode}
+        tabs={[
+          { value: 'concepts', label: t('lexicon.b03.concepts') },
+          { value: 'expressions', label: t('lexicon.b03.expressions') },
+          {
+            value: 'duplicates',
+            label: `${t('lexicon.b03.duplicates')} (${duplicateClusterCount})`,
+            testId: 'lexicon-tab-duplicates',
+          },
+          {
+            value: 'graph',
+            label: `${t('lexicon.b03.relations')} (${relationCount})`,
+            testId: 'lexicon-tab-graph',
+          },
+          {
+            value: 'ai-review',
+            label: `${locale === 'tr' ? 'AI İnceleme & Gelen Kutusu' : 'Review with AI & Inbox'}${inboxPendingCount > 0 ? ` (${inboxPendingCount})` : ''}`,
+            testId: 'lexicon-tab-ai-review',
+          },
+        ]}
+      />
     </div>
   );
 }

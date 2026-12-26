@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { WorkspaceTabPanel } from '@/components/WorkspaceTabs';
 import type { DataManagementTask } from './ExportWorkspace';
 import Link from 'next/link';
 import {
@@ -484,7 +485,16 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
 
       <div className="stack-md">
       {/* Generate Backup (Unified Design D Frame 16: Clear backup coverage) */}
-      <div className="panel stack-sm" role="tabpanel" id="data-panel-backup" aria-labelledby="data-task-backup" hidden={task!=='backup'} inert={task!=='backup'} style={task!=='backup'?{display:'none'}:undefined} data-testid="backup-create-panel">
+      <WorkspaceTabPanel
+        idPrefix="data"
+        tabIdPrefix="data-task"
+        panelIdPrefix="data-panel"
+        value="backup"
+        activeValue={task}
+        keepMounted
+        className="panel stack-sm"
+        testId="backup-create-panel"
+      >
         <h3>{t('backup.backupTitle')}</h3>
         <div
           data-testid="backup-coverage-summary"
@@ -548,10 +558,19 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
           )}
         </div>
         <div className="panel stack-xs"><strong>{t('nav.phrasebank')}</strong><p className="small muted">{t('backup.phrasebankBody')}</p><Link href="/phrasebank" className="btn btn-sm">{t('backup.phrasebankLink')}</Link></div>
-      </div>
+      </WorkspaceTabPanel>
 
       {/* Validate & Restore */}
-      <div className="panel stack-sm" role="tabpanel" id="data-panel-restore" aria-labelledby="data-task-restore" hidden={task!=='restore'} inert={task!=='restore'} style={task!=='restore'?{display:'none'}:undefined} data-testid="backup-recovery-panel">
+      <WorkspaceTabPanel
+        idPrefix="data"
+        tabIdPrefix="data-task"
+        panelIdPrefix="data-panel"
+        value="restore"
+        activeValue={task}
+        keepMounted
+        className="panel stack-sm"
+        testId="backup-recovery-panel"
+      >
         <WorkspaceBundleInspectorCard disabled={disabled || creatingBackup || restoring} />
         <h3 id="restore-section-heading">{t('backup.restoreTitle')}</h3>
         <div className="small muted" data-testid="backup-recovery-state">{restoring ? t('backup.inProgress') : validatedRestore ? t('backup.validated') : restoreFilename ? t('backup.unvalidated') : t('backup.noFile')}</div>
@@ -781,7 +800,7 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
             )}
           </div>
         )}
-      </div>
+      </WorkspaceTabPanel>
       </div>
     </section>
   );

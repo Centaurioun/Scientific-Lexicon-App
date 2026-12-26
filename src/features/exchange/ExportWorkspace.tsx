@@ -13,6 +13,7 @@ import {
 } from '@/application/exchange';
 import { listLibrary } from '@/application/library';
 import { AppHeader } from '@/components/AppHeader';
+import { WorkspaceTabList, WorkspaceTabPanel } from '@/components/WorkspaceTabs';
 import type { LibrarySnapshot } from '@/domain/schema';
 import { shouldApplySnapshotLoad } from '@/features/extraction/concurrency-controller';
 import { getSessionExtractionRun } from '@/features/extraction/session-run-store';
@@ -193,16 +194,21 @@ export function ExportWorkspace() {
           </div>
         </div>
 
-        <div role="tablist" aria-label={t('data.tasks')} data-testid="data-management-task-cards" className="tabs" style={{flexWrap:'wrap'}}
-          onKeyDown={event=>{
-            const index=DATA_TASKS.indexOf(task);
-            const next=event.key==='ArrowRight'?(index+1)%DATA_TASKS.length:event.key==='ArrowLeft'?(index+DATA_TASKS.length-1)%DATA_TASKS.length:event.key==='Home'?0:event.key==='End'?DATA_TASKS.length-1:-1;
-            if(next<0)return;
-            event.preventDefault();const selected=DATA_TASKS[next];setTask(selected);
-            document.getElementById('data-task-'+selected)?.focus();
-          }}>
-          {DATA_TASKS.map(item=><button key={item} id={'data-task-'+item} data-testid={'data-task-'+item} type="button" role="tab" className="tab-btn" aria-selected={task===item} aria-controls={'data-panel-'+item} tabIndex={task===item?0:-1} onClick={()=>setTask(item)}>{t(`data.task.${item}`)}</button>)}
-        </div>
+        <WorkspaceTabList
+          idPrefix="data"
+          tabIdPrefix="data-task"
+          panelIdPrefix="data-panel"
+          ariaLabel={t('data.tasks')}
+          testId="data-management-task-cards"
+          style={{ flexWrap: 'wrap' }}
+          activeValue={task}
+          onChange={setTask}
+          tabs={DATA_TASKS.map((item) => ({
+            value: item,
+            label: t(`data.task.${item}`),
+            testId: `data-task-${item}`,
+          }))}
+        />
 
         {storageError && (
           <div className="banner banner-error" role="alert">
@@ -210,7 +216,14 @@ export function ExportWorkspace() {
           </div>
         )}
 
-        <div role="tabpanel" id="data-panel-import" aria-labelledby="data-task-import" hidden={task!=='import'} inert={task!=='import'} style={task!=='import'?{display:'none'}:undefined}>
+        <WorkspaceTabPanel
+          idPrefix="data"
+          tabIdPrefix="data-task"
+          panelIdPrefix="data-panel"
+          value="import"
+          activeValue={task}
+          keepMounted
+        >
           <div className="stack-md">
             <div
               className="row-inline"
@@ -274,8 +287,15 @@ export function ExportWorkspace() {
               />
             </div>
           </div>
-        </div>
-        <div role="tabpanel" id="data-panel-export" aria-labelledby="data-task-export" hidden={task!=='export'} inert={task!=='export'} style={task!=='export'?{display:'none'}:undefined}>
+        </WorkspaceTabPanel>
+        <WorkspaceTabPanel
+          idPrefix="data"
+          tabIdPrefix="data-task"
+          panelIdPrefix="data-panel"
+          value="export"
+          activeValue={task}
+          keepMounted
+        >
           {/* C1 Presentation Exports */}
           <section className="panel stack-md" aria-labelledby="presentation-export-heading">
             <div>
@@ -386,11 +406,18 @@ export function ExportWorkspace() {
             </div>
           </section>
 
-        </div>
+        </WorkspaceTabPanel>
         <BackupPanel snapshot={snapshot} disabled={loading || Boolean(storageError)} onRestored={loadSnapshot} task={task}/>
-        <div role="tabpanel" id="data-panel-quality" aria-labelledby="data-task-quality" hidden={task!=='quality'} inert={task!=='quality'} style={task!=='quality'?{display:'none'}:undefined}>
+        <WorkspaceTabPanel
+          idPrefix="data"
+          tabIdPrefix="data-task"
+          panelIdPrefix="data-panel"
+          value="quality"
+          activeValue={task}
+          keepMounted
+        >
           <QualityInspectorPanel snapshot={snapshot}/>
-        </div>
+        </WorkspaceTabPanel>
       </main>
     </>
   );

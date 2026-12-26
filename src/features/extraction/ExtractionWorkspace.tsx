@@ -51,6 +51,7 @@ import { rankCandidates } from '@/application/ranking';
 import { projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
 import { readDictionaryPackFile } from '@/application/dictionary-pack-file';
 import { AppHeader } from '@/components/AppHeader';
+import { WorkspaceTabList, WorkspaceTabPanel } from '@/components/WorkspaceTabs';
 import {
   ChangeApprovalDialog,
   type BatchApprovalProgressSummary,
@@ -148,14 +149,6 @@ import { useDocumentContext } from '@/features/document-context/DocumentContextP
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
-
-const CANDIDATE_FILTER_ORDER: readonly CandidateFilter[] = [
-  'all',
-  'new-candidate',
-  'known-form',
-  'ambiguous',
-  'possible-new-form',
-];
 
 export function ExtractionWorkspace() {
   const { t, locale } = useUiLocale();
@@ -293,7 +286,6 @@ export function ExtractionWorkspace() {
   const runRef = useRef<ExtractionRun | null>(run);
   const curationCartRef = useRef<CurationCartState | null>(curationCart);
   const pendingEntryRef = useRef<PendingProposalEntry | null>(pendingEntry);
-  const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   activeRunIdRef.current = run?.id ?? null;
   runRef.current = run;
@@ -1954,24 +1946,6 @@ export function ExtractionWorkspace() {
     });
   };
 
-  const handleFilterTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
-    let nextIndex: number | null = null;
-    if (event.key === 'ArrowRight') {
-      nextIndex = (index + 1) % CANDIDATE_FILTER_ORDER.length;
-    } else if (event.key === 'ArrowLeft') {
-      nextIndex = (index - 1 + CANDIDATE_FILTER_ORDER.length) % CANDIDATE_FILTER_ORDER.length;
-    } else if (event.key === 'Home') {
-      nextIndex = 0;
-    } else if (event.key === 'End') {
-      nextIndex = CANDIDATE_FILTER_ORDER.length - 1;
-    }
-    if (nextIndex !== null) {
-      event.preventDefault();
-      setFilter(CANDIDATE_FILTER_ORDER[nextIndex]);
-      tabButtonRefs.current[nextIndex]?.focus();
-    }
-  };
-
   return (
     <>
       <AppHeader revision={snapshot?.libraryRevision ?? null} />
@@ -2307,34 +2281,28 @@ export function ExtractionWorkspace() {
                   />
                 </div>
 
-                <div className="tabs" role="tablist" aria-label={t('discover.stateFilter')}>
-                  {(
-                    [
-                      ['all', `${t('discover.topAll')} (${run.occurrences.length})`],
-                      ['new-candidate', `${t('discover.b03.newCandidates')} (${counts.newCand})`],
-                      ['known-form', `${t('discover.b03.knownForms')} (${counts.known})`],
-                      ['ambiguous', t('discover.ambiguousTab')],
-                      ['possible-new-form', t('discover.possibleNewTab')],
-                    ] as const
-                  ).map(([value, label], index) => (
-                    <button
-                      key={value}
-                      ref={(el) => {
-                        tabButtonRefs.current[index] = el;
-                      }}
-                      type="button"
-                      role="tab"
-                      aria-selected={filter === value}
-                      tabIndex={filter === value ? 0 : -1}
-                      className="tab-btn"
-                      onClick={() => setFilter(value)}
-                      onKeyDown={(event) => handleFilterTabKeyDown(event, index)}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
+                <WorkspaceTabList
+                  idPrefix="discover-filter"
+                  sharedPanel
+                  ariaLabel={t('discover.stateFilter')}
+                  activeValue={filter}
+                  onChange={setFilter}
+                  tabs={[
+                    { value: 'all', label: `${t('discover.topAll')} (${run.occurrences.length})` },
+                    {
+                      value: 'new-candidate',
+                      label: `${t('discover.b03.newCandidates')} (${counts.newCand})`,
+                    },
+                    {
+                      value: 'known-form',
+                      label: `${t('discover.b03.knownForms')} (${counts.known})`,
+                    },
+                    { value: 'ambiguous', label: t('discover.ambiguousTab') },
+                    { value: 'possible-new-form', label: t('discover.possibleNewTab') },
+                  ]}
+                />
 
+                <WorkspaceTabPanel idPrefix="discover-filter" activeValue={filter}>
                 {rankingError ? (
                   <div className="banner banner-error stack-sm" role="alert">
                     <div>
@@ -2409,6 +2377,7 @@ export function ExtractionWorkspace() {
                     qualityByGroupKey={qualityByGroupKey}
                   />
                 )}
+                </WorkspaceTabPanel>
               </section>
 
               <div className="discover-inspector-col">
