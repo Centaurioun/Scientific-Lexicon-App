@@ -86,3 +86,18 @@ describe('AI session provider status snapshots', () => {
     expect(badge.readyForDirectInvocation).toBe(true);
   });
 });
+
+it('rejects incomplete capability maps and string booleans instead of reporting readiness', () => {
+  const initial = createInitialAiSessionState();
+  expect(applyAiProviderStatusSnapshot(initial, { providers: {} } as AiProvidersStatusResponse)
+    .providerStatus).toBeNull();
+  const malformed = JSON.parse('{"authenticated":"false","planUsageEnabled":true}');
+  expect(applyLocalChatgptStatusSnapshot(initial, malformed).localChatgptPlanReady).toBe(false);
+});
+
+it('clears unusable local model catalogs before Writing QA can consume them', () => {
+  const malformed = JSON.parse('{"authenticated":true,"planUsageEnabled":true,"models":[null]}');
+  const next = applyLocalChatgptStatusSnapshot(createInitialAiSessionState(), malformed);
+  expect(next.localChatgptModels).toEqual([]);
+  expect(next.localChatgptPlanReady).toBe(false);
+});
