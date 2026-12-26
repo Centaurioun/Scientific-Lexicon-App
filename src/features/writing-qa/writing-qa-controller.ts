@@ -75,6 +75,7 @@ export class WritingQaSessionController {
   private runToken = 0;
   private policyEpoch = 0;
   private sessionEpoch = 0;
+  private fallbackPairCounter = 0;
   private disposed = false;
 
   constructor() {
@@ -202,11 +203,28 @@ export class WritingQaSessionController {
     this.invalidateResult({ pairedSegments: [...pairedSegments] });
   }
 
+  private createPairedSegmentId(): string {
+    const existingIds = new Set(this.state.pairedSegments.map((seg) => seg.id));
+    if (typeof globalThis.crypto?.randomUUID === 'function') {
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const candidate = `pair-${globalThis.crypto.randomUUID()}`;
+        if (!existingIds.has(candidate)) {
+          return candidate;
+        }
+      }
+    }
+    let fallback: string;
+    do {
+      this.fallbackPairCounter += 1;
+      fallback = `pair-${Date.now().toString(36)}-${this.fallbackPairCounter}`;
+    } while (existingIds.has(fallback));
+    return fallback;
+  }
+
   addPairedSegment(): void {
     if (this.state.pairedSegments.length >= WRITING_QA_LIMITS.maxPairedSegments) return;
-    const idx = this.state.pairedSegments.length + 1;
     const next: QaPairedSegment = {
-      id: `pair-${String(idx).padStart(2, '0')}`,
+      id: this.createPairedSegmentId(),
       section: this.state.declaredSection,
       sourceText: '',
       targetText: '',
