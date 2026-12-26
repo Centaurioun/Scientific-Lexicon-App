@@ -9,6 +9,7 @@ import {
   type Expression,
   type LibrarySnapshot,
 } from '@/domain/schema';
+import { formatProvenanceDisplay } from './provenance-display';
 
 interface ExpressionListProps {
   viewMode: 'concepts' | 'expressions';
@@ -54,6 +55,72 @@ export function ExpressionList({
     list.push(prov);
     provenanceByExpr.set(prov.expressionId, list);
   }
+
+  const provenanceLabels = {
+    retainedSource: t('lexicon.retainedSource'),
+    row: t('lexicon.provenance.row'),
+    packet: t('lexicon.provenance.packet'),
+    task: t('lexicon.provenance.task'),
+    digest: t('lexicon.provenance.digest'),
+  };
+
+  const renderProvenanceItem = (prov: (typeof snapshot.provenance)[number]) => {
+    const display = formatProvenanceDisplay(prov, docsById, provenanceLabels);
+    return (
+      <div
+        key={prov.id}
+        className="small muted"
+        data-testid="expression-provenance-item"
+        style={{ overflowWrap: 'anywhere' }}
+      >
+        <div>
+          {t(`provenance.${prov.kind}`)}
+          {display.sourceSummary ? ` · ${display.sourceSummary}` : ''}
+          {display.externalRefSummary ? ` · ${display.externalRefSummary}` : ''}
+          {!display.hasAnySource ? ` · ${t('lexicon.noRetainedSource')}` : ''}
+        </div>
+        {display.sourceExcerpt?.status === 'invalid-span' && (
+          <div data-testid="expression-provenance-invalid-span">
+            ⚠ {t('lexicon.provenance.invalidSpan')}
+          </div>
+        )}
+        {display.sourceExcerpt?.status === 'valid' && (
+          <details data-testid="expression-provenance-excerpt-disclosure">
+            <summary>{t('lexicon.provenance.showSourceExcerpt')}</summary>
+            <div className="stack-xs" style={{ marginTop: '0.25rem' }}>
+              <div data-testid="expression-provenance-exact-span">
+                <span>{t('lexicon.provenance.exactSpan')}: </span>
+                <mark style={{ whiteSpace: 'pre-wrap' }}>
+                  {display.sourceExcerpt.exactSpan}
+                </mark>
+                {display.sourceExcerpt.exactSpanTruncated && (
+                  <span>… ({t('lexicon.provenance.truncated')})</span>
+                )}
+              </div>
+              {(display.sourceExcerpt.beforeContext.length > 0 ||
+                display.sourceExcerpt.afterContext.length > 0) && (
+                <div data-testid="expression-provenance-context">
+                  <span>{t('lexicon.provenance.surroundingContext')}: </span>
+                  <span>
+                    {display.sourceExcerpt.hasLeadingClip ? '…' : ''}
+                    {display.sourceExcerpt.beforeContext}
+                  </span>
+                  <mark style={{ whiteSpace: 'pre-wrap' }}>
+                    {display.sourceExcerpt.exactSpan}
+                  </mark>
+                  {display.sourceExcerpt.exactSpanTruncated && <span>…</span>}
+                  <span>
+                    {display.sourceExcerpt.afterContext}
+                    {display.sourceExcerpt.hasTrailingClip ? '…' : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+          </details>
+        )}
+      </div>
+    );
+  };
 
   if (filteredExpressions.length === 0) {
     return (
@@ -116,17 +183,7 @@ export function ExpressionList({
                           <span className="tag tag-amber">{t('expressionList.unasserted')}</span>
                         )}
                       </div>
-                      {exprProv.map((prov) => {
-                        const doc = prov.source ? docsById.get(prov.source.documentId) : null;
-                        return (
-                          <div key={prov.id} className="small muted">
-                            {prov.kind}
-                            {prov.source
-                              ? ` · retained "${doc?.title ?? prov.source.documentId.slice(0, 8)}" [${prov.source.start}, ${prov.source.end})`
-                              : ' · no retained source'}
-                          </div>
-                        );
-                      })}
+                      {exprProv.map(renderProvenanceItem)}
                     </div>
                   </td>
                   <td>
@@ -312,19 +369,7 @@ export function ExpressionList({
                                 <span className="tag tag-amber">{t('expressionList.unasserted')}</span>
                               )}
                             </div>
-                            {exprProv.map((prov) => {
-                              const doc = prov.source
-                                ? docsById.get(prov.source.documentId)
-                                : null;
-                              return (
-                                <div key={prov.id} className="small muted">
-                                  {prov.kind}
-                                  {prov.source
-                                    ? ` · "${doc?.title ?? prov.source.documentId.slice(0, 8)}" [${prov.source.start}, ${prov.source.end})`
-                                    : ' · no retained source'}
-                                </div>
-                              );
-                            })}
+                            {exprProv.map(renderProvenanceItem)}
                           </div>
                         </td>
                         <td>
