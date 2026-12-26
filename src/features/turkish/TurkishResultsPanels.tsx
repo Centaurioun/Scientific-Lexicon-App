@@ -1,6 +1,10 @@
 'use client';
 
 import { useMemo } from 'react';
+import {
+  SelectableTableRow,
+  SelectableTableRowButton,
+} from '@/components/SelectableTableRow';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 import { createTurkishResultPresenter } from './turkish-result-copy';
 
@@ -279,10 +283,11 @@ export function TurkishResultsSection({
               <button
                 type="button"
                 className="btn btn-sm"
+                aria-label={translate(locale, 'trResult.previousPage')}
                 disabled={safePage <= 1}
                 onClick={() => onChangePage(Math.max(1, safePage - 1))}
               >
-                ←
+                <span aria-hidden="true">←</span>
               </button>
               <span className="small muted">
                 {safePage} / {totalPages}
@@ -290,10 +295,11 @@ export function TurkishResultsSection({
               <button
                 type="button"
                 className="btn btn-sm"
+                aria-label={translate(locale, 'trResult.nextPage')}
                 disabled={safePage >= totalPages}
                 onClick={() => onChangePage(Math.min(totalPages, safePage + 1))}
               >
-                →
+                <span aria-hidden="true">→</span>
               </button>
             </div>
           </div>
@@ -312,20 +318,21 @@ export function TurkishResultsSection({
               <tbody>
                 {pageItems.map((item) => {
                   const badge = kindBadge(item.primaryKind, locale);
+                  const isSelected = selectedItem?.spanKey === item.spanKey;
                   return (
-                    <tr
+                    <SelectableTableRow
                       key={item.spanKey}
-                      className={selectedItem?.spanKey === item.spanKey ? 'row-selected' : undefined}
-                      onClick={() => onSelectSpanKey(item.spanKey)}
+                      selected={isSelected}
+                      onSelect={() => onSelectSpanKey(item.spanKey)}
                     >
                       <td>
-                        <button
-                          type="button"
+                        <SelectableTableRowButton
+                          selected={isSelected}
                           className="btn btn-sm btn-subtle mono"
-                          onClick={() => onSelectSpanKey(item.spanKey)}
+                          onSelect={() => onSelectSpanKey(item.spanKey)}
                         >
                           {item.surface}
-                        </button>
+                        </SelectableTableRowButton>
                       </td>
                       <td>
                         <div className="stack-sm" style={{ alignItems: 'flex-start' }}>
@@ -342,7 +349,7 @@ export function TurkishResultsSection({
                       </td>
                       <td className="mono small">{item.occurrenceCountInDoc}×</td>
                       <td className="small">{presenter.combined(item)}</td>
-                    </tr>
+                    </SelectableTableRow>
                   );
                 })}
               </tbody>
@@ -365,17 +372,33 @@ export function TurkishResultsSection({
                 </tr>
               </thead>
               <tbody>
-                {result.exactMatches.map((m) => (
-                  <tr key={m.id} onClick={() => onSelectSpanKey(`${m.start}:${m.end}`)}>
-                    <td className="mono">{m.surface}</td>
-                    <td className="mono small">{m.conceptIds.join(', ')}</td>
-                    <td className="small">{m.languageLabels.join(', ')}</td>
-                    <td className="mono small">
-                      [{m.start}, {m.end})
-                    </td>
-                    <td className="small">{presenter.exact(m)}</td>
-                  </tr>
-                ))}
+                {result.exactMatches.map((m) => {
+                  const spanKey = `${m.start}:${m.end}`;
+                  const isSelected = selectedItem?.spanKey === spanKey;
+                  return (
+                    <SelectableTableRow
+                      key={m.id}
+                      selected={isSelected}
+                      onSelect={() => onSelectSpanKey(spanKey)}
+                    >
+                      <td>
+                        <SelectableTableRowButton
+                          selected={isSelected}
+                          className="btn btn-sm btn-subtle mono"
+                          onSelect={() => onSelectSpanKey(spanKey)}
+                        >
+                          {m.surface}
+                        </SelectableTableRowButton>
+                      </td>
+                      <td className="mono small">{m.conceptIds.join(', ')}</td>
+                      <td className="small">{m.languageLabels.join(', ')}</td>
+                      <td className="mono small">
+                        [{m.start}, {m.end})
+                      </td>
+                      <td className="small">{presenter.exact(m)}</td>
+                    </SelectableTableRow>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -399,28 +422,44 @@ export function TurkishResultsSection({
                 </tr>
               </thead>
               <tbody>
-                {result.morphologyHypotheses.map((h) => (
-                  <tr key={h.id} onClick={() => onSelectSpanKey(`${h.start}:${h.end}`)}>
-                    <td className="mono">{h.surface}</td>
-                    <td className="small">
-                      {h.analyses
-                        .map((a) => `${a.baseText} (+${a.suffixChain.join('-')})`)
-                        .join(' · ')}
-                    </td>
-                    <td className="mono small">
-                      {h.analyses.map((a) => `${a.ruleId} [${translate(locale, `trResult.harmony.${a.harmonyCheck}`)}]`).join('; ')}
-                    </td>
-                    <td className="small">
-                      {h.exactRegisteredOverlap
-                        ? locale === 'tr'
-                          ? 'Kesin kayıtla çakışıyor'
-                          : 'Overlaps exact registered match'
-                        : locale === 'tr'
-                          ? 'Yalnızca hipotez'
-                          : 'Hypothesis only'}
-                    </td>
-                  </tr>
-                ))}
+                {result.morphologyHypotheses.map((h) => {
+                  const spanKey = `${h.start}:${h.end}`;
+                  const isSelected = selectedItem?.spanKey === spanKey;
+                  return (
+                    <SelectableTableRow
+                      key={h.id}
+                      selected={isSelected}
+                      onSelect={() => onSelectSpanKey(spanKey)}
+                    >
+                      <td>
+                        <SelectableTableRowButton
+                          selected={isSelected}
+                          className="btn btn-sm btn-subtle mono"
+                          onSelect={() => onSelectSpanKey(spanKey)}
+                        >
+                          {h.surface}
+                        </SelectableTableRowButton>
+                      </td>
+                      <td className="small">
+                        {h.analyses
+                          .map((a) => `${a.baseText} (+${a.suffixChain.join('-')})`)
+                          .join(' · ')}
+                      </td>
+                      <td className="mono small">
+                        {h.analyses.map((a) => `${a.ruleId} [${translate(locale, `trResult.harmony.${a.harmonyCheck}`)}]`).join('; ')}
+                      </td>
+                      <td className="small">
+                        {h.exactRegisteredOverlap
+                          ? locale === 'tr'
+                            ? 'Kesin kayıtla çakışıyor'
+                            : 'Overlaps exact registered match'
+                          : locale === 'tr'
+                            ? 'Yalnızca hipotez'
+                            : 'Hypothesis only'}
+                      </td>
+                    </SelectableTableRow>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -441,23 +480,39 @@ export function TurkishResultsSection({
                 </tr>
               </thead>
               <tbody>
-                {result.unknownCandidates.slice(0, 100).map((u) => (
-                  <tr key={u.id} onClick={() => onSelectSpanKey(`${u.start}:${u.end}`)}>
-                    <td className="mono">{u.surface}</td>
-                    <td className="mono small">{u.tokenCount}</td>
-                    <td className="mono small">{u.occurrenceCountInDoc}×</td>
-                    <td className="small">
-                      {u.containsSymbolOrCodeToken
-                        ? locale === 'tr'
-                          ? 'Evet'
-                          : 'Yes'
-                        : locale === 'tr'
-                          ? 'Hayır'
-                          : 'No'}
-                    </td>
-                    <td className="small">{presenter.unknown(u)}</td>
-                  </tr>
-                ))}
+                {result.unknownCandidates.slice(0, 100).map((u) => {
+                  const spanKey = `${u.start}:${u.end}`;
+                  const isSelected = selectedItem?.spanKey === spanKey;
+                  return (
+                    <SelectableTableRow
+                      key={u.id}
+                      selected={isSelected}
+                      onSelect={() => onSelectSpanKey(spanKey)}
+                    >
+                      <td>
+                        <SelectableTableRowButton
+                          selected={isSelected}
+                          className="btn btn-sm btn-subtle mono"
+                          onSelect={() => onSelectSpanKey(spanKey)}
+                        >
+                          {u.surface}
+                        </SelectableTableRowButton>
+                      </td>
+                      <td className="mono small">{u.tokenCount}</td>
+                      <td className="mono small">{u.occurrenceCountInDoc}×</td>
+                      <td className="small">
+                        {u.containsSymbolOrCodeToken
+                          ? locale === 'tr'
+                            ? 'Evet'
+                            : 'Yes'
+                          : locale === 'tr'
+                            ? 'Hayır'
+                            : 'No'}
+                      </td>
+                      <td className="small">{presenter.unknown(u)}</td>
+                    </SelectableTableRow>
+                  );
+                })}
               </tbody>
             </table>
           </div>

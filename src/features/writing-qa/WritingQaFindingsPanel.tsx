@@ -1,5 +1,10 @@
 'use client';
 
+import { InteractiveCardHeader } from '@/components/InteractiveCardHeader';
+import {
+  SelectableTableRow,
+  SelectableTableRowButton,
+} from '@/components/SelectableTableRow';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentQaFindingRationale } from './qa-finding-copy';
 
@@ -162,20 +167,12 @@ export function WritingQaFindingsPanel({
                 {group.findings.map((f) => {
                   const isSelected = selectedFinding?.key === f.key;
                   return (
-                    <div
+                    <InteractiveCardHeader
                       key={f.key}
-                      role="button"
-                      tabIndex={0}
+                      selected={isSelected}
                       data-testid={`qa-finding-row-${f.kind}`}
-                      onClick={() => onSelectFinding(f.key)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectFinding(f.key);
-                        }
-                      }}
+                      onSelect={() => onSelectFinding(f.key)}
                       style={{
-                        cursor: 'pointer',
                         padding: '0.55rem 0.7rem',
                         borderRadius: '6px',
                         border: `1px solid ${
@@ -184,15 +181,16 @@ export function WritingQaFindingsPanel({
                         backgroundColor: isSelected ? 'var(--d-primary-soft)' : '#ffffff',
                       }}
                     >
-                      <div
+                      <span
                         className="row-inline"
                         style={{
+                          width: '100%',
                           justifyContent: 'space-between',
                           flexWrap: 'wrap',
                           gap: '0.4rem',
                         }}
                       >
-                        <div
+                        <span
                           className="row-inline"
                           style={{ flexWrap: 'wrap', gap: '0.4rem' }}
                         >
@@ -206,8 +204,8 @@ export function WritingQaFindingsPanel({
                           {f.protectedOverlap && (
                             <span className="tag tag-amber">{t('qa.findings.protected')}</span>
                           )}
-                        </div>
-                        <div>
+                        </span>
+                        <span>
                           {f.suggestedForm ? (
                             <span className="tag tag-accent">
                               {t('qa.findings.suggestion')} {f.suggestedForm}
@@ -217,12 +215,12 @@ export function WritingQaFindingsPanel({
                               {t('qa.findings.suggestionNone')}
                             </span>
                           )}
-                        </div>
-                      </div>
-                      <div className="small" style={{ marginTop: '0.3rem' }}>
+                        </span>
+                      </span>
+                      <span className="small" style={{ display: 'block', marginTop: '0.3rem' }}>
                         {presentQaFindingRationale(locale, f)}
-                      </div>
-                    </div>
+                      </span>
+                    </InteractiveCardHeader>
                   );
                 })}
               </div>
@@ -245,24 +243,29 @@ export function WritingQaFindingsPanel({
               {pageFindings.map((f) => {
                 const isSelected = selectedFinding?.key === f.key;
                 return (
-                  <tr
+                  <SelectableTableRow
                     key={f.key}
-                    className={isSelected ? 'row-selected' : undefined}
-                    style={{ cursor: 'pointer' }}
+                    selected={isSelected}
                     data-testid={`qa-finding-row-${f.kind}`}
-                    onClick={() => onSelectFinding(f.key)}
+                    onSelect={() => onSelectFinding(f.key)}
                   >
                     <td>
-                      <div
-                        className="stack-sm"
-                        style={{ gap: '0.25rem', alignItems: 'flex-start' }}
+                      <SelectableTableRowButton
+                        selected={isSelected}
+                        className="selectable-row-trigger-plain"
+                        onSelect={() => onSelectFinding(f.key)}
                       >
-                        <span className={severityTagClass(f.severity)}>
-                          {t(`qa.severity.${f.severity}`)}
+                        <span
+                          className="stack-sm"
+                          style={{ gap: '0.25rem', alignItems: 'flex-start' }}
+                        >
+                          <span className={severityTagClass(f.severity)}>
+                            {t(`qa.severity.${f.severity}`)}
+                          </span>
+                          <span className="mono">{t(`qa.kind.${f.kind}`)}</span>
+                          <span className="small muted">{t(`qa.category.${f.category}`)}</span>
                         </span>
-                        <span className="mono">{t(`qa.kind.${f.kind}`)}</span>
-                        <span className="small muted">{t(`qa.category.${f.category}`)}</span>
-                      </div>
+                      </SelectableTableRowButton>
                     </td>
                     <td className="mono">
                       {f.segmentId ? <div>{f.segmentId}</div> : null}
@@ -301,7 +304,7 @@ export function WritingQaFindingsPanel({
                       )}
                     </td>
                     <td className="small">{presentQaFindingRationale(locale, f)}</td>
-                  </tr>
+                  </SelectableTableRow>
                 );
               })}
             </tbody>
