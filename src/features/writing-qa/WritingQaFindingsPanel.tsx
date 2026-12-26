@@ -1,11 +1,14 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { useRovingTablist } from '@/components/useRovingTablist';
 import { presentQaFindingRationale } from './qa-finding-copy';
 
 import type { Dispatch, SetStateAction } from 'react';
 import type { QaPassageFindingGroup } from '@/application/writing-qa-grouping';
 import type { QaFinding, QaFindingCategory, QaFindingSeverity } from '@/domain/writing-qa';
+
+const FINDINGS_LAYOUT_TABS = ['grouped', 'table'] as const;
 
 function severityTagClass(severity: QaFindingSeverity): string {
   if (severity === 'warning') return 'tag tag-danger';
@@ -35,6 +38,13 @@ export function WritingQaFindingsPanel({
   onSelectFinding: (key: string) => void;
 }) {
   const { t, locale } = useUiLocale();
+  const findingsLayoutTablist = useRovingTablist({
+    idPrefix: 'qa-findings-layout',
+    tabs: FINDINGS_LAYOUT_TABS,
+    activeTab: findingsViewMode,
+    onSelectTab: setFindingsViewMode,
+    sharedPanelId: 'qa-findings-layout-panel',
+  });
   return (
     <div className="stack-sm" data-testid="qa-findings-panel">
       <div className="row-inline" style={{ justifyContent: 'space-between' }}>
@@ -79,24 +89,20 @@ export function WritingQaFindingsPanel({
           </select>
         </div>
         <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.5rem' }}>
-          <div className="tabs" role="tablist" aria-label={t('qa.findings.layout')}>
+          <div className="tabs" {...findingsLayoutTablist.getTabListProps(t('qa.findings.layout'))}>
             <button
               type="button"
-              role="tab"
               className="tab-btn"
-              aria-selected={findingsViewMode === 'grouped'}
               data-testid="qa-findings-grouped-toggle"
-              onClick={() => setFindingsViewMode('grouped')}
+              {...findingsLayoutTablist.getTabProps('grouped', 0)}
             >
               {t('qa.findings.grouped')} ({groupedPageFindings.length})
             </button>
             <button
               type="button"
-              role="tab"
               className="tab-btn"
-              aria-selected={findingsViewMode === 'table'}
               data-testid="qa-findings-table-toggle"
-              onClick={() => setFindingsViewMode('table')}
+              {...findingsLayoutTablist.getTabProps('table', 1)}
             >
               {t('qa.findings.table')} ({pageFindings.length})
             </button>
@@ -107,6 +113,7 @@ export function WritingQaFindingsPanel({
         </div>
       </div>
     
+      <div {...findingsLayoutTablist.getTabPanelProps()}>
       {pageFindings.length === 0 ? (
         <div className="empty-state">
           <h3>{t('qa.findings.empty')}</h3>
@@ -308,6 +315,7 @@ export function WritingQaFindingsPanel({
           </table>
         </div>
       )}
+      </div>
     
       {totalPages > 1 && (
         <div className="row-inline" style={{ justifyContent: 'flex-end' }}>

@@ -25,6 +25,7 @@ import {
 import { formatOptionalScopeKey } from '@/application/semantic-similarity';
 import type { PhrasebankPresentationFormat } from '@/application/phrasebank-export';
 import { AppHeader } from '@/components/AppHeader';
+import { useRovingTablist } from '@/components/useRovingTablist';
 import {
   ACADEMIC_REGISTER_LABELS,
   IMRAD_SECTION_LABELS,
@@ -63,7 +64,9 @@ import { PhrasebankContextResultsView } from './views/PhrasebankContextResultsVi
 import { PhrasebankFilterView } from './views/PhrasebankFilterView';
 import { PhrasebankRegisterView } from './views/PhrasebankRegisterView';
 
-type WorkspaceTab = 'phrases' | 'editorial' | 'ngram' | 'portable';
+const PHRASEBANK_TABS = ['phrases', 'editorial', 'ngram', 'portable'] as const;
+
+type WorkspaceTab = (typeof PHRASEBANK_TABS)[number];
 
 const PAGE_SIZE = 25;
 
@@ -104,6 +107,12 @@ export function PhrasebankWorkspace() {
 
   // Tab navigation
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('phrases');
+  const phrasebankTablist = useRovingTablist({
+    idPrefix: 'phrasebank',
+    tabs: PHRASEBANK_TABS,
+    activeTab,
+    onSelectTab: setActiveTab,
+  });
   const [focusedGlobalTarget, setFocusedGlobalTarget] = useState<{
     readonly kind: 'phrase' | 'rule';
     readonly id: string;
@@ -892,48 +901,39 @@ export function PhrasebankWorkspace() {
 
         {/* Accessible Tabs */}
         <div
-          role="tablist"
-          aria-label={t('pb.audit.tabs')}
+          {...phrasebankTablist.getTabListProps(t('pb.audit.tabs'))}
           className="tabs"
           style={{ alignSelf: 'flex-start' }}
         >
           <button
             type="button"
-            role="tab"
             className="tab-btn"
-            aria-selected={activeTab === 'phrases'}
             data-testid="tab-phrases"
-            onClick={() => setActiveTab('phrases')}
+            {...phrasebankTablist.getTabProps('phrases', 0)}
           >
             {t('pb.phrases')} ({workspace.phrases.length})
           </button>
           <button
             type="button"
-            role="tab"
             className="tab-btn"
-            aria-selected={activeTab === 'editorial'}
             data-testid="tab-editorial"
-            onClick={() => setActiveTab('editorial')}
+            {...phrasebankTablist.getTabProps('editorial', 1)}
           >
             {t('pb.rules')} ({workspace.rules.length})
           </button>
           <button
             type="button"
-            role="tab"
             className="tab-btn"
-            aria-selected={activeTab === 'ngram'}
             data-testid="tab-ngram"
-            onClick={() => setActiveTab('ngram')}
+            {...phrasebankTablist.getTabProps('ngram', 2)}
           >
             {t('pb.ngram')}
           </button>
           <button
             type="button"
-            role="tab"
             className="tab-btn"
-            aria-selected={activeTab === 'portable'}
             data-testid="tab-portable"
-            onClick={() => setActiveTab('portable')}
+            {...phrasebankTablist.getTabProps('portable', 3)}
           >
             {t('pb.portable')}
           </button>
@@ -941,7 +941,7 @@ export function PhrasebankWorkspace() {
 
         {/* TAB 1: PHRASES & COLLOCATIONS */}
         {activeTab === 'phrases' && (
-          <div className="workbench-grid">
+          <div className="workbench-grid" {...phrasebankTablist.getTabPanelProps('phrases')}>
             <section className="panel stack-md" aria-labelledby="phrase-list-heading">
               <PhrasebankFilterView
                 t={t}
@@ -1345,70 +1345,76 @@ export function PhrasebankWorkspace() {
 
         {/* TAB 2: EDITORIAL PROFILES & RULES */}
         {activeTab === 'editorial' && (
-          <PhrasebankEditorialTabPanel
-            workspace={workspace}
-            effectiveProfileId={effectiveProfileId}
-            onSelectProfileId={setSelectedProfileId}
-            workspaceRuleConflicts={workspaceRuleConflicts}
-            wp06PolicyPreview={wp06PolicyPreview}
-            profileInspection={profileInspection}
-            controller={controllerRef.current!}
-            newRuleKind={newRuleKind}
-            onChangeNewRuleKind={setNewRuleKind}
-            newRuleLang={newRuleLang}
-            onChangeNewRuleLang={setNewRuleLang}
-            newRuleScope={newRuleScope}
-            onChangeNewRuleScope={setNewRuleScope}
-            newRuleTarget={newRuleTarget}
-            onChangeNewRuleTarget={setNewRuleTarget}
-            newRuleReplacement={newRuleReplacement}
-            onChangeNewRuleReplacement={setNewRuleReplacement}
-            newRuleRationale={newRuleRationale}
-            onChangeNewRuleRationale={setNewRuleRationale}
-            newRuleCaseSensitive={newRuleCaseSensitive}
-            onChangeNewRuleCaseSensitive={setNewRuleCaseSensitive}
-            attachRuleToProfile={attachRuleToProfile}
-            onChangeAttachRuleToProfile={setAttachRuleToProfile}
-            onCreateRuleSubmit={(event) => void handleCreateRuleSubmit(event)}
-            newProfileName={newProfileName}
-            onChangeNewProfileName={setNewProfileName}
-            newProfileLocale={newProfileLocale}
-            onChangeNewProfileLocale={setNewProfileLocale}
-            newProfileDescription={newProfileDescription}
-            onChangeNewProfileDescription={setNewProfileDescription}
-            onCreateProfileSubmit={(event) => void handleCreateProfileSubmit(event)}
-          />
+          <div {...phrasebankTablist.getTabPanelProps('editorial')}>
+            <PhrasebankEditorialTabPanel
+              workspace={workspace}
+              effectiveProfileId={effectiveProfileId}
+              onSelectProfileId={setSelectedProfileId}
+              workspaceRuleConflicts={workspaceRuleConflicts}
+              wp06PolicyPreview={wp06PolicyPreview}
+              profileInspection={profileInspection}
+              controller={controllerRef.current!}
+              newRuleKind={newRuleKind}
+              onChangeNewRuleKind={setNewRuleKind}
+              newRuleLang={newRuleLang}
+              onChangeNewRuleLang={setNewRuleLang}
+              newRuleScope={newRuleScope}
+              onChangeNewRuleScope={setNewRuleScope}
+              newRuleTarget={newRuleTarget}
+              onChangeNewRuleTarget={setNewRuleTarget}
+              newRuleReplacement={newRuleReplacement}
+              onChangeNewRuleReplacement={setNewRuleReplacement}
+              newRuleRationale={newRuleRationale}
+              onChangeNewRuleRationale={setNewRuleRationale}
+              newRuleCaseSensitive={newRuleCaseSensitive}
+              onChangeNewRuleCaseSensitive={setNewRuleCaseSensitive}
+              attachRuleToProfile={attachRuleToProfile}
+              onChangeAttachRuleToProfile={setAttachRuleToProfile}
+              onCreateRuleSubmit={(event) => void handleCreateRuleSubmit(event)}
+              newProfileName={newProfileName}
+              onChangeNewProfileName={setNewProfileName}
+              newProfileLocale={newProfileLocale}
+              onChangeNewProfileLocale={setNewProfileLocale}
+              newProfileDescription={newProfileDescription}
+              onChangeNewProfileDescription={setNewProfileDescription}
+              onCreateProfileSubmit={(event) => void handleCreateProfileSubmit(event)}
+            />
+          </div>
         )}
 
         {/* TAB 3: BOUNDED N-GRAM DEMO */}
         {activeTab === 'ngram' && (
-          <PhrasebankNgramDemoTabPanel
-            ngramText={ngramText}
-            onChangeNgramText={setNgramText}
-            ngramMinN={ngramMinN}
-            onChangeNgramMinN={setNgramMinN}
-            ngramMaxN={ngramMaxN}
-            onChangeNgramMaxN={setNgramMaxN}
-            state={state}
-            controller={controllerRef.current!}
-          />
+          <div {...phrasebankTablist.getTabPanelProps('ngram')}>
+            <PhrasebankNgramDemoTabPanel
+              ngramText={ngramText}
+              onChangeNgramText={setNgramText}
+              ngramMinN={ngramMinN}
+              onChangeNgramMinN={setNgramMinN}
+              ngramMaxN={ngramMaxN}
+              onChangeNgramMaxN={setNgramMaxN}
+              state={state}
+              controller={controllerRef.current!}
+            />
+          </div>
         )}
 
         {/* TAB 4: PORTABLE SAVE / OPEN & PRESENTATION EXPORT */}
         {activeTab === 'portable' && (
-          <PhrasebankPortableExportTabPanel
-            state={state}
-            workspace={workspace}
-            workspaceIsEmpty={workspaceIsEmpty}
-            controller={controllerRef.current!}
-            portableFileInputRef={portableFileInputRef}
-            portableSyntheticConsent={portableSyntheticConsent}
-            onChangePortableSyntheticConsent={setPortableSyntheticConsent}
-            portableDiscardConfirm={portableDiscardConfirm}
-            onChangePortableDiscardConfirm={setPortableDiscardConfirm}
-            onSavePortable={() => void handleSavePortable()}
-            onExportPresentation={handleExportPresentation}
-          />
+          <div {...phrasebankTablist.getTabPanelProps('portable')}>
+            <PhrasebankPortableExportTabPanel
+              state={state}
+              workspace={workspace}
+              workspaceIsEmpty={workspaceIsEmpty}
+              controller={controllerRef.current!}
+              portableFileInputRef={portableFileInputRef}
+              portableSyntheticConsent={portableSyntheticConsent}
+              onChangePortableSyntheticConsent={setPortableSyntheticConsent}
+              portableDiscardConfirm={portableDiscardConfirm}
+              onChangePortableDiscardConfirm={setPortableDiscardConfirm}
+              onSavePortable={() => void handleSavePortable()}
+              onExportPresentation={handleExportPresentation}
+            />
+          </div>
         )}
       </main>
     </>

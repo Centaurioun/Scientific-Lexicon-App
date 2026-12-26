@@ -3,13 +3,22 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentRetrievalRejection } from '@/features/ui-locale/retrieval-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
+import type { TabListProps, TabProps } from '@/components/useRovingTablist';
 
 import type { Dispatch, SetStateAction } from 'react';
 import type { LibraryLanguageFilter, LookupMode } from '@/application/library';
 import type { TerminologyRetrievalReport } from '@/application/semantic-similarity';
 import { EXPRESSION_ROLES, type ExpressionRole, type LibrarySnapshot } from '@/domain/schema';
 
-export type LexiconPrimaryView = 'concepts' | 'expressions' | 'duplicates' | 'graph' | 'ai-review';
+export const LEXICON_PRIMARY_VIEWS = [
+  'concepts',
+  'expressions',
+  'duplicates',
+  'graph',
+  'ai-review',
+] as const;
+
+export type LexiconPrimaryView = (typeof LEXICON_PRIMARY_VIEWS)[number];
 
 /** Display-only snapshot summary; never reads or mutates persistence. */
 export function LibraryMetrics({ snapshot, duplicateClusterCount }: {
@@ -57,7 +66,8 @@ export function LibraryMetrics({ snapshot, duplicateClusterCount }: {
 export function LibrarySearchToolbar({
   lookupMode, setLookupMode, searchQuery, setSearchQuery,
   languageFilter, setLanguageFilter, roleFilter, setRoleFilter,
-  viewMode, setViewMode, storageUnavailable, duplicateClusterCount, relationCount, inboxPendingCount = 0,
+  getTabListProps, getTabProps,
+  storageUnavailable, duplicateClusterCount, relationCount, inboxPendingCount = 0,
 }: {
   lookupMode: LookupMode;
   setLookupMode: Dispatch<SetStateAction<LookupMode>>;
@@ -67,8 +77,8 @@ export function LibrarySearchToolbar({
   setLanguageFilter: (value: LibraryLanguageFilter) => void;
   roleFilter: ExpressionRole | 'all';
   setRoleFilter: (value: ExpressionRole | 'all') => void;
-  viewMode: LexiconPrimaryView;
-  setViewMode: (value: LexiconPrimaryView) => void;
+  getTabListProps: (ariaLabel?: string) => TabListProps;
+  getTabProps: (tabId: LexiconPrimaryView, index?: number) => TabProps;
   storageUnavailable: boolean;
   duplicateClusterCount: number;
   relationCount: number;
@@ -167,52 +177,42 @@ export function LibrarySearchToolbar({
         </select>
       </div>
     
-      <div className="tabs" role="tablist" aria-label={t('lexicon.b03.libraryViewMode')}>
+      <div className="tabs" {...getTabListProps(t('lexicon.b03.libraryViewMode'))}>
         <button
           type="button"
-          role="tab"
-          aria-selected={viewMode === 'concepts'}
           className="tab-btn"
-          onClick={() => setViewMode('concepts')}
+          {...getTabProps('concepts', 0)}
         >
           {t('lexicon.b03.concepts')}
         </button>
         <button
           type="button"
-          role="tab"
-          aria-selected={viewMode === 'expressions'}
           className="tab-btn"
-          onClick={() => setViewMode('expressions')}
+          {...getTabProps('expressions', 1)}
         >
           {t('lexicon.b03.expressions')}
         </button>
         <button
           type="button"
-          role="tab"
           data-testid="lexicon-tab-duplicates"
-          aria-selected={viewMode === 'duplicates'}
           className="tab-btn"
-          onClick={() => setViewMode('duplicates')}
+          {...getTabProps('duplicates', 2)}
         >
           {t('lexicon.b03.duplicates')} ({duplicateClusterCount})
         </button>
         <button
           type="button"
-          role="tab"
           data-testid="lexicon-tab-graph"
-          aria-selected={viewMode === 'graph'}
           className="tab-btn"
-          onClick={() => setViewMode('graph')}
+          {...getTabProps('graph', 3)}
         >
           {t('lexicon.b03.relations')} ({relationCount})
         </button>
         <button
           type="button"
-          role="tab"
           data-testid="lexicon-tab-ai-review"
-          aria-selected={viewMode === 'ai-review'}
           className="tab-btn"
-          onClick={() => setViewMode('ai-review')}
+          {...getTabProps('ai-review', 4)}
         >
           {locale === 'tr' ? 'AI İnceleme & Gelen Kutusu' : 'Review with AI & Inbox'}
           {inboxPendingCount > 0 ? ` (${inboxPendingCount})` : ''}
