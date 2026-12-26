@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import { QaTestFileInput } from './QaTestFileInput';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 import type { QaLanguage } from '@/domain/writing-qa';
@@ -46,7 +47,7 @@ export function BilingualAlignmentPanel({
   onInvalidateAppliedAlignment?: () => void;
   active?:boolean;getParentState?:()=>unknown;onDraftChange?:(value:boolean)=>void;sourceLanguage?:QaLanguage;targetLanguage?:QaLanguage;
 }) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
   const inputEpoch=useRef(0);
   const captureGuard=()=>{const epoch=inputEpoch.current;const parent=getParentState?.();return ()=>active&&inputEpoch.current===epoch&&getParentState?.()===parent;};
   const context = useDocumentContext();
@@ -711,8 +712,14 @@ export function BilingualAlignmentPanel({
                       <span className="tag">{t('alignment.stsAdvisory')}</span>
                     </div>
                     <div className="small muted" style={{ marginTop: '0.2rem' }}>
-                      <span>{t('alignment.src')} &ldquo;{suggestion.sourcePreview}&rdquo;</span> ·{' '}
-                      <span>{t('alignment.tgt')} &ldquo;{suggestion.targetPreview}&rdquo;</span>
+                      {t('alignment.src')}{' '}
+                      <span lang={toBcp47Lang(sourceLanguage, locale)}>
+                        &ldquo;{suggestion.sourcePreview}&rdquo;
+                      </span>{' '}
+                      · {t('alignment.tgt')}{' '}
+                      <span lang={toBcp47Lang(targetLanguage, locale)}>
+                        &ldquo;{suggestion.targetPreview}&rdquo;
+                      </span>
                     </div>
                   </div>
                   <button
@@ -838,26 +845,38 @@ export function BilingualAlignmentPanel({
                   </label>
                 </div>
 
-                <div className="form-grid">
-                  <div className="alignment-passage stack-xs">
-                    <strong className="small">{t('alignment.sourcePassage')}</strong>
-                    <div className="source-context-box reading-passage">
-                    {item.sourceIds
-                      .map((id) => source.find((part) => part.id === id)?.text)
-                      .filter(Boolean)
-                      .join('\n\n') || t('alignment.unmatched-source-segment')}
+                {(() => {
+                  const sourcePassageText = item.sourceIds
+                    .map((id) => source.find((part) => part.id === id)?.text)
+                    .filter(Boolean)
+                    .join('\n\n');
+                  const targetPassageText = item.targetIds
+                    .map((id) => target.find((part) => part.id === id)?.text)
+                    .filter(Boolean)
+                    .join('\n\n');
+                  return (
+                    <div className="form-grid">
+                      <div className="alignment-passage stack-xs">
+                        <strong className="small">{t('alignment.sourcePassage')}</strong>
+                        <div
+                          className="source-context-box reading-passage"
+                          lang={sourcePassageText ? toBcp47Lang(sourceLanguage, locale) : undefined}
+                        >
+                          {sourcePassageText || t('alignment.unmatched-source-segment')}
+                        </div>
+                      </div>
+                      <div className="alignment-passage stack-xs">
+                        <strong className="small">{t('alignment.targetPassage')}</strong>
+                        <div
+                          className="source-context-box reading-passage"
+                          lang={targetPassageText ? toBcp47Lang(targetLanguage, locale) : undefined}
+                        >
+                          {targetPassageText || t('alignment.unmatched-target-segment')}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                  <div className="alignment-passage stack-xs">
-                    <strong className="small">{t('alignment.targetPassage')}</strong>
-                    <div className="source-context-box reading-passage">
-                    {item.targetIds
-                      .map((id) => target.find((part) => part.id === id)?.text)
-                      .filter(Boolean)
-                      .join('\n\n') || t('alignment.unmatched-target-segment')}
-                    </div>
-                  </div>
-                </div>
+                  );
+                })()}
 
                 <div className="row-inline">
                   <button

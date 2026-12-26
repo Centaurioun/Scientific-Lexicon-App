@@ -1136,6 +1136,7 @@ export function PhrasebankWorkspace() {
 
               <PhrasebankRegisterView
                 t={t}
+                locale={locale}
                 hasAnyPhrases={workspace.phrases.length > 0}
                 pageItems={pageItems}
                 inspectedPhraseId={inspectedPhraseId}

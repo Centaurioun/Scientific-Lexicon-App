@@ -7,6 +7,7 @@ import type {
 } from './global-search-types';
 import { useOptionalGlobalSearch } from './GlobalSearchProvider';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { toBcp47Lang } from '@/features/ui-locale/bcp47-lang';
 import { SEARCH_COPY, readinessMessage } from './terminology-search-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 
@@ -426,7 +427,12 @@ export function GlobalSearchDialog() {
                   </div>
                   <div className="global-search-option-body">
                     <div className="global-search-option-top">
-                      <span className="global-search-option-title">{item.title}</span>
+                      <span
+                        className="global-search-option-title"
+                        lang={toBcp47Lang(item.language, locale)}
+                      >
+                        {item.title}
+                      </span>
                       <div className="global-search-option-badges">
                         <span className="tag">{item.recordKind==='lexicon-concept'?copy.concept:copy.expression}{item.archived?' · '+copy.archivedLabel:''}</span>
                         {item.language && item.language !== 'undetermined' && (
