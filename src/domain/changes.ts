@@ -552,11 +552,15 @@ export type TransitionOutcome =
       createdRuns: RetainedRun[];
     };
 
+export interface EvaluateChangeOptions extends BatchDuplicateVerificationOptions {
+  readonly freezeNextSnapshot?: boolean;
+}
+
 export function evaluateChangeOnSnapshot(
   currentSnapshot: LibrarySnapshot,
   payload: ChangePayload,
   approval: Approval,
-  options: BatchDuplicateVerificationOptions = {},
+  options: EvaluateChangeOptions = {},
 ): TransitionOutcome {
   // 1. Strict generation check FIRST (precedes replay and revision checks!)
   if (
@@ -684,7 +688,9 @@ export function evaluateChangeOnSnapshot(
     }
   }
 
-  return finalizeTransitionOutcome(currentSnapshot, payload, approval, state);
+  return finalizeTransitionOutcome(currentSnapshot, payload, approval, state, {
+    freezeNextSnapshot: options.freezeNextSnapshot,
+  });
 }
 
 export interface HistoricalAssertionAuditInconsistency {
