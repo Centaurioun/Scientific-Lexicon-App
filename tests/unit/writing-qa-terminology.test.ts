@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { runTerminologyQaCheck } from '@/application/writing-qa-terminology';
+import {
+  parseQaDocument,
+  runTerminologyQaCheck,
+  scanProtectedCanonicalCoverage,
+} from '@/application/writing-qa-terminology';
 import { legacySnapshotFixtureAsV2 } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-30T12:00:00.000Z';
@@ -240,5 +244,139 @@ describe('WP06 Q2 — Read-only terminology & scoped glossary QA', () => {
     // Scoped glossary includes ONLY observed concepts and marks plaque ambiguous
     const plaqueGlossary = out.scopedGlossary.find((g) => g.conceptId === 'c-homonym-a');
     expect(plaqueGlossary?.ambiguous).toBe(true);
+  });
+
+  it('protects user-confirmed en-US and en-GB expressions on English documents while keeping expressionMatchesLanguage strict en', async () => {
+    const snapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 5,
+      concepts: [
+        { id: 'c-haem', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-tumor', revision: 0, createdAt: TS, updatedAt: TS },
+      ],
+      expressions: [
+        {
+          id: 'e-haem-gb',
+          conceptId: 'c-haem',
+          revision: 0,
+          text: 'haemoglobin',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-haem-abbr',
+          conceptId: 'c-haem',
+          revision: 0,
+          text: 'Hb',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'abbreviation',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-tumor-us',
+          conceptId: 'c-tumor',
+          revision: 0,
+          text: 'tumorigenesis',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'nonpreferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [
+        {
+          id: 'a-prot-haem',
+          expressionId: 'e-haem-gb',
+          field: 'text',
+          value: 'haemoglobin',
+          recordRevision: 0,
+          kind: 'user-confirmed',
+          actor: 'local-user',
+          assertedAt: TS,
+        },
+        {
+          id: 'a-prot-tumor',
+          expressionId: 'e-tumor-us',
+          field: 'text',
+          value: 'tumorigenesis',
+          recordRevision: 0,
+          kind: 'user-confirmed',
+          actor: 'local-user',
+          assertedAt: TS,
+        },
+      ],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    const text = 'We measured Hb before haemoglobin and tracked tumorigenesis in the cohort.';
+    const parsedDocument = parseQaDocument(text, 'txt');
+
+    // scanProtectedCanonicalCoverage includes both en-GB and en-US user-confirmed terms on 'en' documents
+    const coverage = await scanProtectedCanonicalCoverage({
+      snapshot,
+      text,
+      parsedDocument,
+      language: 'en',
+    });
+    expect(coverage.status).toBe('complete');
+    expect(coverage.protectedExpressionCount).toBe(2);
+    expect(coverage.protectedSpanCount).toBe(2);
+    expect(coverage.protectedSpans.map((s) => text.slice(s.start, s.end))).toEqual([
+      'haemoglobin',
+      'tumorigenesis',
+    ]);
+
+    // On 'tr' documents, en-GB and en-US protected terms are not treated as Turkish
+    const trCoverage = await scanProtectedCanonicalCoverage({
+      snapshot,
+      text,
+      parsedDocument,
+      language: 'tr',
+    });
+    expect(trCoverage.status).toBe('complete');
+    expect(trCoverage.protectedExpressionCount).toBe(0);
+    expect(trCoverage.protectedSpanCount).toBe(0);
+
+    // runTerminologyQaCheck protects both spans and leaves expressionMatchesLanguage strict 'en'
+    // (so abbreviation-used-before-expansion does not fire for an en-GB preferred form)
+    const qaOut = await runTerminologyQaCheck({
+      snapshot,
+      text,
+      format: 'txt',
+      language: 'en',
+      section: 'methods',
+      side: 'single',
+      segmentId: null,
+      maxFindings: 100,
+    });
+    expect(qaOut.protectedSpans.map((s) => text.slice(s.start, s.end))).toEqual([
+      'haemoglobin',
+      'tumorigenesis',
+    ]);
+    const haemFinding = qaOut.findings.find(
+      (f) => f.kind === 'protected-expression-review' && f.observedSurface === 'haemoglobin',
+    );
+    expect(haemFinding).toBeDefined();
+    expect(haemFinding?.protectedOverlap).toBe(true);
+    expect(haemFinding?.suggestedForm).toBeNull();
+
+    const tumorFinding = qaOut.findings.find(
+      (f) => f.kind === 'nonpreferred-variant-use' && f.observedSurface === 'tumorigenesis',
+    );
+    expect(tumorFinding).toBeDefined();
+    expect(tumorFinding?.protectedOverlap).toBe(true);
+    expect(tumorFinding?.suggestedForm).toBeNull();
+
+    // expressionMatchesLanguage remains strict 'en': Hb before en-GB haemoglobin does not emit abbreviation-used-before-expansion
+    expect(
+      qaOut.findings.some((f) => f.kind === 'abbreviation-used-before-expansion'),
+    ).toBe(false);
   });
 });

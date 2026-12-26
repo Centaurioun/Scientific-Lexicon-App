@@ -1,5 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
+import { createBackup, serializeBackupFile } from '../../src/domain/backup';
+import { createEmptySnapshot, type LibrarySnapshot } from '../../src/domain/schema';
+import { assertionFixture, conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 const SENTINEL = 'SENTINEL_WP06_E2E_904';
 
@@ -164,5 +167,96 @@ test.describe('WP06 Scientific Writing QA — End-to-End Session & Privacy Verif
     expect(externalRequests).toEqual([]);
     expect(consoleErrors).toEqual([]);
     expect(pageErrors).toEqual([]);
+  });
+
+  test('suppresses editorial replacement over a protected en-GB term and displays the bilingual regional-English coverage warning', async ({
+    page,
+  }) => {
+    const TS = '2026-12-01T00:00:00.000Z';
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 1,
+      concepts: [
+        conceptFixture('c-gb-utilise', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-gb-haem', { createdAt: TS, updatedAt: TS }),
+      ],
+      expressions: [
+        expressionFixture('e-gb-utilise', 'c-gb-utilise', 'utilise', {
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-haem-tr', 'c-gb-haem', 'hemoglobin düzeyi', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-haem-gb', 'c-gb-haem', 'haemoglobin level', {
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      assertions: [
+        assertionFixture('a-gb-utilise', 'e-gb-utilise', 'utilise', 0, TS),
+      ],
+      provenance: [
+        provenanceFixture('p-1', 'e-gb-utilise', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-2', 'e-haem-tr', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-3', 'e-haem-gb', { kind: 'manual', createdAt: TS }),
+      ],
+    };
+
+    const backupJson = serializeBackupFile(await createBackup(snapshot));
+
+    // Seed canonical IndexedDB library via portable backup restore on /exchange
+    await page.goto('/exchange');
+    await page.getByTestId('data-task-restore').click();
+    await expect(page.getByLabel(/Select portable backup file/i)).toBeEnabled();
+    await page.getByLabel(/Select portable backup file/i).setInputFiles({
+      name: 'regional-en-qa-seed.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(backupJson, 'utf8'),
+    });
+    await page.getByTestId('confirm-empty-restore').click();
+    await expect(page.getByText(/Restored validated backup atomically/i)).toBeVisible();
+
+    // 1. Single-document Writing QA with WP05 editorial sample: protected en-GB "utilise" suppresses "utilize"
+    await page.goto('/writing-qa');
+    await page.getByTestId('qa-single-textarea').fill('We utilise standard controls in this cohort.');
+    await page.getByTestId('qa-advanced-options').locator('summary').click();
+    await page.getByTestId('load-wp05-sample-btn').click();
+    await expect(page.getByTestId('policy-status-notice')).toBeVisible();
+
+    await page.getByTestId('run-qa-btn').click();
+    await expect(page.getByTestId('qa-results-section')).toBeVisible();
+
+    const edPrefRow = page.getByTestId('qa-finding-row-editorial-preferred-form').first();
+    await expect(edPrefRow).toBeVisible();
+    await expect(edPrefRow).toContainText('utilise');
+    await expect(edPrefRow).toContainText('PROTECTED');
+    await expect(edPrefRow).toContainText('None');
+    await expect(edPrefRow).not.toContainText('Advisory preference: "utilize"');
+
+    // 2. Bilingual QA (TR -> EN): concept with en-GB form emits bilingual-cannot-assess with regional English coverage warning
+    await page.getByTestId('qa-mode-bilingual').click();
+    await page.locator('#qa-source-lang').selectOption('tr');
+    await page.locator('#qa-target-lang').selectOption('en');
+    await page.getByRole('button', { name: /\+ Add Segment Pair/i }).click();
+    await page.locator('textarea[id^="src-"]').first().fill('Çalışmada hemoglobin düzeyi ölçüldü.');
+    await page.locator('textarea[id^="tgt-"]').first().fill('We measured blood metrics.');
+
+    await page.getByTestId('run-qa-btn').click();
+    await expect(page.getByTestId('qa-results-section')).toBeVisible();
+    await page.getByTestId('tab-qa-findings').click();
+
+    const cannotAssessRow = page.getByTestId('qa-finding-row-bilingual-cannot-assess').first();
+    await expect(cannotAssessRow).toBeVisible();
+    await expect(cannotAssessRow).toContainText('hemoglobin düzeyi');
+    await expect(cannotAssessRow).toContainText('en-GB');
+    await expect(cannotAssessRow).toContainText(/regional English/i);
   });
 });

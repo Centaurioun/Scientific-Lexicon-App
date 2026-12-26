@@ -4,10 +4,14 @@ import {
   loadWp06PolicyFromWorkspace,
   runEditorialAndPhraseQaCheck,
 } from '@/application/writing-qa-editorial';
-import { parseQaDocument } from '@/application/writing-qa-terminology';
+import {
+  parseQaDocument,
+  scanProtectedCanonicalCoverage,
+} from '@/application/writing-qa-terminology';
 import { parsePhraseEditorialWorkspaceSnapshot } from '@/domain/phrasebank';
 import { serializePhraseEditorialPortableWorkspace } from '@/domain/phrasebank-portable';
 import { buildSyntheticPhraseEditorialSample } from '@/domain/synthetic-phrasebank-sample';
+import { legacySnapshotFixtureAsV2 } from '../fixtures/canonical-v2';
 
 describe('WP06 Q3 — Editorial policy & phrasebank QA', () => {
   it('evaluates active literal rules with language/section scoping, excludes archived phrases and inactive rules, respects protected spans and Markdown code, and suppresses conflicting replacements', async () => {
@@ -238,5 +242,155 @@ describe('WP06 Q3 — Editorial policy & phrasebank QA', () => {
       maxFindings: 5000,
     });
     expect(undetOut.findings.some((f) => f.observedSurface === 'greyscale')).toBe(false);
+  });
+
+  it('suppresses editorial suggestedForm over protected en-GB and en-US canonical terms on English documents', async () => {
+    const TS = '2026-12-01T00:00:00.000Z';
+    const base = buildSyntheticPhraseEditorialSample();
+    const modified = parsePhraseEditorialWorkspaceSnapshot({
+      ...base,
+      rules: [
+        ...base.rules,
+        {
+          id: 'syn-rule-haemoglobin-us',
+          revision: 0,
+          kind: 'preferred-form',
+          language: { kind: 'language', tag: 'en' },
+          scopeSection: 'all',
+          literalTarget: 'haemoglobin',
+          preferredReplacement: 'hemoglobin',
+          caseSensitive: true,
+          active: true,
+          advisoryOnly: true,
+          rationale: 'Prefer US spelling unless protected by canonical termbase.',
+          createdAt: base.rules[0].createdAt,
+          updatedAt: base.rules[0].updatedAt,
+        },
+        {
+          id: 'syn-rule-color-gb',
+          revision: 0,
+          kind: 'preferred-form',
+          language: { kind: 'language', tag: 'en' },
+          scopeSection: 'all',
+          literalTarget: 'colorimetry',
+          preferredReplacement: 'colourimetry',
+          caseSensitive: true,
+          active: true,
+          advisoryOnly: true,
+          rationale: 'Prefer UK spelling unless protected by canonical termbase.',
+          createdAt: base.rules[0].createdAt,
+          updatedAt: base.rules[0].updatedAt,
+        },
+      ],
+      profiles: base.profiles.map((p) =>
+        p.id === 'syn-prof-en-us'
+          ? {
+              ...p,
+              ruleIds: [...p.ruleIds, 'syn-rule-haemoglobin-us', 'syn-rule-color-gb'],
+            }
+          : p,
+      ),
+    });
+
+    const snapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 2,
+      concepts: [
+        { id: 'c-haem', revision: 0, createdAt: TS, updatedAt: TS },
+        { id: 'c-color', revision: 0, createdAt: TS, updatedAt: TS },
+      ],
+      expressions: [
+        {
+          id: 'e-haem-gb',
+          conceptId: 'c-haem',
+          revision: 0,
+          text: 'haemoglobin',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-color-us',
+          conceptId: 'c-color',
+          revision: 0,
+          text: 'colorimetry',
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [
+        {
+          id: 'a-prot-haem',
+          expressionId: 'e-haem-gb',
+          field: 'text',
+          value: 'haemoglobin',
+          recordRevision: 0,
+          kind: 'user-confirmed',
+          actor: 'local-user',
+          assertedAt: TS,
+        },
+        {
+          id: 'a-prot-color',
+          expressionId: 'e-color-us',
+          field: 'text',
+          value: 'colorimetry',
+          recordRevision: 0,
+          kind: 'user-confirmed',
+          actor: 'local-user',
+          assertedAt: TS,
+        },
+      ],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    const text = 'We measured haemoglobin via colorimetry and utilise standard controls.';
+    const parsedDocument = parseQaDocument(text, 'txt');
+    const coverage = await scanProtectedCanonicalCoverage({
+      snapshot,
+      text,
+      parsedDocument,
+      language: 'en',
+    });
+    expect(coverage.status).toBe('complete');
+    expect(coverage.protectedSpanCount).toBe(2);
+
+    const policy = await loadWp06PolicyFromWorkspace(modified, 'syn-prof-en-us');
+    const out = await runEditorialAndPhraseQaCheck({
+      policy,
+      text,
+      parsedDocument,
+      language: 'en',
+      section: 'methods',
+      side: 'single',
+      segmentId: null,
+      protectedSpans: coverage.protectedSpans,
+      protectedCoverageStatus: coverage.status,
+      enableEditorial: true,
+      enablePhraseCheck: false,
+      maxFindings: 100,
+    });
+
+    const haemEditorial = out.findings.find((f) => f.observedSurface === 'haemoglobin');
+    expect(haemEditorial).toBeDefined();
+    expect(haemEditorial?.protectedOverlap).toBe(true);
+    expect(haemEditorial?.suggestedForm).toBeNull();
+
+    const colorEditorial = out.findings.find((f) => f.observedSurface === 'colorimetry');
+    expect(colorEditorial).toBeDefined();
+    expect(colorEditorial?.protectedOverlap).toBe(true);
+    expect(colorEditorial?.suggestedForm).toBeNull();
+
+    // Unprotected editorial rule still emits its advisory suggestion
+    const utiliseEditorial = out.findings.find((f) => f.observedSurface === 'utilise');
+    expect(utiliseEditorial).toBeDefined();
+    expect(utiliseEditorial?.protectedOverlap).toBe(false);
+    expect(utiliseEditorial?.suggestedForm).toBe('utilize');
   });
 });

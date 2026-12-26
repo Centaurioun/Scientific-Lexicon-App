@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { createBackup, serializeBackupFile } from '../../src/domain/backup';
 import { APPROVED_SYNTHETIC_IMPORT_FIXTURES } from '../../src/domain/delimited-intake';
+import { createEmptySnapshot, type LibrarySnapshot } from '../../src/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange workspace', () => {
   test('executes end-to-end offline enrichment flow with disabled remote sources, arbitrary upload blocking, synthetic 3/3 comparison, H1/H2 pre-commit backup gate, canonical reload persistence, zero external requests, and empty-context restore', async ({
@@ -183,5 +186,70 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
       requests.filter((r) => !r.startsWith(appOrigin) && !r.startsWith('blob:')),
     ).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test('displays regional-English advisory warning in Enrichment Review without altering missing-en task queue counts', async ({
+    page,
+  }) => {
+    const TS = '2026-12-01T00:00:00.000Z';
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 1,
+      concepts: [
+        conceptFixture('c-gb-haem', { createdAt: TS, updatedAt: TS }),
+        conceptFixture('c-tr-only', { createdAt: TS, updatedAt: TS }),
+      ],
+      expressions: [
+        expressionFixture('e-gb-haem', 'c-gb-haem', 'haemoglobin', {
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+        expressionFixture('e-tr-only', 'c-tr-only', 'diş minesi', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        }),
+      ],
+      provenance: [
+        provenanceFixture('p-1', 'e-gb-haem', { kind: 'manual', createdAt: TS }),
+        provenanceFixture('p-2', 'e-tr-only', { kind: 'manual', createdAt: TS }),
+      ],
+    };
+
+    const backupJson = serializeBackupFile(await createBackup(snapshot));
+
+    await page.goto('/exchange');
+    await page.getByTestId('data-task-restore').click();
+    await expect(page.getByLabel(/Select portable backup file/i)).toBeEnabled();
+    await page.getByLabel(/Select portable backup file/i).setInputFiles({
+      name: 'regional-en-enrichment-seed.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(backupJson, 'utf8'),
+    });
+    await page.getByTestId('confirm-empty-restore').click();
+    await expect(page.getByText(/Restored validated backup atomically/i)).toBeVisible();
+
+    await page.goto('/enrichment');
+    await page.getByRole('button', { name: /Missing English/i }).click();
+
+    // Queue count remains 2 (both c-gb-haem and c-tr-only are eligible for missing-en)
+    await expect(page.getByText(/2 concepts/i)).toBeVisible();
+
+    // Regional-English advisory warning is displayed for c-gb-haem and absent for c-tr-only
+    const warning = page.getByTestId('enrichment-regional-en-warning-c-gb-haem');
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('en-GB');
+    await expect(warning).toContainText(/regional-English/i);
+    await expect(page.getByTestId('enrichment-regional-en-warning-c-tr-only')).toHaveCount(0);
+
+    // Switching UI locale to Turkish localizes the advisory warning text while preserving the en-GB tag
+    await page.getByTestId('ui-locale-tr').click();
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText('en-GB');
+    await expect(warning).toContainText(/Bölgesel İngilizce kapsam uyarısı/i);
+    await page.getByTestId('ui-locale-en').click();
   });
 });

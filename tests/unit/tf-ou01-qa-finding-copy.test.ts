@@ -112,3 +112,44 @@ describe('Slice 27 morphology producer identity', () => {
     expect(presentQaFindingRationale('tr', finding)).toContain('c1, c2');
   });
 });
+
+describe('Regional-English bilingual coverage warning localization', () => {
+  it('localizes target, source, and shared regional-English bilingual-cannot-assess rationales into Turkish', () => {
+    const targetMissing: QaFinding = {
+      ...base,
+      category: 'bilingual',
+      kind: 'bilingual-cannot-assess',
+      observedSurface: 'hemoglobin',
+      conceptIds: ['c-hb'],
+      rationale:
+        'Concept c-hb ("hemoglobin") has no registered strict "en" expression in the canonical library; regional English forms (en-GB) exist on this concept but are excluded by strict "en" matching (coverage warning; manual review required).',
+    };
+    const sourceMissing: QaFinding = {
+      ...targetMissing,
+      side: 'target',
+      rationale:
+        'Concept c-hb ("hemoglobin") has no registered strict "en" source expression in the canonical library; regional English forms (en-GB, en-US) exist on this concept but are excluded by strict "en" matching (coverage warning; manual review required).',
+    };
+    const sharedMissing: QaFinding = {
+      ...targetMissing,
+      observedSurface: 'HbA1c',
+      rationale:
+        'Shared scientific symbol "HbA1c" (concept c-hb) was not matched verbatim on the target side; manual review required (no strict "en" target expression registered; regional English forms (en-US) exist on this concept but are excluded by strict "en" matching).',
+    };
+
+    expect(presentQaFindingRationale('en', targetMissing)).toBe(targetMissing.rationale);
+    expect(presentQaFindingRationale('tr', targetMissing)).toContain('bölgesel İngilizce biçimler (en-GB)');
+    expect(presentQaFindingRationale('tr', targetMissing)).toContain('kapsam uyarısı');
+
+    expect(presentQaFindingRationale('tr', sourceMissing)).toContain('kayıtlı katı "en" kaynak ifadesi yok');
+    expect(presentQaFindingRationale('tr', sourceMissing)).toContain('en-GB, en-US');
+
+    expect(presentQaFindingRationale('tr', sharedMissing)).toContain('Ortak bilimsel simge "HbA1c"');
+    expect(presentQaFindingRationale('tr', sharedMissing)).toContain('en-US');
+
+    // Negative guard: mismatched concept ID preserves raw rationale unchanged
+    expect(presentQaFindingRationale('tr', { ...targetMissing, conceptIds: ['other'] })).toBe(
+      targetMissing.rationale,
+    );
+  });
+});

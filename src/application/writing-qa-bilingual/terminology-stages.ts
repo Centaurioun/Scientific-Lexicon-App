@@ -37,6 +37,19 @@ export function getExpressionsForLanguage(
   );
 }
 
+function getRegionalEnglishTags(conceptExprs: readonly Expression[]): ('en-GB' | 'en-US')[] {
+  const tags = new Set<'en-GB' | 'en-US'>();
+  for (const expr of conceptExprs) {
+    if (
+      expr.language.kind === 'language' &&
+      (expr.language.tag === 'en-US' || expr.language.tag === 'en-GB')
+    ) {
+      tags.add(expr.language.tag);
+    }
+  }
+  return Array.from(tags).sort(compareCodeUnits) as ('en-GB' | 'en-US')[];
+}
+
 export function getUnambiguousPreferredForLanguage(
   conceptExprs: readonly Expression[],
   language: QaLanguage,
@@ -349,6 +362,16 @@ export async function runSegmentTerminologyStage(params: {
 
     if (targetLangExprs.length === 0) {
       // Unavailable target translation OR shared symbol -> cannot-assess (NEVER an error!)
+      const regionalEnTags =
+        input.targetLanguage === 'en' ? getRegionalEnglishTags(conceptExprs) : [];
+      const rationale =
+        regionalEnTags.length > 0
+          ? hasSharedExpr
+            ? `Shared scientific symbol "${occ.surface}" (concept ${cid}) was not matched verbatim on the target side; manual review required (no strict "en" target expression registered; regional English forms (${regionalEnTags.join(', ')}) exist on this concept but are excluded by strict "en" matching).`
+            : `Concept ${cid} ("${occ.surface}") has no registered strict "en" expression in the canonical library; regional English forms (${regionalEnTags.join(', ')}) exist on this concept but are excluded by strict "en" matching (coverage warning; manual review required).`
+          : hasSharedExpr
+            ? `Shared scientific symbol "${occ.surface}" (concept ${cid}) was not matched verbatim on the target side; manual review required (no target-language translation registered).`
+            : `Concept ${cid} ("${occ.surface}") has no registered "${input.targetLanguage}" expression in the canonical library; unavailable translation cannot be assessed as an error.`;
       const ok = sink.pushFinding(
         parseQaFinding({
           key: `bi-cannot-unavail:${seg.id}:${cid}:${occ.start}:${occ.end}`,
@@ -370,9 +393,7 @@ export async function runSegmentTerminologyStage(params: {
           phraseIds: [],
           protectedOverlap: isProt,
           suggestedForm: null,
-          rationale: hasSharedExpr
-            ? `Shared scientific symbol "${occ.surface}" (concept ${cid}) was not matched verbatim on the target side; manual review required (no target-language translation registered).`
-            : `Concept ${cid} ("${occ.surface}") has no registered "${input.targetLanguage}" expression in the canonical library; unavailable translation cannot be assessed as an error.`,
+          rationale,
         }),
       );
       if (!ok) break;
@@ -466,7 +487,39 @@ export async function runSegmentTerminologyStage(params: {
 
     const conceptExprs = exprsByConcept.get(cid) ?? [];
     const sourceLangExprs = getExpressionsForLanguage(conceptExprs, input.sourceLanguage);
-    if (sourceLangExprs.length === 0) continue;
+    if (sourceLangExprs.length === 0) {
+      const regionalEnTags =
+        input.sourceLanguage === 'en' ? getRegionalEnglishTags(conceptExprs) : [];
+      if (regionalEnTags.length > 0) {
+        const isProt = overlapsProtectedSpan(occ.start, occ.end, tgtProtected);
+        const ok = sink.pushFinding(
+          parseQaFinding({
+            key: `bi-cannot-src-regional-en:${seg.id}:${cid}:${occ.start}:${occ.end}`,
+            category: 'bilingual',
+            kind: 'bilingual-cannot-assess',
+            severity: 'info',
+            advisoryOnly: true,
+            autoRewriteForbidden: true,
+            side: 'target',
+            segmentId: seg.id,
+            section: seg.section,
+            sourceSpan: null,
+            targetSpan: { start: occ.start, end: occ.end, surface: occ.surface },
+            missingSpanReason: null,
+            observedSurface: occ.surface,
+            conceptIds: [cid],
+            expressionIds: [...occ.expressionIds],
+            ruleIds: [],
+            phraseIds: [],
+            protectedOverlap: isProt,
+            suggestedForm: null,
+            rationale: `Concept ${cid} ("${occ.surface}") has no registered strict "en" source expression in the canonical library; regional English forms (${regionalEnTags.join(', ')}) exist on this concept but are excluded by strict "en" matching (coverage warning; manual review required).`,
+          }),
+        );
+        if (!ok) break;
+      }
+      continue;
+    }
 
     const isProt = overlapsProtectedSpan(occ.start, occ.end, tgtProtected);
     const selectedIdSet = new Set(selected.map((e) => e.id));
