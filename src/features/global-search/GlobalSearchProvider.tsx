@@ -100,6 +100,7 @@ export interface GlobalSearchProviderProps {
   readonly children?: React.ReactNode;
   /** Optional deterministic override for unit/integration tests. */
   readonly initialOpen?: boolean;
+  readonly initialQuery?: string;
   readonly sourcesOverride?: GlobalSearchInventorySources;
 }
 
@@ -117,6 +118,7 @@ const SEMANTIC_QUERY_DEBOUNCE_MS = 220;
 export function GlobalSearchProvider({
   children,
   initialOpen = false,
+  initialQuery = '',
   sourcesOverride,
 }: GlobalSearchProviderProps) {
   const router = useRouter();
@@ -130,7 +132,7 @@ export function GlobalSearchProvider({
   const semanticIndex = useOptionalSemanticIndex();
 
   const [isOpen, setIsOpen] = useState(initialOpen);
-  const [query, setQueryState] = useState('');
+  const [query, setQueryState] = useState(initialQuery);
   const [category, setCategoryState] = useState<GlobalSearchCategory>('all');
   const [includeArchived, setIncludeArchivedState] = useState(false);
   const [pageLimit, setPageLimit] = useState<number>(DEFAULT_GLOBAL_SEARCH_PAGE_SIZE);
