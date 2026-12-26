@@ -13,6 +13,7 @@ import {
   type StudioSemanticRequestIdentity,
 } from '@/application/writing-qa-context-retrieval';
 import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
+import { DisclosureButton } from '@/components/DisclosureButton';
 import type { PhraseEditorialWorkspaceSnapshot } from '@/domain/phrasebank';
 import type { LibrarySnapshot } from '@/domain/schema';
 import type { ValidatedEmbeddingRecord } from '@/domain/semantic-embeddings';
@@ -744,19 +745,24 @@ export function ContextualLlmAdvisoryPanel({
                 ? t('studio.hybrid')
                 : t('studio.lexical')}
             </span>
-            <button
-              type="button"
+            <DisclosureButton
+              expanded={localLookupOpen}
+              controlsId="studio-local-context-drawer"
               className="btn btn-sm"
               data-testid="toggle-studio-local-context-btn"
               onClick={() => setLocalLookupOpen((v) => !v)}
             >
               {localLookupOpen ? t('studio.hideLocal') : t('studio.showLocal')}
-            </button>
+            </DisclosureButton>
           </div>
         </div>
 
         {localLookupOpen && (
-          <div className="stack-sm" data-testid="studio-local-context-drawer">
+          <div
+            id="studio-local-context-drawer"
+            className="stack-sm"
+            data-testid="studio-local-context-drawer"
+          >
             <div
               className="row-inline"
               style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
@@ -873,19 +879,24 @@ export function ContextualLlmAdvisoryPanel({
           <span className={badge.toneClass} data-testid="studio-llm-prerequisite-badge">
             {!statusChecked ? t('studio.statusChecking') : presentProviderBadge(locale, badge.label)}
           </span>
-          <button
-            type="button"
+          <DisclosureButton
+            expanded={isOpen}
+            controlsId="studio-llm-advisory-drawer"
             className="btn btn-sm"
             data-testid="toggle-studio-llm-advisory-btn"
             onClick={() => setIsOpen((prev) => !prev)}
           >
             {isOpen ? t('studio.hideAdvisory') : t('studio.openAdvisory')}
-          </button>
+          </DisclosureButton>
         </div>
       </div>
 
       {isOpen && (
-        <div className="stack-sm" data-testid="studio-llm-advisory-drawer">
+        <div
+          id="studio-llm-advisory-drawer"
+          className="stack-sm"
+          data-testid="studio-llm-advisory-drawer"
+        >
           <div
             className="row-inline"
             style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}
@@ -893,17 +904,20 @@ export function ContextualLlmAdvisoryPanel({
             <p className="small muted" style={{ margin: 0, flex: '1 1 320px' }}>
               {t('studio.outboundBody').replace('{limit}', String(MAX_STUDIO_ADVISORY_PASSAGE_CHARS)).replace('{count}', String(scopedConcepts.length))}
             </p>
-            <button
-              type="button"
+            <DisclosureButton
+              expanded={showConnectionSettings}
+              controlsId="studio-ai-connection-settings-panel"
               className="btn btn-sm"
               data-testid="studio-manage-ai-connections-btn"
               onClick={() => setShowConnectionSettings((v) => !v)}
             >
               {showConnectionSettings ? t('studio.hideConnections') : t('studio.manageConnections')}
-            </button>
+            </DisclosureButton>
           </div>
 
-          {showConnectionSettings && <AiConnectionSettingsPanel compact />}
+          {showConnectionSettings && (
+            <AiConnectionSettingsPanel compact id="studio-ai-connection-settings-panel" />
+          )}
 
           {statusChecked && (!badge.readyForDirectInvocation || openAiMissingCredential) && (
             <div

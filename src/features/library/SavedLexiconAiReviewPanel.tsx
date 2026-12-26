@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DisclosureButton } from '@/components/DisclosureButton';
 import {
   computeAiReviewConsentKey,
   extractOrderedTargetIdsFromPlan,
@@ -1340,13 +1341,14 @@ export function SavedLexiconAiReviewPanel({
               </option>
             </select>
 
-            <button
-              type="button"
+            <DisclosureButton
+              expanded={showManualExchange}
+              controlsId="saved-review-manual-exchange"
               className="btn btn-sm btn-subtle"
               onClick={() => setShowManualExchange((v) => !v)}
             >
               {locale === 'tr' ? 'Manuel Paket Dışa/İçe Aktar' : 'Manual Packet Exchange'}
-            </button>
+            </DisclosureButton>
           </div>
 
           <span className="small muted" data-testid="saved-review-provider-status">
@@ -1385,8 +1387,9 @@ export function SavedLexiconAiReviewPanel({
               </label>
 
               <div className="row-inline" style={{ gap: '0.35rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
+                <DisclosureButton
+                  expanded={Boolean(showPacketInspector && activePlan && inspectedPacketItem)}
+                  controlsId="saved-review-packet-inspector"
                   className="btn btn-sm"
                   data-testid="saved-review-toggle-packet-inspector-btn"
                   disabled={!activePlan || activePlan.packets.length === 0}
@@ -1399,7 +1402,7 @@ export function SavedLexiconAiReviewPanel({
                     : locale === 'tr'
                       ? 'Tam Gönderim Paketini İncele'
                       : 'Inspect Exact Outbound Payload'}
-                </button>
+                </DisclosureButton>
                 <button
                   type="button"
                   className="btn btn-primary"
@@ -1512,6 +1515,7 @@ export function SavedLexiconAiReviewPanel({
 
             {showPacketInspector && activePlan && inspectedPacketItem && (
               <div
+                id="saved-review-packet-inspector"
                 className="collapsible-drawer stack-xs"
                 data-testid="saved-review-packet-inspector"
               >
@@ -1556,7 +1560,11 @@ export function SavedLexiconAiReviewPanel({
         )}
 
         {showManualExchange && (
-          <div className="stack-sm" style={{ borderTop: '1px solid var(--d-border)', paddingTop: '0.5rem' }}>
+          <div
+            id="saved-review-manual-exchange"
+            className="stack-sm"
+            style={{ borderTop: '1px solid var(--d-border)', paddingTop: '0.5rem' }}
+          >
             <div className="row-inline" style={{ gap: '0.5rem', flexWrap: 'wrap' }}>
               <button
                 type="button"
@@ -1653,8 +1661,9 @@ export function SavedLexiconAiReviewPanel({
 
           <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
             {canonicalPlan.previewRows.length > 0 && (
-              <button
-                type="button"
+              <DisclosureButton
+                expanded={showDiffPreview}
+                controlsId="saved-review-diff-preview"
                 className="btn btn-sm"
                 data-testid="saved-review-toggle-diff-btn"
                 onClick={() => setShowDiffPreview((v) => !v)}
@@ -1666,7 +1675,7 @@ export function SavedLexiconAiReviewPanel({
                   : locale === 'tr'
                     ? `Değişiklik Önizle (${canonicalPlan.previewRows.length})`
                     : `Preview Diff (${canonicalPlan.previewRows.length})`}
-              </button>
+              </DisclosureButton>
             )}
             <button
               type="button"
@@ -1684,7 +1693,11 @@ export function SavedLexiconAiReviewPanel({
 
         {/* Before / After Canonical Preview */}
         {showDiffPreview && canonicalPlan.previewRows.length > 0 && (
-          <div className="collapsible-drawer stack-xs" data-testid="saved-review-diff-preview">
+          <div
+            id="saved-review-diff-preview"
+            className="collapsible-drawer stack-xs"
+            data-testid="saved-review-diff-preview"
+          >
             <strong className="small">
               {locale === 'tr'
                 ? 'Kanonik Önce/Sonra Önizlemesi (Henüz Kaydedilmedi)'

@@ -2,6 +2,7 @@ import type {
   PhraseSearchLanguageFilter,
   PhraseSearchSortMode,
 } from '@/application/phrasebank-discovery';
+import { ToggleButton } from '@/components/ToggleButton';
 import {
   ACADEMIC_REGISTER_LABELS,
   IMRAD_SECTION_LABELS,
@@ -88,25 +89,23 @@ export function PhrasebankFilterView({
         data-testid="phrasebank-section-quick-filters"
         style={{ flexWrap: 'wrap', gap: '0.4rem' }}
       >
-        <button
-          type="button"
-          className={sectionFilter === 'all' ? 'btn btn-sm btn-primary' : 'btn btn-sm'}
+        <ToggleButton
+          pressed={sectionFilter === 'all'}
+          className="btn btn-sm"
           onClick={() => onSectionFilterChange('all')}
         >
           {t('pb.secondary.allSections')}
-        </button>
+        </ToggleButton>
         {(Object.keys(IMRAD_SECTION_LABELS) as ImradSection[]).map(
           secKey => (
-            <button
+            <ToggleButton
               key={secKey}
-              type="button"
-              className={
-                sectionFilter === secKey ? 'btn btn-sm btn-primary' : 'btn btn-sm'
-              }
+              pressed={sectionFilter === secKey}
+              className="btn btn-sm"
               onClick={() => onSectionFilterChange(secKey)}
             >
               {t(`pb.section.${secKey}`)}
-            </button>
+            </ToggleButton>
           ),
         )}
       </div>

@@ -1,6 +1,7 @@
 'use client';
 
 import type { StagingPromotionPlan } from '@/application/staging-promotion';
+import { DisclosureButton } from '@/components/DisclosureButton';
 import { getReviewFieldLabel } from '../staging-collections-i18n';
 
 export interface StagingPromotionPreviewViewProps {
@@ -111,8 +112,9 @@ export function StagingPromotionPreviewView({
 
       {excludedRows.length > 0 && (
         <div className="stack-xs">
-          <button
-            type="button"
+          <DisclosureButton
+            expanded={showExcludedDetails}
+            controlsId="staging-promotion-excluded-list"
             className="btn btn-sm"
             data-testid="staging-promotion-toggle-excluded-btn"
             onClick={onToggleExcludedDetails}
@@ -124,9 +126,10 @@ export function StagingPromotionPreviewView({
               : tr
                 ? `Hariç Tutulan Satırları Göster (${excludedRows.length})`
                 : `Show Excluded Rows (${excludedRows.length})`}
-          </button>
+          </DisclosureButton>
           {showExcludedDetails && (
             <ul
+              id="staging-promotion-excluded-list"
               className="small stack-xs"
               data-testid="staging-promotion-excluded-list"
               style={{ margin: 0, paddingLeft: '1.2rem' }}

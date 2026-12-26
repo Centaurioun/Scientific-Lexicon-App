@@ -4,6 +4,7 @@ import type {
   DiscoverAiCoverageSummary,
   DiscoverAiMultiPacketPlan,
 } from '@/application/discover-ai-review';
+import { DisclosureButton } from '@/components/DisclosureButton';
 import type { DiscoverAiProviderId } from '@/domain/discover-ai-review';
 import type { AiReviewLedgerSummary } from '@/features/extraction/ai-review-controller';
 import { presentDiscoverReviewNotice } from '@/features/extraction/ai-review-copy';
@@ -21,6 +22,7 @@ export interface DiscoverAiReviewPacketControlsProps {
   readonly isRunningProvider: boolean;
   readonly pausePending: boolean;
   readonly showPacketInspector: boolean;
+  readonly packetInspectorId?: string;
   readonly locale: UiLocale;
   readonly t: (key: UiMessageKey) => string;
   readonly onConsentChange: (checked: boolean) => void;
@@ -47,6 +49,7 @@ export function DiscoverAiReviewPacketControls({
   isRunningProvider,
   pausePending,
   showPacketInspector,
+  packetInspectorId = 'ai-review-packet-inspector',
   locale,
   t,
   onConsentChange,
@@ -243,9 +246,14 @@ export function DiscoverAiReviewPacketControls({
           {t('aiReview.copy')}
         </button>
 
-        <button type="button" className="btn btn-sm" onClick={onTogglePacketInspector}>
+        <DisclosureButton
+          expanded={showPacketInspector}
+          controlsId={packetInspectorId}
+          className="btn btn-sm"
+          onClick={onTogglePacketInspector}
+        >
           {showPacketInspector ? t('aiReview.hidePacket') : t('aiReview.inspectPacket')}
-        </button>
+        </DisclosureButton>
       </div>
 
       {/* G01 Explicit Re-Consent Control for Uncertain ('unknown') Packets */}
