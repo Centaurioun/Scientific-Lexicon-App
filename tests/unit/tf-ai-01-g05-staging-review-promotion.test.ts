@@ -29,6 +29,7 @@ import {
   projectRowToFiveLayerInspector,
   reconcileStagingPromotionWithCanonicalSnapshot,
   recoverPendingPromotionManifestFromSnapshot,
+  resolvePromotedExpressionClassKind,
 } from '@/application/staging-promotion';
 import {
   reconcileInboxReceiptsWithSnapshot,
@@ -1565,6 +1566,131 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
     expect(unverifiedPlan.excludedRows[0]!.reason).toContain(
       'unverified source receipt provenance',
     );
+  });
+
+  it('9. Computes lexicalMetadata.classKind per expression at promotion without leaking row.isProtectedNotation onto Turkish prose or mixed prose-plus-symbol rows (create + enrich addExpression)', async () => {
+    // Direct helper checks: Turkish prose and multi-word phrases stay 'unknown'; bare symbols get 'scientific-symbol'
+    expect(resolvePromotedExpressionClassKind('İmmünoloji')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('Işık mikroskobu')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('Işık')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('Immunology')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('Interleukin 6')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('İnterlökin 6')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('Tumor necrosis factor alpha')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('Tümör nekroz faktörü alfa')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('p53 proteini')).toBe('unknown');
+    expect(resolvePromotedExpressionClassKind('TNF-α')).toBe('scientific-symbol');
+    expect(resolvePromotedExpressionClassKind('IL-6')).toBe('scientific-symbol');
+    expect(resolvePromotedExpressionClassKind('p53')).toBe('scientific-symbol');
+    expect(resolvePromotedExpressionClassKind('TP53')).toBe('scientific-symbol');
+    expect(resolvePromotedExpressionClassKind('CD4+')).toBe('scientific-symbol');
+    expect(resolvePromotedExpressionClassKind('Na+/K+')).toBe('scientific-symbol');
+
+    const snapshot = buildSeededSnapshot();
+    const csv = [
+      'en_term,tr_term,abbr,domain,definition',
+      'Immunology,İmmünoloji,,Immunology,Study of the immune system.',
+      'Light microscopy,Işık mikroskobu,,Histology,Optical imaging using visible light.',
+      'Interleukin 6,İnterlökin 6,IL-6,Immunology,Pleiotropic inflammatory cytokine.',
+      'Tumor necrosis factor alpha,Tümör nekroz faktörü alfa,TNF-α,Immunology,Pro-inflammatory cytokine mediating systemic inflammation.',
+      'Alveolar bone resorption,Işık mikroskobu bulgusu,TNF-α,Periodontology,Complementary enrichment with Turkish prose and symbol.',
+    ].join('\n');
+
+    let collection = await createCollectionFromCsv(
+      'Turkish Prose & Mixed Symbol Promotion',
+      csv,
+      'turkish-prose-and-symbols.csv',
+    );
+
+    expect(collection.rows).toHaveLength(5);
+    const [rowImm, rowLight, rowIl6, rowTnf, rowEnrich] = collection.rows;
+    // Row-level staging guard remains unchanged in this narrow scope
+    expect(rowImm!.isProtectedNotation).toBe(true);
+    expect(rowLight!.isProtectedNotation).toBe(true);
+    expect(rowIl6!.isProtectedNotation).toBe(true);
+    expect(rowTnf!.isProtectedNotation).toBe(true);
+    expect(rowEnrich!.isProtectedNotation).toBe(true);
+
+    // Approve first 4 rows as new concepts
+    collection = await updateStagedRowReconciliationDecision({
+      collection,
+      rowIds: [rowImm!.rowId, rowLight!.rowId, rowIl6!.rowId, rowTnf!.rowId],
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: '',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: null,
+      },
+      nowIso: NOW,
+    });
+
+    // Approve 5th row to enrich existing canonical concept 'concept-bone-loss' via addExpression
+    collection = await updateStagedRowReconciliationDecision({
+      collection,
+      rowIds: [rowEnrich!.rowId],
+      decision: {
+        kind: 'prepare-complementary-fields',
+        selectedTargetConceptId: 'concept-bone-loss',
+        selectedComplementaryFields: ['tr-expression', 'abbreviation'],
+        decisionNote: 'Add Turkish prose translation and symbol abbreviation.',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(rowEnrich!),
+      },
+      nowIso: NOW,
+    });
+
+    const plan = buildStagingPromotionPlan({
+      collection,
+      snapshot,
+      nowIso: NOW,
+    });
+
+    expect(plan.excludedRows).toHaveLength(0);
+    expect(plan.counts.createConceptRowCount).toBe(4);
+    expect(plan.counts.enrichConceptRowCount).toBe(1);
+    expect(plan.batches).toHaveLength(1);
+
+    const ops = plan.batches[0]!.batchPayload.ops;
+    const exprClassByKey = new Map<string, string>();
+    for (const op of ops) {
+      if (op.kind === 'createConcept') {
+        exprClassByKey.set(
+          `create:${op.firstExpression.text}`,
+          op.firstExpression.lexicalMetadata.classKind,
+        );
+      } else if (op.kind === 'addExpression') {
+        const prefix = op.expression.conceptId === 'concept-bone-loss' ? 'enrich' : 'create-sec';
+        exprClassByKey.set(
+          `${prefix}:${op.expression.text}`,
+          op.expression.lexicalMetadata.classKind,
+        );
+      }
+    }
+
+    // Turkish prose rows: all promoted expressions must be 'unknown'
+    expect(exprClassByKey.get('create:Immunology')).toBe('unknown');
+    expect(exprClassByKey.get('create-sec:İmmünoloji')).toBe('unknown');
+    expect(exprClassByKey.get('create:Light microscopy')).toBe('unknown');
+    expect(exprClassByKey.get('create-sec:Işık mikroskobu')).toBe('unknown');
+
+    // Mixed prose-plus-symbol rows: prose stays 'unknown', symbols get 'scientific-symbol'
+    expect(exprClassByKey.get('create:Interleukin 6')).toBe('unknown');
+    expect(exprClassByKey.get('create-sec:İnterlökin 6')).toBe('unknown');
+    expect(exprClassByKey.get('create-sec:IL-6')).toBe('scientific-symbol');
+
+    expect(exprClassByKey.get('create:Tumor necrosis factor alpha')).toBe('unknown');
+    expect(exprClassByKey.get('create-sec:Tümör nekroz faktörü alfa')).toBe('unknown');
+    expect(exprClassByKey.get('create-sec:TNF-α')).toBe('scientific-symbol');
+
+    // Enrich existing concept (addExpression): Turkish prose stays 'unknown', symbol gets 'scientific-symbol'
+    expect(exprClassByKey.get('enrich:Işık mikroskobu bulgusu')).toBe('unknown');
+    expect(exprClassByKey.get('enrich:TNF-α')).toBe('scientific-symbol');
   });
 });
 

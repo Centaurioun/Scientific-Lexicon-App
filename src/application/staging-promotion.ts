@@ -60,6 +60,7 @@ import type {
   StagingPromotionPreviewRow,
   StagingPromotionReconciliationCheck,
 } from './staging-promotion/contracts';
+import { resolvePromotedExpressionClassKind } from './staging-promotion/expression-spec';
 import { buildStagingPromotionPlan } from './staging-promotion/planning';
 import {
   computeStagingEvaluationCompositeKey,
@@ -103,6 +104,7 @@ export {
   isStagingBackupProofValidForPlan,
   isStagingRowEvaluationFresh,
   projectRowToFiveLayerInspector,
+  resolvePromotedExpressionClassKind,
   verifyStagingPreCommitBackupAuthorization,
   verifyStagingPromotionPlanApproval,
 };

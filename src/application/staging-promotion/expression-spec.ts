@@ -3,6 +3,7 @@ import {
   formatLanguageUse,
   type ExpressionRole,
   type LanguageTag,
+  type LexicalClassKind,
   type StructuredProvenanceRef,
 } from '@/domain/schema';
 import type { StagingFieldValues } from '@/domain/staging-collections';
@@ -20,6 +21,23 @@ export const VALID_EXPRESSION_FIELD_KINDS: readonly ('en-expression' | 'tr-expre
   'tr-expression',
   'abbreviation',
 ];
+
+/**
+ * Narrow promotion-time symbol matcher derived from the scientific-notation rules
+ * while explicitly excluding Turkish prose patterns (`İ`, `\bI[şsçğöüı]`) and
+ * non-ASCII exact-group heuristics. Multi-word phrases and prose expressions
+ * conservatively default to `'unknown'` per CANONICAL-V2-CONTRACT.md.
+ */
+const PROMOTION_SCIENTIFIC_SYMBOL_RE =
+  /(?:^[a-z]{1,4}\d+[a-z0-9+-]*$|^[A-Z]{1,4}\d+[+-]*$|[+-]{1,2}$|α|β|γ|δ|μ|κ|λ|\bCo\b|\bCO\b|\bp53\b|\bP53\b|\bCD\d+\+{1,2}\b|\bNa\+\/K\+\b|\bIL-\d+[αβγ]?\b|\bTNF-[αβ]\b)/;
+
+export function resolvePromotedExpressionClassKind(text: string): LexicalClassKind {
+  const trimmed = text.trim();
+  if (!trimmed || /\s/.test(trimmed)) {
+    return 'unknown';
+  }
+  return PROMOTION_SCIENTIFIC_SYMBOL_RE.test(trimmed) ? 'scientific-symbol' : 'unknown';
+}
 
 export function isStagedImportExternalRef(
   ref: unknown,
