@@ -801,6 +801,8 @@ export async function buildStructuredEmbeddingInputsFromCandidates(
 const TURKISH_CHAR_RE = /[İıĞğŞşÜüÖöÇç]/;
 
 function foldScientificCaseForAdvisory(text: string, languageHint: string): string {
+  // Normalize only advisory comparisons. Literal priority and returned surfaces stay raw.
+  text = text.normalize('NFC');
   const useTurkishLocale =
     languageHint === 'tr' ||
     languageHint === 'mixed' ||
