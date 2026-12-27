@@ -259,6 +259,7 @@ export function AiReviewPanel({
 
   const [importJsonText, setImportJsonText] = useState('');
   const [showPacketInspector, setShowPacketInspector] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(!discoveryKeys);
   const [showConnectionSettings, setShowConnectionSettings] = useState(false);
   const [isRunningProvider, setIsRunningProvider] = useState(false);
   const [pausePending, setPausePending] = useState(false);
@@ -2283,6 +2284,45 @@ export function AiReviewPanel({
               {locale === 'tr' ? '← Aday Listesine Dön' : '← Return to Discover Candidates'}
             </button>
           )}
+          <button type="button" className="btn btn-primary" data-testid="run-local-ai-review-btn"
+            disabled={!eligibleGroups.length || isRunningProvider}
+            onClick={() => { setUserConsented(false); void handleRunLocalPrioritizer(); }}>
+            {t('aiReview.localRun')} ({eligibleGroups.length})
+          </button>
+          {discoveryKeys && (
+            <button type="button" className="btn" data-testid="review-options-toggle"
+              aria-controls="discover-review-options" aria-expanded={optionsOpen}
+              disabled={isRunningProvider}
+              onClick={() => {
+                if (optionsOpen) setUserConsented(false);
+                setOptionsOpen(!optionsOpen);
+              }}>
+              {locale === 'tr'
+                ? (optionsOpen ? 'Ayarları kapat' : 'Kapsam ve harici yapay zekâ')
+                : (optionsOpen ? 'Close settings' : 'Scope and external AI')}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="small">
+        {locale === 'tr'
+          ? 'Yerel öneriler kurallara dayanır. Metin dışarı gönderilmez.'
+          : 'Local recommendations use rules. No text leaves this device for this step.'}
+        {discoveryKeys && <p className="small muted" data-testid="review-scope-note">
+          {scopeMode === 'all-eligible' || !restrictToNew
+            ? (locale === 'tr' ? 'Kapsam kayıtlı ve elenen terimleri de içerebilir.' : 'This scope can include saved and excluded terms.')
+            : (locale === 'tr' ? 'Yalnızca yeni terimler incelenir.' : 'Only new terms are reviewed.')}
+          {selectedTargets.size !== (explicitSelectedGroupKeys?.size ?? 0) &&
+            ' ' + ((explicitSelectedGroupKeys?.size ?? 0) - selectedTargets.size) +
+             (locale === 'tr' ? ' seçim kapsam dışında.' : ' selections outside eligibility.')}
+        </p>}
+        {!optionsOpen && !eligibleGroups.length && (
+          <p role="status">{locale === 'tr' ? 'Bu kapsamda uygun terim yok. Seçimi veya kapsamı değiştirin.'
+            : 'No eligible terms. Change the selection or scope.'}</p>
+        )}
+      </div>
+      <div id="discover-review-options" hidden={!optionsOpen} style={{display: optionsOpen ? undefined : 'none'}}>
+        <div className="row-inline">
           {activePacket && packetPlan && (
             <div
               data-testid="ai-review-packet-summary"
@@ -2342,8 +2382,8 @@ export function AiReviewPanel({
             {showConnectionSettings ? t('aiReview.hideConnections') : t('aiReview.manageConnections')}
           </button>
         </div>
-      </div>
 
+        <p className="small muted">{t('aiReview.localBody').replace('{count}', String(eligibleGroups.length))}</p>
       {packetPlan?.packets[safeInspectedIdx]?.contextRetrievalSummary && (
         <div
           className="muted small"
@@ -2385,14 +2425,6 @@ export function AiReviewPanel({
         }}
       >
         {/* Left Card: Review Mode, Scope/Count, Objective & Controls */}
-        {discoveryKeys && <p className="small muted" data-testid="review-scope-note">
-          {scopeMode === 'all-eligible' || !restrictToNew
-            ? (locale === 'tr' ? 'Kapsam kayıtlı ve elenen terimleri de içerebilir.' : 'This scope can include saved and excluded terms.')
-            : (locale === 'tr' ? 'Yalnızca yeni terimler incelenir.' : 'Only new terms are reviewed.')}
-          {selectedTargets.size !== (explicitSelectedGroupKeys?.size ?? 0) &&
-            ' ' + ((explicitSelectedGroupKeys?.size ?? 0) - selectedTargets.size) +
-             (locale === 'tr' ? ' seçim kapsam dışında.' : ' selections outside eligibility.')}
-        </p>}
         <DiscoverAiReviewScopeProviderControls
           scopeMode={scopeMode}
           excludeAlreadyCovered={excludeAlreadyCovered}
@@ -2425,7 +2457,6 @@ export function AiReviewPanel({
           onReviewObjectiveChange={setReviewObjective}
           onRequestedPacketCapChange={setRequestedPacketCap}
           onDeepReviewChange={setDeepReview}
-          onRunLocalReview={() => void handleRunLocalPrioritizer()}
           onSelectProvider={(nextProvider) => {
             hasUserSelectedProviderRef.current = true;
             setErrorMessage(null);
@@ -2491,6 +2522,8 @@ export function AiReviewPanel({
           onImportResponse={() => void handleImportResponseJson()}
         />
       )}
+
+      </div>
 
       {errorMessage && (
         <div

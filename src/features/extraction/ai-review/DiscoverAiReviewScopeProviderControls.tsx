@@ -54,7 +54,6 @@ export interface DiscoverAiReviewScopeProviderControlsProps {
   readonly onReviewObjectiveChange: (objective: ReviewObjective) => void;
   readonly onRequestedPacketCapChange: (cap: 'auto' | number) => void;
   readonly onDeepReviewChange: (checked: boolean) => void;
-  readonly onRunLocalReview: () => void;
   readonly onSelectProvider: (provider: DiscoverAiProviderId) => void;
   readonly onChatgptConnectionModeChange: (mode: '' | 'chatgpt-plan' | 'api-key') => void;
   readonly onRefinementInstructionChange: (instruction: string) => void;
@@ -94,7 +93,6 @@ export function DiscoverAiReviewScopeProviderControls({
   onReviewObjectiveChange,
   onRequestedPacketCapChange,
   onDeepReviewChange,
-  onRunLocalReview,
   onSelectProvider,
   onChatgptConnectionModeChange,
   onRefinementInstructionChange,
@@ -349,31 +347,6 @@ export function DiscoverAiReviewScopeProviderControls({
         </label>
       </div>
 
-      <div
-        style={{
-          padding: '0.75rem',
-          backgroundColor: '#ffffff',
-          border: '1px solid var(--d-border)',
-          borderRadius: '6px',
-        }}
-      >
-        <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-          <strong className="small">{t('aiReview.local')}</strong>
-          <span className="tag tag-green">{t('aiReview.offline')}</span>
-        </div>
-        <p className="small muted" style={{ margin: '0.25rem 0 0.6rem' }}>
-          {t('aiReview.localBody').replace('{count}', String(eligibleGroupsCount))}
-        </p>
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          data-testid="run-local-ai-review-btn"
-          disabled={eligibleGroupsCount === 0}
-          onClick={onRunLocalReview}
-        >
-          {t('aiReview.localRun')} ({eligibleGroupsCount} {t('aiReview.groups')})
-        </button>
-      </div>
 
       <div
         style={{

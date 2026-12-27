@@ -19,6 +19,8 @@ test('saved and generic terms stay out of the initial shortlist and local review
   await expect(titles.first()).toBeInViewport();
   expect((await list.boundingBox())!.width).toBeGreaterThan(1000);
   await page.getByTestId('discover-mode-ai-review-btn').click();
+  await expect(page.getByTestId('ai-review-scope-mode-select')).toBeHidden();
+  await expect(page.getByTestId('run-local-ai-review-btn')).toBeInViewport();
   await page.getByTestId('run-local-ai-review-btn').click();
   const review = page.getByTestId('shared-terminology-review-workbench');
   await expect(review).toContainText('gingival inflammation (×3)');
@@ -37,6 +39,7 @@ for (const number of [1, 2, 3]) {
     const expected = Array.from({ length: number === 3 ? 3 : 25 }, (_, i) => `SYM${25 * (number - 1) + i + 1}+`);
     await expect(page.locator('.review-group-title')).toHaveText(expected);
     await page.getByTestId('discover-mode-ai-review-btn').click();
+    await page.getByTestId('review-options-toggle').click();
     await page.getByTestId('ai-review-scope-mode-select').selectOption('current-page');
     await page.getByTestId('run-local-ai-review-btn').click();
     const review = page.getByTestId('shared-terminology-review-workbench');
