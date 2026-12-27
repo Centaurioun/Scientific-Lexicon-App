@@ -16,6 +16,10 @@ import type { LibrarySnapshot } from '@/domain/schema';
 
 export const WORKSPACE_BUNDLE_FORMAT = 'termforge-workspace-bundle' as const;
 export const WORKSPACE_BUNDLE_VERSION = 1 as const;
+export const EXCLUDED_OPTIONAL_PERSISTENT_STORES = [
+  'termforge-staging-v1',
+  'termforge-review-inbox-v1',
+] as const;
 export const MAX_WORKSPACE_BUNDLE_BYTES = MAX_BACKUP_FILE_BYTES + 2 * 1024 * 1024; // 18 MiB
 export const MAX_WORKSPACE_BUNDLE_JSON_DEPTH = 28;
 export const MAX_WORKSPACE_BUNDLE_JSON_NODES = 250_000;
@@ -34,6 +38,10 @@ export interface WorkspaceBundleEnvelopeV1 {
     readonly excludedSessionOnlyData: readonly [
       'temporary-document-session',
       'ai-review-drafts',
+    ];
+    readonly excludedOptionalPersistentStores?: readonly [
+      'termforge-staging-v1',
+      'termforge-review-inbox-v1',
     ];
   };
   readonly restorePolicy: {
@@ -136,6 +144,7 @@ export async function createWorkspaceBundleEnvelope(params: {
         'temporary-document-session',
         'ai-review-drafts',
       ] as const,
+      excludedOptionalPersistentStores: EXCLUDED_OPTIONAL_PERSISTENT_STORES,
     },
     restorePolicy: {
       combinedCrossStoreDestructiveRestoreEnabled: false as const,
@@ -384,6 +393,20 @@ export async function parseAndValidateWorkspaceBundle(
   ) {
     throw new Error('Workspace bundle coverage manifest is malformed or incomplete.');
   }
+  const hasExcludedOptionalPersistentStores =
+    coverage.excludedOptionalPersistentStores !== undefined;
+  if (hasExcludedOptionalPersistentStores) {
+    if (
+      !Array.isArray(coverage.excludedOptionalPersistentStores) ||
+      coverage.excludedOptionalPersistentStores.length !== 2 ||
+      coverage.excludedOptionalPersistentStores[0] !== EXCLUDED_OPTIONAL_PERSISTENT_STORES[0] ||
+      coverage.excludedOptionalPersistentStores[1] !== EXCLUDED_OPTIONAL_PERSISTENT_STORES[1]
+    ) {
+      throw new Error(
+        'Workspace bundle coverage.excludedOptionalPersistentStores is malformed or does not match the required excluded stores tuple.',
+      );
+    }
+  }
 
   // 1. Verify outer bundle digest over canonical unsigned payload
   const { bundleDigest, ...unsignedPayload } = obj;
@@ -437,6 +460,9 @@ export async function parseAndValidateWorkspaceBundle(
       phrasebankIncluded: validatedPhrasebank !== null,
       phrasebankDigest: validatedPhrasebank ? validatedPhrasebank.digest : null,
       excludedSessionOnlyData: ['temporary-document-session', 'ai-review-drafts'],
+      ...(hasExcludedOptionalPersistentStores
+        ? { excludedOptionalPersistentStores: EXCLUDED_OPTIONAL_PERSISTENT_STORES }
+        : {}),
     },
     restorePolicy: {
       combinedCrossStoreDestructiveRestoreEnabled: false,
