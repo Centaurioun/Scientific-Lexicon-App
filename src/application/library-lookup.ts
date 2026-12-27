@@ -60,9 +60,9 @@ function matchesQueryByMode(expr: Expression, query: string, mode: LookupMode): 
       return expr.text.startsWith(query);
     case 'case-insensitive-view': {
       if (expr.language.kind === 'language' && expr.language.tag === 'tr') {
-        return expr.text.toLocaleLowerCase('tr').includes(query.toLocaleLowerCase('tr'));
+        return expr.text.normalize('NFC').toLocaleLowerCase('tr').includes(query.normalize('NFC').toLocaleLowerCase('tr'));
       }
-      return expr.text.toLowerCase().includes(query.toLowerCase());
+      return expr.text.normalize('NFC').toLowerCase().includes(query.normalize('NFC').toLowerCase());
     }
   }
 }
