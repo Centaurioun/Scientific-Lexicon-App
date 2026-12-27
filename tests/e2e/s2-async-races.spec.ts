@@ -313,3 +313,29 @@ test('Turkish analysis waits for the initial Lexicon read before accepting a run
   await run.click();
   await expect(page.getByTestId('tr-results-section')).toBeVisible();
 });
+
+test('approval guards page unload only while a library write is in flight', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('SYM1+.');
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  await page.getByTestId('bulk-select-all-btn').click();
+  await page.getByTestId('bulk-create-concepts-btn').click();
+  const approve = page.getByRole('dialog').getByRole('button', {name:'Approve and save'});
+  await approve.evaluate(button => {
+    const observer = new MutationObserver(() => {
+      if (!button.hasAttribute('disabled')) return;
+      observer.disconnect();
+      const probe = new Event('beforeunload', {cancelable:true});
+      window.dispatchEvent(probe);
+      document.body.dataset.saveGuard = String(probe.defaultPrevented);
+    });
+    observer.observe(button, {attributes:true, attributeFilter:['disabled']});
+  });
+  await approve.click();
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 1');
+  await expect(page.locator('body')).toHaveAttribute('data-save-guard','true');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 1');
+});

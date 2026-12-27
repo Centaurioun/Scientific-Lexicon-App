@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentAiPartialCoverageWarning } from '@/features/extraction/ai-scope-copy';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ProposedChange } from '@/domain/changes';
 
 export interface BatchApprovalProgressSummary {
@@ -36,6 +36,17 @@ export function ChangeApprovalDialog({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const [partialCoverageConfirmed, setPartialCoverageConfirmed] = useState(false);
+
+  // A click starts an asynchronous transaction. Warn on reload until it settles.
+  useLayoutEffect(() => {
+    if (!busy) return;
+    const warnDuringWrite = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warnDuringWrite);
+    return () => window.removeEventListener('beforeunload', warnDuringWrite);
+  }, [busy]);
 
   useEffect(() => {
     setPartialCoverageConfirmed(false);
@@ -104,6 +115,7 @@ export function ChangeApprovalDialog({
         className="modal-panel stack-md"
         role="dialog"
         aria-modal="true"
+        aria-busy={busy}
         aria-labelledby="approval-dialog-title"
       >
         <div>
