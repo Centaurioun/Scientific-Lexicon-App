@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentQaFindingRationale } from './qa-finding-copy';
 
@@ -230,17 +231,16 @@ export function WritingQaFindingsPanel({
           ))}
         </div>
       ) : (
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>{t('qa.findings.severityKind')}</th>
-                <th>{t('qa.findings.location')}</th>
-                <th>{t('qa.findings.observed')}</th>
-                <th>{t('qa.findings.suggestionHeader')}</th>
-                <th>{t('qa.findings.rationale')}</th>
-              </tr>
-            </thead>
+        <DataTable wrapped caption={t('tableCaption.writingQaFindings')}>
+          <thead>
+            <tr>
+              <DataTableHeaderCell>{t('qa.findings.severityKind')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('qa.findings.location')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('qa.findings.observed')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('qa.findings.suggestionHeader')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('qa.findings.rationale')}</DataTableHeaderCell>
+            </tr>
+          </thead>
             <tbody>
               {pageFindings.map((f) => {
                 const isSelected = selectedFinding?.key === f.key;
@@ -305,8 +305,7 @@ export function WritingQaFindingsPanel({
                 );
               })}
             </tbody>
-          </table>
-        </div>
+        </DataTable>
       )}
     
       {totalPages > 1 && (

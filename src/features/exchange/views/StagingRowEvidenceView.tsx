@@ -3,7 +3,9 @@ import {
   formatCanonicalSummaryLabel,
   type StagedRowReconciliationResult,
 } from '@/application/staging-reconciliation';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import type { StagingFieldValues } from '@/domain/staging-collections';
+import { translate } from '@/features/ui-locale/locale-catalog';
 import type { UiLocale } from '../staging-collections-i18n';
 
 export interface StagingRowEvidenceViewProps {
@@ -125,42 +127,44 @@ export function StagingRowEvidenceView({
         )}
 
         {result.fieldDiffs.length > 0 && (
-          <div className="table-wrap">
-            <table className="data-table" data-testid="staging-field-diffs-table">
-              <thead>
-                <tr>
-                  <th>{tr ? 'Alan' : 'Field'}</th>
-                  <th>{tr ? 'Sözlükte' : 'Canonical'}</th>
-                  <th>{tr ? 'Hazırlıkta' : 'Staged'}</th>
-                  <th>{tr ? 'Durum' : 'Status'}</th>
+          <DataTable
+            wrapped
+            caption={translate(locale, 'tableCaption.stagingFieldDiffs')}
+            data-testid="staging-field-diffs-table"
+          >
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{tr ? 'Alan' : 'Field'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{tr ? 'Sözlükte' : 'Canonical'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{tr ? 'Hazırlıkta' : 'Staged'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{tr ? 'Durum' : 'Status'}</DataTableHeaderCell>
+              </tr>
+            </thead>
+            <tbody>
+              {result.fieldDiffs.map((diff) => (
+                <tr key={diff.fieldKind}>
+                  <td style={{ fontWeight: 600 }}>{diff.fieldLabel}</td>
+                  <td>{diff.existingValue ?? '—'}</td>
+                  <td>{diff.stagedValue ?? '—'}</td>
+                  <td>
+                    <span
+                      className={
+                        diff.status === 'conflict'
+                          ? 'tag tag-danger'
+                          : diff.status === 'complementary'
+                            ? 'tag tag-accent'
+                            : diff.status === 'missing-in-staged'
+                              ? 'tag tag-amber'
+                              : 'tag'
+                      }
+                    >
+                      {diff.status}
+                    </span>
+                  </td>
                 </tr>
-              </thead>
-              <tbody>
-                {result.fieldDiffs.map((diff) => (
-                  <tr key={diff.fieldKind}>
-                    <td style={{ fontWeight: 600 }}>{diff.fieldLabel}</td>
-                    <td>{diff.existingValue ?? '—'}</td>
-                    <td>{diff.stagedValue ?? '—'}</td>
-                    <td>
-                      <span
-                        className={
-                          diff.status === 'conflict'
-                            ? 'tag tag-danger'
-                            : diff.status === 'complementary'
-                              ? 'tag tag-accent'
-                              : diff.status === 'missing-in-staged'
-                                ? 'tag tag-amber'
-                                : 'tag'
-                        }
-                      >
-                        {diff.status}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </DataTable>
         )}
       </div>
 

@@ -3,6 +3,7 @@ import type {
   EnrichmentTaskFilterKind,
   EnrichmentTaskKind,
 } from '@/application/enrichment-tasks';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { formatLanguageUse } from '@/domain/schema';
 import type { UiMessageKey } from '@/features/ui-locale/locale-catalog';
 
@@ -152,17 +153,16 @@ export function EnrichmentTargetSelectionView({
         </div>
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{t('review.select')}</th>
-                  <th>{t('review.recordDetails')}</th>
-                  <th>{t('review.currentExpressions')}</th>
-                  <th>{t('review.eligibleNeeds')}</th>
-                  <th>{t('review.status')}</th>
-                </tr>
-              </thead>
+          <DataTable wrapped caption={t('tableCaption.enrichmentTargetSelection')}>
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{t('review.select')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('review.recordDetails')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('review.currentExpressions')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('review.eligibleNeeds')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('review.status')}</DataTableHeaderCell>
+              </tr>
+            </thead>
               <tbody>
                 {discoveryPage.items.map((item) => {
                   const isSelected = selectedTargets.some(
@@ -247,8 +247,7 @@ export function EnrichmentTargetSelectionView({
                   );
                 })}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
 
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
             <span className="muted small">

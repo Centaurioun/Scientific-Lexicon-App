@@ -1,5 +1,7 @@
 import type { StagedRowReconciliationResult } from '@/application/staging-reconciliation';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import type { StagedCollectionRow } from '@/domain/staging-collections';
+import { translate } from '@/features/ui-locale/locale-catalog';
 import {
   getClassificationLabel,
   getClassificationTagClass,
@@ -62,19 +64,22 @@ export function StagingCollectionReconciliationTableView({
 
   return (
     <>
-      <div className="table-wrap">
-        <table className="data-table" data-testid="staging-reconciliation-table">
-          <thead>
-            <tr>
-              <th style={{ width: '2.2rem' }}>
-                <span className="sr-only">{tr ? 'Seç' : 'Select'}</span>
-              </th>
-              <th>{tr ? 'Satır / Kaynak' : 'Row / Source'}</th>
-              <th>{tr ? 'Çalışma Değerleri' : 'Working Values'}</th>
-              <th>{tr ? 'Uzlaştırma Durumu' : 'Reconciliation'}</th>
-              <th>{tr ? 'Hazırlık Kararı' : 'Staged Decision'}</th>
-            </tr>
-          </thead>
+      <DataTable
+        wrapped
+        caption={translate(locale, 'tableCaption.stagingReconciliation')}
+        data-testid="staging-reconciliation-table"
+      >
+        <thead>
+          <tr>
+            <DataTableHeaderCell style={{ width: '2.2rem' }}>
+              <span className="sr-only">{tr ? 'Seç' : 'Select'}</span>
+            </DataTableHeaderCell>
+            <DataTableHeaderCell>{tr ? 'Satır / Kaynak' : 'Row / Source'}</DataTableHeaderCell>
+            <DataTableHeaderCell>{tr ? 'Çalışma Değerleri' : 'Working Values'}</DataTableHeaderCell>
+            <DataTableHeaderCell>{tr ? 'Uzlaştırma Durumu' : 'Reconciliation'}</DataTableHeaderCell>
+            <DataTableHeaderCell>{tr ? 'Hazırlık Kararı' : 'Staged Decision'}</DataTableHeaderCell>
+          </tr>
+        </thead>
           <tbody>
             {pageRows.map(({ row, result }) => {
               const isSelected = row.rowId === selectedRowId;
@@ -238,8 +243,7 @@ export function StagingCollectionReconciliationTableView({
               );
             })}
           </tbody>
-        </table>
-      </div>
+      </DataTable>
 
       {/* Pagination controls */}
       {totalPages > 1 && (

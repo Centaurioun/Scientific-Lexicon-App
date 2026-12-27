@@ -18,6 +18,7 @@ import {
   type SemanticRequestIdentity,
 } from '@/application/semantic-similarity';
 import { AppHeader } from '@/components/AppHeader';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentStorageNotice, presentRejectedResponse } from '@/features/ui-locale/controller-notice-copy';
 import { presentScientificWorkflowNotice, presentEnrichmentWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
@@ -997,36 +998,34 @@ export function EnrichmentWorkspace() {
                 {viewState.plannedEnrichment.provenanceLimitationDisclosure}
               </div>
 
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>{t('review.targetConcept')}</th>
-                      <th>{t('review.beforeExpressions')}</th>
-                      <th>{t('review.afterAddition')}</th>
+              <DataTable wrapped caption={t('tableCaption.enrichmentPlannedPreview')}>
+                <thead>
+                  <tr>
+                    <DataTableHeaderCell>{t('review.targetConcept')}</DataTableHeaderCell>
+                    <DataTableHeaderCell>{t('review.beforeExpressions')}</DataTableHeaderCell>
+                    <DataTableHeaderCell>{t('review.afterAddition')}</DataTableHeaderCell>
+                  </tr>
+                </thead>
+                <tbody>
+                  {viewState.plannedEnrichment.beforeAfterPreviews.map((row, idx) => (
+                    <tr key={`${row.targetConceptId}-${idx}`}>
+                      <td className="mono">{row.targetConceptId}</td>
+                      <td className="small">
+                        {row.beforeExpressions.map((e) => (
+                          <div key={e.id}>
+                            {e.text} ({e.language}, {e.role})
+                          </div>
+                        ))}
+                      </td>
+                      <td>
+                        <strong>+ {row.afterExpression.text}</strong>{' '}
+                        <span className="tag">{row.afterExpression.language}</span>{' '}
+                        <span className="tag">{row.afterExpression.role}</span>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {viewState.plannedEnrichment.beforeAfterPreviews.map((row, idx) => (
-                      <tr key={`${row.targetConceptId}-${idx}`}>
-                        <td className="mono">{row.targetConceptId}</td>
-                        <td className="small">
-                          {row.beforeExpressions.map((e) => (
-                            <div key={e.id}>
-                              {e.text} ({e.language}, {e.role})
-                            </div>
-                          ))}
-                        </td>
-                        <td>
-                          <strong>+ {row.afterExpression.text}</strong>{' '}
-                          <span className="tag">{row.afterExpression.language}</span>{' '}
-                          <span className="tag">{row.afterExpression.role}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                  ))}
+                </tbody>
+              </DataTable>
 
               {!viewState.backupProof && (
                 <div

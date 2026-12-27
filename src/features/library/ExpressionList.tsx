@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import {
@@ -66,18 +67,17 @@ export function ExpressionList({
 
   if (viewMode === 'expressions') {
     return (
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>{t('expressionList.expression')}</th>
-              <th>{t('expressionList.language')}</th>
-              <th>{t('expressionList.role')}</th>
-              <th>{t('expressionList.concept')}</th>
-              <th>{t('expressionList.status')}</th>
-              <th>{t('expressionList.actions')}</th>
-            </tr>
-          </thead>
+      <DataTable wrapped caption={t('tableCaption.libraryExpressions')}>
+        <thead>
+          <tr>
+            <DataTableHeaderCell>{t('expressionList.expression')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('expressionList.language')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('expressionList.role')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('expressionList.concept')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('expressionList.status')}</DataTableHeaderCell>
+            <DataTableHeaderCell>{t('expressionList.actions')}</DataTableHeaderCell>
+          </tr>
+        </thead>
           <tbody>
             {filteredExpressions.map((expr) => {
               const exprAssertions = assertionsByExpr.get(expr.id) ?? [];
@@ -166,8 +166,7 @@ export function ExpressionList({
               );
             })}
           </tbody>
-        </table>
-      </div>
+      </DataTable>
     );
   }
 
@@ -274,17 +273,16 @@ export function ExpressionList({
               </button>
             </div>
 
-            <div className="table-wrap">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th>{t('expressionList.form')}</th>
-                    <th>{t('expressionList.language')}</th>
-                    <th>{t('expressionList.role')}</th>
-                    <th>{t('expressionList.verification')}</th>
-                    <th>{t('expressionList.actions')}</th>
-                  </tr>
-                </thead>
+            <DataTable wrapped caption={t('tableCaption.libraryConceptExpressions')}>
+              <thead>
+                <tr>
+                  <DataTableHeaderCell>{t('expressionList.form')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('expressionList.language')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('expressionList.role')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('expressionList.verification')}</DataTableHeaderCell>
+                  <DataTableHeaderCell>{t('expressionList.actions')}</DataTableHeaderCell>
+                </tr>
+              </thead>
                 <tbody>
                   {exprs.map((expr) => {
                     const exprAssertions = assertionsByExpr.get(expr.id) ?? [];
@@ -420,8 +418,7 @@ export function ExpressionList({
                     );
                   })}
                 </tbody>
-              </table>
-            </div>
+            </DataTable>
           </article>
         );
       })}

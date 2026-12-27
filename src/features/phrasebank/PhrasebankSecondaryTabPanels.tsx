@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import Link from 'next/link';
@@ -166,18 +167,17 @@ export function PhrasebankEditorialTabPanel({
         </div>
 
         {workspace.rules.length > 0 && (
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{t('pb.secondary.kind')}</th>
-                  <th>{t('pb.secondary.languageScope')}</th>
-                  <th>{t('pb.secondary.targetReplacement')}</th>
-                  <th>{t('pb.secondary.case')}</th>
-                  <th>{t('pb.secondary.status')}</th>
-                  <th>{t('pb.secondary.action')}</th>
-                </tr>
-              </thead>
+          <DataTable wrapped caption={t('tableCaption.phrasebankEditorialRules')}>
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{t('pb.secondary.kind')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.languageScope')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.targetReplacement')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.case')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.status')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.action')}</DataTableHeaderCell>
+              </tr>
+            </thead>
               <tbody>
                 {workspace.rules.map((rule) => (
                   <tr key={rule.id}>
@@ -217,8 +217,7 @@ export function PhrasebankEditorialTabPanel({
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
         )}
 
         {wp06PolicyPreview && profileInspection && (
@@ -536,39 +535,37 @@ export function PhrasebankNgramDemoTabPanel({
           <p className="small muted" style={{ margin: 0 }}>
             {state.lastNgramResult.disclosure}
           </p>
-          <div className="table-wrap">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th>{t('pb.secondary.surface')}</th>
-                  <th>{t('pb.secondary.tokens')}</th>
-                  <th>{t('pb.secondary.localCount')}</th>
-                  <th>{t('pb.secondary.sections')}</th>
-                  <th>{t('pb.secondary.spans')}</th>
-                  <th>{t('pb.secondary.nested')}</th>
+          <DataTable wrapped caption={t('tableCaption.phrasebankNgramCandidates')}>
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{t('pb.secondary.surface')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.tokens')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.localCount')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.sections')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.spans')}</DataTableHeaderCell>
+                <DataTableHeaderCell>{t('pb.secondary.nested')}</DataTableHeaderCell>
+              </tr>
+            </thead>
+            <tbody>
+              {state.lastNgramResult.candidates.slice(0, 40).map((cand) => (
+                <tr key={`${cand.tokenCount}-${cand.surface}`}>
+                  <td>
+                    <strong>{cand.surface}</strong>
+                  </td>
+                  <td className="mono">{cand.tokenCount}</td>
+                  <td className="mono">{cand.frequency}</td>
+                  <td>{cand.sections.join(', ')}</td>
+                  <td className="mono small">
+                    {cand.spans
+                      .slice(0, 3)
+                      .map((s) => `[${s.start}..${s.end}]`)
+                      .join(', ')}
+                  </td>
+                  <td className="small">{cand.nestedInsideLonger ? t('pb.secondary.nestedValue') : t('pb.secondary.maximal')}</td>
                 </tr>
-              </thead>
-              <tbody>
-                {state.lastNgramResult.candidates.slice(0, 40).map((cand) => (
-                  <tr key={`${cand.tokenCount}-${cand.surface}`}>
-                    <td>
-                      <strong>{cand.surface}</strong>
-                    </td>
-                    <td className="mono">{cand.tokenCount}</td>
-                    <td className="mono">{cand.frequency}</td>
-                    <td>{cand.sections.join(', ')}</td>
-                    <td className="mono small">
-                      {cand.spans
-                        .slice(0, 3)
-                        .map((s) => `[${s.start}..${s.end}]`)
-                        .join(', ')}
-                    </td>
-                    <td className="small">{cand.nestedInsideLonger ? t('pb.secondary.nestedValue') : t('pb.secondary.maximal')}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+              ))}
+            </tbody>
+          </DataTable>
         </div>
       )}
     </section>

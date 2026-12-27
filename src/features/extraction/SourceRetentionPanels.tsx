@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import React from 'react';
@@ -107,17 +108,16 @@ export function PersistedRetainedSourcesPanel({
           {t('discover.b03.noSourceDocumentsArePersistedIn')}
         </p>
       ) : (
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>{t('discover.b03.title')}</th>
-                <th>{t('discover.b03.length')}</th>
-                <th>{t('discover.b03.retainedRuns')}</th>
-                <th>{t('discover.b03.created')}</th>
-                <th>{t('discover.b03.action')}</th>
-              </tr>
-            </thead>
+        <DataTable wrapped caption={t('tableCaption.extractionRetainedSources')}>
+          <thead>
+            <tr>
+              <DataTableHeaderCell>{t('discover.b03.title')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('discover.b03.length')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('discover.b03.retainedRuns')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('discover.b03.created')}</DataTableHeaderCell>
+              <DataTableHeaderCell>{t('discover.b03.action')}</DataTableHeaderCell>
+            </tr>
+          </thead>
             <tbody>
               {snapshot.documents.map((doc) => {
                 const docRuns = snapshot.runs.filter((r) => r.documentId === doc.id);
@@ -158,8 +158,7 @@ export function PersistedRetainedSourcesPanel({
                 );
               })}
             </tbody>
-          </table>
-        </div>
+        </DataTable>
       )}
     </section>
   );

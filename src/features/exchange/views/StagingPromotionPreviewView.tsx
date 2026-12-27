@@ -1,6 +1,8 @@
 'use client';
 
 import type { StagingPromotionPlan } from '@/application/staging-promotion';
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
+import { translate } from '@/features/ui-locale/locale-catalog';
 import { getReviewFieldLabel } from '../staging-collections-i18n';
 
 export interface StagingPromotionPreviewViewProps {
@@ -31,18 +33,22 @@ export function StagingPromotionPreviewView({
               ? `Önizlenen Kanonik Değişiklikler (${previewRows.length})`
               : `Previewed Canonical Operations (${previewRows.length})`}
           </strong>
-          <div className="table-wrap" style={{ maxHeight: '22rem', overflowY: 'auto' }}>
-            <table className="data-table" data-testid="staging-promotion-diff-table">
-              <thead>
-                <tr>
-                  <th>{tr ? 'Satır' : 'Row'}</th>
-                  <th>{tr ? 'İfade' : 'Surface'}</th>
-                  <th>{tr ? 'İşlem' : 'Action'}</th>
-                  <th>{tr ? 'Alan' : 'Field'}</th>
-                  <th>{tr ? 'Önce (Sözlük)' : 'Before (Lexicon)'}</th>
-                  <th>{tr ? 'Sonra (Onaylı Seçim)' : 'After (Human Final)'}</th>
-                </tr>
-              </thead>
+          <DataTable
+            wrapped
+            wrapperStyle={{ maxHeight: '22rem', overflowY: 'auto' }}
+            caption={translate(locale, 'tableCaption.stagingPromotionPreview')}
+            data-testid="staging-promotion-diff-table"
+          >
+            <thead>
+              <tr>
+                <DataTableHeaderCell>{tr ? 'Satır' : 'Row'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{tr ? 'İfade' : 'Surface'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{tr ? 'İşlem' : 'Action'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{tr ? 'Alan' : 'Field'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{tr ? 'Önce (Sözlük)' : 'Before (Lexicon)'}</DataTableHeaderCell>
+                <DataTableHeaderCell>{tr ? 'Sonra (Onaylı Seçim)' : 'After (Human Final)'}</DataTableHeaderCell>
+              </tr>
+            </thead>
               <tbody>
                 {previewRows.slice(0, 120).map((pr, idx) => (
                   <tr key={`${pr.rowId}-${pr.fieldKind}-${idx}`}>
@@ -89,8 +95,7 @@ export function StagingPromotionPreviewView({
                   </tr>
                 ))}
               </tbody>
-            </table>
-          </div>
+          </DataTable>
           {previewRows.length > 120 && (
             <p className="muted small" style={{ margin: 0 }}>
               {tr

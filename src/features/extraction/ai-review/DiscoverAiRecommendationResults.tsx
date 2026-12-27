@@ -1,5 +1,6 @@
 'use client';
 
+import { DataTable, DataTableHeaderCell } from '@/components/DataTable';
 import type {
   DiscoverAiCoverageSummary,
   EvaluatedDiscoverAiReview,
@@ -98,7 +99,9 @@ export function DiscoverAiRecommendationResults({
       </div>
 
       <div style={{ overflowX: 'auto' }}>
-        <table
+        <DataTable
+          caption={t('tableCaption.extractionAiRecommendations')}
+          className=""
           data-testid="ai-review-recommendations-table"
           style={{
             width: '100%',
@@ -109,11 +112,11 @@ export function DiscoverAiRecommendationResults({
         >
           <thead>
             <tr style={{ backgroundColor: '#f1f5ef', textAlign: 'left' }}>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.approve')}</th>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.candidate')}</th>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.recommend')}</th>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.target')}</th>
-              <th style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.grounding')}</th>
+              <DataTableHeaderCell style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.approve')}</DataTableHeaderCell>
+              <DataTableHeaderCell style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.candidate')}</DataTableHeaderCell>
+              <DataTableHeaderCell style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.recommend')}</DataTableHeaderCell>
+              <DataTableHeaderCell style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.target')}</DataTableHeaderCell>
+              <DataTableHeaderCell style={{ padding: '0.5rem 0.6rem' }}>{t('aiReview.grounding')}</DataTableHeaderCell>
             </tr>
           </thead>
           <tbody>
@@ -173,7 +176,7 @@ export function DiscoverAiRecommendationResults({
               );
             })}
           </tbody>
-        </table>
+        </DataTable>
       </div>
 
       {evaluatedReview.groundedMissingTerms.length > 0 && (
