@@ -396,3 +396,26 @@ test('uncertain sample fragments require review before any ordinary recommendati
   await expect(page.getByTestId('bulk-select-top-n-recommended-btn')).toHaveCount(0);
   await expect(page.getByTestId('select-review-group-tooth')).not.toBeChecked();
 });
+
+test('large approval opens on the review title and exposes exact terms before technical IDs', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill(Array.from({length:30}, (_, i) => `SYM${i+1}+.`).join(' '));
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  await page.getByTestId('bulk-select-all-btn').click();
+  await page.getByTestId('bulk-create-concepts-btn').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('h2')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('h2')).toBeInViewport();
+  const rows = dialog.getByTestId('approval-term');
+  await expect(rows).toHaveCount(30);
+  await expect(rows.first()).toContainText('SYM1+');
+  await expect(rows.last()).toContainText('SYM30+');
+  await expect(rows.first()).toContainText('preferred');
+  await expect(dialog.getByText(/Create concept .*with initial expression/).first()).toBeHidden();
+  await dialog.locator('summary').click();
+  await expect(dialog.getByText(/Create concept .*with initial expression/)).toHaveCount(30);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
+});

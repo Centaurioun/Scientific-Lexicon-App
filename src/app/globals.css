@@ -1981,3 +1981,30 @@ button.review-group-title:is(:hover, :focus-visible) {
 }
 .document-entry[data-dragging="true"] .document-file-row { background: #e0f2e7; }
 .document-picker:has(input:disabled) { opacity: .6; cursor: default; }
+
+.approval-terms {
+  list-style: none;
+  padding: 0;
+  margin: .5rem 0 0;
+}
+.approval-terms li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .2rem .8rem;
+  padding: .5rem 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.approval-terms bdi { white-space: pre-wrap; }
+.modal-panel .preview-list { overflow-wrap: anywhere; }
+.modal-panel .approval-actions {
+  position: sticky;
+  bottom: -1.35rem;
+  padding-block: .8rem;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.modal-panel:has(.approval-actions) { scroll-padding-bottom: 6rem; }
