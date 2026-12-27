@@ -329,7 +329,9 @@ export function ReviewGroupCard({
   evidenceBySpan?: ReadonlyMap<string, CandidateEvidence>;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
-  const {t,locale}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
+  const countLabel = tr ? 'kullanım' : group.occurrenceCount === 1 ? 'occurrence' : 'occurrences';
   const [subgroupPageByKey, setSubgroupPageByKey] = useState<Record<string, number>>({});
   const prevSubgroupsRef = useRef<PreviousSubgroupPaginationState[]>([]);
   const lastRevealRef = useRef<number>(revealOccurrenceSeq);
@@ -460,7 +462,7 @@ export function ReviewGroupCard({
         {onToggleSelect && (
           <input
             type="checkbox"
-            aria-label={`Select review group ${group.displaySurface}`}
+            aria-label={tr ? `${group.displaySurface} terimini seç` : `Select review group ${group.displaySurface}`}
             data-testid={`select-review-group-${group.displaySurface}`}
             checked={Boolean(isChecked)}
             onChange={onToggleSelect}
@@ -476,7 +478,7 @@ export function ReviewGroupCard({
             <strong className="review-group-title">{group.displaySurface}</strong>
             <span className="tag tag-mono" data-testid="review-group-occurrence-count">
               {group.occurrenceCount.toLocaleString('en-US')}{' '}
-              {group.occurrenceCount === 1 ? 'occurrence' : 'occurrences'}
+              {countLabel}
             </span>
 
             {group.hasMixedState ? (
@@ -486,13 +488,13 @@ export function ReviewGroupCard({
                 </span>
                 {group.states.map((st) => (
                   <span key={st} className={stateBadgeClass(st)}>
-                    {st}: {(group.countsByState[st] ?? 0).toLocaleString('en-US')}
+                    {t(`occurrence.${st}`)}: {(group.countsByState[st] ?? 0).toLocaleString('en-US')}
                   </span>
                 ))}
               </>
             ) : (
               group.states[0] && (
-                <span className={stateBadgeClass(group.states[0])}>{group.states[0]}</span>
+                <span className={stateBadgeClass(group.states[0])}>{t(`occurrence.${group.states[0]}`)}</span>
               )
             )}
 
@@ -536,7 +538,7 @@ export function ReviewGroupCard({
               </span>
             )}
             {rejectedCount > 0 && (
-              <span className="tag tag-danger">{rejectedCount} rejected (session)</span>
+              <span className="tag tag-danger">{rejectedCount} {tr ? 'bu oturumda reddedildi' : 'rejected (session)'}</span>
             )}
             {sessionResolvedCount > 0 && (
               <span className="tag tag-accent">{sessionResolvedCount} resolved (session)</span>
@@ -562,7 +564,9 @@ export function ReviewGroupCard({
           className="btn btn-sm"
           data-testid="review-group-toggle"
           aria-expanded={isExpanded}
-          aria-label={`${isExpanded ? 'Collapse' : 'Expand'} review group ${group.displaySurface} (${group.occurrenceCount} ${group.occurrenceCount === 1 ? 'occurrence' : 'occurrences'})`}
+          aria-label={tr
+            ? `${group.displaySurface} kullanımlarını ${isExpanded ? 'gizle' : 'göster'} (${group.occurrenceCount})`
+            : `${isExpanded ? 'Collapse' : 'Expand'} review group ${group.displaySurface} (${group.occurrenceCount} ${countLabel})`}
           onClick={onToggleExpand}
         >
           {isExpanded ? t('groups.hide') : t('groups.inspect')}

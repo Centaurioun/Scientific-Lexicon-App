@@ -26,19 +26,41 @@ test('saved and generic terms stay out of the initial shortlist and local review
   await expect(review).not.toContainText('study (×2)');
 });
 
-test('local review uses the displayed second page and an empty filter never widens', async ({page}) => {
+for (const number of [1, 2, 3]) {
+  test(`local review matches every term on page ${number} and an empty filter never widens`, async ({page}) => {
+    await page.goto('/extraction');
+    await page.locator('#source-text-area').fill(Array.from({length: 53}, (_, i) => `SYM${i+1}+.`).join(' '));
+    await page.getByRole('button', {name:'Analyze locally'}).click();
+    for (let i = 1; i < number; i++) {
+      await page.getByTestId('group-pagination').getByRole('button',{name:'Next'}).click();
+    }
+    const expected = Array.from({ length: number === 3 ? 3 : 25 }, (_, i) => `SYM${25 * (number - 1) + i + 1}+`);
+    await expect(page.locator('.review-group-title')).toHaveText(expected);
+    await page.getByTestId('discover-mode-ai-review-btn').click();
+    await page.getByTestId('ai-review-scope-mode-select').selectOption('current-page');
+    await page.getByTestId('run-local-ai-review-btn').click();
+    const review = page.getByTestId('shared-terminology-review-workbench');
+    const surfaces = review.locator('[data-testid^="shared-review-target-row-"] td:first-child > div:first-child strong');
+    await expect(surfaces).toHaveText(expected);
+    await page.getByTestId('discovery-options').locator('summary').first().click();
+    await page.getByTestId('scientific-quality-filter-select').selectOption('academic-phrases-only');
+    await page.getByTestId('ai-review-scope-mode-select').selectOption('active-filter');
+    await expect(page.getByTestId('run-local-ai-review-btn')).toBeDisabled();
+  });
+}
+
+test('Turkish shortlist labels and rejection persist through a fresh selection', async ({ page }) => {
   await page.goto('/extraction');
-  await page.locator('#source-text-area').fill(Array.from({length: 53}, (_, i) => `SYM${i+1}+.`).join(' '));
-  await page.getByRole('button', {name:'Analyze locally'}).click();
-  await page.getByTestId('group-pagination').getByRole('button',{name:'Next'}).click();
-  await page.getByTestId('discover-mode-ai-review-btn').click();
-  await page.getByTestId('ai-review-scope-mode-select').selectOption('current-page');
-  await page.getByTestId('run-local-ai-review-btn').click();
-  const review = page.getByTestId('shared-terminology-review-workbench');
-  await expect(review).toContainText('SYM26+ (×1)');
-  await expect(review).not.toContainText('SYM1+ (×1)');
-  await page.getByTestId('discovery-options').locator('summary').first().click();
-  await page.getByTestId('scientific-quality-filter-select').selectOption('academic-phrases-only');
-  await page.getByTestId('ai-review-scope-mode-select').selectOption('active-filter');
-  await expect(page.getByTestId('run-local-ai-review-btn')).toBeDisabled();
+  await page.getByTestId('ui-locale-tr').click();
+  await page.locator('#source-text-area').fill('SYM1+. SYM2+. SYM3+.');
+  await page.getByRole('button', { name: /yerel.*analiz/i }).click();
+  const list = page.getByTestId('grouped-candidate-list');
+  await expect(page.getByTestId('visible-review-group-count')).toHaveText('3 terim');
+  await expect(list).toContainText('yeni aday');
+  await expect(list.getByTestId('review-group-occurrence-count').first()).toHaveText('1 kullanım');
+  await list.getByRole('checkbox').first().check();
+  await page.getByTestId('bulk-reject-session-btn').click();
+  await expect(list).not.toContainText('SYM1+');
+  await page.getByTestId('bulk-select-all-btn').click();
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('2 seçildi');
 });

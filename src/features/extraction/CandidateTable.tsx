@@ -435,14 +435,8 @@ export function CandidateTable({
     };
   }, []);
 
-  if (occurrences.length === 0) {
-    return (
-      <div className="empty-state">
-        <h3>{t('candidates.empty')}</h3>
-        <p>{t('candidates.emptyBody')}</p>
-      </div>
-    );
-  }
+  // The workspace explains empty results in the context of the active filters.
+  if (occurrences.length === 0) return null;
 
   const effectiveLinkConceptLabel = effectiveLinkConceptId
     ? conceptLabelById.get(effectiveLinkConceptId) ?? effectiveLinkConceptId.slice(0, 8)
@@ -736,13 +730,13 @@ export function CandidateTable({
     <div className="review-view-bar" data-testid="review-view-bar">
       <div className="row-inline small" style={{ gap: '0.45rem' }}>
         <span className="tag tag-mono" data-testid="visible-review-group-count">
-          {effectiveReviewGroups.length.toLocaleString('en-US')}{' '}
-          {effectiveReviewGroups.length === 1 ? 'review group' : 'review groups'}
+          {effectiveReviewGroups.length.toLocaleString(tr ? 'tr-TR' : 'en-US')}{' '}
+          {tr ? 'terim' : effectiveReviewGroups.length === 1 ? 'review group' : 'review groups'}
         </span>
         <span className="muted" aria-hidden="true">·</span>
         <span className="tag tag-mono" data-testid="visible-occurrence-count">
-          {orderedOccurrences.length.toLocaleString('en-US')}{' '}
-          {orderedOccurrences.length === 1 ? 'raw occurrence' : 'raw occurrences'}
+          {orderedOccurrences.length.toLocaleString(tr ? 'tr-TR' : 'en-US')}{' '}
+          {tr ? 'kullanım' : orderedOccurrences.length === 1 ? 'raw occurrence' : 'raw occurrences'}
         </span>
       </div>
 
