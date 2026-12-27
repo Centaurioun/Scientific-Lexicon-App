@@ -1387,11 +1387,14 @@ export function ExtractionWorkspace() {
   };
 
   // PR04: Multi-selection & bulk curation handlers
-  const handleToggleSelectGroup = (groupKey: string) => {
+  const handleToggleSelectGroup = (groupKey: string, range: readonly string[]) => {
     setSelectedGroupKeys((prev) => {
       const next = new Set(prev);
-      if (next.has(groupKey)) next.delete(groupKey);
-      else next.add(groupKey);
+      const remove = prev.has(groupKey);
+      for (const key of range) {
+        if (remove) next.delete(key);
+        else next.add(key);
+      }
       return next;
     });
   };

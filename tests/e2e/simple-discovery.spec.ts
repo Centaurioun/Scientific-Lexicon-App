@@ -189,3 +189,21 @@ test('undo restores only the latest batch of rejected terms without selecting th
   await expect(page.getByTestId('bulk-selected-count')).toHaveText('0 selected');
   await expect(page.getByTestId('undo-bulk-rejection')).toHaveCount(0);
 });
+
+test('Shift selects and clears a visible range and never crosses a search change', async ({ page }) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('SYM1+. SYM2+. SYM3+. SYM4+. SYM5+.');
+  await page.getByRole('button', {name: 'Analyze locally'}).click();
+  const box = (n: number) => page.getByTestId(`select-review-group-SYM${n}+`);
+  const count = page.getByTestId('bulk-selected-count');
+  await box(1).click();
+  await box(4).click({modifiers:['Shift']});
+  await expect(count).toHaveText('4 selected');
+  await box(3).click();
+  await box(1).click({modifiers:['Shift']});
+  await expect(count).toHaveText('1 selected');
+  await expect(box(4)).toBeChecked();
+  await page.getByRole('searchbox', {name:'Search this list'}).fill('SYM5');
+  await box(5).click({modifiers:['Shift']});
+  await expect(count).toHaveText('2 selected');
+});

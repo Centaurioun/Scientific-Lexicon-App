@@ -314,7 +314,7 @@ export function ReviewGroupCard({
   isExpanded: boolean;
   onToggleExpand: () => void;
   isChecked?: boolean;
-  onToggleSelect?: () => void;
+  onToggleSelect?: (extend: boolean) => void;
   isFocused?: boolean;
   onSelectGroup?: () => void;
   qualityAssessment?: ScientificCandidateAssessment;
@@ -466,7 +466,8 @@ export function ReviewGroupCard({
             data-testid={`select-review-group-${group.displaySurface}`}
             disabled={rejectedCount > 0}
             checked={Boolean(isChecked)}
-            onChange={onToggleSelect}
+            title={tr ? 'Aralık seçmek için Shift ile tıklayın' : 'Shift-click to select a range'}
+            onChange={event => onToggleSelect('shiftKey' in event.nativeEvent && event.nativeEvent.shiftKey === true)}
             style={{ marginTop: '0.2rem', flexShrink: 0 }}
           />
         )}

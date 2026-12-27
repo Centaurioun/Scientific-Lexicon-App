@@ -64,7 +64,7 @@ interface CandidateTableProps {
   onRejectSession: (occ: Occurrence) => void;
   // PR04: Multi-selection & bulk curation
   selectedGroupKeys?: ReadonlySet<string>;
-  onToggleSelectGroup?: (groupKey: string) => void;
+  onToggleSelectGroup?: (groupKey: string, range: readonly string[]) => void;
   onSelectVisibleGroups?: (visibleGroupKeys: readonly string[]) => void;
   onSelectAllEligibleGroups?: (allGroupKeys: readonly string[]) => void;
   onDeselectAllGroups?: () => void;
@@ -415,6 +415,7 @@ export function CandidateTable({
     [effectiveReviewGroups, groupPage],
   );
   const showingGroups = groupedView && occurrences.length > 0 && groupSlice.items.length > 0;
+  const rangeAnchor = useRef<string | null>(null);
   const publishedKeys = useRef<readonly string[] | null>(null);
   const pageListener = useRef(onPageKeysChange);
   useLayoutEffect(() => {
@@ -426,6 +427,7 @@ export function CandidateTable({
     const keys = showingGroups ? groupSlice.items.map((group) => group.key) : [];
     const previous = publishedKeys.current;
     if (previous?.length === keys.length && keys.every((key, i) => previous[i] === key)) return;
+    rangeAnchor.current = null;
     publishedKeys.current = keys;
     onPageKeysChange(new Set(keys));
   }, [groupSlice, showingGroups, onPageKeysChange]);
@@ -923,7 +925,15 @@ export function CandidateTable({
             onToggleExpand={() => toggleGroupExpanded(group.key)}
             isChecked={selectedGroupKeys?.has(group.key)}
             onToggleSelect={
-              onToggleSelectGroup ? () => onToggleSelectGroup(group.key) : undefined
+              onToggleSelectGroup ? (extend) => {
+                const start = extend ? pageChoices.findIndex(g => g.key === rangeAnchor.current) : -1;
+                const end = pageChoices.findIndex(g => g.key === group.key);
+                if (end < 0) return;
+                const range = start < 0 ? [group] :
+                  pageChoices.slice(Math.min(start, end), Math.max(start, end) + 1);
+                rangeAnchor.current = group.key;
+                onToggleSelectGroup(group.key, range.map(g => g.key));
+              } : undefined
             }
             isFocused={selectedGroupKey === group.key}
             onSelectGroup={onSelectGroup ? () => onSelectGroup(group) : undefined}

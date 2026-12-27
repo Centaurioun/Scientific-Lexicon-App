@@ -1905,3 +1905,14 @@ footer {
     flex-shrink: 0;
   }
 }
+
+.discover-workspace .review-group-header > input[type="checkbox"] {
+  width: 1.5rem;
+  height: 1.5rem;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.discover-workspace .review-group-card:has(.review-group-header > input:checked) {
+  border-color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
