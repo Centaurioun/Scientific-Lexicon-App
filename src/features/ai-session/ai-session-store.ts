@@ -29,24 +29,55 @@ export interface LocalChatgptStatusSnapshot {
   readonly models?: readonly { readonly id: string; readonly displayName: string }[];
 }
 
+// A successful HTTP response can still contain a partial or incompatible catalog.
+function hasProviderCatalog(snapshot: AiProvidersStatusResponse | null): boolean {
+  const ids = ['manual-packet', 'gemini', 'chatgpt-siwc', 'claude'] as const;
+  return ids.every(id => {
+    const entry = snapshot?.providers?.[id];
+    return entry?.providerId === id && typeof entry.configured === 'boolean' &&
+      [entry.callerAuthOpen, entry.hasServerCredential, entry.authorizedEndpointEnabled]
+        .every(value => value === undefined || typeof value === 'boolean') &&
+      [entry.displayName, entry.defaultModelId, entry.authMechanism, entry.setupRequirementNote,
+        entry.fallbackModeLabel, entry.costOrBillingDisclosure].every(value => typeof value === 'string') &&
+      Array.isArray(entry.allowedModels) && entry.allowedModels.every(model => typeof model === 'string') &&
+      (entry.lastSuccessfulRequestIso === null || typeof entry.lastSuccessfulRequestIso === 'string') &&
+      ['local-offline', 'unverified', 'reachable', 'unreachable-gateway-intercept',
+        'auth-or-config-missing', 'blocked-auth-unconfigured'].includes(entry.reachabilityStatus);
+  });
+}
+
 export function applyAiProviderStatusSnapshot(
   state: AiSessionState,
   snapshot: AiProvidersStatusResponse | null,
 ): AiSessionState {
   return {
     ...state,
-    providerStatus: snapshot,
+    providerStatus: hasProviderCatalog(snapshot) ? snapshot : null,
     statusChecked: true,
   };
 }
+
+export function validLocalStatus(snapshot: LocalChatgptStatusSnapshot): boolean {
+  return !!snapshot && typeof snapshot.authenticated === 'boolean' &&
+    typeof snapshot.planUsageEnabled === 'boolean' && !(snapshot.planUsageEnabled && !snapshot.authenticated) && !(
+    [snapshot.accountRef, snapshot.selectedModelId, snapshot.lastSuccessfulRequestIso]
+      .some(value => value != null && typeof value !== 'string') ||
+    (snapshot.credentialEpoch !== undefined &&
+      (!Number.isSafeInteger(snapshot.credentialEpoch) || snapshot.credentialEpoch < 0)) ||
+    (snapshot.models !== undefined && (!Array.isArray(snapshot.models) ||
+      !snapshot.models.every(model => typeof model?.id === 'string' && typeof model.displayName === 'string')))
+  );
+}
+
 
 export function applyLocalChatgptStatusSnapshot(
   state: AiSessionState,
   snapshot: LocalChatgptStatusSnapshot | null,
 ): AiSessionState {
+  if (snapshot && !validLocalStatus(snapshot)) snapshot = null;
   return {
     ...state,
-    localChatgptPlanReady: Boolean(snapshot?.authenticated && snapshot.planUsageEnabled),
+    localChatgptPlanReady: snapshot?.authenticated === true && snapshot.planUsageEnabled === true,
     localChatgptSelectedModelId: snapshot?.selectedModelId ?? null,
     localChatgptAccountRef: snapshot?.accountRef ?? null,
     localChatgptCredentialEpoch: snapshot?.credentialEpoch ?? 0,
