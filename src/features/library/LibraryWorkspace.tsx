@@ -946,7 +946,11 @@ export function LibraryWorkspace() {
                 searchQuery={searchQuery} setSearchQuery={setSearchQuery}
                 languageFilter={languageFilter} setLanguageFilter={setLanguageFilter}
                 roleFilter={roleFilter} setRoleFilter={setRoleFilter}
-                viewMode={viewMode} setViewMode={setViewMode}
+                viewMode={viewMode}
+                setViewMode={(mode) => {
+                  if (mode === 'ai-review') handleOpenAiReview();
+                  else setViewMode(mode);
+                }}
                 storageUnavailable={storageUnavailable}
                 duplicateClusterCount={duplicateProjection?.clusters.length ?? 0}
                 relationCount={snapshot?.relations.length ?? 0}

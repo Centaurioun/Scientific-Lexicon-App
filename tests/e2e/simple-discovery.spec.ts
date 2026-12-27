@@ -18,9 +18,17 @@ test('saved and generic terms stay out of the initial shortlist and local review
   await expect(titles.filter({hasText: /^(periodontal disease|study)$/i})).toHaveCount(0);
   await expect(titles.first()).toBeInViewport();
   expect((await list.boundingBox())!.width).toBeGreaterThan(1000);
+  const expectedTargets = await titles.allTextContents();
   await page.getByTestId('discover-mode-ai-review-btn').click();
   await expect(page.getByTestId('ai-review-scope-mode-select')).toBeHidden();
   await expect(page.getByTestId('run-local-ai-review-btn')).toBeInViewport();
+  await page.getByTestId('review-options-toggle').click();
+  await page.getByRole('button', {name: /Inspect Packet \/ Import Response JSON/i}).click();
+  const preview = page.getByTestId('ai-review-packet-inspector').locator('textarea[readonly]');
+  await expect(preview).not.toHaveValue('');
+  const packet = JSON.parse(await preview.inputValue());
+  expect(packet.candidateGroups.map((group: {displaySurface: string}) => group.displaySurface).sort())
+    .toEqual(expectedTargets.sort());
   await page.getByTestId('run-local-ai-review-btn').click();
   const review = page.getByTestId('shared-terminology-review-workbench');
   await expect(review).toContainText('gingival inflammation (×3)');

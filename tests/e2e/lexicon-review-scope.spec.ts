@@ -29,3 +29,24 @@ for (const entry of ['lexicon-open-ai-review-btn', 'lexicon-tab-ai-review']) {
     await expect(page.getByTestId('saved-review-consent-checkbox')).toBeDisabled();
   });
 }
+
+test('reset restores the register and search focus without changing scientific lookup mode', async ({page}) => {
+  await page.goto('/library');
+  const search = page.locator('#library-search');
+  const mode = page.locator('#library-lookup-mode');
+  const language = page.locator('#library-lang-filter');
+  const role = page.locator('#library-role-filter');
+  const reset = page.getByTestId('lexicon-reset-filters');
+  await expect(reset).toBeHidden();
+  await mode.selectOption('exact');
+  await language.selectOption('tr');
+  await role.selectOption('abbreviation');
+  await search.fill('PD');
+  await reset.click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(language).toHaveValue('all');
+  await expect(role).toHaveValue('all');
+  await expect(mode).toHaveValue('exact');
+  await expect(reset).toBeHidden();
+});
