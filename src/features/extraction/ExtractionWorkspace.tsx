@@ -235,6 +235,9 @@ export function ExtractionWorkspace() {
     getSessionSelectedGroupKey(),
   );
   const [revealOccurrenceSeq, setRevealOccurrenceSeq] = useState(0);
+  const [lastRejection, setLastRejection] = useState<{
+    before: Set<string>; after: Set<string>; count: number;
+  } | null>(null);
   const [rejectedIds, setRejectedIds] = useState<Set<string>>(() => new Set());
   const [sessionResolvedMap, setSessionResolvedMap] = useState<Map<string, string>>(
     () => new Map(),
@@ -428,6 +431,7 @@ export function ExtractionWorkspace() {
       setSelectedOccurrenceId(null);
       setSelectedGroupKey(null);
       setSelectedGroupKeys(new Set());
+      setLastRejection(null);
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
       setStatusNotice('Source changed. Previous analysis and review state were cleared; analyze the updated text before acting.');
@@ -448,6 +452,7 @@ export function ExtractionWorkspace() {
     setSelectedGroupKey(null);
     setSelectedGroupKeys(new Set());
     setBulkSequence(createInitialBulkApprovalSequenceState());
+    setLastRejection(null);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setPendingEntry(null);
@@ -601,6 +606,7 @@ export function ExtractionWorkspace() {
     setSelectedGroupKey(null);
     setSelectedGroupKeys(new Set());
     setBulkSequence(createInitialBulkApprovalSequenceState());
+    setLastRejection(null);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setPendingEntry(null);
@@ -663,6 +669,7 @@ export function ExtractionWorkspace() {
       setSelectedGroupKeys(new Set());
       setSessionSelectedGroupKeys([]);
       setBulkSequence(createInitialBulkApprovalSequenceState());
+      setLastRejection(null);
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
       setRetainedRunLink(null);
@@ -712,6 +719,7 @@ export function ExtractionWorkspace() {
     setSelectedGroupKeys(new Set());
     setBulkSequence(createInitialBulkApprovalSequenceState());
     setExcludedSectionLabels([]);
+    setLastRejection(null);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setRetentionTitle('');
@@ -1617,19 +1625,14 @@ export function ExtractionWorkspace() {
   const handleBulkRejectSelected = () => {
     const groups = getSelectedReviewGroups();
     if (groups.length === 0) return;
-    setRejectedIds((prev) => {
-      const next = new Set(prev);
-      for (const g of groups) {
-        for (const occ of g.occurrences) {
-          next.add(occ.id);
-        }
-      }
-      return next;
-    });
+    const after = new Set(rejectedIds);
+    for (const group of groups) {
+      for (const occurrence of group.occurrences) after.add(occurrence.id);
+    }
+    setLastRejection({ before: rejectedIds, after, count: groups.length });
+    setRejectedIds(after);
     setSelectedGroupKeys(new Set());
-    setStatusNotice(
-      `Rejected ${groups.length} selected review group(s) across all their occurrences in the current session.`,
-    );
+    setStatusNotice(null);
   };
 
   const handleRoutePhrasesToPhrasebank = async (
@@ -2279,6 +2282,19 @@ export function ExtractionWorkspace() {
                       }}>{label} <span>{id === 'all' ? allRunReviewGroups.length : shortlist[id].length}</span></button>
                   ))}
                 </div>
+                {/* A later rejection edit or a new run replaces the set and invalidates undo. */}
+                {lastRejection?.after === rejectedIds && (
+                  <div className="row-inline small">
+                    <span role="status">{tr
+                      ? `${lastRejection.count} terim bu oturumda elendi.`
+                      : `${lastRejection.count} rejected in this session.`}</span>
+                    <button type="button" className="btn btn-sm" data-testid="undo-bulk-rejection"
+                      disabled={applying || runIsStale} onClick={() => {
+                        setRejectedIds(lastRejection.before);
+                        setLastRejection(null);
+                      }}>{tr ? 'Son elemeyi geri al' : 'Undo last rejection'}</button>
+                  </div>
+                )}
                 {hiddenSelectionCount > 0 && (
                   <div className="row-inline banner banner-warning small" data-testid="outside-filter">
                     <span role="status">{tr

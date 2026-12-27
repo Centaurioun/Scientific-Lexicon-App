@@ -174,3 +174,18 @@ test('shortlist search follows document language when the interface changes', as
   await expect(page.getByRole('searchbox', {name: 'Listede ara'})).toHaveValue('il6');
   await expect(titles).toHaveText(['IL6+']);
 });
+
+test('undo restores only the latest batch of rejected terms without selecting them', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('SYM1+. SYM2+. SYM3+.');
+  await page.getByRole('button', {name: 'Analyze locally'}).click();
+  await page.getByTestId('select-review-group-SYM1+').check();
+  await page.getByTestId('bulk-reject-session-btn').click();
+  await page.getByTestId('bulk-select-all-btn').click();
+  await page.getByTestId('bulk-reject-session-btn').click();
+  await expect(page.getByTestId('shortlist-newTerms')).toHaveText('New terms 0');
+  await page.getByTestId('undo-bulk-rejection').click({timeout: 3000});
+  await expect(page.locator('.review-group-title')).toHaveText(['SYM2+', 'SYM3+']);
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('0 selected');
+  await expect(page.getByTestId('undo-bulk-rejection')).toHaveCount(0);
+});
