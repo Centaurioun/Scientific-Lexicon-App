@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { FormField } from '@/components/FormField';
 import { useOptionalGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import {
   buildStagingCollectionExportEnvelope,
@@ -2160,12 +2161,12 @@ export function StagingCollectionsWorkspace({
           </div>
 
           {activeCollection && (
-            <div className="field">
-              <label>{tr ? 'Koleksiyon İşlemleri' : 'Collection Actions'}</label>
-              <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
-                {isRenaming ? (
-                  <>
+            isRenaming ? (
+              <FormField label={tr ? 'Koleksiyon Adı' : 'Collection Name'}>
+                {(controlProps) => (
+                  <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
                     <input
+                      {...controlProps}
                       type="text"
                       className="input"
                       data-testid="staging-rename-input"
@@ -2188,43 +2189,48 @@ export function StagingCollectionsWorkspace({
                     >
                       {tr ? 'İptal' : 'Cancel'}
                     </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      data-testid="staging-rename-collection-btn"
-                      disabled={disabled}
-                      onClick={() => {
-                        setRenameDraft(activeCollection.name);
-                        setIsRenaming(true);
-                      }}
-                    >
-                      {tr ? 'Yeniden Adlandır' : 'Rename'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      data-testid="staging-export-active-btn"
-                      disabled={disabled}
-                      onClick={() => void handleExportStagingJson('active')}
-                    >
-                      {tr ? 'Bu Koleksiyonu Aktar' : 'Export Active'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-danger"
-                      data-testid="staging-delete-collection-btn"
-                      disabled={disabled}
-                      onClick={() => void handleDeleteActiveCollection()}
-                    >
-                      {tr ? 'Koleksiyonu Sil' : 'Delete Collection'}
-                    </button>
-                  </>
+                  </div>
                 )}
+              </FormField>
+            ) : (
+              <div className="field">
+                <span className="field-label">
+                  {tr ? 'Koleksiyon İşlemleri' : 'Collection Actions'}
+                </span>
+                <div className="row-inline" style={{ flexWrap: 'wrap', gap: '0.4rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="staging-rename-collection-btn"
+                    disabled={disabled}
+                    onClick={() => {
+                      setRenameDraft(activeCollection.name);
+                      setIsRenaming(true);
+                    }}
+                  >
+                    {tr ? 'Yeniden Adlandır' : 'Rename'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="staging-export-active-btn"
+                    disabled={disabled}
+                    onClick={() => void handleExportStagingJson('active')}
+                  >
+                    {tr ? 'Bu Koleksiyonu Aktar' : 'Export Active'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-danger"
+                    data-testid="staging-delete-collection-btn"
+                    disabled={disabled}
+                    onClick={() => void handleDeleteActiveCollection()}
+                  >
+                    {tr ? 'Koleksiyonu Sil' : 'Delete Collection'}
+                  </button>
+                </div>
               </div>
-            </div>
+            )
           )}
         </div>
       </div>
@@ -2983,6 +2989,11 @@ export function StagingCollectionsWorkspace({
                                             type="text"
                                             className="input"
                                             data-testid={`staging-ai-field-edit-input-${fp.fieldKind}`}
+                                            aria-label={
+                                              tr
+                                                ? `${getReviewFieldLabel(fp.fieldKind, locale)} değerini düzenle`
+                                                : `Edit ${getReviewFieldLabel(fp.fieldKind, locale)} value`
+                                            }
                                             value={editingAiDraftValue}
                                             onChange={(e) =>
                                               setEditingAiDraftValue(e.target.value)

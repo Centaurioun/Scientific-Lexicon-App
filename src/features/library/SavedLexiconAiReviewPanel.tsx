@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormField } from '@/components/FormField';
 import {
   computeAiReviewConsentKey,
   extractOrderedTargetIdsFromPlan,
@@ -1527,29 +1528,49 @@ export function SavedLexiconAiReviewPanel({
                     {(inspectedPacketItem.byteLength / 1024).toFixed(1)} KiB
                   </span>
                   {activePlan.packets.length > 1 && (
-                    <select
-                      className="select"
-                      data-testid="saved-review-packet-inspector-select"
-                      value={safeInspectedPacketIdx}
-                      onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
+                    <FormField
+                      label={locale === 'tr' ? 'İncelenecek Paket' : 'Packet to inspect'}
+                      hideLabel
                     >
-                      {activePlan.packets.map((pkt, idx) => (
-                        <option key={pkt.packet.packetDigest} value={idx}>
-                          {locale === 'tr'
-                            ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} kavram)`
-                            : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} concepts)`}
-                        </option>
-                      ))}
-                    </select>
+                      {(controlProps) => (
+                        <select
+                          {...controlProps}
+                          className="select"
+                          data-testid="saved-review-packet-inspector-select"
+                          value={safeInspectedPacketIdx}
+                          onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
+                        >
+                          {activePlan.packets.map((pkt, idx) => (
+                            <option key={pkt.packet.packetDigest} value={idx}>
+                              {locale === 'tr'
+                                ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} kavram)`
+                                : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} concepts)`}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </FormField>
                   )}
                 </div>
-                <textarea
-                  readOnly
-                  className="textarea mono"
-                  data-testid="saved-review-packet-inspector-json"
-                  rows={6}
-                  value={JSON.stringify(inspectedPacketItem.packet, null, 2)}
-                />
+                <FormField
+                  label={
+                    locale === 'tr'
+                      ? 'Gönderilecek Tam Seri Hale Getirilmiş Paket JSON'
+                      : 'Exact Serialized Outbound Packet JSON'
+                  }
+                  hideLabel
+                >
+                  {(controlProps) => (
+                    <textarea
+                      {...controlProps}
+                      readOnly
+                      className="textarea mono"
+                      data-testid="saved-review-packet-inspector-json"
+                      rows={6}
+                      value={JSON.stringify(inspectedPacketItem.packet, null, 2)}
+                    />
+                  )}
+                </FormField>
               </div>
             )}
           </div>
@@ -1586,14 +1607,25 @@ export function SavedLexiconAiReviewPanel({
                 </span>
               )}
             </div>
-            <textarea
-              className="textarea mono"
-              rows={4}
-              data-testid="saved-review-manual-response-input"
-              value={manualResponseText}
-              onChange={(e) => setManualResponseText(e.target.value)}
-              placeholder='Paste structured DiscoverAiReviewResponseV1 JSON matching packetDigest...'
-            />
+            <FormField
+              label={
+                locale === 'tr'
+                  ? 'Yapılandırılmış Yanıt JSON (DiscoverAiReviewResponseV1)'
+                  : 'Structured Response JSON (DiscoverAiReviewResponseV1)'
+              }
+            >
+              {(controlProps) => (
+                <textarea
+                  {...controlProps}
+                  className="textarea mono"
+                  rows={4}
+                  data-testid="saved-review-manual-response-input"
+                  value={manualResponseText}
+                  onChange={(e) => setManualResponseText(e.target.value)}
+                  placeholder='Paste structured DiscoverAiReviewResponseV1 JSON matching packetDigest...'
+                />
+              )}
+            </FormField>
             <div>
               <button
                 type="button"
@@ -1888,6 +1920,11 @@ export function SavedLexiconAiReviewPanel({
                                           type="text"
                                           className="input"
                                           data-testid={`field-edit-input-${fp.proposalId}`}
+                                          aria-label={
+                                            locale === 'tr'
+                                              ? `${FIELD_LABELS[fp.fieldKind]?.[locale] ?? fp.fieldLabel} değerini düzenle`
+                                              : `Edit ${FIELD_LABELS[fp.fieldKind]?.[locale] ?? fp.fieldLabel} value`
+                                          }
                                           value={editingDraftValue}
                                           onChange={(e) => setEditingDraftValue(e.target.value)}
                                         />

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormField } from '@/components/FormField';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   computeAiReviewConsentKey,
@@ -1818,29 +1819,49 @@ export function StagingPromotionAndAiPanel({
                     · {(inspectedPacketItem.byteLength / 1024).toFixed(1)} KiB
                   </span>
                   {activePlan.packets.length > 1 && (
-                    <select
-                      className="select"
-                      style={{ width: 'auto' }}
-                      value={safeInspectedPacketIdx}
-                      onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
+                    <FormField
+                      label={tr ? 'İncelenecek Paket' : 'Packet to inspect'}
+                      hideLabel
                     >
-                      {activePlan.packets.map((pkt, idx) => (
-                        <option key={pkt.packet.packetDigest} value={idx}>
-                          {tr
-                            ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} satır)`
-                            : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} rows)`}
-                        </option>
-                      ))}
-                    </select>
+                      {(controlProps) => (
+                        <select
+                          {...controlProps}
+                          className="select"
+                          style={{ width: 'auto' }}
+                          value={safeInspectedPacketIdx}
+                          onChange={(e) => setInspectedPacketIdx(Number(e.target.value))}
+                        >
+                          {activePlan.packets.map((pkt, idx) => (
+                            <option key={pkt.packet.packetDigest} value={idx}>
+                              {tr
+                                ? `Paket ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} satır)`
+                                : `Packet ${pkt.packetIndex}/${activePlan.packets.length} (${pkt.groupCount} rows)`}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </FormField>
                   )}
                 </div>
-                <textarea
-                  readOnly
-                  className="textarea mono"
-                  data-testid="staging-ai-packet-json-preview"
-                  rows={6}
-                  value={JSON.stringify(inspectedPacketItem.packet, null, 2)}
-                />
+                <FormField
+                  label={
+                    tr
+                      ? 'Tam Seri Hale Getirilmiş Paket JSON'
+                      : 'Exact Serialized Outbound Packet JSON'
+                  }
+                  hideLabel
+                >
+                  {(controlProps) => (
+                    <textarea
+                      {...controlProps}
+                      readOnly
+                      className="textarea mono"
+                      data-testid="staging-ai-packet-json-preview"
+                      rows={6}
+                      value={JSON.stringify(inspectedPacketItem.packet, null, 2)}
+                    />
+                  )}
+                </FormField>
               </div>
             )}
           </div>
