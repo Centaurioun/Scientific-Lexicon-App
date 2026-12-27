@@ -831,10 +831,16 @@ export function ExtractionWorkspace() {
     new Set(shortlist[bucket].map(group => group.key)), [bucket, shortlist]);
 
   const visibleReviewGroups = useMemo(() => {
-    const query = termSearch.trim().normalize('NFC').toLocaleLowerCase(locale);
+    // Search is a display filter. Keep original labels, identities and offsets intact.
+    const languages = sourceLanguage === 'mixed' ? ['en', 'tr'] : [sourceLanguage];
+    const query = termSearch.trim().normalize('NFC');
+    const needles = languages.map(lang => ({ lang, text: query.toLocaleLowerCase(lang) }));
     const filtered = rawVisibleReviewGroups.filter(g => {
       if (bucketKeys && !bucketKeys.has(g.key)) return false;
-      if (query && !g.variants.some(v => v.surface.normalize('NFC').toLocaleLowerCase(locale).includes(query))) return false;
+      if (query && !g.variants.some(v => {
+        const surface = v.surface.normalize('NFC');
+        return needles.some(({lang, text}) => surface.toLocaleLowerCase(lang).includes(text));
+      })) return false;
       const assessment = qualityByGroupKey.get(g.key);
       return qualityFilter === 'all' || !!assessment && matchesScientificQualityFilter(assessment, qualityFilter);
     });
@@ -859,7 +865,7 @@ export function ExtractionWorkspace() {
     prioritizeScientificQuality,
     qualityByGroupKey,
     qualityFilter,
-    rawVisibleReviewGroups, bucketKeys, termSearch, locale,
+    rawVisibleReviewGroups, bucketKeys, termSearch, sourceLanguage,
     revealedHiddenGroupKey,
   ]);
 

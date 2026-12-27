@@ -162,3 +162,15 @@ test('external review has one consent path, clears it on close and sends nothing
   await expect(consent).not.toBeChecked();
   expect(outbound).toEqual([]);
 });
+
+test('shortlist search follows document language when the interface changes', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('IL6+. CD4+.');
+  await page.getByRole('button', {name: 'Analyze locally'}).click();
+  await page.getByRole('searchbox', {name: 'Search this list'}).fill('il6');
+  const titles = page.locator('.review-group-title');
+  await expect(titles).toHaveText(['IL6+']);
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(page.getByRole('searchbox', {name: 'Listede ara'})).toHaveValue('il6');
+  await expect(titles).toHaveText(['IL6+']);
+});

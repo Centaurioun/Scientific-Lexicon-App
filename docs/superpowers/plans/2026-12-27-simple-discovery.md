@@ -25,3 +25,19 @@ Synthetic data only. No change to real-data gates, remote consent, dependency lo
 | Medium, usability | Replace narrow results column with collapsible context, search and explicit buckets. Localize status and counts. | At 1440 CSS pixels list width grew from 454 to 1140. Local production browser passed five focused tests. Timed user study and assistive technology review remain open. |
 
 Check [PR 80](https://github.com/Centaurioun/Scientific-Lexicon-App/pull/80) for exact commit qualification. Next verify connected provider and save behavior with isolated fixtures. Real intake, PDF/DOCX, broader navigation and device qualification remain separate. No remote model or owner data used in this slice.
+
+## Incremental PR 80 handoff
+
+All checkpoints below are on ux/termforge-simple-discovery. The PR links the latest native run. Earlier pushes may have superseded workflow runs.
+
+| Checkpoint | Reproduction and change | Local production evidence |
+|---|---|---|
+| 4191804 | Empty staging and retention forms competed with results. Show active batches and disclose optional storage. | Three synthetic terms approved once, reload, three known and zero new. |
+| 4729b2f | High data loss risk. An invalid replacement erased the draft before validation. Commit replacement only after a current read succeeds. | Empty and malformed UTF-8 preserved text and selection. Valid Markdown replaced both. |
+| 045272c | Make discovery primary on Home and expose dictionary coverage plus the gated import route before drafting. | Chromium navigation to Import with zero active forms. |
+| 634823b | Turkish analysis could start before the initial database read and be invalidated. | Held IndexedDB success events reproduced premature enablement. Analysis now waits. |
+| 975aca8 | Rejected items counted as selectable. Hidden selections could be included unintentionally. | Select-all count excludes rejected terms and removing filtered-out selections narrows preview. |
+| 258648f, c4aa2d8 | Surface local rules first. Use one external consent path and clear consent on close. | 17 focused browser tests including isolated provider simulations. No live requests in the consent test. |
+| Language filter | Changing UI language hid IL6+ for the English query il6. Match by document language, using both case mappings for mixed text. | Browser regression in simple-discovery.spec.ts. |
+
+Resume from the PR head. Do not reuse synthetic fixtures as scientific evidence. Real data intake needs G4 qualification and PDF/DOCX need bounded parser admission. Verify local model assets and supported device runtimes, external provider behavior with an authorized account, and real bilingual retrieval quality separately. Repeat timed first-use and assistive technology checks before a usability or release claim. No schema, lockfile, deployment or real-data admission change.
