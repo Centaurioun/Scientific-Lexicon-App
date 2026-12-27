@@ -13,7 +13,7 @@ Synthetic data only. No change to real-data gates, remote consent, dependency lo
 - [x] Scope. Reproduce empty sets in tf-ai-01-g01 unit tests. In discover-ai-review/scope.ts remove widening fallbacks. Use rendered page keys in AiReviewPanel. Verify empty sets, page 2, rejected members and explicit all.
 - [x] Eligibility. Test a projection over ReviewGroup and scientific quality in isolation. Partition by known, uncertain, excluded and new. Reuse bulk collision checks. Ensure recommendations use actionable IDs before limiting.
 - [x] Interface. Exercise the audit text before/after in Chromium. In ExtractionWorkspace and styles prioritize the result list, collapse setup and expose evidence on demand. Keep advanced controls and existing review accessible.
-- [ ] Integration. Verify local review IDs, empty-filter retry, explicit all, manual approval and prior journeys. Run npm run typecheck, npm test, npm run build and native browser suite. Document any blocked checks and commit verified checkpoints.
+- [x] Integration. Verify local review IDs, empty-filter retry, explicit all, manual approval and prior journeys. Run npm run typecheck, npm test, npm run build and native browser suite. Document any blocked checks and commit verified checkpoints.
 - [ ] Expansion. Keep real file onboarding separate until G4 and parser admission. Preserve truthful messaging and existing import and recovery routes.
 
 ## Progress ledger, 2026-12-27
@@ -76,3 +76,9 @@ Block lookup while approval or apply is pending, continuing through snapshot loa
 Use the PR head and its linked native workflow as the integration record. Keep G1 parsing, G4 personal data, G5 scientific evaluation and G6 release approval separate. Next run a timed first-use task and keyboard and screen-reader checks on physical devices, verify model assets and offline inference, and use authorized provider fixtures only with explicit consent. No new package, model fallback, canonical schema change, deployment or merge.
 
 Native run [52083699205](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/52083699205) on 056af01 passed 767 unit tests, both production probes and 159 of 160 Chromium tests. B07 expected a new card after saving all four scientific terms. Local reproduction showed zero new, four saved, three uncertain and five excluded. The revised test asserts zero new cards on that original fixture, then adds SYM7+ and requires that sole new row alongside four saved groups before the existing bilingual visual checks. Focused production Chromium passed. Final run and disposition are recorded on PR 80.
+
+#### Integrated baseline and keyboard follow-up
+
+[Native run 52085473066](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/52085473066) succeeded on b4ecfa4. This closes the integration checkbox for that baseline. File expansion remains gated.
+
+Explicit page changes in both list modes now focus the top range. Tab continues to the first available navigation control. Filter and selection updates do not request focus. The bilingual 53-term regression covers bottom navigation and the last page. The 5,000-occurrence check covers raw view. Local Chromium was unavailable in this workspace. Use the new commit's push run for browser results. Physical screen reader and timed user evaluation remain open.

@@ -48,6 +48,7 @@ test('the default 5,000 occurrence ceiling renders a complete bounded synthetic 
   await expect(page.getByTestId('candidate-pagination')).toContainText('Showing 1–100 of 5,000 (Page 1 of 50)');
   await page.getByTestId('candidate-pagination').getByRole('button', { name: 'Last' }).click();
   await expect(page.getByTestId('candidate-pagination')).toContainText('Showing 4,901–5,000 of 5,000 (Page 50 of 50)');
+  await expect(page.getByTestId('candidate-pagination').getByText('Showing 4,901–5,000 of 5,000 (Page 50 of 50)')).toBeFocused();
   await expect(page.getByTestId('candidate-row').last()).toContainText('CD4+');
   console.info(`Synthetic 5,000-occurrence UI: analysis ${analysisMs} ms; first 100 paginated rows visible ${rowRenderMs} ms after count update`);
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');

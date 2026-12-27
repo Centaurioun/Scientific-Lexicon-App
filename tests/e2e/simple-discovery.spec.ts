@@ -427,3 +427,24 @@ test('large approval opens on the review title and exposes exact terms before te
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
 });
+
+test('bottom pagination returns keyboard users to the new range in both languages', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill(Array.from({length: 53}, (_, i) => `SYM${i+1}+.`).join(' '));
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  const top = page.getByTestId('group-pagination');
+  const bottom = page.getByTestId('group-pagination-bottom');
+  await bottom.getByRole('button', {name:'Next'}).press('Enter');
+  const range = top.getByText('Showing 26–50 of 53 (Page 2 of 3)');
+  await expect(range).toBeFocused();
+  await expect(range).toBeInViewport();
+  await page.keyboard.press('Tab');
+  await expect(top.getByRole('button', {name:'First'})).toBeFocused();
+  await top.getByRole('button', {name:'Next'}).press('Space');
+  await expect(top.getByText('Showing 51–53 of 53 (Page 3 of 3)')).toBeFocused();
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(top).toHaveAccessibleName('Terim sayfaları');
+  await expect(bottom).toHaveAccessibleName('Terim sayfaları (alt)');
+  await bottom.getByRole('button').first().press('Enter');
+  await expect(top.getByText('53 terimden 1–25 gösteriliyor (Sayfa 1 / 3)')).toBeFocused();
+});

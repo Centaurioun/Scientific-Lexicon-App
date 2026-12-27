@@ -115,6 +115,8 @@ export function formatBoundedVariants(
 }
 
 export function PaginationBar({
+  itemKind = 'occurrence',
+  rangeRef,
   testId,
   label,
   page,
@@ -124,6 +126,8 @@ export function PaginationBar({
   endIndex,
   onPageChange,
 }: {
+  itemKind?: 'term' | 'occurrence';
+  rangeRef?: React.Ref<HTMLSpanElement>;
   testId: string;
   label: string;
   page: number;
@@ -133,7 +137,10 @@ export function PaginationBar({
   endIndex: number;
   onPageChange: (nextPage: number) => void;
 }) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
+  const format = (n: number) => n.toLocaleString(tr ? 'tr-TR' : 'en-US');
+  const range = `${format(startIndex + 1)}–${format(endIndex)}`;
   if (totalPages <= 1) return null;
   return (
     <nav
@@ -150,10 +157,10 @@ export function PaginationBar({
         borderRadius: '0.5rem',
       }}
     >
-      <span className="small muted mono">
-        Showing {(startIndex + 1).toLocaleString('en-US')}–{endIndex.toLocaleString('en-US')} of{' '}
-        {totalItems.toLocaleString('en-US')} (Page {page.toLocaleString('en-US')} of{' '}
-        {totalPages.toLocaleString('en-US')})
+      <span className="small muted mono" ref={rangeRef} tabIndex={rangeRef ? -1 : undefined}>
+        {tr
+          ? `${format(totalItems)} ${itemKind === 'term' ? 'terimden' : 'kullanımdan'} ${range} gösteriliyor (Sayfa ${format(page)} / ${format(totalPages)})`
+          : `Showing ${range} of ${format(totalItems)} (Page ${format(page)} of ${format(totalPages)})`}
       </span>
       <div className="row-inline" style={{ gap: '0.35rem' }}>
         <button
@@ -254,7 +261,9 @@ export function ReviewSubgroupTable({
       {occSlice.totalPages > 1 && (
         <PaginationBar
           testId="group-occurrences-pagination"
-          label={`Occurrences for ${subgroup.surface} (${subgroup.state})`}
+          label={tr
+            ? `${subgroup.surface} kullanımları (${t(`occurrence.${subgroup.state}`)})`
+            : `Occurrences for ${subgroup.surface} (${subgroup.state})`}
           page={occSlice.page}
           totalPages={occSlice.totalPages}
           totalItems={occSlice.totalItems}

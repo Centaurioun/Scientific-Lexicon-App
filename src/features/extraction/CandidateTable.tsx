@@ -376,7 +376,17 @@ export function CandidateTable({
     flatPage,
   ]);
 
+  const rangeRef = useRef<HTMLSpanElement>(null);
+  const focusRange = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusRange.current) return;
+    focusRange.current = false;
+    rangeRef.current?.focus();
+    rangeRef.current?.scrollIntoView({ block: 'center' });
+  }, [groupPage, flatPage]);
+
   const handleGroupPageChange = (nextPage: number) => {
+    focusRange.current = true;
     setGroupPage(nextPage);
     prevGroupPageRef.current = nextPage;
     const firstIdx = (nextPage - 1) * DEFAULT_GROUP_PAGE_SIZE;
@@ -385,6 +395,7 @@ export function CandidateTable({
   };
 
   const handleFlatPageChange = (nextPage: number) => {
+    focusRange.current = true;
     setFlatPage(nextPage);
     prevFlatPageRef.current = nextPage;
     const firstIdx = (nextPage - 1) * DEFAULT_CANDIDATE_PAGE_SIZE;
@@ -910,7 +921,9 @@ export function CandidateTable({
 
         <PaginationBar
           testId="group-pagination"
-          label="Compact review groups pagination"
+          itemKind="term"
+          rangeRef={rangeRef}
+          label={tr ? 'Terim sayfaları' : 'Compact review groups pagination'}
           page={groupSlice.page}
           totalPages={groupSlice.totalPages}
           totalItems={groupSlice.totalItems}
@@ -953,7 +966,8 @@ export function CandidateTable({
         ))}
         <PaginationBar
           testId="group-pagination-bottom"
-          label="Compact review groups bottom pagination"
+          itemKind="term"
+          label={tr ? 'Terim sayfaları (alt)' : 'Compact review groups bottom pagination'}
           page={groupSlice.page}
           totalPages={groupSlice.totalPages}
           totalItems={groupSlice.totalItems}
@@ -973,7 +987,8 @@ export function CandidateTable({
       {sharedLinkTargetBar}
       <PaginationBar
         testId="candidate-pagination"
-        label="Candidate occurrences pagination"
+        rangeRef={rangeRef}
+        label={tr ? 'Kullanım sayfaları' : 'Candidate occurrences pagination'}
         page={flatSlice.page}
         totalPages={flatSlice.totalPages}
         totalItems={flatSlice.totalItems}
@@ -996,7 +1011,7 @@ export function CandidateTable({
       </div>
       <PaginationBar
         testId="candidate-pagination-bottom"
-        label="Candidate occurrences bottom pagination"
+        label={tr ? 'Kullanım sayfaları (alt)' : 'Candidate occurrences bottom pagination'}
         page={flatSlice.page}
         totalPages={flatSlice.totalPages}
         totalItems={flatSlice.totalItems}
