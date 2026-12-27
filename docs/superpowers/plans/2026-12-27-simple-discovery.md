@@ -74,3 +74,5 @@ Block lookup while approval or apply is pending, continuing through snapshot loa
 #### Remaining qualification
 
 Use the PR head and its linked native workflow as the integration record. Keep G1 parsing, G4 personal data, G5 scientific evaluation and G6 release approval separate. Next run a timed first-use task and keyboard and screen-reader checks on physical devices, verify model assets and offline inference, and use authorized provider fixtures only with explicit consent. No new package, model fallback, canonical schema change, deployment or merge.
+
+Native run [52083699205](https://github.com/Centaurioun/Scientific-Lexicon-App/actions/runs/52083699205) on 056af01 passed 767 unit tests, both production probes and 159 of 160 Chromium tests. B07 expected a new card after saving all four scientific terms. Local reproduction showed zero new, four saved, three uncertain and five excluded. The revised test asserts zero new cards on that original fixture, then adds SYM7+ and requires that sole new row alongside four saved groups before the existing bilingual visual checks. Focused production Chromium passed. Final run and disposition are recorded on PR 80.

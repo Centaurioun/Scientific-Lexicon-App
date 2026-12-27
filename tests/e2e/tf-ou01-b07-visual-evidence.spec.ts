@@ -159,13 +159,24 @@ test('B07 visual evidence: populated Lexicon, search, Discover, and rejected inp
     await page.getByTestId('lexicon-tab-graph').click();
     await capture({ name: 'lexicon-graph', anchor: () => page.getByTestId('lexicon-concept-graph-panel') });
     await page.goto('/extraction');
-    const source = 'Synthetic example: p53 and P53 are distinct forms. TNF-α and CD4+ appear in this test passage.';
+    const knownSource = 'Synthetic example: p53 and P53 are distinct forms. TNF-α and CD4+ appear in this test passage.';
+    await page.locator('#source-text-area').fill(knownSource);
+    await page.getByRole('button', { name: 'Analyze locally' }).click();
+    await expect(page.getByTestId('shortlist-known')).toHaveText('Already saved 4');
+    await expect(page.getByTestId('shortlist-newTerms')).toHaveText('New terms 0');
+    await expect(page.getByTestId('review-group-card')).toHaveCount(0);
+
+    // Capture a populated list with a genuinely new target alongside the four saved terms.
+    await page.reload();
+    const source = knownSource + ' SYM7+.';
     await page.locator('#source-text-area').fill(source);
     await page.getByRole('button', { name: 'Analyze locally' }).click();
     await page.getByTestId('discovery-options').locator(':scope > summary').click();
     const total = page.getByTestId('occurrence-total');
     await expect(total).toBeVisible();
     const count = await total.innerText();
+    await expect(page.getByTestId('shortlist-known')).toHaveText('Already saved 4');
+    await expect(page.locator('.review-group-title')).toHaveText(['SYM7+']);
     await capture({ name: 'discover-populated', anchor: () => page.getByTestId('review-group-card').first() });
     await expect(total).toHaveText(count);
     await expect(page.locator('#source-text-area')).toHaveValue(source);
