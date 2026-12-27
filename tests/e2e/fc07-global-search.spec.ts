@@ -119,4 +119,53 @@ test.describe('FC-B07 Global Search and Quick Navigation', () => {
     // Zero external network requests during offline Global Search workflow
     expect(externalRequests).toEqual([]);
   });
+
+  test('matches lowercase il-6, igg, and ig against bilingual mixed concepts in Global Search', async ({
+    page,
+  }) => {
+    await page.goto('/library');
+    await expect(page.getByTestId('global-search-trigger')).toBeVisible();
+
+    const mixedPairs: Array<{ en: string; tr: string; query: string }> = [
+      { en: 'IL-6', tr: 'İnterlökin-6', query: 'il-6' },
+      { en: 'IgG', tr: 'İmmünoglobulin G', query: 'igg' },
+      { en: 'Ig', tr: 'İmmünoglobulin', query: 'ig' },
+    ];
+
+    let rev = 0;
+    for (const pair of mixedPairs) {
+      await page.getByRole('button', { name: 'New concept', exact: true }).click();
+      await page.locator('#editor-text-input').fill(pair.en);
+      await page.locator('#editor-language-select').selectOption('en');
+      await page.getByRole('button', { name: 'Preview change' }).click();
+      await page.getByRole('button', { name: 'Approve and save' }).click();
+      rev += 1;
+      await expect(page.getByTestId('library-revision')).toContainText(`Rev ${rev}`);
+
+      // Select the newly created concept and add its Turkish expression so it is tagged 'mixed'
+      await page.getByTestId('lexicon-concept-row').getByRole('button', { name: pair.en, exact: true }).click();
+      const inspector = page.getByTestId('focused-concept-banner');
+      await expect(inspector.getByTestId('lexicon-inspector-title')).toHaveText(pair.en);
+      await inspector.getByRole('button', { name: '+ Add expression', exact: true }).click();
+      await page.locator('#editor-text-input').fill(pair.tr);
+      await page.locator('#editor-language-select').selectOption('tr');
+      await page.getByRole('button', { name: 'Preview change' }).click();
+      await page.getByRole('button', { name: 'Approve and save' }).click();
+      rev += 1;
+      await expect(page.getByTestId('library-revision')).toContainText(`Rev ${rev}`);
+    }
+
+    await page.getByTestId('global-search-trigger').click();
+    const dialog = page.getByTestId('global-search-dialog');
+    await expect(dialog).toBeVisible();
+    const input = page.getByTestId('global-search-input');
+
+    for (const pair of mixedPairs) {
+      await input.fill(pair.query);
+      await expect(page.getByTestId('global-search-option').first()).toContainText(pair.en);
+    }
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  });
 });
