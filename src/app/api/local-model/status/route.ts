@@ -48,11 +48,12 @@ export async function GET(req: NextRequest) {
 
   const report = await inspectAllLocalModelSources({ forceRehash });
   const installer = getSharedManagedLocalInstaller();
+  const currentManagedState = installer.getState();
   const managedInstall =
-    installer.getState().status === 'downloading' ||
-    installer.getState().status === 'validating'
-      ? installer.getState()
-      : await installer.refreshStateFromDisk();
+    currentManagedState.status === 'downloading' ||
+    currentManagedState.status === 'validating'
+      ? currentManagedState
+      : installer.syncStateFromSummary(report.managedSource);
 
   return NextResponse.json(
     {

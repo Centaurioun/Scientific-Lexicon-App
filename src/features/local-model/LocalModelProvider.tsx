@@ -236,6 +236,9 @@ export function LocalModelProvider({
     return () => {
       unsubscribeInstall();
       unsubscribeRuntime();
+      if (!controllerOverride && controllerRef.current === ctrl) {
+        ctrl.dispose();
+      }
       if (!inferenceOverride && inferenceRef.current === infCtrl) {
         void infCtrl.dispose();
         inferenceRef.current = null;

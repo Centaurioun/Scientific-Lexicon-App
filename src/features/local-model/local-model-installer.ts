@@ -39,6 +39,8 @@ import {
 } from './local-model-types';
 
 export const DEFAULT_ASSET_FETCH_TIMEOUT_MS = 120_000 as const;
+export const MANAGED_INSTALL_POLL_BASE_MS = 350 as const;
+export const MANAGED_INSTALL_POLL_MAX_MS = 2_000 as const;
 
 export type LocalModelFetchFn = (
   input: string,
@@ -221,6 +223,9 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
   private activeOperation: Promise<LocalModelInstallState> | null = null;
   private lastHostStatus: LocalHostBridgeStatus | null = null;
   private managedPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private managedPollInFlight: Promise<LocalModelInstallState> | null = null;
+  private managedPollUnchangedCount = 0;
+  private visibilityChangeHandler: (() => void) | null = null;
 
   constructor(options?: LocalModelInstallerOptions) {
     this.manifest = options?.manifest ?? PINNED_EMBEDDING_GEMMA2_MANIFEST;
@@ -264,11 +269,68 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
     }
   }
 
+  private isDocumentHidden(): boolean {
+    return (
+      typeof document !== 'undefined' && document.visibilityState === 'hidden'
+    );
+  }
+
+  private ensureVisibilityListener(): void {
+    if (
+      this.visibilityChangeHandler !== null ||
+      typeof document === 'undefined' ||
+      typeof document.addEventListener !== 'function'
+    ) {
+      return;
+    }
+    const handler = () => {
+      if (this.state.activeDownloadTarget !== 'managed-local-dir') {
+        this.clearManagedPollTimer();
+        return;
+      }
+      if (this.isDocumentHidden()) {
+        if (this.managedPollTimer !== null) {
+          clearTimeout(this.managedPollTimer);
+          this.managedPollTimer = null;
+        }
+        return;
+      }
+      this.managedPollUnchangedCount = 0;
+      if (this.managedPollTimer !== null) {
+        clearTimeout(this.managedPollTimer);
+        this.managedPollTimer = null;
+      }
+      void this.pollManagedDiskProgress();
+    };
+    this.visibilityChangeHandler = handler;
+    document.addEventListener('visibilitychange', handler);
+  }
+
+  private removeVisibilityListener(): void {
+    if (
+      this.visibilityChangeHandler !== null &&
+      typeof document !== 'undefined' &&
+      typeof document.removeEventListener === 'function'
+    ) {
+      document.removeEventListener(
+        'visibilitychange',
+        this.visibilityChangeHandler,
+      );
+    }
+    this.visibilityChangeHandler = null;
+  }
+
   private clearManagedPollTimer(): void {
     if (this.managedPollTimer !== null) {
       clearTimeout(this.managedPollTimer);
       this.managedPollTimer = null;
     }
+    this.managedPollUnchangedCount = 0;
+    this.removeVisibilityListener();
+  }
+
+  dispose(): void {
+    this.clearManagedPollTimer();
   }
 
   subscribe(listener: (state: LocalModelInstallState) => void): () => void {
@@ -658,6 +720,10 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
       return blocked;
     }
 
+    if (this.managedPollTimer !== null) {
+      clearTimeout(this.managedPollTimer);
+      this.managedPollTimer = null;
+    }
     const tokenAtStart = this.operationToken;
     const genAtStart = ++this.sourceGeneration;
     this.setState({
@@ -715,6 +781,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
     this.setState(next);
 
     if (next.activeDownloadTarget === 'managed-local-dir') {
+      this.managedPollUnchangedCount = 0;
       this.scheduleManagedInstallPoll();
     } else {
       this.clearManagedPollTimer();
@@ -723,11 +790,138 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
     return next;
   }
 
+  async pollManagedDiskProgress(): Promise<LocalModelInstallState> {
+    if (this.activeOperation) {
+      return this.state;
+    }
+    if (this.state.activeDownloadTarget !== 'managed-local-dir') {
+      this.clearManagedPollTimer();
+      return this.state;
+    }
+    if (!this.localHostBridge?.isLoopbackContextSupported()) {
+      this.clearManagedPollTimer();
+      return this.state;
+    }
+    if (this.isDocumentHidden()) {
+      this.ensureVisibilityListener();
+      if (this.managedPollTimer !== null) {
+        clearTimeout(this.managedPollTimer);
+        this.managedPollTimer = null;
+      }
+      return this.state;
+    }
+    if (this.managedPollInFlight) {
+      return this.managedPollInFlight;
+    }
+
+    const tokenAtStart = this.operationToken;
+    const genAtStart = this.sourceGeneration;
+
+    const runPoll = (async (): Promise<LocalModelInstallState> => {
+      const hostStatus = await this.localHostBridge!.fetchStatus();
+      if (
+        tokenAtStart !== this.operationToken ||
+        genAtStart !== this.sourceGeneration ||
+        this.activeOperation ||
+        this.state.activeDownloadTarget !== 'managed-local-dir'
+      ) {
+        return this.state;
+      }
+
+      if (!hostStatus) {
+        this.managedPollUnchangedCount += 1;
+        this.scheduleManagedInstallPoll();
+        return this.state;
+      }
+
+      this.lastHostStatus = hostStatus;
+      const mi = hostStatus.managedInstall;
+      const stillActiveManagedInstall =
+        hostStatus.loopbackHostEnabled &&
+        !hostStatus.activeSource &&
+        mi !== null &&
+        (mi.status === 'downloading' || mi.status === 'validating');
+
+      if (!stillActiveManagedInstall) {
+        this.clearManagedPollTimer();
+        return this.initializeCheck();
+      }
+
+      const nextStatus: LocalModelInstallStatus =
+        mi.status === 'validating' ? 'validating' : 'downloading';
+      const progressChanged =
+        mi.downloadedBytes !== this.state.downloadedBytes ||
+        mi.verifiedBytes !== this.state.verifiedBytes ||
+        mi.currentFilePath !== this.state.currentFilePath ||
+        nextStatus !== this.state.status ||
+        mi.verifiedFiles.length !== this.state.verifiedFiles.length;
+
+      if (progressChanged) {
+        this.managedPollUnchangedCount = 0;
+      } else {
+        this.managedPollUnchangedCount += 1;
+      }
+
+      const next: LocalModelInstallState = {
+        ...this.state,
+        status: nextStatus,
+        statusLabel: describeInstallStatusLabel(nextStatus),
+        storageSupported: true,
+        storageScopeNote: DEFAULT_LOCAL_MODEL_DISK_SCOPE_NOTE,
+        verifiedBytes: mi.verifiedBytes,
+        downloadedBytes: mi.downloadedBytes,
+        verifiedFiles: mi.verifiedFiles,
+        missingOrInvalidFiles: mi.missingOrInvalidFiles,
+        currentFilePath: mi.currentFilePath,
+        lastVerifiedIso: null,
+        errorCode: null,
+        errorMessage: null,
+        installSourceKind: 'none',
+        sourceLabel: 'Managed local installation (TermForge app cache)',
+        sourceReadOnly: false,
+        loopbackHostEnabled: true,
+        activeDownloadTarget: 'managed-local-dir',
+        managedDiskHasPartialOrInstalled: true,
+        inferenceImplemented: true,
+      };
+      this.setState(next);
+      this.scheduleManagedInstallPoll();
+      return next;
+    })();
+
+    this.managedPollInFlight = runPoll;
+    try {
+      return await runPoll;
+    } finally {
+      if (this.managedPollInFlight === runPoll) {
+        this.managedPollInFlight = null;
+      }
+    }
+  }
+
   private scheduleManagedInstallPoll(): void {
-    this.clearManagedPollTimer();
+    if (this.managedPollTimer !== null) {
+      clearTimeout(this.managedPollTimer);
+      this.managedPollTimer = null;
+    }
+    if (this.state.activeDownloadTarget !== 'managed-local-dir') {
+      this.clearManagedPollTimer();
+      return;
+    }
+
+    this.ensureVisibilityListener();
+    if (this.isDocumentHidden()) {
+      return;
+    }
+
+    const delayMs = Math.min(
+      MANAGED_INSTALL_POLL_MAX_MS,
+      MANAGED_INSTALL_POLL_BASE_MS * 2 ** this.managedPollUnchangedCount,
+    );
     this.managedPollTimer = setTimeout(() => {
-      void this.initializeCheck();
-    }, 350);
+      this.managedPollTimer = null;
+      void this.pollManagedDiskProgress();
+    }, delayMs);
   }
 
   /**
@@ -1147,6 +1341,7 @@ export class LocalModelInstallationController implements LocalModelAssetResolver
     });
     this.setState(next);
     if (next.activeDownloadTarget === 'managed-local-dir') {
+      this.managedPollUnchangedCount = 0;
       this.scheduleManagedInstallPoll();
     } else {
       this.clearManagedPollTimer();
