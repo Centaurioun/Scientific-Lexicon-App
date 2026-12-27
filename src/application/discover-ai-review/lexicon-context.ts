@@ -16,6 +16,7 @@ import {
   buildRetrievalCandidatesFromLibrarySnapshot,
   computeDeterministicLexicalSimilarity,
   evaluateExactMatchTier,
+  resolveCandidateSurfaceLanguageSpecs,
   retrieveHybridMatches,
   type ExactMatchTier,
   type HybridRetrievalCandidate,
@@ -319,6 +320,7 @@ function scorePreparedLexiconEntry(params: {
 
   const cand = entry.retrievalCandidate;
   const candSurfaces = [cand.primarySurface, ...cand.aliases];
+  const candSurfaceLanguages = resolveCandidateSurfaceLanguageSpecs(cand);
   const isCaseSensitiveScientificOrProtected =
     cand.protectedForm ||
     (/^[A-Za-z0-9α-ωΑ-Ω+-]{1,6}$/.test(cand.primarySurface) &&
@@ -327,7 +329,12 @@ function scorePreparedLexiconEntry(params: {
   let bestExactRank = 0;
 
   for (const surface of params.uniqueSurfaces) {
-    const evalRes = evaluateExactMatchTier(surface, candSurfaces, cand.language);
+    const evalRes = evaluateExactMatchTier(
+      surface,
+      candSurfaces,
+      cand.language,
+      candSurfaceLanguages,
+    );
     // Do not promote case-folded short/protected scientific tokens (e.g. P53 vs p53, CO vs Co) to exact surface tier
     const effectivePriority =
       isCaseSensitiveScientificOrProtected &&
@@ -355,14 +362,15 @@ function scorePreparedLexiconEntry(params: {
       const primarySim = computeDeterministicLexicalSimilarity(
         surface,
         cand.primarySurface,
-        cand.language,
+        candSurfaceLanguages[0] ?? cand.language,
       );
       if (primarySim > bestLexicalSim) bestLexicalSim = primarySim;
-      for (const alias of cand.aliases) {
+      for (let aliasIdx = 0; aliasIdx < cand.aliases.length; aliasIdx++) {
+        const alias = cand.aliases[aliasIdx]!;
         const aliasSim = computeDeterministicLexicalSimilarity(
           surface,
           alias,
-          cand.language,
+          candSurfaceLanguages[aliasIdx + 1] ?? cand.language,
         );
         if (aliasSim > bestLexicalSim) bestLexicalSim = aliasSim;
       }

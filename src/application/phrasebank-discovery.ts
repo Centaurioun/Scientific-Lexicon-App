@@ -11,7 +11,7 @@ import type {
   VariantRole,
 } from '@/domain/phrasebank';
 import type { PhrasebankWorkspaceIdentity } from '@/domain/phrasebank-persistence';
-import { compareCodeUnits, languageMatchesFilter } from '@/domain/schema';
+import { compareCodeUnits, languageMatchesFilter, type LanguageUse } from '@/domain/schema';
 import {
   areEmbeddingSpacesCompatible,
   assertValidEmbeddingScope,
@@ -24,6 +24,7 @@ import {
 import {
   resolveCollectionLanguage,
   resolveLanguageUseLabel,
+  resolveSurfaceLanguageSet,
   retrieveHybridMatches,
   ScopedSemanticEmbeddingIndex,
   type HybridRetrievalCandidate,
@@ -386,12 +387,32 @@ export function buildFilteredPhrasebankCandidates(
     const primarySurface = preferredEligible
       ? preferredEligible.text
       : eligibleVariants[0]!.text;
+    const surfaceLangSources = new Map<string, LanguageUse[]>();
     const aliasSet = new Set<string>();
     for (const v of eligibleVariants) {
+      const list = surfaceLangSources.get(v.text) ?? [];
+      list.push(v.language);
+      surfaceLangSources.set(v.text, list);
       if (v.text !== primarySurface) {
         aliasSet.add(v.text);
       }
     }
+    const aliases = Array.from(aliasSet);
+    const primaryLangSources = surfaceLangSources.get(primarySurface);
+    const primarySurfaceLanguage = primaryLangSources
+      ? resolveCollectionLanguage(primaryLangSources)
+      : 'undetermined';
+    const primarySurfaceLanguages = primaryLangSources
+      ? resolveSurfaceLanguageSet(primaryLangSources)
+      : ['undetermined'];
+    const aliasLanguages = aliases.map((alias) => {
+      const langs = surfaceLangSources.get(alias);
+      return langs ? resolveCollectionLanguage(langs) : 'undetermined';
+    });
+    const aliasLanguageSets = aliases.map((alias) => {
+      const langs = surfaceLangSources.get(alias);
+      return langs ? resolveSurfaceLanguageSet(langs) : ['undetermined'];
+    });
 
     const recordKey = formatEmbeddingRecordKey('phrasebank-entry', phrase.id);
     if (eligibleVariants.length !== allVariants.length) {
@@ -416,8 +437,12 @@ export function buildFilteredPhrasebankCandidates(
       kind: 'phrasebank-entry',
       itemType: 'phrasebank-entry',
       primarySurface,
-      aliases: Array.from(aliasSet),
+      aliases,
       language,
+      primarySurfaceLanguage,
+      aliasLanguages,
+      primarySurfaceLanguages,
+      aliasLanguageSets,
       domainContext,
       definitionText,
       lifecycleStatus: phrase.archived ? 'archived' : 'active',
@@ -464,6 +489,7 @@ export function buildFilteredPhrasebankCandidates(
         : [];
     const recordKey = formatEmbeddingRecordKey('phrasebank-rule', rule.id);
     const inActiveProfile = profileRuleIds ? profileRuleIds.has(rule.id) : false;
+    const ruleLanguage = resolveLanguageUseLabel(rule.language);
 
     ruleCandidates.push({
       recordKey,
@@ -473,7 +499,11 @@ export function buildFilteredPhrasebankCandidates(
       itemType: 'phrasebank-rule',
       primarySurface: rule.literalTarget,
       aliases,
-      language: resolveLanguageUseLabel(rule.language),
+      language: ruleLanguage,
+      primarySurfaceLanguage: ruleLanguage,
+      aliasLanguages: aliases.map(() => ruleLanguage),
+      primarySurfaceLanguages: [ruleLanguage],
+      aliasLanguageSets: aliases.map(() => [ruleLanguage]),
       domainContext: `${rule.scopeSection} · ${rule.kind}${
         activeProfile
           ? inActiveProfile

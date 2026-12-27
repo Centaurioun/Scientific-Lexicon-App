@@ -5,6 +5,7 @@ import {
   type Expression,
   type ExpressionRole,
   type LanguageTag,
+  type LanguageUse,
   type LibrarySnapshot,
 } from '../domain/schema';
 import {
@@ -21,7 +22,9 @@ import {
 import {
   buildRetrievalCandidatesFromLibrarySnapshot,
   computeDeterministicLexicalSimilarity,
+  resolveCollectionLanguage,
   resolvePreferredConceptLabel,
+  resolveSurfaceLanguageSet,
   retrieveHybridMatches,
   ScopedSemanticEmbeddingIndex,
   type ExactMatchTier,
@@ -256,9 +259,32 @@ export function buildFilteredTerminologyCandidates(params: {
     if (matchingExprs.length === 0) continue;
 
     const primarySurface = resolvePreferredConceptLabel(concept, matchingExprs);
-    const aliases = matchingExprs
-      .map((e) => e.text)
-      .filter((t) => t !== primarySurface);
+    const surfaceLangSources = new Map<string, LanguageUse[]>();
+    const aliasSet = new Set<string>();
+    for (const expr of matchingExprs) {
+      const list = surfaceLangSources.get(expr.text) ?? [];
+      list.push(expr.language);
+      surfaceLangSources.set(expr.text, list);
+      if (expr.text !== primarySurface) {
+        aliasSet.add(expr.text);
+      }
+    }
+    const aliases = Array.from(aliasSet);
+    const primaryLangSources = surfaceLangSources.get(primarySurface);
+    const primarySurfaceLanguage = primaryLangSources
+      ? resolveCollectionLanguage(primaryLangSources)
+      : 'undetermined';
+    const primarySurfaceLanguages = primaryLangSources
+      ? resolveSurfaceLanguageSet(primaryLangSources)
+      : ['undetermined'];
+    const aliasLanguages = aliases.map((alias) => {
+      const langs = surfaceLangSources.get(alias);
+      return langs ? resolveCollectionLanguage(langs) : 'undetermined';
+    });
+    const aliasLanguageSets = aliases.map((alias) => {
+      const langs = surfaceLangSources.get(alias);
+      return langs ? resolveSurfaceLanguageSet(langs) : ['undetermined'];
+    });
     const firstValidExpr = [...matchingExprs].sort((a, b) =>
       compareCodeUnits(a.id, b.id),
     )[0];
@@ -294,6 +320,10 @@ export function buildFilteredTerminologyCandidates(params: {
       domainContext: concept.subjectFields.join(', ') || 'General',
       definitionText,
       language,
+      primarySurfaceLanguage,
+      aliasLanguages,
+      primarySurfaceLanguages,
+      aliasLanguageSets,
       lifecycleStatus: isArchived ? 'archived' : 'active',
       archived: isArchived,
       protectedForm,
