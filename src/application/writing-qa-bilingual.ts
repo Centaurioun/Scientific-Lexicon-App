@@ -2,12 +2,18 @@ import {
   AHOCORASICK_TABLE_ADAPTER_VERSION,
 } from '@/adapters/matching/registered-matcher';
 import {
+  prepareTurkishMorphologyContext,
+  type TurkishMorphologyContext,
+} from '@/application/turkish-morphology';
+import {
   parseQaDocument,
+  prepareTerminologyQaContext,
   selectBoundedCanonicalExpressions,
+  type TerminologyQaContext,
 } from '@/application/writing-qa-terminology';
 import {
   activeCanonicalExpressions,
-  isExpressionProtected,
+  buildProtectedExpressionIdSet,
   type Expression,
 } from '@/domain/schema';
 import {
@@ -44,20 +50,68 @@ export async function runBilingualConsistencyQaCheck(
     );
   }
 
-  const { selected, excludedExpressionCount } = selectBoundedCanonicalExpressions(
-    input.snapshot,
-    input.selectedExpressionIds,
-  );
+  const shouldPrepareTerminologyContext =
+    input.enableBilingualTerminology &&
+    input.segments.length > 0 &&
+    input.sourceLanguage !== 'undetermined' &&
+    input.targetLanguage !== 'undetermined';
 
-  const exprsByConcept = new Map<string, Expression[]>();
-  const protectedExprIds = new Set<string>();
-  for (const expr of activeCanonicalExpressions(input.snapshot)) {
-    const list = exprsByConcept.get(expr.conceptId) ?? [];
-    list.push(expr);
-    exprsByConcept.set(expr.conceptId, list);
-    if (isExpressionProtected(expr, input.snapshot.assertions)) {
-      protectedExprIds.add(expr.id);
+  let terminologyContext: TerminologyQaContext | undefined;
+  let selected: readonly Expression[];
+  let excludedExpressionCount: number;
+  let selectedIdSet: ReadonlySet<string>;
+  let exprsByConcept: ReadonlyMap<string, readonly Expression[]>;
+  let protectedExprIds: ReadonlySet<string>;
+
+  if (shouldPrepareTerminologyContext) {
+    terminologyContext = prepareTerminologyQaContext({
+      snapshot: input.snapshot,
+      selectedExpressionIds: input.selectedExpressionIds,
+    });
+    selected = terminologyContext.selected;
+    excludedExpressionCount = terminologyContext.excludedExpressionCount;
+    selectedIdSet = terminologyContext.selectedIdSet;
+    exprsByConcept = terminologyContext.exprsByConcept;
+    protectedExprIds = terminologyContext.protectedExprIds;
+  } else {
+    const selection = selectBoundedCanonicalExpressions(
+      input.snapshot,
+      input.selectedExpressionIds,
+    );
+    selected = selection.selected;
+    excludedExpressionCount = selection.excludedExpressionCount;
+    selectedIdSet = new Set(selected.map((e) => e.id));
+
+    const activeExpressions = activeCanonicalExpressions(input.snapshot);
+    protectedExprIds = buildProtectedExpressionIdSet(
+      activeExpressions,
+      input.snapshot.assertions,
+    );
+    const byConcept = new Map<string, Expression[]>();
+    for (const expr of activeExpressions) {
+      const list = byConcept.get(expr.conceptId);
+      if (list) {
+        list.push(expr);
+      } else {
+        byConcept.set(expr.conceptId, [expr]);
+      }
     }
+    exprsByConcept = byConcept;
+  }
+
+  let turkishMorphologyContext: TurkishMorphologyContext | undefined;
+  if (
+    shouldPrepareTerminologyContext &&
+    input.enableTurkishMorphologyAdvisories === true &&
+    (input.sourceLanguage === 'tr' || input.targetLanguage === 'tr')
+  ) {
+    turkishMorphologyContext = prepareTurkishMorphologyContext({
+      snapshot: input.snapshot,
+      mode: 'tr',
+      includeMorphologyHypotheses: true,
+      includeEnglishExactInMixed: false,
+      selectedExpressionIds: input.selectedExpressionIds,
+    });
   }
 
   const findings: QaFinding[] = [];
@@ -131,7 +185,10 @@ export async function runBilingualConsistencyQaCheck(
         input,
         pair,
         selected,
+        selectedIdSet,
         exprsByConcept,
+        terminologyContext,
+        turkishMorphologyContext,
         sink,
         recordGlossary,
         crossSegmentSourceUses,

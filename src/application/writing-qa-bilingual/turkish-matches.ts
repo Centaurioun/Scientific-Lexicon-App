@@ -1,13 +1,19 @@
-import { analyzeTurkishMorphologyAndExact } from '../turkish-morphology';
+import {
+  analyzeTurkishMorphologyAndExact,
+  type TurkishMorphologyContext,
+} from '../turkish-morphology';
 import {
   tokenizeTurkishDocument,
   turkishComparisonKey,
   type TurkishToken,
 } from '../turkish-tokenizer';
-import { overlapsProtectedSpan, type ProtectedSpanRange } from '../writing-qa-terminology';
+import {
+  overlapsProtectedSpan,
+  type ProtectedSpanRange,
+} from '../writing-qa-terminology';
 import type { ParsedDocument } from '../../domain/document-input';
 import {
-  isExpressionProtected,
+  buildProtectedExpressionIdSet,
   type Expression,
   type LibrarySnapshot,
 } from '../../domain/schema';
@@ -19,6 +25,7 @@ export function findTurkishCaseInsensitiveLexicalMatches(input: {
   readonly expressions: readonly Expression[];
   readonly assertions: LibrarySnapshot['assertions'];
   readonly exactSpanKeys: ReadonlySet<string>;
+  readonly protectedExprIds?: ReadonlySet<string>;
 }): BilingualAdvisoryTargetMatch[] {
   const results: BilingualAdvisoryTargetMatch[] = [];
   const trExprs = input.expressions.filter((e) => {
@@ -33,6 +40,9 @@ export function findTurkishCaseInsensitiveLexicalMatches(input: {
 
   if (trExprs.length === 0 || input.tokens.length === 0) return results;
 
+  const protectedExprIds =
+    input.protectedExprIds ?? buildProtectedExpressionIdSet(trExprs, input.assertions);
+
   for (const expr of trExprs) {
     const partsLower = expr.text
       .trim()
@@ -40,7 +50,7 @@ export function findTurkishCaseInsensitiveLexicalMatches(input: {
       .filter(Boolean)
       .map((p) => turkishComparisonKey(p));
     const len = partsLower.length;
-    const isProtected = isExpressionProtected(expr, input.assertions);
+    const isProtected = protectedExprIds.has(expr.id);
 
     for (let i = 0; i <= input.tokens.length - len; i += 1) {
       const firstTok = input.tokens[i];
@@ -91,6 +101,8 @@ export async function analyzeTargetTurkishMorphologyAndCase(params: {
   readonly selectedExpressionIds?: readonly string[] | null;
   readonly exactTargetSpanKeys: ReadonlySet<string>;
   readonly maxFindings: number;
+  readonly precomputedTurkishContext?: TurkishMorphologyContext;
+  readonly protectedExprIds?: ReadonlySet<string>;
   readonly signal?: AbortSignal;
   readonly recordGlossary: (conceptId: string, surface: string, ambiguous: boolean) => void;
   readonly targetConceptIds: Set<string>;
@@ -106,6 +118,7 @@ export async function analyzeTargetTurkishMorphologyAndCase(params: {
     includeEnglishExactInMixed: false,
     selectedExpressionIds: params.selectedExpressionIds,
     maxOccurrences: Math.max(100, params.maxFindings),
+    precomputedContext: params.precomputedTurkishContext,
     signal: params.signal,
   });
 
@@ -140,6 +153,7 @@ export async function analyzeTargetTurkishMorphologyAndCase(params: {
     expressions: params.selectedExpressions,
     assertions: params.snapshot.assertions,
     exactSpanKeys: params.exactTargetSpanKeys,
+    protectedExprIds: params.protectedExprIds ?? params.precomputedTurkishContext?.protectedExprIds,
   });
   for (const cm of caseMatches) {
     params.recordGlossary(cm.conceptId, cm.surface, false);
@@ -155,6 +169,8 @@ export async function analyzeSourceTurkishMorphologyAndCase(params: {
   readonly selectedExpressionIds?: readonly string[] | null;
   readonly exactSourceSpanKeys: ReadonlySet<string>;
   readonly maxFindings: number;
+  readonly precomputedTurkishContext?: TurkishMorphologyContext;
+  readonly protectedExprIds?: ReadonlySet<string>;
   readonly signal?: AbortSignal;
   readonly recordGlossary: (conceptId: string, surface: string, ambiguous: boolean) => void;
   readonly sourceConceptIds: Set<string>;
@@ -169,6 +185,7 @@ export async function analyzeSourceTurkishMorphologyAndCase(params: {
     includeEnglishExactInMixed: false,
     selectedExpressionIds: params.selectedExpressionIds,
     maxOccurrences: Math.max(100, params.maxFindings),
+    precomputedContext: params.precomputedTurkishContext,
     signal: params.signal,
   });
 
@@ -189,6 +206,7 @@ export async function analyzeSourceTurkishMorphologyAndCase(params: {
     expressions: params.selectedExpressions,
     assertions: params.snapshot.assertions,
     exactSpanKeys: params.exactSourceSpanKeys,
+    protectedExprIds: params.protectedExprIds ?? params.precomputedTurkishContext?.protectedExprIds,
   });
   for (const cm of caseMatches) {
     params.recordGlossary(cm.conceptId, cm.surface, false);

@@ -173,23 +173,24 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('Registered matching was aborted.', 'AbortError');
 }
 
-interface CompiledIndex {
+export interface CompiledIndex {
   automaton: AhoCorasick;
   byPattern: Map<string, Expression[]>;
 }
 
-function compileIndex(expressions: readonly Expression[]): CompiledIndex {
+export function compileIndex(expressions: readonly Expression[]): CompiledIndex {
   const byPattern = buildPatternMap(expressions);
   const patterns = Array.from(byPattern.keys());
   const automaton = new AhoCorasick(patterns);
   return { automaton, byPattern };
 }
 
-async function executeCompiledSearch(
+export async function executeCompiledSearch(
   text: string,
   index: CompiledIndex,
   options?: MatcherOptions,
 ): Promise<Occurrence[]> {
+  throwIfAborted(options?.signal);
   if (text.length === 0 || index.byPattern.size === 0) {
     return [];
   }
