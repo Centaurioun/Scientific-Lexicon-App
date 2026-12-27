@@ -53,8 +53,11 @@ describe('discovery shortlist', () => {
     ]);
     expect(result.excluded.map(g => g.displaySurface)).toEqual(['study', 'attachment loss']);
     expect(result.newTerms.map(g => g.displaySurface)).toEqual([
-      'clinical attachment loss', 'attachment', 'gingival inflammation',
+      'clinical attachment loss', 'gingival inflammation',
     ]);
+    // Both mentions survive. Independent use alone does not establish a scientific term.
+    expect(result.needsReview.map(g => g.displaySurface)).toEqual(['attachment']);
+    expect(result.needsReview[0]?.occurrences.map(o => o.start)).toEqual([19, 90]);
     expect(result.newTerms[0]?.occurrenceCount).toBe(2);
   });
 

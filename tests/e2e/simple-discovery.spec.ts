@@ -380,3 +380,19 @@ test('multi-block analysis reports completed work and cancel never publishes a p
   await analyze.click();
   await expect(page.getByTestId('shortlist-newTerms')).toBeVisible();
 });
+
+test('uncertain sample fragments require review before any ordinary recommendation', async ({ page }) => {
+  await page.goto('/extraction');
+  await page.getByTestId('discover-example-text').click();
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  const titles = page.locator('.review-group-title');
+  await expect(page.getByTestId('shortlist-needsReview')).toHaveText('Needs review 2');
+  await expect(titles).toHaveCount(4);
+  await expect(titles.filter({hasText:/^(tooth|tissues)$/})).toHaveCount(0);
+  await page.getByTestId('bulk-select-top-n-recommended-btn').click();
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('4 selected');
+  await page.getByTestId('shortlist-needsReview').click();
+  await expect(titles).toHaveText(['tooth','tissues']);
+  await expect(page.getByTestId('bulk-select-top-n-recommended-btn')).toHaveCount(0);
+  await expect(page.getByTestId('select-review-group-tooth')).not.toBeChecked();
+});

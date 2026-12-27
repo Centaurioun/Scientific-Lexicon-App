@@ -112,6 +112,9 @@ export function projectDiscoveryShortlist(
     else if (isCohortFragment(group) ||
         (!quality.isProtectedScientificForm && (isProse(quality) || !independent.has(group.key)))) {
       result.excluded.push(group);
+    } else if (quality.category === 'uncertain') {
+      // An unmatched surface without positive evidence is not a recommendation.
+      result.needsReview.push(group);
     } else result.newTerms.push(group);
   }
   return result;
