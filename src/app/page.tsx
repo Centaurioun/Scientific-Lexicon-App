@@ -45,7 +45,7 @@ export default function HomePage() {
           <p className="lede">{t('home.intro')}<span className="sr-only">TermForge</span></p>
         </header>
         <section className="overview-grid-d" aria-label={t('home.tasks')}>
-          <article className="overview-card" data-testid="home-card-discover">
+          <article className="overview-card home-start" data-testid="home-card-discover">
             <div>
               <p className="status-label">{t('nav.discover')}</p>
               <h2>{t('home.discoverTitle')}</h2>
@@ -92,7 +92,7 @@ export default function HomePage() {
             </div>
             <div className="hub-actions"><HomeAction href="/phrasebank" label={t('home.managePhrases')} /></div>
           </article>
-          <article className="overview-card" data-testid="home-card-data">
+          <article className="overview-card home-data" data-testid="home-card-data">
             <div>
               <p className="status-label">{t('nav.data')}</p>
               <h2>{t('home.dataTitle')}</h2>

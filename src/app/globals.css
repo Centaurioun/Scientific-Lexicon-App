@@ -1891,3 +1891,17 @@ footer {
 .discover-workspace .term-context[open] > summary { margin-bottom: .45rem; }
 .shortlist-filters button:hover { border-color: #164e40; }
 .shortlist-heading input { min-width: 0; }
+
+.overview-grid-d .home-start {
+  border-inline-start: 4px solid var(--accent);
+}
+@media (min-width: 821px) {
+  .overview-grid-d :is(.home-start, .home-data) {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: center;
+  }
+  .overview-grid-d :is(.home-start, .home-data) .hub-actions {
+    flex-shrink: 0;
+  }
+}

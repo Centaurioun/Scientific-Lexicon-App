@@ -89,3 +89,20 @@ test('review only new terms, approve once and find no new terms after reload', a
   await expect(page.getByTestId('shortlist-newTerms')).toHaveText('New terms 0');
   await expect(page.getByTestId('bulk-create-concepts-btn')).toHaveCount(0);
 });
+
+test('Home prioritizes discovery and offers controlled import before drafting', async ({page}) => {
+  await page.setViewportSize({width: 1280, height: 900});
+  await page.goto('/');
+  const start = page.getByTestId('home-card-discover');
+  await expect(start).toBeVisible();
+  expect((await start.boundingBox())!.width).toBeGreaterThan((await page.getByTestId('home-card-lexicon').boundingBox())!.width);
+  await start.getByRole('link').click();
+  const status = page.getByTestId('discovery-dictionary');
+  await expect(status).toContainText('Your Lexicon is empty');
+  await expect(status).toContainText('test lists only');
+  await page.locator('#source-text-area').fill('draft');
+  await expect(status.getByRole('button')).toHaveCount(0);
+  await page.locator('#source-text-area').fill('');
+  await status.getByRole('button').click();
+  await expect(page.getByTestId('data-task-import')).toHaveAttribute('aria-selected', 'true');
+});

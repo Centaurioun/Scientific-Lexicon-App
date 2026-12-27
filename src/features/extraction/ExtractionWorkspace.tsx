@@ -185,6 +185,12 @@ export function ExtractionWorkspace() {
   const [termSearch, setTermSearch] = useState('');
   const resultsHeading = useRef<HTMLHeadingElement>(null);
   const tr = locale === 'tr';
+  const activeForms = useMemo(() => {
+    if (!snapshot) return null;
+    const activeIds = new Set(snapshot.concepts.filter(c => c.lifecycleStatus === 'active').map(c => c.id));
+    return snapshot.expressions.filter(e => e.lifecycleStatus === 'active' && activeIds.has(e.conceptId)).length;
+  }, [snapshot]);
+  const importLabel = tr ? 'Örnek liste içe aktar' : 'Import a test list';
   const initialSessionLayout = getSessionDiscoverLayoutMode();
   const [primaryLayout, setPrimaryLayout] = useState<'research' | 'reading'>(() =>
     initialSessionLayout === 'reading' ? 'reading' : 'research',
@@ -2053,6 +2059,24 @@ export function ExtractionWorkspace() {
           <span className="small muted">{tr ? 'Yerel analiz' : 'Local analysis'}</span>
         </div>}
         <div id="discover-source-setup" hidden={Boolean(run && sourceSetupCollapsed)}>
+        {activeForms !== null && !loadingLibrary && !storageError && (
+          <div className="d-session-strip" data-testid="discovery-dictionary">
+            <span>{activeForms
+              ? (tr ? `Sözlüğünüzdeki ${activeForms.toLocaleString('tr-TR')} etkin ifadeyle karşılaştırılacak.`
+                : `Matching against ${activeForms.toLocaleString('en-US')} active Lexicon ${activeForms === 1 ? 'expression' : 'expressions'}.`)
+              : (tr ? 'Sözlüğünüzde etkin ifade yok. Liste olmadan da başlayabilirsiniz.'
+                : 'Your Lexicon is empty or has no active expressions. You can start without a list.')}</span>
+            {!sourceText && !run && globalSearch && (
+              <div className="row-inline">
+                <span className="small muted">{tr ? 'CSV/TSV için yalnızca onaylı test listeleri' : 'CSV/TSV approved test lists only'}</span>
+                <button className="btn btn-sm" type="button" disabled={applying || analyzing}
+                  onClick={event => globalSearch.navigateFromShell({
+                    kind: 'workspace-route', route: '/exchange', label: importLabel,
+                  }, event.currentTarget)}>{importLabel}</button>
+              </div>
+            )}
+          </div>
+        )}
         <DiscoverDocumentSetup
           processingLimits={processingLimits}
           inputFormat={inputFormat}
