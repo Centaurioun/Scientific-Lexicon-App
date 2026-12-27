@@ -786,6 +786,25 @@ describe('FC-B06A Unified local embedding contract and hybrid retrieval', () => 
     expect(rgCandidates[0]!.kind).toBe('candidate-group');
   });
 
+  it('keeps canonical equivalents advisory and preserves the original matched surface', () => {
+    const surface = 'ışık'.normalize('NFD');
+    expect(evaluateExactMatchTier('IŞIK', [surface], 'tr')).toMatchObject({
+      matchedSurface: surface, tier: 'case-insensitive-scientific', exactCaseMatched: false,
+    });
+    expect(evaluateExactMatchTier('ışık', [surface, 'ışık'], 'tr').tier).toBe('exact-case-unicode');
+    const base = buildRetrievalCandidatesFromLibrarySnapshot(buildScientificFixtureSnapshot())[0]!;
+    const candidates = [surface, 'ışık'].map((primarySurface, i) => {
+      const id = 'concept-' + i;
+      return { ...base, primarySurface, aliases: [], language: 'tr', itemId: id,
+        conceptId: id, resultIdentityKey: id, recordKey: id };
+    });
+    for (const order of [candidates, [...candidates].reverse()]) {
+      expect(retrieveHybridMatches({ query: 'ışık', candidates: order }).results.map(r => r.itemId))
+        .toEqual(['concept-1', 'concept-0']);
+    }
+    expect(evaluateExactMatchTier('µ', ['μ']).tier).toBe('none');
+  });
+
   it('enforces exact-match priority (p53 vs P53, CD4+ vs CD4++), separate lexical/dense lists, RRF k=60 math, tie-breaks, and partial coverage without network calls', async () => {
     const fetchSpy = vi.fn();
     globalThis.fetch = fetchSpy as unknown as typeof fetch;

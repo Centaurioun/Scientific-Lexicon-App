@@ -809,6 +809,7 @@ function foldEnglishWithTurkishSafeDottedI(text: string): string {
 }
 
 function foldScientificCaseForAdvisory(text: string, languageHint: string): string {
+  // Normalize only advisory comparisons. Literal priority and returned surfaces stay raw.
   const nfc = text.normalize('NFC');
   const useTurkishLocale = languageHint === 'tr' || TURKISH_CHAR_RE.test(nfc);
   return useTurkishLocale
