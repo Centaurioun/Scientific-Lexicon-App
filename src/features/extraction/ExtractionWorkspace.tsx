@@ -5,7 +5,7 @@ import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentStorageNotice } from '@/features/ui-locale/controller-notice-copy';
 import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
 import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-matcher';
-import { BrowserLocalNlpEngine } from '@/adapters/nlp/wink-engine';
+import { BrowserLocalNlpEngine } from '@/adapters/nlp/browser-nlp-engine';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   addCartItem,

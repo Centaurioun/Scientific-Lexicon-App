@@ -355,6 +355,401 @@ describe('D7: Performance, automaton guard, worker fallback guard, and cancellat
 
     console.log(`QC06_STAGE_BREAKDOWN=${JSON.stringify(measurements)}`);
   });
+
+  it('lazy-loads the main-thread fallback only on demand and skips loading when worker succeeds or guard rejects', async () => {
+    let loaderCalls = 0;
+    let analyzeCalls = 0;
+    const stubTokens = [
+      { start: 0, end: 5, surface: 'TNF-α', pos: 'NOUN' as const, sentenceId: 0 },
+    ];
+    const engineWithoutWorker = new BrowserLocalNlpEngine({
+      requireWorkerAboveChars: 20,
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: async () => {
+        loaderCalls += 1;
+        return {
+          async analyze() {
+            analyzeCalls += 1;
+            return stubTokens;
+          },
+        };
+      },
+    });
+
+    // Construction, empty input, pre-aborted signal, and oversized browser input must not load fallback.
+    expect(loaderCalls).toBe(0);
+    await expect(engineWithoutWorker.analyze('   ')).resolves.toEqual([]);
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(engineWithoutWorker.analyze('TNF-α', preAborted.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    });
+    await expect(engineWithoutWorker.analyze('A'.repeat(25))).rejects.toThrow(
+      WorkerUnavailableForLargeInputError,
+    );
+    expect(loaderCalls).toBe(0);
+
+    // Small fallback call loads once and caches across subsequent calls.
+    await expect(engineWithoutWorker.analyze('TNF-α')).resolves.toEqual(stubTokens);
+    await expect(engineWithoutWorker.analyze('TNF-α')).resolves.toEqual(stubTokens);
+    expect(loaderCalls).toBe(1);
+    expect(analyzeCalls).toBe(2);
+
+    // Worker-capable path never loads fallback when worker succeeds.
+    let workerLoaderCalls = 0;
+    const listeners = new Map<string, Set<(event: unknown) => void>>();
+    const workerEngine = new BrowserLocalNlpEngine({
+      workerFactory: () =>
+        ({
+          addEventListener(type: string, listener: (event: unknown) => void) {
+            let set = listeners.get(type);
+            if (!set) {
+              set = new Set();
+              listeners.set(type, set);
+            }
+            set.add(listener);
+          },
+          removeEventListener(type: string, listener: (event: unknown) => void) {
+            listeners.get(type)?.delete(listener);
+          },
+          postMessage(msg: { id: number }) {
+            queueMicrotask(() => {
+              for (const fn of [...(listeners.get('message') ?? [])]) {
+                fn({ data: { id: msg.id, ok: true, tokens: stubTokens } });
+              }
+            });
+          },
+          terminate() {},
+        }) as unknown as Worker,
+      fallbackLoader: async () => {
+        workerLoaderCalls += 1;
+        return { async analyze() { return []; } };
+      },
+    });
+
+    await expect(workerEngine.analyze('TNF-α')).resolves.toEqual(stubTokens);
+    expect(workerLoaderCalls).toBe(0);
+  });
+
+  it('shares a single in-flight fallback loader promise across concurrent fallback requests', async () => {
+    let loaderCalls = 0;
+    let resolveLoader!: (engine: { analyze: (text: string) => Promise<Array<{ start: number; end: number; surface: string; pos: 'NOUN'; sentenceId: number }>> }) => void;
+    const loaderPromise = new Promise<{
+      analyze: (text: string) => Promise<Array<{ start: number; end: number; surface: string; pos: 'NOUN'; sentenceId: number }>>;
+    }>((resolve) => {
+      resolveLoader = resolve;
+    });
+
+    const analyzedTexts: string[] = [];
+    const engine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: () => {
+        loaderCalls += 1;
+        return loaderPromise;
+      },
+    });
+
+    const p1 = engine.analyze('Alpha');
+    const p2 = engine.analyze('Beta');
+    expect(loaderCalls).toBe(1);
+
+    resolveLoader({
+      async analyze(text: string) {
+        analyzedTexts.push(text);
+        return [{ start: 0, end: text.length, surface: text, pos: 'NOUN', sentenceId: 0 }];
+      },
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(loaderCalls).toBe(1);
+    expect(analyzedTexts).toEqual(['Alpha', 'Beta']);
+    expect(r1[0].surface).toBe('Alpha');
+    expect(r2[0].surface).toBe('Beta');
+  });
+
+  it('rejects with AbortError without running NLP when aborted before fallback loader resolves', async () => {
+    let resolveLoader!: (engine: { analyze: (text: string) => Promise<Array<{ start: number; end: number; surface: string; pos: 'NOUN'; sentenceId: number }>> }) => void;
+    const loaderPromise = new Promise<{
+      analyze: (text: string) => Promise<Array<{ start: number; end: number; surface: string; pos: 'NOUN'; sentenceId: number }>>;
+    }>((resolve) => {
+      resolveLoader = resolve;
+    });
+
+    const analyzedTexts: string[] = [];
+    const engine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: () => loaderPromise,
+    });
+
+    const abortedController = new AbortController();
+    const activeController = new AbortController();
+
+    const pAborted = engine.analyze('Aborted input', abortedController.signal);
+    const pActive = engine.analyze('Active input', activeController.signal);
+
+    abortedController.abort();
+    await expect(pAborted).rejects.toMatchObject({ name: 'AbortError' });
+
+    resolveLoader({
+      async analyze(text: string) {
+        analyzedTexts.push(text);
+        return [{ start: 0, end: text.length, surface: text, pos: 'NOUN', sentenceId: 0 }];
+      },
+    });
+
+    const activeResult = await pActive;
+    expect(activeResult[0].surface).toBe('Active input');
+    expect(analyzedTexts).toEqual(['Active input']);
+  });
+
+  it('clears the cached fallback promise after import failure so subsequent calls retry cleanly', async () => {
+    let attempts = 0;
+    const engine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          throw new Error('Simulated dynamic import chunk load failure');
+        }
+        return {
+          async analyze(text: string) {
+            return [{ start: 0, end: text.length, surface: text, pos: 'NOUN' as const, sentenceId: 0 }];
+          },
+        };
+      },
+    });
+
+    await expect(engine.analyze('First try')).rejects.toThrow(
+      'Simulated dynamic import chunk load failure',
+    );
+    expect(attempts).toBe(1);
+
+    const retryResult = await engine.analyze('Second try');
+    expect(attempts).toBe(2);
+    expect(retryResult).toEqual([
+      { start: 0, end: 10, surface: 'Second try', pos: 'NOUN', sentenceId: 0 },
+    ]);
+
+    // Subsequent call reuses the successfully cached fallback engine without re-importing.
+    const thirdResult = await engine.analyze('Third try');
+    expect(attempts).toBe(2);
+    expect(thirdResult[0].surface).toBe('Third try');
+  });
+
+  it('rejects in-flight fallback loads on terminate() (direct and post-worker-error) without invoking fallback.analyze', async () => {
+    let resolveLoader!: (engine: {
+      analyze: (text: string) => Promise<Array<{ start: number; end: number; surface: string; pos: 'NOUN'; sentenceId: number }>>;
+    }) => void;
+    const loaderPromise = new Promise<{
+      analyze: (text: string) => Promise<Array<{ start: number; end: number; surface: string; pos: 'NOUN'; sentenceId: number }>>;
+    }>((resolve) => {
+      resolveLoader = resolve;
+    });
+
+    const analyzedTexts: string[] = [];
+    const engine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: () => loaderPromise,
+    });
+
+    const pDirect = engine.analyze('Direct fallback before terminate');
+    engine.terminate();
+    await expect(pDirect).rejects.toMatchObject({ name: 'AbortError' });
+
+    resolveLoader({
+      async analyze(text: string) {
+        analyzedTexts.push(text);
+        return [{ start: 0, end: text.length, surface: text, pos: 'NOUN', sentenceId: 0 }];
+      },
+    });
+    // Flush microtasks to prove terminated request never calls fallback.analyze
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(analyzedTexts).toEqual([]);
+
+    // Engine remains usable after terminate()
+    const afterTerminate = await engine.analyze('Post terminate');
+    expect(afterTerminate[0].surface).toBe('Post terminate');
+    expect(analyzedTexts).toEqual(['Post terminate']);
+
+    // Worker-error -> fallback transition cancelled by terminate() while loader is pending
+    let resolveCrashLoader!: (engine: {
+      analyze: (text: string) => Promise<Array<{ start: number; end: number; surface: string; pos: 'NOUN'; sentenceId: number }>>;
+    }) => void;
+    const crashLoaderPromise = new Promise<{
+      analyze: (text: string) => Promise<Array<{ start: number; end: number; surface: string; pos: 'NOUN'; sentenceId: number }>>;
+    }>((resolve) => {
+      resolveCrashLoader = resolve;
+    });
+    const crashAnalyzed: string[] = [];
+    const workerListeners = new Map<string, Set<(event: unknown) => void>>();
+    const workerEngine = new BrowserLocalNlpEngine({
+      workerFactory: () =>
+        ({
+          addEventListener(type: string, listener: (event: unknown) => void) {
+            let set = workerListeners.get(type);
+            if (!set) {
+              set = new Set();
+              workerListeners.set(type, set);
+            }
+            set.add(listener);
+          },
+          removeEventListener(type: string, listener: (event: unknown) => void) {
+            workerListeners.get(type)?.delete(listener);
+          },
+          postMessage() {},
+          terminate() {},
+        }) as unknown as Worker,
+      fallbackLoader: () => crashLoaderPromise,
+    });
+
+    const pCrash = workerEngine.analyze('Crash fallback');
+    for (const fn of [...(workerListeners.get('error') ?? [])]) {
+      fn(new Event('error'));
+    }
+    workerEngine.terminate();
+    await expect(pCrash).rejects.toMatchObject({ name: 'AbortError' });
+
+    resolveCrashLoader({
+      async analyze(text: string) {
+        crashAnalyzed.push(text);
+        return [{ start: 0, end: text.length, surface: text, pos: 'NOUN', sentenceId: 0 }];
+      },
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(crashAnalyzed).toEqual([]);
+  });
+
+  it('handles synchronous loader throws, concurrent import failures, and abort during failing import', async () => {
+    // 1. Synchronous throw clears state and allows retry
+    let syncAttempts = 0;
+    const syncEngine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: () => {
+        syncAttempts += 1;
+        if (syncAttempts === 1) {
+          throw new Error('Sync loader error');
+        }
+        return Promise.resolve({
+          async analyze(text: string) {
+            return [{ start: 0, end: text.length, surface: text, pos: 'NOUN' as const, sentenceId: 0 }];
+          },
+        });
+      },
+    });
+    await expect(syncEngine.analyze('Sync fail')).rejects.toThrow('Sync loader error');
+    const syncRecovered = await syncEngine.analyze('Sync ok');
+    expect(syncRecovered[0].surface).toBe('Sync ok');
+    expect(syncAttempts).toBe(2);
+
+    // 2. Concurrent callers on a failing async import both reject and next caller retries
+    let concurrentAttempts = 0;
+    let rejectFirst!: (reason: Error) => void;
+    const concurrentEngine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: () => {
+        concurrentAttempts += 1;
+        if (concurrentAttempts === 1) {
+          return new Promise((_, reject) => {
+            rejectFirst = reject;
+          });
+        }
+        return Promise.resolve({
+          async analyze(text: string) {
+            return [{ start: 0, end: text.length, surface: text, pos: 'NOUN' as const, sentenceId: 0 }];
+          },
+        });
+      },
+    });
+    const c1 = concurrentEngine.analyze('Req 1');
+    const c2 = concurrentEngine.analyze('Req 2');
+    expect(concurrentAttempts).toBe(1);
+    rejectFirst(new Error('Chunk fetch 503'));
+    await expect(c1).rejects.toThrow('Chunk fetch 503');
+    await expect(c2).rejects.toThrow('Chunk fetch 503');
+    const c3 = await concurrentEngine.analyze('Req 3');
+    expect(concurrentAttempts).toBe(2);
+    expect(c3[0].surface).toBe('Req 3');
+
+    // 3. Abort during failing import rejects with AbortError and still clears cache for retry
+    let abortAttempts = 0;
+    let rejectAbortedImport!: (reason: Error) => void;
+    const abortEngine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: () => {
+        abortAttempts += 1;
+        if (abortAttempts === 1) {
+          return new Promise((_, reject) => {
+            rejectAbortedImport = reject;
+          });
+        }
+        return Promise.resolve({
+          async analyze(text: string) {
+            return [{ start: 0, end: text.length, surface: text, pos: 'NOUN' as const, sentenceId: 0 }];
+          },
+        });
+      },
+    });
+    const controller = new AbortController();
+    const pAborted = abortEngine.analyze('Will abort', controller.signal);
+    controller.abort();
+    await expect(pAborted).rejects.toMatchObject({ name: 'AbortError' });
+    rejectAbortedImport(new Error('Late chunk failure'));
+    await Promise.resolve();
+    await Promise.resolve();
+    const retryAfterAbort = await abortEngine.analyze('After abort');
+    expect(abortAttempts).toBe(2);
+    expect(retryAfterAbort[0].surface).toBe('After abort');
+  });
+
+  it('preserves exact UTF-16 token parity between real lazy fallback import and direct WinkNlpEngine', async () => {
+    const sample =
+      'TNF-α and IL-1β regulate periodontal ligament cells in İstanbul (I/İ/ı/i). ' +
+      'Na+/K+-ATPase\u200B activity showed 12.5% recovery with café\u0301 and 🧬 markers.';
+    const directEngine = new WinkNlpEngine();
+    const lazyFallbackEngine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+    });
+
+    const [directTokens, fallbackTokens] = await Promise.all([
+      directEngine.analyze(sample),
+      lazyFallbackEngine.analyze(sample),
+    ]);
+
+    expect(fallbackTokens.length).toBeGreaterThan(0);
+    expect(fallbackTokens).toEqual(directTokens);
+    for (const token of fallbackTokens) {
+      expect(sample.slice(token.start, token.end)).toBe(token.surface);
+      expect(token.end).toBeGreaterThan(token.start);
+    }
+  });
+
+  it('enforces exact 20,000-character browser fallback cap boundary without loading fallback on overflow', async () => {
+    expect(LARGE_INPUT_WORKER_REQUIRED_CHARS).toBe(20_000);
+    let loaderCalls = 0;
+    const stubEngine = {
+      async analyze(text: string) {
+        return [{ start: 0, end: Math.min(4, text.length), surface: text.slice(0, 4), pos: 'NOUN' as const, sentenceId: 0 }];
+      },
+    };
+    const engine = new BrowserLocalNlpEngine({
+      simulateBrowserWithoutWorker: true,
+      fallbackLoader: async () => {
+        loaderCalls += 1;
+        return stubEngine;
+      },
+    });
+
+    const overCap = 'a'.repeat(LARGE_INPUT_WORKER_REQUIRED_CHARS + 1);
+    await expect(engine.analyze(overCap)).rejects.toThrow(WorkerUnavailableForLargeInputError);
+    expect(loaderCalls).toBe(0);
+
+    const exactCap = 'a'.repeat(LARGE_INPUT_WORKER_REQUIRED_CHARS);
+    const exactCapResult = await engine.analyze(exactCap);
+    expect(exactCapResult).toHaveLength(1);
+    expect(loaderCalls).toBe(1);
+  });
 });
 
 
