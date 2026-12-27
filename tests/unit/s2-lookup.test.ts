@@ -36,6 +36,16 @@ function createLookupSnapshot(): LibrarySnapshot {
 }
 
 describe('D9: Improved terminology lookup modes and homonym navigation', () => {
+  it('finds canonically equivalent Turkish spellings only in the advisory view', () => {
+    const snapshot = createLookupSnapshot();
+    const query = 'IŞIK'.normalize('NFD');
+    const options = { language: 'tr', query } as const;
+    expect(lookupExpressions(snapshot, { ...options, mode: 'case-insensitive-view' })
+      .map(e => [e.id, e.text])).toEqual([['e-tr-isik', 'ışık']]);
+    expect(lookupExpressions(snapshot, { query: 'ışık'.normalize('NFD'), mode: 'exact' })).toEqual([]);
+    expect(lookupExpressions(snapshot, { ...options, language: 'en', mode: 'case-insensitive-view' })).toEqual([]);
+  });
+
   it('preserves default case-sensitive literal substring lookup for p53/P53, Greek, and Turkish', () => {
     const snapshot = createLookupSnapshot();
     const beforeRevision = snapshot.libraryRevision;

@@ -935,6 +935,8 @@ function resolveAdvisoryFoldingModes(
   return ['non-tr'];
 }
 
+// Normalize only advisory comparisons (via turkishComparisonKey / foldTurkishSafeCase).
+// Literal priority and returned surfaces stay raw.
 function foldByAdvisoryMode(text: string, mode: AdvisoryFoldingMode): string {
   return mode === 'tr' ? turkishComparisonKey(text) : foldTurkishSafeCase(text);
 }
