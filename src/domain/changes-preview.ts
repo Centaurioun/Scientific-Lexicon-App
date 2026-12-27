@@ -1,7 +1,8 @@
 import { HOMONYM_OVERRIDE_POLICY_VERSION } from './duplicate-policy';
 import {
+  buildActiveTextAssertionsByExpressionId,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type LibrarySnapshot,
 } from './schema';
 import type { ChangePayload } from './changes';
@@ -9,6 +10,7 @@ import type { ChangePayload } from './changes';
 export function buildChangePreview(snapshot: LibrarySnapshot, payload: ChangePayload): string[] {
   const expressionsById = new Map(snapshot.expressions.map((e) => [e.id, e]));
   const documentsById = new Map(snapshot.documents.map((d) => [d.id, d]));
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
   const lines: string[] = [];
 
   for (const op of payload.ops) {
@@ -62,7 +64,7 @@ export function buildChangePreview(snapshot: LibrarySnapshot, payload: ChangePay
       }
       case 'setExpressionLifecycle': {
         const expr = expressionsById.get(op.id);
-        const prot = expr && isExpressionProtected(expr, snapshot.assertions) ? ' [PROTECTED]' : '';
+        const prot = expr && isExpressionProtectedByIndex(expr, activeTextAssertions) ? ' [PROTECTED]' : '';
         lines.push(
           `Set expression ${expr ? `"${expr.text}"` : op.id}${prot} lifecycleStatus -> ${op.lifecycleStatus}`,
         );

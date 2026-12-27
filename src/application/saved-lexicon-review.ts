@@ -27,9 +27,10 @@ import {
   type DiscoverAiReviewResponseV1,
 } from '@/domain/discover-ai-review';
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type Concept,
   type Expression,
   type ExpressionRole,
@@ -187,10 +188,11 @@ export async function projectSavedLexiconReviewTargets(
 
   const activeExpressionsByConcept = new Map<string, SavedLexiconExpressionSummary[]>();
   const surfaceConceptIds = new Map<string, Set<string>>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
 
   for (const expr of snapshot.expressions) {
     if (expr.lifecycleStatus !== 'active') continue;
-    const isProtected = isExpressionProtected(expr, snapshot.assertions);
+    const isProtected = isExpressionProtectedByIndex(expr, activeTextAssertions);
     const summary: SavedLexiconExpressionSummary = {
       id: expr.id,
       revision: expr.revision,

@@ -7,8 +7,9 @@ import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/p
 import {
   compareCodeUnits,
   activeCanonicalExpressions,
+  buildActiveTextAssertionsByExpressionId,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
@@ -869,9 +870,11 @@ function buildMorphologyIndex(
     index.set(key, list);
   };
 
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(assertions);
+
   for (const expr of expressions) {
     if (expr.language.kind !== 'language' || expr.language.tag !== 'tr') continue;
-    const isProtected = isExpressionProtected(expr, assertions);
+    const isProtected = isExpressionProtectedByIndex(expr, activeTextAssertions);
     // In legacy tr-morph-v1, protected expressions were skipped; in tr-morph-v2, protected
     // Turkish expressions participate in read-only morphology recognition with protectedByAssertion=true.
     if (!isModern && isProtected) continue;
@@ -1072,6 +1075,7 @@ export async function analyzeTurkishMorphologyAndExact(
 
   const exactBySpan = new Map<string, Occurrence>();
   const exactMatches: TurkishExactMatch[] = [];
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(input.snapshot.assertions);
 
   for (const occ of occurrences) {
     exactBySpan.set(`${occ.start}:${occ.end}`, occ);
@@ -1079,7 +1083,7 @@ export async function analyzeTurkishMorphologyAndExact(
       .map((id) => exprById.get(id))
       .filter((e): e is Expression => e !== undefined);
     const protectedByAssertion = matchedExprs.some((e) =>
-      isExpressionProtected(e, input.snapshot.assertions),
+      isExpressionProtectedByIndex(e, activeTextAssertions),
     );
     const languageLabels = Array.from(
       new Set(matchedExprs.map((e) => formatLanguageUse(e.language))),

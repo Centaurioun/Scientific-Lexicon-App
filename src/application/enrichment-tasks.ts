@@ -1,7 +1,8 @@
 import { deepFreeze } from '@/domain/changes';
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   languageMatchesFilter,
   parseLibrarySnapshot,
   type ExpressionRole,
@@ -113,11 +114,12 @@ export function discoverMissingFieldTasks(
       .filter((c) => c.lifecycleStatus === 'active')
       .map((c) => c.id),
   );
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(validSnapshot.assertions);
 
   for (const expr of validSnapshot.expressions) {
     if (expr.lifecycleStatus !== 'active') continue;
     if (!activeConceptIdSet.has(expr.conceptId)) continue;
-    const protectedFlag = isExpressionProtected(expr, validSnapshot.assertions);
+    const protectedFlag = isExpressionProtectedByIndex(expr, activeTextAssertions);
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push({
       id: expr.id,
@@ -261,10 +263,11 @@ export function selectEnrichmentTargets(
       .map((c) => [c.id, c]),
   );
   const exprsByConcept = new Map<string, ScopedConceptExpression[]>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(validSnapshot.assertions);
   for (const expr of validSnapshot.expressions) {
     if (expr.lifecycleStatus !== 'active') continue;
     if (!conceptsById.has(expr.conceptId)) continue;
-    const protectedFlag = isExpressionProtected(expr, validSnapshot.assertions);
+    const protectedFlag = isExpressionProtectedByIndex(expr, activeTextAssertions);
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push({
       id: expr.id,

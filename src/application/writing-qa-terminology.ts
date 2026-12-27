@@ -14,9 +14,10 @@ import { checkScientificBoundary } from '@/domain/extraction';
 import { OccurrenceLimitExceededError, OccurrenceLimitTracker } from '@/domain/processing-limits';
 import {
   activeCanonicalExpressions,
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
@@ -115,11 +116,12 @@ export function selectBoundedCanonicalExpressions(
   // in deterministic code-unit order, keeping each concept's EN/TR/sibling expressions together.
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedConceptIds = new Set<string>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
   for (const expr of allSorted) {
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push(expr);
     exprsByConcept.set(expr.conceptId, list);
-    if (isExpressionProtected(expr, snapshot.assertions)) {
+    if (isExpressionProtectedByIndex(expr, activeTextAssertions)) {
       protectedConceptIds.add(expr.conceptId);
     }
   }
@@ -216,10 +218,11 @@ export async function scanProtectedCanonicalCoverage(input: {
     };
   }
 
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(input.snapshot.assertions);
   const protectedExpressions = activeCanonicalExpressions(input.snapshot)
     .filter(
       (expr) =>
-        isExpressionProtected(expr, input.snapshot!.assertions) &&
+        isExpressionProtectedByIndex(expr, activeTextAssertions) &&
         protectedExpressionRelevantToLanguage(expr, input.language),
     )
     .sort((a, b) => compareCodeUnits(a.id, b.id));
@@ -409,13 +412,14 @@ export async function runTerminologyQaCheck(
   const exprById = new Map<string, Expression>();
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedExprIds = new Set<string>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(input.snapshot.assertions);
 
   for (const expr of activeCanonicalExpressions(input.snapshot)) {
     exprById.set(expr.id, expr);
     const bucket = exprsByConcept.get(expr.conceptId) ?? [];
     bucket.push(expr);
     exprsByConcept.set(expr.conceptId, bucket);
-    if (isExpressionProtected(expr, input.snapshot.assertions)) {
+    if (isExpressionProtectedByIndex(expr, activeTextAssertions)) {
       protectedExprIds.add(expr.id);
     }
   }

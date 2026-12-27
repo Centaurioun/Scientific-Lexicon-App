@@ -1,7 +1,8 @@
 import { computeConservativeDuplicateKey } from '../../domain/duplicate-policy';
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type Expression,
   type LanguageUse,
   type LibrarySnapshot,
@@ -78,6 +79,8 @@ export function resolveCanonicalConceptIndex(snapshot: LibrarySnapshot): Canonic
     else if (!list.includes(cid)) list.push(cid);
   };
 
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
+
   for (const concept of snapshot.concepts) {
     const exprs = (exprsByConcept.get(concept.id) ?? []).sort((a, b) =>
       compareCodeUnits(a.id, b.id),
@@ -96,7 +99,7 @@ export function resolveCanonicalConceptIndex(snapshot: LibrarySnapshot): Canonic
     let hasProtected = false;
 
     for (const e of sourceExprs) {
-      if (isExpressionProtected(e, snapshot.assertions)) hasProtected = true;
+      if (isExpressionProtectedByIndex(e, activeTextAssertions)) hasProtected = true;
       const trimmed = e.text.trim();
       if (!trimmed) continue;
 

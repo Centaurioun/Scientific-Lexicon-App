@@ -1,6 +1,7 @@
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type ConceptLifecycleStatus,
   type ConceptRelation,
   type ConceptRelationKind,
@@ -94,6 +95,7 @@ export function buildConceptGraphProjection(params: {
   const domainByConceptId = new Map<string, string>();
   const protectedByConceptId = new Map<string, boolean>();
   const domainSet = new Set<string>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(params.snapshot.assertions);
 
   for (const concept of params.snapshot.concepts) {
     const exprs = exprsByConcept.get(concept.id) ?? [];
@@ -103,7 +105,7 @@ export function buildConceptGraphProjection(params: {
     domainSet.add(dom);
     protectedByConceptId.set(
       concept.id,
-      exprs.some((e) => isExpressionProtected(e, params.snapshot.assertions)),
+      exprs.some((e) => isExpressionProtectedByIndex(e, activeTextAssertions)),
     );
   }
 

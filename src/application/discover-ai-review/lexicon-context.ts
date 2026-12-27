@@ -1,7 +1,8 @@
 import type { DiscoverAiPacketLexiconConceptSummary } from '../../domain/discover-ai-review';
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type Expression,
   type LibrarySnapshot,
 } from '../../domain/schema';
@@ -58,13 +59,14 @@ export function prepareLexiconContextInventory(
 
   const entries: PreparedLexiconContextEntry[] = [];
   const entryByConceptId = new Map<string, PreparedLexiconContextEntry>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
 
   for (const concept of snapshot.concepts) {
     if (concept.lifecycleStatus !== 'active') continue;
     const exprs = exprsByConcept.get(concept.id) ?? [];
     const preferredLabel = resolvePreferredConceptLabel(concept, exprs);
     const hasProtectedExpressions = exprs.some((e) =>
-      isExpressionProtected(e, snapshot.assertions),
+      isExpressionProtectedByIndex(e, activeTextAssertions),
     );
     const exprTexts = exprs.map((e) => e.text);
     const recordKey = formatEmbeddingRecordKey('lexicon-concept', concept.id);

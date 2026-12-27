@@ -2,9 +2,10 @@ import { AHOCORASICK_TABLE_ADAPTER_VERSION } from '@/adapters/matching/registere
 import { OccurrenceLimitTracker } from '@/domain/processing-limits';
 import {
   activeCanonicalExpressions,
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type Expression,
   type LibrarySnapshot,
 } from '@/domain/schema';
@@ -233,6 +234,7 @@ export async function runTurkishAnalysis(
       }
     }
 
+    const activeTextAssertions = buildActiveTextAssertionsByExpressionId(input.snapshot.assertions);
     for (const conceptId of Array.from(observedConceptIds).sort(compareCodeUnits)) {
       const registered = (exprsByConcept.get(conceptId) ?? [])
         .slice()
@@ -250,7 +252,7 @@ export async function runTurkishAnalysis(
           text: e.text,
           languageLabel: formatLanguageUse(e.language),
           role: e.role,
-          protectedByAssertion: isExpressionProtected(e, input.snapshot!.assertions),
+          protectedByAssertion: isExpressionProtectedByIndex(e, activeTextAssertions),
         })),
       });
     }

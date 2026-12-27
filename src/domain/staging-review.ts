@@ -1,8 +1,9 @@
 import { deepFreeze } from './changes';
 import {
+  buildActiveTextAssertionsByExpressionId,
   compareCodeUnits,
   formatLanguageUse,
-  isExpressionProtected,
+  isExpressionProtectedByIndex,
   type Expression,
   type LanguageUse,
   type LibrarySnapshot,
@@ -205,6 +206,7 @@ export function evaluateStagingReview(
 
   // Track seen active intra-stage signatures so second+ active occurrence is flagged INTRA_STAGE_DUPLICATE
   const seenActiveStageSignatures = new Map<string, number>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(snapshot.assertions);
 
   const reviewedRows: ReviewedStagedRow[] = [];
   let createConceptCount = 0;
@@ -243,7 +245,7 @@ export function evaluateStagingReview(
     const exactMatches = existingBySurface.get(row.stagedTermText) ?? [];
     const matchingExistingConceptIds = sortUniqueStrings(exactMatches.map((e) => e.conceptId));
     const matchesProtectedExistingExpression = exactMatches.some((e) =>
-      isExpressionProtected(e, snapshot.assertions),
+      isExpressionProtectedByIndex(e, activeTextAssertions),
     );
 
     let classification: StagedRowClassification = 'new-surface';

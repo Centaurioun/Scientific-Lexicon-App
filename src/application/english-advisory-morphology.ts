@@ -4,7 +4,8 @@ import { OccurrenceLimitTracker } from '@/domain/processing-limits';
 import {
   compareCodeUnits,
   activeCanonicalExpressions,
-  isExpressionProtected,
+  buildActiveTextAssertionsByExpressionId,
+  isExpressionProtectedByIndex,
   type Expression,
   type LibrarySnapshot,
 } from '@/domain/schema';
@@ -259,6 +260,7 @@ export function analyzeEnglishAdvisoryInflections(
   }
 
   const indexByLastToken = new Map<string, IndexedEnglishBase[]>();
+  const activeTextAssertions = buildActiveTextAssertionsByExpressionId(input.snapshot.assertions);
   for (const expr of eligibleExprs) {
     const parts = expr.text.trim().split(/\s+/).filter(Boolean);
     const lastTokenLower = parts[parts.length - 1].toLowerCase();
@@ -266,7 +268,7 @@ export function analyzeEnglishAdvisoryInflections(
     const list = indexByLastToken.get(lastTokenLower) ?? [];
     list.push({
       expr,
-      protectedByAssertion: isExpressionProtected(expr, input.snapshot.assertions),
+      protectedByAssertion: isExpressionProtectedByIndex(expr, activeTextAssertions),
       prefixLower,
       lastTokenLower,
     });
