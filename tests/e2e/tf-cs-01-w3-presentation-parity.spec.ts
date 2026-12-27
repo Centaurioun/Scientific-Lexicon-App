@@ -26,6 +26,7 @@ test.describe('TF-CS-01 W3 — Mounted Presentation Boundary Parity (EN/TR, Mobi
       .fill('Periodontal ligament cells express TNF-α, IL-1β, and CD4+ in gingival crevicular fluid.');
     await page.getByRole('button', { name: 'Analyze locally' }).click();
 
+    await page.getByTestId('discovery-options').locator(':scope > summary').click();
     const total = page.getByTestId('occurrence-total');
     await expect(total).toBeVisible();
     const initialOccurrences = await total.innerText();
@@ -49,6 +50,7 @@ test.describe('TF-CS-01 W3 — Mounted Presentation Boundary Parity (EN/TR, Mobi
     await page.getByTestId('discover-layout-research-btn').click();
     await expect(workbench).toHaveAttribute('data-layout', 'research');
 
+    await page.getByTestId('term-inspector').locator(':scope > summary').click();
     // F24 DiscoverScientificQualityView & DiscoverSemanticResultsView remain coherent across TR/EN locale switch and narrow viewport
     await expect(page.getByTestId('discover-contextual-inspector')).toBeVisible();
     await expect(page.getByTestId('inspector-semantic-matches')).toBeVisible();

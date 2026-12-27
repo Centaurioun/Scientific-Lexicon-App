@@ -147,6 +147,68 @@ function makeSyntheticGroups(count: number, baseText?: string): {
 }
 
 describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Vertical Journey', () => {
+  it.each(['active-filter', 'current-page', 'selected-subset'] as const)(
+    'never widens a missing or empty %s scope',
+    async (scopeMode) => {
+      const { run, groups, snapshot } = makeSyntheticGroups(53);
+      for (const keys of [undefined, new Set<string>()]) {
+        const scope = resolveDiscoverAiReviewScope({
+          allRunGroups: groups,
+          scopeMode,
+          activeFilterGroupKeys: keys,
+          currentPageGroupKeys: keys,
+          selectedGroupKeys: keys,
+        });
+        const plan = await buildDiscoverAiReviewPacketPlan({
+          run,
+          groups: scope.eligibleGroupsForReview,
+          qualityByGroupKey: new Map(),
+          snapshot,
+          providerId: 'chatgpt-siwc',
+          connectionMode: 'chatgpt-plan',
+          modelId: 'gpt-5',
+          reviewObjective: 'fill-missing',
+          deepReview: false,
+        });
+        expect(plan.packets).toEqual([]);
+        expect(scope.eligibleGroupsForReview).toEqual([]);
+        expect(scope.readyForAiPoolCount).toBe(0);
+      }
+    },
+  );
+
+  it('uses exact page IDs after reordering and filtering, excluding rejections before limits', async () => {
+    const { run, groups, snapshot } = makeSyntheticGroups(53);
+    for (const view of [groups, [...groups].reverse(), groups.slice(3)]) {
+      for (let start = 0; start < view.length; start += 25) {
+        const page = view.slice(start, start + 25);
+        const params = {
+          allRunGroups: groups,
+          scopeMode: 'current-page' as const,
+          currentPageGroupKeys: new Set(page.map((g) => g.key)),
+        };
+        const scope = resolveDiscoverAiReviewScope(params);
+        const plan = await buildDiscoverAiReviewPacketPlan({
+          run,
+          groups: scope.eligibleGroupsForReview,
+          qualityByGroupKey: new Map(),
+          snapshot,
+          providerId: 'chatgpt-siwc',
+          connectionMode: 'chatgpt-plan',
+          modelId: 'gpt-5',
+        });
+        const ids = plan.packets.flatMap(({ packet }) => packet.candidateGroups.map((g) => g.groupKey));
+        expect(ids).toEqual(page.map((group) => group.key));
+        const limited = resolveDiscoverAiReviewScope({
+          ...params,
+          rejectedOccurrenceIds: new Set(page[0]!.occurrences.map((occ) => occ.id)),
+          maxSelectedCount: 2,
+        });
+        expect(limited.eligibleGroupsForReview).toEqual(page.slice(1, 3));
+      }
+    }
+  });
+
   it('supports scope and count selection over 1, 5, 20, 120, and 2,310 groups without re-analysis and excludes already-covered items', () => {
     for (const total of [1, 5, 20, 120, 2310]) {
       const { groups } = makeSyntheticGroups(total);

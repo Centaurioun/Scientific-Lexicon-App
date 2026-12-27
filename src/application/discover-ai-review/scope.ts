@@ -74,20 +74,17 @@ export function resolveDiscoverAiReviewScope(params: {
 
   let scopedPool: ReviewGroup[] = nonRejectedGroups;
   if (scopeMode === 'selected-subset') {
-    scopedPool =
-      selectedKeys && selectedKeys.size > 0
-        ? nonRejectedGroups.filter((g) => selectedKeys.has(g.key))
-        : [];
+    scopedPool = nonRejectedGroups.filter((group) => selectedKeys?.has(group.key));
   } else if (scopeMode === 'current-page') {
-    scopedPool =
-      pageKeys && pageKeys.size > 0
-        ? nonRejectedGroups.filter((g) => pageKeys.has(g.key))
-        : nonRejectedGroups.slice(0, 20);
+    // Page order can differ from run order when the table is ranked.
+    const byKey = new Map(nonRejectedGroups.map((group) => [group.key, group]));
+    scopedPool = [];
+    for (const key of pageKeys ?? []) {
+      const group = byKey.get(key);
+      if (group) scopedPool.push(group);
+    }
   } else if (scopeMode === 'active-filter') {
-    scopedPool =
-      filterKeys && filterKeys.size > 0
-        ? nonRejectedGroups.filter((g) => filterKeys.has(g.key))
-        : nonRejectedGroups;
+    scopedPool = nonRejectedGroups.filter((group) => filterKeys?.has(group.key));
   }
 
   let alreadyCoveredExcludedCount = 0;

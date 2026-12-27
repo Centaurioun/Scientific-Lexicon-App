@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   findReviewGroupForOccurrence,
   makeReviewGroupKey,
@@ -35,6 +35,7 @@ import {
 } from './ReviewGroupCard';
 
 interface CandidateTableProps {
+  onPageKeysChange?: (keys: ReadonlySet<string>) => void;
   occurrences: readonly Occurrence[];
   snapshot: LibrarySnapshot;
   scopeId?: string;
@@ -98,6 +99,7 @@ export function CandidateTable({
   packSuggestionsBySpan,
   rankMode = 'source-order',
   groupedView = true,
+  onPageKeysChange,
   rankedGroups = [],
   reviewGroups,
   onGroupedViewChange,
@@ -125,7 +127,8 @@ export function CandidateTable({
   onSelectTopNRecommended,
   topNRecommendedCount,
 }: CandidateTableProps) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
   const [selectedLinkConceptId, setSelectedLinkConceptId] = useState<string>('');
   const [resolveTargetByOcc, setResolveTargetByOcc] = useState<Record<string, string>>({});
   const [flatPage, setFlatPage] = useState<number>(1);
@@ -404,6 +407,33 @@ export function CandidateTable({
       return next;
     });
   };
+
+  const groupSlice = useMemo(
+    () => paginateItems(effectiveReviewGroups, groupPage, DEFAULT_GROUP_PAGE_SIZE),
+    [effectiveReviewGroups, groupPage],
+  );
+  const showingGroups = groupedView && occurrences.length > 0 && groupSlice.items.length > 0;
+  const publishedKeys = useRef<readonly string[] | null>(null);
+  const pageListener = useRef(onPageKeysChange);
+  useLayoutEffect(() => {
+    pageListener.current = onPageKeysChange;
+    if (!onPageKeysChange) {
+      publishedKeys.current = null;
+      return;
+    }
+    const keys = showingGroups ? groupSlice.items.map((group) => group.key) : [];
+    const previous = publishedKeys.current;
+    if (previous?.length === keys.length && keys.every((key, i) => previous[i] === key)) return;
+    publishedKeys.current = keys;
+    onPageKeysChange(new Set(keys));
+  }, [groupSlice, showingGroups, onPageKeysChange]);
+
+  useLayoutEffect(() => {
+    return () => {
+      publishedKeys.current = null;
+      pageListener.current?.(new Set());
+    };
+  }, []);
 
   if (occurrences.length === 0) {
     return (
@@ -741,27 +771,29 @@ export function CandidateTable({
     </div>
   );
 
-  if (groupedView && effectiveReviewGroups.length > 0) {
-    const groupSlice = paginateItems(effectiveReviewGroups, groupPage, DEFAULT_GROUP_PAGE_SIZE);
+  if (showingGroups) {
     const selectedCount = selectedGroupKeys?.size ?? 0;
 
     return (
       <div className="stack-sm" data-testid="grouped-candidate-list">
         {viewModeBar}
-        {sharedLinkTargetBar}
+        {sharedLinkTargetBar && <details className="link-target">
+          <summary>{tr ? 'Mevcut terime bağla' : 'Link to an existing term'}</summary>
+          {sharedLinkTargetBar}
+        </details>}
 
         {onToggleSelectGroup && (
           <div className="bulk-selection-bar" data-testid="bulk-selection-bar">
             <div className="row-inline small" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
-              <strong data-testid="bulk-selected-count">{selectedCount} selected</strong>
-              {onSelectTopNRecommended && (
+              <strong data-testid="bulk-selected-count">{selectedCount} {tr ? 'seçildi' : 'selected'}</strong>
+              {onSelectTopNRecommended && !!topNRecommendedCount && (
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
                   data-testid="bulk-select-top-n-recommended-btn"
                   onClick={onSelectTopNRecommended}
                 >
-                  Select recommended{topNRecommendedCount !== undefined ? ` (${topNRecommendedCount})` : ''}
+                  {tr ? 'Önerilenleri seç' : 'Select recommended'}{topNRecommendedCount !== undefined ? ` (${topNRecommendedCount})` : ''}
                 </button>
               )}
               {onSelectVisibleGroups && (
@@ -771,7 +803,7 @@ export function CandidateTable({
                   data-testid="bulk-select-visible-btn"
                   onClick={() => onSelectVisibleGroups(groupSlice.items.map((g) => g.key))}
                 >
-                  Select page ({groupSlice.items.length})
+                  {tr ? 'Sayfayı seç' : 'Select page'} ({groupSlice.items.length})
                 </button>
               )}
               {onSelectAllEligibleGroups && (
@@ -783,7 +815,7 @@ export function CandidateTable({
                     onSelectAllEligibleGroups(effectiveReviewGroups.map((g) => g.key))
                   }
                 >
-                  Select all ({effectiveReviewGroups.length})
+                  {tr ? 'Tümünü seç' : 'Select all'} ({effectiveReviewGroups.length})
                 </button>
               )}
               {onDeselectAllGroups && selectedCount > 0 && (
@@ -808,7 +840,7 @@ export function CandidateTable({
                     disabled={staleWarning}
                     onClick={onBulkCreateSelected}
                   >
-                    Approve Selected as Concepts ({selectedCount})
+                    {tr ? 'Seçilenleri gözden geçir' : 'Review selected'} ({selectedCount})
                   </button>
                 )}
                 {onBulkStageCreateSelected && (
@@ -830,7 +862,7 @@ export function CandidateTable({
                     disabled={staleWarning}
                     onClick={() => onBulkLinkSelected(effectiveLinkConceptId)}
                   >
-                    Approve Link to {effectiveLinkConceptLabel}
+                    {tr ? 'Bağlantıyı gözden geçir' : 'Approve Link to'} {effectiveLinkConceptLabel}
                   </button>
                 )}
                 {snapshot.concepts.length > 0 &&

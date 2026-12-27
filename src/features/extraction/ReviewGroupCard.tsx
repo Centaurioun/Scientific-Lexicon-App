@@ -446,7 +446,8 @@ export function ReviewGroupCard({
 
   const primaryRank = group.primaryRankedCandidate;
   const showExactScoreQualifier = group.variants.length > 1 || group.subgroups.length > 1;
-  const qualityBadge = qualityBadgeInfo(qualityAssessment, locale);
+  const qualityBadge = group.states.every(state => state === 'new-candidate')
+    ? qualityBadgeInfo(qualityAssessment, locale) : null;
 
   return (
     <article

@@ -142,6 +142,7 @@ test('supports keyboard-only tablist navigation, Escape modal dismissal with foc
 
   await expect(page.getByTestId('review-group-card').first()).toBeVisible();
 
+  await page.locator('.occurrence-filters > summary').click();
   // Keyboard navigation across candidate filter tablist
   const allTab = page.getByRole('tab', { name: /^All/ });
   await allTab.focus();

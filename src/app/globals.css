@@ -1840,3 +1840,54 @@ footer {
   .unified-topbar .header-meta { width: 100%; justify-content: flex-start; }
   .unified-topbar .global-search-kbd { display: none; }
 }
+
+/* Discover: prioritize the working list over source and inspection tools. */
+.discover-workspace .discover-three-pane-grid[data-layout="research"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.discover-workspace .discover-three-pane-grid[data-layout="research"] > [aria-labelledby="candidate-review-heading"] {
+  grid-column: 1 / -1;
+  order: -1;
+}
+.shortlist-heading, .shortlist-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.shortlist-heading { justify-content: space-between; }
+.shortlist-heading h2 { margin: 0; scroll-margin-top: 5rem; }
+.shortlist-heading input { max-width: 19rem; }
+.shortlist-filters button {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 1.25rem;
+  color: inherit;
+  padding: .45rem .85rem;
+  font: inherit;
+  font-size: .89rem;
+  cursor: pointer;
+}
+.shortlist-filters button[aria-pressed="true"] { background: #164e40; color: white; }
+.shortlist-filters button span { font-variant-numeric: tabular-nums; margin-left: .3rem; }
+.discovery-options summary, .occurrence-filters summary { cursor: pointer; font-size: .86rem; }
+.discover-workspace .review-group-card { padding: .55rem .8rem; }
+.discover-workspace .review-group-title { overflow-wrap: anywhere; }
+.discover-workspace .review-group-header { align-items: center; }
+.discover-workspace [data-testid="grouped-candidate-list"] { gap: .25rem; }
+.discover-workspace [data-testid="grouped-candidate-list"] select { max-width: 100%; }
+@media (max-width: 800px) {
+  .discover-workspace .discover-three-pane-grid[data-layout="research"] { grid-template-columns: minmax(0, 1fr); }
+  .discover-workspace .review-group-header { flex-wrap: wrap; }
+}
+.discover-workspace .term-context > summary, .discover-workspace .link-target > summary {
+  cursor: pointer;
+  font-weight: 600;
+  font-size: .875rem;
+  color: var(--ink);
+  padding: .45rem 0;
+}
+.discover-workspace .term-context { min-width: 0; overflow-wrap: anywhere; }
+.discover-workspace .term-context[open] > summary { margin-bottom: .45rem; }
+.shortlist-filters button:hover { border-color: #164e40; }
+.shortlist-heading input { min-width: 0; }

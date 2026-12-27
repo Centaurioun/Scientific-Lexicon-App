@@ -15,6 +15,7 @@ test('extraction review discovers unknown candidates on empty library, supports 
   await expect(page.getByTestId('source-context')).toContainText('TNF-α');
 
   // Filter to new candidates does not erase source text
+  await page.locator('.occurrence-filters > summary').click();
   await page.getByRole('tab', { name: /New candidates/i }).click();
   await expect(page.getByTestId('source-context')).toContainText('TNF-α');
 
@@ -38,8 +39,10 @@ test('extraction review discovers unknown candidates on empty library, supports 
 
   await expect(page.getByTestId('header-revision')).toContainText('Rev 1');
 
+  await page.getByTestId('discover-toggle-source-setup').click();
   // Re-analyze and verify TNF-α is now classified as known-form
   await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.locator('.occurrence-filters > summary').click();
   await page.getByRole('tab', { name: /Known forms/i }).click();
   await expect(
     page.getByTestId('review-group-card').filter({
@@ -58,6 +61,7 @@ test('changing source text clears previous run results and disables old candidat
   });
   await expect(oldGroup).toBeVisible();
 
+  await page.getByTestId('discover-toggle-source-setup').click();
   await source.fill('Synthetic source B contains IL-6.');
   await expect(page.getByTestId('review-group-card')).toHaveCount(0);
   await expect(page.getByTestId('candidate-row')).toHaveCount(0);
@@ -105,6 +109,7 @@ test('stages multiple candidates into the session curation cart with optional re
   await expect(page.getByTestId('header-revision')).toContainText('Rev 1');
   await expect(page.getByTestId('curation-cart-row')).toHaveCount(0);
 
+  await page.locator('.occurrence-filters > summary').click();
   // Working view is automatically reconciled to Rev 1 (no stale lockout!) and TNF-α / CD4+ are immediately known-form
   await page.getByRole('tab', { name: /Known forms/i }).click();
   await expect(
@@ -135,6 +140,7 @@ test('PR01: collapses 100 identical occurrences into one compact review group wi
     page.getByTestId('review-group-card').getByRole('button', { name: 'Create concept' }),
   ).toHaveCount(0);
   // Contextual inspector exposes explicit action for selected group without automatic writes
+  await page.getByTestId('term-inspector').locator(':scope > summary').click();
   await expect(
     page.getByTestId('discover-contextual-inspector').getByRole('button', { name: 'Create Concept', exact: true }),
   ).toBeVisible();
@@ -158,6 +164,7 @@ test('PR01: collapses 100 identical occurrences into one compact review group wi
   await page.getByTestId('view-mode-groups-btn').click();
   await page.getByTestId('review-group-toggle').click(); // collapse
   await expect(page.getByTestId('candidate-row')).toHaveCount(0);
+  await page.getByTestId('term-context').locator(':scope > summary').click();
   await page.getByTestId('source-context').getByRole('button', { name: 'CD4+' }).first().click();
   await expect(page.getByTestId('review-group-card').first()).toHaveAttribute('data-expanded', 'true');
   await expect(page.getByTestId('candidate-row').first()).toBeVisible();
@@ -176,6 +183,7 @@ test('PR02: reviewing candidates on page >= 2 retains active page anchor across 
   await expect(page.getByTestId('occurrence-total')).toHaveText('28');
 
   // Switch to "New candidates" filter tab so approved candidates leave the filtered list
+  await page.locator('.occurrence-filters > summary').click();
   await page.getByRole('tab', { name: /New candidates \(28\)/i }).click();
   await expect(page.getByTestId('group-pagination')).toContainText('Showing 1–25 of 28 (Page 1 of 2)');
 
@@ -222,6 +230,7 @@ test('PR02: reviewing candidates on page >= 2 retains active page anchor across 
   await expect(page.getByTestId('visible-review-group-count')).toContainText('25 review groups');
   await expect(page.getByTestId('group-pagination')).toHaveCount(0);
 
+  await page.getByTestId('term-context').locator(':scope > summary').click();
   // Explicit source reveal of hidden known-form SYM27+ switches filter to All, jumps to Page 2, and expands SYM27+
   await page.getByTestId('source-context').getByRole('button', { name: 'SYM27+' }).click();
   await expect(page.getByRole('tab', { name: /All \(28\)/i })).toHaveAttribute('aria-selected', 'true');

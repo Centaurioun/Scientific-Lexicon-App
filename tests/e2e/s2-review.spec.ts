@@ -25,6 +25,7 @@ test.describe('WP02 D8: Scientific review, Markdown input, grammar switcher, C-v
     await page.locator('#source-text-area').fill(md);
     await page.getByRole('button', { name: 'Analyze locally' }).click();
 
+    await page.getByTestId('discovery-options').locator(':scope > summary').click();
     await expect(page.getByTestId('occurrence-total')).toBeVisible();
     await expect(page.locator('main')).toContainText('s2-grammar-2+s1-boundary-v1');
     await expect(page.locator('main')).toContainText('md-conservative-v1');

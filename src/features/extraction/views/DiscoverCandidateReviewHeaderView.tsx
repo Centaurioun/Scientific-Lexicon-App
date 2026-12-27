@@ -30,16 +30,6 @@ export function DiscoverCandidateReviewHeaderView({
   return (
     <>
       <div className="panel-header" style={{ marginBottom: 0 }}>
-        <div>
-          <p className="status-label">
-            {primaryLayout === 'reading'
-              ? t('discover.readingShortlist')
-              : t('discover.reviewWorkspace')}
-          </p>
-          <h2 id="candidate-review-heading">
-            {groupedView ? t('discover.compactGroups') : t('discover.matchedOccurrences')}
-          </h2>
-        </div>
         <div className="row-inline">
           <div className="tabs" role="group" aria-label={t('discover.centerMode')}>
             <button
@@ -61,23 +51,23 @@ export function DiscoverCandidateReviewHeaderView({
               {t('discover.aiReview')}
             </button>
           </div>
-          <details className="small">
+          <details className="small" data-testid="discover-review-details">
             <summary>{t('shell.details')}</summary>
             <span className="mono">{algorithmVersion}</span>
-          </details>
-        </div>
-      </div>
-
       {showShareButtons && (
         <div className="row-inline">
-          <button type="button" className="button button-secondary" onClick={onShareSource}>
+          <button type="button" className="btn btn-sm" onClick={onShareSource}>
             {t('discover.shareSource')}
           </button>
-          <button type="button" className="button button-secondary" onClick={onShareTarget}>
+          <button type="button" className="btn btn-sm" onClick={onShareTarget}>
             {t('discover.shareTarget')}
           </button>
         </div>
       )}
+          </details>
+        </div>
+      </div>
+
     </>
   );
 }

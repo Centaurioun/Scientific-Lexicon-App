@@ -131,7 +131,7 @@ export function DiscoverAiReviewScopeProviderControls({
               {resolvedScope.fullRunGroupCount})
             </option>
             <option value="current-page">
-              {locale === 'tr' ? 'Geçerli Sayfa (ilk 20)' : 'Current Page (first 20)'} (
+              {locale === 'tr' ? 'Geçerli Sayfa' : 'Current Page'} (
               {currentPageGroupCount} of {resolvedScope.fullRunGroupCount})
             </option>
             <option value="selected-subset">
@@ -368,6 +368,7 @@ export function DiscoverAiReviewScopeProviderControls({
           type="button"
           className="btn btn-sm btn-primary"
           data-testid="run-local-ai-review-btn"
+          disabled={eligibleGroupsCount === 0}
           onClick={onRunLocalReview}
         >
           {t('aiReview.localRun')} ({eligibleGroupsCount} {t('aiReview.groups')})
@@ -544,7 +545,7 @@ export function DiscoverAiReviewScopeProviderControls({
               <input
                 type="checkbox"
                 checked={userConsented}
-                disabled={!scopePreview.planKnown}
+                disabled={!scopePreview.planKnown || eligibleGroupsCount === 0}
                 onChange={(e) => onQuickConsentChange(e.target.checked)}
               />
               <span>
@@ -556,7 +557,7 @@ export function DiscoverAiReviewScopeProviderControls({
                 type="button"
                 className="btn btn-sm btn-primary"
                 data-testid="quick-invoke-external-ai-provider-btn"
-                disabled={isRunningProvider}
+                disabled={isRunningProvider || eligibleGroupsCount === 0}
                 onClick={onQuickInvokeExternalProvider}
               >
                 {isRunningProvider ? t('aiReview.request') : scopePreview.send}

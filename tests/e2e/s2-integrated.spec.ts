@@ -21,6 +21,7 @@ test.describe('WP02 D11: Integrated synthetic Markdown -> S2 review -> approve -
       '# Assay Notes\n\nGram staining confirmed Na+/K+-ATPase and loss of heterozygosity.\n\n```ts\nconst skip = "TNF-α";\n```',
     );
     await page.getByRole('button', { name: 'Analyze locally' }).click();
+    await page.getByTestId('discovery-options').locator(':scope > summary').click();
     await expect(page.getByTestId('occurrence-total')).toBeVisible();
 
     // Rank by C-value

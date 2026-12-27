@@ -162,6 +162,7 @@ test('B07 visual evidence: populated Lexicon, search, Discover, and rejected inp
     const source = 'Synthetic example: p53 and P53 are distinct forms. TNF-α and CD4+ appear in this test passage.';
     await page.locator('#source-text-area').fill(source);
     await page.getByRole('button', { name: 'Analyze locally' }).click();
+    await page.getByTestId('discovery-options').locator(':scope > summary').click();
     const total = page.getByTestId('occurrence-total');
     await expect(total).toBeVisible();
     const count = await total.innerText();

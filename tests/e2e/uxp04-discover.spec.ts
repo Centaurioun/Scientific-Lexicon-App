@@ -7,12 +7,15 @@ test('UXP-04 keeps one run across research, reading and display-only filters', a
   await expect(page.getByRole('heading', { name: 'Processing limits' })).toBeHidden();
   await page.getByLabel('Scientific source text').fill('Periodontal ligament cells express TNF-α and CD4+.');
   await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.getByTestId('discovery-options').locator(':scope > summary').click();
   const total = page.getByTestId('occurrence-total');
   await expect(total).toBeVisible();
   const occurrences = await total.innerText();
   await expect(page.getByTestId('discover-invalidation-warning')).toBeVisible();
   const workbench = page.getByTestId('discover-review-workbench');
   await expect(workbench).toHaveAttribute('data-layout', 'research');
+  await expect(page.getByLabel('Scientific source text')).toBeHidden();
+  await page.getByTestId('discover-toggle-source-setup').click();
   await page.getByTestId('discover-toggle-source-setup').click();
   await expect(page.getByLabel('Scientific source text')).toBeHidden();
   await expect(total).toHaveText(occurrences);

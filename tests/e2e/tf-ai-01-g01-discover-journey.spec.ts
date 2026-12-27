@@ -22,6 +22,8 @@ test('G01 Discover vertical journey: scope/count controls, objective & packet ca
 
   await expect(page.getByTestId('ai-review-scope-and-objective-controls')).toBeVisible();
   await expect(page.getByTestId('ai-review-status-breakdown')).toBeVisible();
+  await expect(page.getByTestId('ai-review-scope-mode-select')).toHaveValue('active-filter');
+  await page.getByTestId('ai-review-scope-mode-select').selectOption('all-eligible');
   await expect(page.getByTestId('ai-review-scope-mode-select')).toHaveValue('all-eligible');
   await expect(page.getByTestId('ai-review-objective-select')).toHaveValue('fill-missing');
   await expect(page.getByTestId('ai-review-packet-cap-select')).toBeVisible();

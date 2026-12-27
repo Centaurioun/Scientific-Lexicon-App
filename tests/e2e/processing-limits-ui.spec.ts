@@ -21,6 +21,7 @@ test('processing preferences bound the unified run and rejected analyses expose 
   await page.getByTestId('view-mode-raw-btn').click();
   await expect(page.getByTestId('candidate-row')).toHaveCount(100);
 
+  await page.getByTestId('discover-toggle-source-setup').click();
   await source.fill('CD4+. '.repeat(101));
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await expect(page.locator('main').getByRole('alert')).toContainText(/exceeded.*100.*distinct occurrence spans/i);
