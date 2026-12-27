@@ -477,7 +477,9 @@ export function ReviewGroupCard({
           style={onSelectGroup ? { cursor: 'pointer' } : undefined}
         >
           <div className="row-inline" style={{ gap: '0.4rem' }}>
-            <strong className="review-group-title">{group.displaySurface}</strong>
+            <button type="button" className="review-group-title" aria-expanded={isExpanded}
+              aria-label={tr ? `${group.displaySurface} ayrıntıları` : `${group.displaySurface} details`}
+              onClick={onToggleExpand}>{group.displaySurface}</button>
             <span className="tag tag-mono" data-testid="review-group-occurrence-count">
               {group.occurrenceCount.toLocaleString('en-US')}{' '}
               {countLabel}

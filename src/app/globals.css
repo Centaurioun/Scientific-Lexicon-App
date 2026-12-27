@@ -1916,3 +1916,15 @@ footer {
   border-color: var(--accent);
   background-color: color-mix(in srgb, var(--accent) 6%, var(--surface));
 }
+
+button.review-group-title {
+  padding: .2rem 0;
+  text-align: start;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+button.review-group-title:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}

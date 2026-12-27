@@ -183,6 +183,7 @@ export function ExtractionWorkspace() {
   const [pageKeys, setPageKeys] = useState<ReadonlySet<string>>(new Set());
   const [bucket, setBucket] = useState<'newTerms' | 'known' | 'needsReview' | 'excluded' | 'all'>('newTerms');
   const [termSearch, setTermSearch] = useState('');
+  const shortlistSearch = useRef<HTMLInputElement>(null);
   const resultsHeading = useRef<HTMLHeadingElement>(null);
   const tr = locale === 'tr';
   const activeForms = useMemo(() => {
@@ -2267,7 +2268,17 @@ export function ExtractionWorkspace() {
               >
                 <div className="shortlist-heading">
                   <h2 id="candidate-review-heading" ref={resultsHeading} tabIndex={-1}>{tr ? 'Terimler' : 'Terms'}</h2>
-                  <input type="search" value={termSearch} className="input"
+                  {(termSearch || qualityFilter !== 'all' || filter !== 'all') && (
+                    <button type="button" className="btn btn-sm" data-testid="clear-shortlist-filters"
+                      onClick={() => {
+                        setTermSearch('');
+                        setFilter('all');
+                        setQualityFilter('all');
+                        setRevealedHiddenGroupKey(null);
+                        shortlistSearch.current?.focus();
+                      }}>{tr ? 'Filtreleri temizle' : 'Clear filters'}</button>
+                  )}
+                  <input ref={shortlistSearch} type="search" value={termSearch} className="input"
                     aria-label={tr ? 'Listede ara' : 'Search this list'} placeholder={tr ? 'Listede ara' : 'Search this list'}
                     onChange={e => { setRevealedHiddenGroupKey(null); setTermSearch(e.target.value); }} />
                 </div>

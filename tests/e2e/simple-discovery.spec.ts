@@ -207,3 +207,24 @@ test('Shift selects and clears a visible range and never crosses a search change
   await box(5).click({modifiers:['Shift']});
   await expect(count).toHaveText('2 selected');
 });
+
+test('clear filters recovers an empty list and keyboard users can inspect a term in place', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('SYM1+. SYM2+.');
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  await page.getByTestId('select-review-group-SYM1+').check();
+  const search = page.getByRole('searchbox',{name:'Search this list'});
+  await search.fill('not found');
+  await expect(page.locator('.review-group-title')).toHaveCount(0);
+  await page.getByTestId('clear-shortlist-filters').click({timeout:3000});
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(page.getByTestId('select-review-group-SYM1+')).toBeChecked();
+  const title = page.getByRole('button', {name:'SYM2+ details',exact:true});
+  await title.focus();
+  await title.press('Enter');
+  await expect(page.getByTestId('review-group-detail')).toBeVisible();
+  await title.press('Space');
+  await expect(page.getByTestId('review-group-detail')).toHaveCount(0);
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('1 selected');
+});
