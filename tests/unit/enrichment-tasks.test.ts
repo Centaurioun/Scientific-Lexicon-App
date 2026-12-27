@@ -176,4 +176,95 @@ describe('WP04 F2: Missing-field task discovery & bounded target selection', () 
     // Empty selection fails closed
     expect(() => selectEnrichmentTargets(largeSnapshot, [], 'missing-tr')).toThrow(/at least one/i);
   });
+
+  it('treats en-US and en-GB expressions as present English and preserves missing-tr for shared + en-GB concepts', () => {
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 3,
+      concepts: [
+        conceptFixture('c-en-us-only', { revision: 1, createdAt: TS }),
+        conceptFixture('c-en-gb-only', { revision: 1, createdAt: TS }),
+        conceptFixture('c-shared-plus-gb', { revision: 1, createdAt: TS }),
+        conceptFixture('c-pure-shared', { revision: 1, createdAt: TS }),
+      ],
+      expressions: [
+        expressionFixture('e-us', 'c-en-us-only', 'hemoglobin', {
+          language: { kind: 'language', tag: 'en-US' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-gb', 'c-en-gb-only', 'haemoglobin', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-sh-sym', 'c-shared-plus-gb', 'HbA1c', {
+          language: { kind: 'shared' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-sh-gb', 'c-shared-plus-gb', 'glycated haemoglobin', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-pure-sh', 'c-pure-shared', 'H2O', {
+          language: { kind: 'shared' },
+          createdAt: TS,
+        }),
+      ],
+      assertions: [],
+      provenance: [
+        provenanceFixture('p-us', 'e-us', { createdAt: TS }),
+        provenanceFixture('p-gb', 'e-gb', { createdAt: TS }),
+        provenanceFixture('p-sh-sym', 'e-sh-sym', { createdAt: TS }),
+        provenanceFixture('p-sh-gb', 'e-sh-gb', { createdAt: TS }),
+        provenanceFixture('p-pure-sh', 'e-pure-sh', { createdAt: TS }),
+      ],
+    };
+
+    const missingEn = discoverMissingFieldTasks(snapshot, { taskKind: 'missing-en' });
+    expect(missingEn.items).toEqual([]);
+
+    const missingTr = discoverMissingFieldTasks(snapshot, { taskKind: 'missing-tr' });
+    const missingTrIds = missingTr.items.map((i) => i.conceptId);
+    expect(missingTrIds).toEqual(['c-en-gb-only', 'c-en-us-only', 'c-shared-plus-gb']);
+    expect(missingTrIds).not.toContain('c-pure-shared');
+
+    const sharedPlusGb = missingTr.items.find((i) => i.conceptId === 'c-shared-plus-gb');
+    expect(sharedPlusGb?.eligibleKinds).toContain('missing-tr');
+    expect(sharedPlusGb?.eligibleKinds).not.toContain('missing-en');
+
+    // Original regional tags are preserved verbatim on candidate expressions
+    const usOnly = missingTr.items.find((i) => i.conceptId === 'c-en-us-only');
+    expect(usOnly?.expressions[0]?.language).toEqual({ kind: 'language', tag: 'en-US' });
+    const gbOnly = missingTr.items.find((i) => i.conceptId === 'c-en-gb-only');
+    expect(gbOnly?.expressions[0]?.language).toEqual({ kind: 'language', tag: 'en-GB' });
+
+    // Undetermined language alongside en-GB keeps undetermined-language and missing-tr while omitting missing-en
+    const withUndetSnapshot: LibrarySnapshot = {
+      ...snapshot,
+      concepts: [
+        ...snapshot.concepts,
+        conceptFixture('c-gb-plus-undet', { revision: 1, createdAt: TS }),
+      ],
+      expressions: [
+        ...snapshot.expressions,
+        expressionFixture('e-gb-u1', 'c-gb-plus-undet', 'oedema', {
+          language: { kind: 'language', tag: 'en-GB' },
+          createdAt: TS,
+        }),
+        expressionFixture('e-undet-u2', 'c-gb-plus-undet', 'odm-x', {
+          language: { kind: 'undetermined' },
+          createdAt: TS,
+        }),
+      ],
+      provenance: [
+        ...snapshot.provenance,
+        provenanceFixture('p-gb-u1', 'e-gb-u1', { createdAt: TS }),
+        provenanceFixture('p-undet-u2', 'e-undet-u2', { createdAt: TS }),
+      ],
+    };
+    const undetPage = discoverMissingFieldTasks(withUndetSnapshot, { taskKind: 'all' });
+    const gbPlusUndet = undetPage.items.find((i) => i.conceptId === 'c-gb-plus-undet');
+    expect(gbPlusUndet?.eligibleKinds).toContain('undetermined-language');
+    expect(gbPlusUndet?.eligibleKinds).toContain('missing-tr');
+    expect(gbPlusUndet?.eligibleKinds).not.toContain('missing-en');
+  });
 });

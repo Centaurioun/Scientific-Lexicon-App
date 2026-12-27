@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { createBackup, serializeBackupFile } from '../../src/domain/backup';
 import { APPROVED_SYNTHETIC_IMPORT_FIXTURES } from '../../src/domain/delimited-intake';
+import { createEmptySnapshot, type LibrarySnapshot } from '../../src/domain/schema';
+import { conceptFixture, expressionFixture, provenanceFixture } from '../fixtures/canonical-v2';
 
 test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange workspace', () => {
   test('executes end-to-end offline enrichment flow with disabled remote sources, arbitrary upload blocking, synthetic 3/3 comparison, H1/H2 pre-commit backup gate, canonical reload persistence, zero external requests, and empty-context restore', async ({
@@ -183,5 +186,63 @@ test.describe('WP04 S4: Bounded synthetic source enrichment & AI review exchange
       requests.filter((r) => !r.startsWith(appOrigin) && !r.startsWith('blob:')),
     ).toEqual([]);
     expect(consoleErrors).toEqual([]);
+  });
+
+  test('excludes an en-US-tagged concept from the missing-en enrichment review queue', async ({
+    page,
+  }) => {
+    const TS = '2026-12-01T12:00:00.000Z';
+    const snapshot: LibrarySnapshot = {
+      ...createEmptySnapshot(),
+      libraryRevision: 1,
+      concepts: [
+        conceptFixture('c-en-us-seeded', { createdAt: TS }),
+        conceptFixture('c-tr-only-seeded', { createdAt: TS }),
+      ],
+      expressions: [
+        expressionFixture('e-en-us-seeded', 'c-en-us-seeded', 'hemoglobin', {
+          language: { kind: 'language', tag: 'en-US' },
+          role: 'preferred',
+          createdAt: TS,
+        }),
+        expressionFixture('e-tr-only-seeded', 'c-tr-only-seeded', 'dişeti oluğu', {
+          language: { kind: 'language', tag: 'tr' },
+          role: 'preferred',
+          createdAt: TS,
+        }),
+      ],
+      assertions: [],
+      provenance: [
+        provenanceFixture('p-en-us-seeded', 'e-en-us-seeded', { createdAt: TS }),
+        provenanceFixture('p-tr-only-seeded', 'e-tr-only-seeded', { createdAt: TS }),
+      ],
+    };
+    const backupJson = serializeBackupFile(await createBackup(snapshot));
+
+    // Seed IndexedDB via /exchange portable backup restore
+    await page.goto('/exchange');
+    await page.getByTestId('data-task-restore').click();
+    await expect(page.getByLabel(/Select portable backup file/i)).toBeEnabled();
+    await page.getByLabel(/Select portable backup file/i).setInputFiles({
+      name: 'en-us-enrichment-seed.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(backupJson, 'utf8'),
+    });
+    await expect(page.getByTestId('restore-preview')).toBeVisible();
+    await page.getByTestId('confirm-empty-restore').click();
+    await expect(page.getByText(/Restored validated backup atomically/i)).toBeVisible();
+
+    // Navigate to /enrichment and filter by missing-en
+    await page.goto('/enrichment');
+    await page.getByTestId('review-advanced-selection').locator('summary').click();
+    await page.getByTestId('f2-task-filter-select').selectOption('missing-en');
+
+    await expect(page.getByTestId('select-target-c-tr-only-seeded')).toBeVisible();
+    await expect(page.getByTestId('select-target-c-en-us-seeded')).toHaveCount(0);
+
+    // Confirm the en-US concept is still queued under missing-tr
+    await page.getByTestId('f2-task-filter-select').selectOption('missing-tr');
+    await expect(page.getByTestId('select-target-c-en-us-seeded')).toBeVisible();
+    await expect(page.getByTestId('select-target-c-tr-only-seeded')).toHaveCount(0);
   });
 });
