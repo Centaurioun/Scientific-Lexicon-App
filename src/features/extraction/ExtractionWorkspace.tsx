@@ -292,6 +292,7 @@ export function ExtractionWorkspace() {
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
+  const fileReadSeqRef = useRef(0);
   const proposalSeqRef = useRef(0);
   const packUploadSeqRef = useRef(0);
   const snapshotLoadSeqRef = useRef(0);
@@ -538,6 +539,11 @@ export function ExtractionWorkspace() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    // A newer selection supersedes even a pending read of a valid file.
+    const fileSeq = ++fileReadSeqRef.current;
+    const contextSeq = requestSeqRef.current;
+    const isCurrent = () => mountedRef.current && fileSeq === fileReadSeqRef.current &&
+      contextSeq === requestSeqRef.current;
     // File chooser accept is only a hint; enforce the admitted extensions before
     // invalidating the existing document, run or draft. DOCX remains unsupported.
     if (!/\.(txt|md|markdown)$/i.test(file.name)) {
@@ -545,36 +551,18 @@ export function ExtractionWorkspace() {
       return;
     }
 
-    abortRef.current?.abort();
-    abortRef.current = null;
-    proposalSeqRef.current += 1;
-    setAnalyzing(false);
+    // Keep the active draft and review until decoding and validation succeed.
     setAnalysisError(null);
-    setStatusNotice(null);
-    setPendingEntry(null);
-    setBulkSequence(createInitialBulkApprovalSequenceState());
-    setRetainedRunLink(null);
-    setRetentionConsent(false);
-    setRetentionTitle('');
-    setRun(null);
-    setBlockCoverage(null);
-    clearSessionExtractionRun();
-    setSelectedOccurrenceId(null);
-    setSelectedGroupKey(null);
-    setSelectedGroupKeys(new Set());
-    setRejectedIds(new Set());
-    setSessionResolvedMap(new Map());
-    setSourceText('');
-
-    const loadSeq = ++requestSeqRef.current;
     try {
       const parsedDoc = await readDocument(file, processingLimits, undefined, {
         enableAcademicMarkupExclusion,
         allowChunkedDocumentCapacity: true,
       });
-      if (!mountedRef.current || loadSeq !== requestSeqRef.current) return;
+      if (!isCurrent()) return;
       const nextFormat: Exclude<DocumentFormat, 'docx'> =
         parsedDoc.format === 'markdown' ? 'markdown' : 'txt';
+      proposalSeqRef.current += 1;
+      clearActiveRunForPolicyChange();
       setInputFormat(nextFormat);
       setSourceText(parsedDoc.text);
       setRetentionTitle(file.name.replace(/\.(?:txt|md|markdown)$/i, '') || 'Local source');
@@ -582,7 +570,7 @@ export function ExtractionWorkspace() {
         `Loaded "${file.name}" (${parsedDoc.format}, ${parsedDoc.text.length.toLocaleString('en-US')} UTF-16 chars) into session memory only.`,
       );
     } catch (error) {
-      if (!mountedRef.current || loadSeq !== requestSeqRef.current) return;
+      if (!isCurrent()) return;
       setAnalysisError(error instanceof Error ? error.message : 'Unable to read local document file.');
     }
   };
@@ -1848,7 +1836,10 @@ export function ExtractionWorkspace() {
           setAnalyzing(false);
         }
       },
-      setApplying: (busy) => setApplying(busy),
+      setApplying: (busy) => {
+        if (busy) fileReadSeqRef.current += 1;
+        setApplying(busy);
+      },
       clearPendingIfBatchMatches: (batchId) => {
         setPendingEntry((cur) => (cur?.proposal.payload.batchId === batchId ? null : cur));
       },

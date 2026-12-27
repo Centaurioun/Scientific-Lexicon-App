@@ -264,3 +264,22 @@ test('reconciles a concurrent IndexedDB revision commit when an open approval se
 });
 
 
+
+test('unreadable replacement files preserve the source, review and selection', async ({ page }) => {
+  await page.goto('/extraction');
+  const source = page.locator('#source-text-area');
+  await source.fill('SYM1+. SYM2+.');
+  await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.getByTestId('bulk-select-all-btn').click();
+  await page.getByTestId('discover-toggle-source-setup').click();
+  const input = page.locator('#txt-file-input');
+  for (const [buffer, error] of [[Buffer.alloc(0), /empty/i], [Buffer.from([0xff]), /UTF-8/i]] as const) {
+    await input.setInputFiles({ name: 'broken.md', mimeType: 'text/markdown', buffer });
+    await expect(page.getByRole('alert').filter({ hasText: error })).toBeVisible();
+    await expect(source).toHaveValue('SYM1+. SYM2+.');
+    await expect(page.getByTestId('bulk-selected-count')).toHaveText('2 selected');
+  }
+  await input.setInputFiles({ name: 'valid.md', mimeType: 'text/markdown', buffer: Buffer.from('SYM3+.') });
+  await expect(source).toHaveValue('SYM3+.');
+  await expect(page.getByTestId('grouped-candidate-list')).toHaveCount(0);
+});
