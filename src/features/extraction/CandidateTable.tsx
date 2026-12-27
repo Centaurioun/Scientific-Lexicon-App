@@ -11,10 +11,8 @@ import {
   type ReviewGroup,
 } from '@/application/review-groups';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
-import {
-  formatCandidateReason,
-  type CandidateEvidence,
-} from '@/domain/candidate-evidence';
+import type { CandidateEvidence } from '@/domain/candidate-evidence';
+import { candidateReasonLabel } from './candidate-reason-label';
 import type { DictionaryPackSuggestion } from '@/domain/dictionary-pack';
 import type { CandidateFilter } from '@/domain/extraction';
 import type { RankedCandidate, RankMode } from '@/domain/ranking';
@@ -498,15 +496,15 @@ export function CandidateTable({
             <div className="row-inline" style={{ marginTop: '0.3rem', flexWrap: 'wrap', gap: '0.25rem' }}>
               {evidence.reasons.map((tag) => (
                 <span key={tag} className="tag" style={{ fontSize: '0.7rem' }}>
-                  {formatCandidateReason(tag)}
+                  {candidateReasonLabel(tag, locale)}
                 </span>
               ))}
             </div>
           )}
           {evidence?.abbreviationHypothesis && (
             <div className="small muted" style={{ marginTop: '0.25rem' }}>
-              Hypothesis only: <span className="mono">{evidence.abbreviationHypothesis.longForm}</span> (
-              <span className="mono">{evidence.abbreviationHypothesis.acronym}</span>) — not auto-linked
+              {tr ? 'Olası açılım' : 'Hypothesis only'}: <span className="mono">{evidence.abbreviationHypothesis.longForm}</span> (
+              <span className="mono">{evidence.abbreviationHypothesis.acronym}</span>) {tr ? '· Otomatik bağlanmadı' : '· not auto-linked'}
             </div>
           )}
           {rankInfo && rankMode !== 'source-order' && (
@@ -522,16 +520,16 @@ export function CandidateTable({
 
         <td>
           <div className="stack-sm">
-            <span className={stateBadgeClass(occ.state)}>{occ.state}</span>
+            <span className={stateBadgeClass(occ.state)}>{t(`occurrence.${occ.state}`)}</span>
             {stagedSurfaces?.has(occ.surface) && (
               <span className="tag tag-indigo" data-testid="staged-cart-badge">
-                staged in cart
+                {tr ? 'İnceleme listesinde' : 'staged in cart'}
               </span>
             )}
-            {isRejected && <span className="tag tag-danger">rejected (session)</span>}
+            {isRejected && <span className="tag tag-danger">{tr ? 'Bu oturumda reddedildi' : 'rejected (session)'}</span>}
             {sessionResolvedId && (
               <span className="tag tag-accent">
-                resolved (session): {sessionResolvedId.slice(0, 8)}
+                {tr ? 'Bu oturumda eşleştirildi' : 'resolved (session)'}: {sessionResolvedId.slice(0, 8)}
               </span>
             )}
           </div>
@@ -539,13 +537,13 @@ export function CandidateTable({
 
         <td className="small">
           <div>
-            Concepts: <strong>{occ.conceptIds.length}</strong> · Forms:{' '}
+            {tr ? 'Kavramlar' : 'Concepts'}: <strong>{occ.conceptIds.length}</strong> · {tr ? 'Biçimler' : 'Forms'}:{' '}
             <strong>{occ.expressionIds.length}</strong>
           </div>
           <div className="muted">
             {effectiveResolved
-              ? `Resolved concept: ${effectiveResolved.slice(0, 8)}`
-              : 'Unresolved (requires explicit review)'}
+              ? `${tr ? 'Eşleşen kavram' : 'Resolved concept'}: ${effectiveResolved.slice(0, 8)}`
+              : tr ? 'Henüz eşleştirilmedi. İnceleme gerekiyor.' : 'Unresolved (requires explicit review)'}
           </div>
           {occ.conceptIds.length > 0 && (
             <div className="row-inline" style={{ marginTop: '0.3rem', flexWrap: 'wrap', gap: '0.3rem' }}>
@@ -556,7 +554,7 @@ export function CandidateTable({
                   className="btn btn-sm btn-subtle"
                   style={{ textDecoration: 'none', fontSize: '0.72rem' }}
                 >
-                  Inspect {cid.slice(0, 8)}
+                  {tr ? 'İncele' : 'Inspect'} {cid.slice(0, 8)}
                 </Link>
               ))}
             </div>

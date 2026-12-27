@@ -41,3 +41,12 @@ All checkpoints below are on ux/termforge-simple-discovery. The PR links the lat
 | Language filter | Changing UI language hid IL6+ for the English query il6. Match by document language, using both case mappings for mixed text. | Browser regression in simple-discovery.spec.ts. |
 
 Resume from the PR head. Do not reuse synthetic fixtures as scientific evidence. Real data intake needs G4 qualification and PDF/DOCX need bounded parser admission. Verify local model assets and supported device runtimes, external provider behavior with an authorized account, and real bilingual retrieval quality separately. Repeat timed first-use and assistive technology checks before a usability or release claim. No schema, lockfile, deployment or real-data admission change.
+
+### Follow-up on long result lists
+
+- ab7d9a2 adds one-step undo for the last batch rejection. Earlier exclusions and manual selection remain independent.
+- 3619dcd adds Shift-click ranges within the displayed page. Rejected groups are not selectable.
+- b4f4ca3 adds a filter reset and keyboard access to inline term evidence.
+- The bilingual evidence follow-up localizes occurrence state, association counts and candidate reasons while preserving original scientific forms. See the PR head for native verification. Focused regression cases live in tests/e2e/simple-discovery.spec.ts.
+
+Remaining hands-on checks include keyboard and screen-reader use on large lists, real-paper intake after admission, local hardware and authorized provider verification.

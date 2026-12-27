@@ -228,3 +228,18 @@ test('clear filters recovers an empty list and keyboard users can inspect a term
   await expect(page.getByTestId('review-group-detail')).toHaveCount(0);
   await expect(page.getByTestId('bulk-selected-count')).toHaveText('1 selected');
 });
+
+test('expanded term details change language without translating scientific forms', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('CD4+.');
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  await page.getByRole('button', {name:'CD4+ details',exact:true}).click();
+  const row = page.getByTestId('candidate-row').first();
+  await expect(row).toContainText('new-candidate');
+  await page.getByTestId('ui-locale-tr').click();
+  await expect(row).toContainText('yeni aday');
+  await expect(row).toContainText('Kavramlar');
+  await expect(row).toContainText('Biçimler');
+  await expect(row).toContainText('CD4+');
+  await expect(row).not.toContainText(/new-candidate|Unresolved|Scientific symbol/);
+});

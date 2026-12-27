@@ -208,7 +208,8 @@ export function ReviewSubgroupTable({
   onPageChange: (nextPage: number) => void;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
   const occSlice = paginateItems(
     subgroup.occurrences,
     page,
@@ -222,13 +223,13 @@ export function ReviewSubgroupTable({
         <div className="review-subgroup-header">
           <div className="row-inline" style={{ gap: '0.35rem' }}>
             <strong>{subgroup.surface}</strong>
-            <span className={stateBadgeClass(subgroup.state)}>{subgroup.state}</span>
+            <span className={stateBadgeClass(subgroup.state)}>{t(`occurrence.${subgroup.state}`)}</span>
             <span className="tag tag-mono">
               {subgroup.count.toLocaleString('en-US')}{' '}
-              {subgroup.count === 1 ? 'occurrence' : 'occurrences'}
+              {tr ? 'kullanım' : subgroup.count === 1 ? 'occurrence' : 'occurrences'}
             </span>
             <span className="small muted">
-              Concepts: {subgroup.conceptIds.length} · Forms: {subgroup.expressionIds.length}
+              {tr ? 'Kavramlar' : 'Concepts'}: {subgroup.conceptIds.length} · {tr ? 'Biçimler' : 'Forms'}: {subgroup.expressionIds.length}
             </span>
           </div>
           {rc && rankMode === 'c-value' && (
@@ -510,13 +511,13 @@ export function ReviewGroupCard({
 
             {group.hasMixedAssociations && (
               <span className="tag tag-amber" data-testid="review-group-mixed-associations">
-                Mixed associations ({group.subgroups.length} subgroups)
+                {tr ? 'Farklı bağlantılar' : 'Mixed associations'} ({group.subgroups.length} {tr ? 'alt grup' : 'subgroups'})
               </span>
             )}
 
             {group.variants.length > 1 && (
               <span className="tag" data-testid="review-group-case-family-tag">
-                EN case variants ({group.variants.length})
+                {tr ? 'İngilizce yazım biçimleri' : 'EN case variants'} ({group.variants.length})
               </span>
             )}
 
@@ -538,27 +539,27 @@ export function ReviewGroupCard({
 
             {hasStaged && (
               <span className="tag tag-indigo" data-testid="staged-cart-badge">
-                staged in cart
+                {tr ? 'İnceleme listesinde' : 'staged in cart'}
               </span>
             )}
             {rejectedCount > 0 && (
               <span className="tag tag-danger">{rejectedCount} {tr ? 'bu oturumda reddedildi' : 'rejected (session)'}</span>
             )}
             {sessionResolvedCount > 0 && (
-              <span className="tag tag-accent">{sessionResolvedCount} resolved (session)</span>
+              <span className="tag tag-accent">{sessionResolvedCount} {tr ? 'bu oturumda eşleştirildi' : 'resolved (session)'}</span>
             )}
           </div>
 
           {group.variants.length > 1 && (
             <div className="small muted" data-testid="review-group-variants">
-              Observed variants: <span className="mono">{formatBoundedVariants(group.variants)}</span>
+              {tr ? 'Metindeki biçimler' : 'Observed variants'}: <span className="mono">{formatBoundedVariants(group.variants)}</span>
             </div>
           )}
 
           {firstHypothesis && (
             <div className="small muted">
-              Hypothesis only: <span className="mono">{firstHypothesis.longForm}</span> (
-              <span className="mono">{firstHypothesis.acronym}</span>) — not auto-linked
+              {tr ? 'Olası açılım' : 'Hypothesis only'}: <span className="mono">{firstHypothesis.longForm}</span> (
+              <span className="mono">{firstHypothesis.acronym}</span>) {tr ? '· Otomatik bağlanmadı' : '· not auto-linked'}
             </div>
           )}
         </div>
@@ -582,10 +583,9 @@ export function ReviewGroupCard({
           {(group.variants.length > 1 || group.subgroups.length > 1) && (
             <div className="small muted">
               {group.variants.length > 1
-                ? `Grouped by conservative EN ordinary-word casing (${REVIEW_GROUP_CASE_POLICY_VERSION}). `
+                ? tr ? `İngilizce yazım biçimleri büyük/küçük harf kuralına göre gruplandı (${REVIEW_GROUP_CASE_POLICY_VERSION}). ` : `Grouped by conservative EN ordinary-word casing (${REVIEW_GROUP_CASE_POLICY_VERSION}). `
                 : ''}
-              Exact surfaces, UTF-16 spans, concept associations, and per-occurrence actions stay
-              separate and require explicit review.
+              {tr ? 'Yazım biçimleri, UTF-16 konumları, kavram bağlantıları ve her kullanıma ait işlemler ayrı tutulur. Her birini inceleyin.' : 'Exact surfaces, UTF-16 spans, concept associations, and per-occurrence actions stay separate and require explicit review.'}
             </div>
           )}
 

@@ -3,10 +3,8 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  formatCandidateReason,
-  type CandidateEvidence,
-} from '@/domain/candidate-evidence';
+import type { CandidateEvidence } from '@/domain/candidate-evidence';
+import { candidateReasonLabel } from './candidate-reason-label';
 import type { DictionaryPackSuggestion } from '@/domain/dictionary-pack';
 import type { ParsedDocument } from '@/domain/document-input';
 import type { Occurrence } from '@/domain/schema';
@@ -42,7 +40,8 @@ export const SourceContext = memo(function SourceContext({
   onSelectOccurrence,
   readingMode = false,
 }: SourceContextProps) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
   const segments = useMemo(
     () => buildDisplaySegments(text, occurrences, selectedOccurrenceId),
     [text, occurrences, selectedOccurrenceId],
@@ -284,7 +283,7 @@ export const SourceContext = memo(function SourceContext({
                 seg.occurrence.id === selectedOccurrenceId,
               )}
               onClick={() => onSelectOccurrence(seg.occurrence!.id)}
-              title={`${seg.occurrence.state} [${seg.occurrence.start}, ${seg.occurrence.end})`}
+              title={`${t(`occurrence.${seg.occurrence.state}`)} [${seg.occurrence.start}, ${seg.occurrence.end})`}
             >
               {seg.text}
             </button>
@@ -302,14 +301,14 @@ export const SourceContext = memo(function SourceContext({
               <span className="tag tag-mono">
                 UTF-16 [{active.start}, {active.end})
               </span>{' '}
-              <span className="tag">{active.state}</span>
+              <span className="tag">{t(`occurrence.${active.state}`)}</span>
             </div>
             <div className="small muted">
-              Concepts: {active.conceptIds.length} · Expressions: {active.expressionIds.length}
+              {tr ? 'Kavramlar' : 'Concepts'}: {active.conceptIds.length} · {tr ? 'İfadeler' : 'Expressions'}: {active.expressionIds.length}
             </div>
           </div>
           <div className="small" style={{ marginTop: '0.45rem' }}>
-            Context snippet:{' '}
+            {tr ? 'Metin bağlamı' : 'Context snippet'}:{' '}
             <span className="mono">
               …{text.slice(Math.max(0, active.start - 45), active.start)}[
               <strong>{active.surface}</strong>]
@@ -318,8 +317,8 @@ export const SourceContext = memo(function SourceContext({
           </div>
           {activeEvidence && (
             <div className="small" style={{ marginTop: '0.4rem' }}>
-              <strong>Evidence ({activeEvidence.grammarVersion}):</strong>{' '}
-              {activeEvidence.reasons.map(formatCandidateReason).join(', ')}
+              <strong>{tr ? 'Aday seçilme gerekçesi' : 'Evidence'} ({activeEvidence.grammarVersion}):</strong>{' '}
+              {activeEvidence.reasons.map(tag => candidateReasonLabel(tag, locale)).join(', ')}
               {activeEvidence.posPattern ? ` · POS: ${activeEvidence.posPattern}` : ''}
             </div>
           )}
