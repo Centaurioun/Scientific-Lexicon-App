@@ -344,7 +344,7 @@ export function DiscoverSelectionBar({
     <>
       {/* OP03: Sticky bottom approval bar when items are selected */}
       {selectedCount > 0 && (
-        <div className="d-action-bar" data-testid="discover-sticky-approval-bar">
+        <div className="d-action-bar discovery-actions" data-testid="discover-sticky-approval-bar">
           <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-sm" data-testid="sticky-show-selected"
               disabled={applying} onClick={onShowSelected}>

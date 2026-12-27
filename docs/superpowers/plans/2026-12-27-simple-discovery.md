@@ -50,3 +50,7 @@ Resume from the PR head. Do not reuse synthetic fixtures as scientific evidence.
 - The bilingual evidence follow-up localizes occurrence state, association counts and candidate reasons while preserving original scientific forms. See the PR head for native verification. Focused regression cases live in tests/e2e/simple-discovery.spec.ts.
 
 Remaining hands-on checks include keyboard and screen-reader use on large lists, real-paper intake after admission, local hardware and authorized provider verification.
+
+### Review safety and selection follow-up
+
+Staged edits now require confirmation before discard (e908b44). The Selected list joins pages without widening empty selections (59235d7). The bottom shortcut returns focus to results, and clearing the selection resets Shift-click (3ac77ad). The mobile bar measured 129.8 CSS pixels at 390 px before adjustment and now passes the 115 px upper bound in English and Turkish. These are synthetic Chromium checks. See PR 80 for the latest native workflow.

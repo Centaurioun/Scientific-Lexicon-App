@@ -313,3 +313,19 @@ test('sticky selection shortcut restores focus and clearing resets the Shift anc
   await expect(page.locator('#candidate-review-heading')).toBeFocused();
   await expect(page.locator('.review-group-title')).toHaveText(['SYM24+']);
 });
+
+test('mobile selection bar leaves space for results in both languages', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('SYM1+. SYM2+. SYM3+.');
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  await page.getByTestId('bulk-select-all-btn').click();
+  const bar = page.getByTestId('discover-sticky-approval-bar');
+  for (const locale of ['en','tr']) {
+    await page.getByTestId('ui-locale-' + locale).click();
+    await expect(bar).toBeVisible();
+    expect((await bar.boundingBox())!.height).toBeLessThan(115);
+    expect(await bar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await expect(bar.getByRole('button')).toHaveCount(3);
+  }
+});

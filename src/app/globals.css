@@ -1928,3 +1928,23 @@ button.review-group-title:is(:hover, :focus-visible) {
   text-decoration: underline;
   text-underline-offset: .2em;
 }
+
+@media (max-width: 600px) {
+  .discovery-actions {
+    padding: .45rem .6rem;
+    gap: .4rem;
+  }
+  .discovery-actions > .row-inline {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .discovery-actions > .row-inline > .muted {
+    flex: 1 1 8rem;
+    font-size: .75rem;
+    line-height: 1.25;
+  }
+  .discovery-actions .btn {
+    min-height: 2.25rem;
+    white-space: normal;
+  }
+}
