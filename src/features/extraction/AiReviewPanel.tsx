@@ -108,6 +108,7 @@ export interface AiReviewPanelProps {
   /** Group IDs in displayed page order. */
   pageKeys?: ReadonlySet<string>;
   discoveryKeys?: ReadonlySet<string>;
+  panelVisible?: boolean;
   /** Currently visible filtered groups in the Discover table */
   visibleGroups?: readonly ReviewGroup[];
   /** Currently visible filtered groups count in the Discover table */
@@ -156,6 +157,7 @@ export function AiReviewPanel({
   run,
   groups,
   discoveryKeys,
+  panelVisible = true,
   pageKeys: displayedPage = EMPTY_PAGE_KEYS,
   visibleGroups,
   visibleGroupsCount,
@@ -262,6 +264,15 @@ export function AiReviewPanel({
   const [optionsOpen, setOptionsOpen] = useState(!discoveryKeys);
   const [showConnectionSettings, setShowConnectionSettings] = useState(false);
   const [isRunningProvider, setIsRunningProvider] = useState(false);
+  // Closing the drawer ends consent for future dispatches. An in-flight request
+  // retains its explicit progress controls until it settles.
+  useEffect(() => {
+    if (panelVisible) return;
+    setConsentedPlanDigest(null);
+    setUnknownRetryConsented(false);
+    if (!isRunningProvider) setOptionsOpen(false);
+  }, [panelVisible, isRunningProvider]);
+
   const [pausePending, setPausePending] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -2426,6 +2437,7 @@ export function AiReviewPanel({
       >
         {/* Left Card: Review Mode, Scope/Count, Objective & Controls */}
         <DiscoverAiReviewScopeProviderControls
+          showQuickSend={!discoveryKeys}
           scopeMode={scopeMode}
           excludeAlreadyCovered={excludeAlreadyCovered}
           maxSelectedCount={maxSelectedCount}

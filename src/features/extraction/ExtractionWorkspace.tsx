@@ -2325,6 +2325,7 @@ export function ExtractionWorkspace() {
                     run={run}
                     groups={runIsStale ? [] : allRunReviewGroups}
                     discoveryKeys={discoveryKeys}
+                    panelVisible={aiAssistanceOpen}
                     pageKeys={pageKeys}
                     visibleGroups={visibleReviewGroups}
                     visibleGroupsCount={visibleReviewGroups.length}

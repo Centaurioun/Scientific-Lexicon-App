@@ -44,6 +44,7 @@ export interface DiscoverAiReviewScopeProviderControlsProps {
   readonly activeProviderMeta: AiProviderCapabilityStatus | undefined;
   readonly activeProviderBadge: HonestProviderStatusBadge;
   readonly scopePreview: ReturnType<typeof presentAiScopePreview>;
+  readonly showQuickSend: boolean;
   readonly userConsented: boolean;
   readonly isRunningProvider: boolean;
   readonly locale: UiLocale;
@@ -83,6 +84,7 @@ export function DiscoverAiReviewScopeProviderControls({
   activeProviderMeta,
   activeProviderBadge,
   scopePreview,
+  showQuickSend,
   userConsented,
   isRunningProvider,
   locale,
@@ -498,7 +500,7 @@ export function DiscoverAiReviewScopeProviderControls({
           />
         </label>
 
-        {selectedProvider !== 'manual-packet' && (
+        {showQuickSend && selectedProvider !== 'manual-packet' && (
           <div
             className="stack-xs"
             style={{

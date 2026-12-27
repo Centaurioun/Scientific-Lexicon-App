@@ -130,3 +130,35 @@ test('selection counts exclude rejections and hidden terms can be removed before
   await expect(dialog).toContainText('SYM3+');
   await expect(dialog).not.toContainText('SYM2+');
 });
+
+test('external review has one consent path, clears it on close and sends nothing during setup', async ({page}) => {
+  const outbound: string[] = [];
+  await page.route('**/api/ai-review/**', route => {
+    if (route.request().method() === 'GET') return route.continue();
+    outbound.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('SYM1+. SYM2+.');
+  await page.getByRole('button', {name: 'Analyze locally'}).click();
+  const drawer = page.getByTestId('discover-mode-ai-review-btn');
+  await drawer.click();
+  const toggle = page.getByTestId('review-options-toggle');
+  await toggle.click();
+  await page.getByTestId('ai-review-provider-select').selectOption('gemini');
+  const consent = page.getByTestId('ai-review-consent-checkbox');
+  await expect(consent).toBeEnabled();
+  await expect(page.getByTestId('quick-invoke-external-ai-provider-btn')).toHaveCount(0);
+  await consent.check();
+  await expect(consent).toBeChecked();
+  await toggle.click();
+  await toggle.click();
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  await page.getByTestId('ai-review-return-to-discover-btn').click();
+  await drawer.click();
+  await expect(toggle).toHaveAttribute('aria-expanded','false');
+  await toggle.click();
+  await expect(consent).not.toBeChecked();
+  expect(outbound).toEqual([]);
+});
