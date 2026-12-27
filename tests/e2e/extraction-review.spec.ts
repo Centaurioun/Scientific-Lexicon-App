@@ -95,6 +95,7 @@ test('stages multiple candidates into the session curation cart with optional re
   await expect(page.getByTestId('curation-cart-row')).toHaveCount(2);
 
   // Enable optional source retention in the same atomic batch
+  await page.getByTestId('source-storage-options').locator('summary').first().click();
   await page.getByLabel('Source title for local retention').fill('B1-03 Batch Retained Source');
   await page
     .getByLabel(/I explicitly consent to retain this source text locally in browser IndexedDB/i)

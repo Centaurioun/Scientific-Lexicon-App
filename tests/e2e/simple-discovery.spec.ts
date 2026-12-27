@@ -64,3 +64,28 @@ test('Turkish shortlist labels and rejection persist through a fresh selection',
   await page.getByTestId('bulk-select-all-btn').click();
   await expect(page.getByTestId('bulk-selected-count')).toHaveText('2 seçildi');
 });
+
+test('review only new terms, approve once and find no new terms after reload', async ({page}) => {
+  const passage = 'SYM1+. SYM2+. SYM3+.';
+  await page.goto('/extraction');
+  const analyze = async () => {
+    await page.locator('#source-text-area').fill(passage);
+    await page.getByRole('button', {name: 'Analyze locally'}).click();
+  };
+  await analyze();
+  await expect(page.getByTestId('shortlist-newTerms')).toHaveText('New terms 3');
+  await expect(page.getByTestId('staged-curation-cart-panel')).toBeHidden();
+  await expect(page.getByLabel('Source title for local retention')).toBeHidden();
+  await page.getByTestId('bulk-select-all-btn').click();
+  await page.getByTestId('bulk-create-concepts-btn').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('3 new concept(s)');
+  await expect(dialog).toContainText('Source document not retained');
+  await dialog.getByRole('button', {name: 'Approve and save'}).click();
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 1');
+  await page.reload();
+  await analyze();
+  await expect(page.getByTestId('shortlist-known')).toHaveText('Already saved 3');
+  await expect(page.getByTestId('shortlist-newTerms')).toHaveText('New terms 0');
+  await expect(page.getByTestId('bulk-create-concepts-btn')).toHaveCount(0);
+});

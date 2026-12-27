@@ -2553,30 +2553,38 @@ export function ExtractionWorkspace() {
               onClearSelection={handleDeselectAllGroups}
               onPreviewChanges={() => void handleBulkCreateSelected()} />
 
-            <StagedCurationCartPanel
-              curationCart={curationCart}
-              run={run}
-              retainedRunLink={retainedRunLink}
-              includeRetainInCart={includeRetainInCart}
-              retentionConsent={retentionConsent}
-              retentionTitle={retentionTitle}
-              runIsStale={runIsStale}
-              applying={applying}
-              onUpdateCartItem={handleUpdateCartItem}
-              onRemoveCartItem={handleRemoveCartItem}
-              onIncludeRetainInCartChange={setIncludeRetainInCart}
-              onProposeStagedCart={() => void handleProposeStagedCart()}
-              onClearCurationCart={() => void handleClearCurationCart()}
-            />
+            {(!!curationCart?.items.length || retainedRunLink?.forRunId === run.id) && (
+              <StagedCurationCartPanel
+                curationCart={curationCart}
+                run={run}
+                retainedRunLink={retainedRunLink}
+                includeRetainInCart={includeRetainInCart}
+                retentionConsent={retentionConsent}
+                retentionTitle={retentionTitle}
+                runIsStale={runIsStale}
+                applying={applying}
+                onUpdateCartItem={handleUpdateCartItem}
+                onRemoveCartItem={handleRemoveCartItem}
+                onIncludeRetainInCartChange={setIncludeRetainInCart}
+                onProposeStagedCart={() => void handleProposeStagedCart()}
+                onClearCurationCart={() => void handleClearCurationCart()}
+              />
+            )}
 
-            <SourceRetentionOptInPanel
-              retentionTitle={retentionTitle}
-              retentionConsent={retentionConsent}
-              runIsStale={runIsStale}
-              onRetentionTitleChange={setRetentionTitle}
-              onRetentionConsentChange={setRetentionConsent}
-              onProposeRetainSource={() => void handleProposeRetainSource()}
-            />
+            <details key={run.id} className="panel" data-testid="source-storage-options">
+              <summary>
+                {tr ? 'Kaynak metni bu cihazda sakla (isteğe bağlı)' : 'Keep source text on this device (optional)'}
+                {retentionConsent && (tr ? ' · Saklama izni verildi' : ' · Retention consent given')}
+              </summary>
+              <SourceRetentionOptInPanel
+                retentionTitle={retentionTitle}
+                retentionConsent={retentionConsent}
+                runIsStale={runIsStale}
+                onRetentionTitleChange={setRetentionTitle}
+                onRetentionConsentChange={setRetentionConsent}
+                onProposeRetainSource={() => void handleProposeRetainSource()}
+              />
+            </details>
           </>
         )}
 

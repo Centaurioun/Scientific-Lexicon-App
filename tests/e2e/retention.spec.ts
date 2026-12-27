@@ -56,6 +56,7 @@ test('session-only extraction leaks no raw marker, explicit consent retains sour
     .getByLabel('Scientific source text')
     .fill(`Retained note ${MARKER} confirms TNF-α signal.`);
   await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.getByTestId('source-storage-options').locator('summary').first().click();
   await page.getByLabel('Source title for local retention').fill('Synthetic Retain Case');
   // Before consent/approval, no retained source row exists
   await expect(retainedPanel.getByTestId('retained-source-row')).toHaveCount(0);
