@@ -35,6 +35,7 @@ const TEMPLATES: readonly (readonly [UiMessageKey, RegExp])[] = [
   ['closure32.workflow.curationPrepare', /^Unable to prepare reviewed change\.$/],
   ['closure32.workflow.editorPrepare', /^Unable to construct change proposal\.$/],
   ['closure32.workflow.editorMetadata', /^Invalid metadata\. Check JSON fields\.$/],
+  ['workflow.notice.input.oneFile', /^Choose one file at a time\.$/],
   ['workflow.notice.input.format', /^Unsupported source document format\. Select UTF-8 TXT or Markdown \(\.md or \.markdown\)\.$/],
   ['workflow.notice.input.emptyFile', /^Selected (?<format>TXT|MARKDOWN) file is empty\.$/],
   ['workflow.notice.input.preRead', /^File exceeds the (?<limit>[0-9,]+) byte size limit \((?<bytes>[0-9,]+) bytes\)\. File rejected without truncation\.$/],

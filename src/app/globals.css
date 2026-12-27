@@ -1948,3 +1948,36 @@ button.review-group-title:is(:hover, :focus-visible) {
     white-space: normal;
   }
 }
+
+.document-entry-heading, .document-file-row {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  flex-wrap: wrap;
+}
+.document-entry-heading { justify-content: space-between; }
+.document-entry-heading h2, .document-entry > p { margin: 0; }
+.document-source-box {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.document-entry .document-source-box textarea {
+  display: block;
+  width: 100%;
+  border: 0;
+  min-height: 8rem;
+  padding: 1rem;
+}
+.document-file-row {
+  padding: .55rem .85rem;
+  background: var(--paper);
+  border-top: 1px dashed var(--line);
+}
+.document-entry[data-dragging="true"] .document-source-box,
+.document-source-box:focus-within, .document-picker:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.document-entry[data-dragging="true"] .document-file-row { background: #e0f2e7; }
+.document-picker:has(input:disabled) { opacity: .6; cursor: default; }

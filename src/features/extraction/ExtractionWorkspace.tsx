@@ -573,12 +573,15 @@ export function ExtractionWorkspace() {
     );
   };
 
-  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
+  const handleFileChange = async (files: readonly File[], dropped: boolean) => {
+    if (applying || analyzing || !processingLimitsReady) return;
     // A newer selection supersedes even a pending read of a valid file.
     cancelFileRead();
+    const file = files[0];
+    if (!file || files.length !== 1) {
+      setAnalysisError('Choose one file at a time.');
+      return;
+    }
     const reader = new AbortController();
     const contextSeq = requestSeqRef.current;
     const isCurrent = () => mountedRef.current && pendingFile.current === reader &&
@@ -602,6 +605,10 @@ export function ExtractionWorkspace() {
       if (!isCurrent()) return;
       const nextFormat: Exclude<DocumentFormat, 'docx'> =
         parsedDoc.format === 'markdown' ? 'markdown' : 'txt';
+      // Dropping a file can be accidental. Never replace a draft without warning.
+      if (dropped && sourceText.trim() && !curationCartRef.current?.items.length &&
+          !window.confirm(tr ? 'Mevcut metin ve analiz sonuçları değiştirilsin mi?' :
+            'Replace the current text and analysis results?')) return;
       if (!confirmDiscardStaged()) return;
       proposalSeqRef.current += 1;
       clearActiveRunForPolicyChange();

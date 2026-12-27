@@ -2,7 +2,7 @@
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { ContextualHelp } from '@/components/ContextualHelp';
-import type { ChangeEvent } from 'react';
+import { useState, type ChangeEvent } from 'react';
 import type { TopNRecommendationLimit, selectTopNRecommendedReviewGroups } from '@/application/candidate-quality';
 import type { DiscoverWorkspaceLayoutMode } from '@/application/document-session-context';
 import type { BlockExtractionCoverage } from '@/application/extraction-chunked';
@@ -38,13 +38,16 @@ export function DiscoverDocumentSetup({
   onDocumentScopeChange: (event: ChangeEvent<HTMLSelectElement>) => void;
   onChangeTopN: (value: TopNRecommendationLimit) => void;
   onSourceTextChange: (value: string) => void;
-  onFileChange: (event: ChangeEvent<HTMLInputElement>) => void | Promise<void>;
+  onFileChange: (files: readonly File[], dropped: boolean) => void | Promise<void>;
   onAnalyze: () => void | Promise<void>;
   onCancelAnalysis: () => void;
   onClearSession: () => void;
 }) {
   const { t, locale } = useUiLocale();
   const busy = applying || analyzing || readingFile;
+  const [dragging, setDragging] = useState(false);
+  const canLoad = !applying && !analyzing && processingLimitsReady;
+  const tr = locale === 'tr';
   const sample = sourceLanguage==='tr'
     ? 'Periodontitis diş destek dokularını etkiler. Periodontal ligament hücreleri TNF-α eksprese eder.'
     : sourceLanguage==='mixed'
@@ -52,31 +55,57 @@ export function DiscoverDocumentSetup({
       : 'Periodontal ligament cells express TNF-α and CD4+. Periodontitis affects tooth-supporting tissues.';
   const bounds = resolveChunkedDocumentCapacityBounds(processingLimits);
   return (
-    <section className="panel stack-md" aria-labelledby="source-input-heading" data-testid="discover-document-entry">
-      <div>
-        <h2 id="source-input-heading">{t('discover.b03.findScientificTermsInAManuscript')}</h2>
-        <p className="small muted">{t('discover.b03.pasteTextOrSelectALocal')}</p>
-        <p className="small" data-testid="discover-test-boundary">{t('discover.b03.testExamplesOnlyRealDocumentsNot')}</p>
+    <section className="panel stack-md document-entry" aria-labelledby="source-input-heading"
+      data-testid="discover-document-entry" data-dragging={dragging && canLoad}
+      onDragOver={event => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = canLoad ? 'copy' : 'none';
+        setDragging(canLoad);
+      }}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) {
+          setDragging(false);
+        }
+      }}
+      onDrop={event => {
+        setDragging(false);
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        if (canLoad) void onFileChange(Array.from(event.dataTransfer.files), true);
+      }}>
+      <div className="document-entry-heading">
+        <h2 id="source-input-heading">{tr ? 'Metin ekle' : 'Add text'}</h2>
+        <button type="button" className="btn btn-sm" data-testid="discover-example-text"
+          title={sourceText ? t('discover.b03.exampleLoadingIsAvailableWhenThe') : undefined}
+          disabled={busy || sourceText.length > 0}
+          onClick={() => { if (!busy && !sourceText.length) onSourceTextChange(sample); }}>
+          {t('discover.b03.loadExampleText')}
+        </button>
       </div>
-      <div className="field">
-        <label htmlFor="source-text-area">{t('discover.b03.scientificSourceText')}</label>
+      <div className="document-source-box">
+        <label htmlFor="source-text-area" className="sr-only">{t('discover.b03.scientificSourceText')}</label>
         <textarea id="source-text-area" className="textarea" value={sourceText}
           onChange={event=>onSourceTextChange(event.target.value)} disabled={applying}
           placeholder={t('discover.b03.pasteEnglishTurkishOrMixedScientific')} />
-      </div>
-      <div className="toolbar" style={{marginBottom:0}}>
-        <div className="field">
-          <label htmlFor="txt-file-input">{t('discover.b03.orLoadLocalUtf8Txt')}</label>
-          <input id="txt-file-input" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown"
-            className="input" disabled={applying || analyzing || !processingLimitsReady} onChange={event=>void onFileChange(event)}/>
+        <div className="document-file-row">
+          <label className="btn btn-sm document-picker">
+            {tr ? 'Dosya seç' : 'Choose file'}
+            <input id="txt-file-input" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown"
+              aria-describedby="discover-file-hint" className="sr-only" disabled={!canLoad}
+              onChange={event => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = '';
+                if (files.length) void onFileChange(files, false);
+              }}/>
+          </label>
+          <span className="small muted" id="discover-file-hint">
+            {tr ? 'veya buraya UTF-8 TXT ya da Markdown dosyası bırakın' :
+              'or drop a UTF-8 TXT or Markdown file here'}
+          </span>
         </div>
-        <button type="button" className="btn" data-testid="discover-example-text"
-          disabled={busy||sourceText.length>0}
-          onClick={()=>{if(!busy&&!sourceText.length)onSourceTextChange(sample);}}>
-          {t('discover.b03.loadExampleText')}
-        </button>
-        <span className="small muted">{t('discover.b03.exampleLoadingIsAvailableWhenThe')}</span>
       </div>
+      <p className="small muted" data-testid="discover-test-boundary">{t('discover.b03.testExamplesOnlyRealDocumentsNot')}</p>
       {readingFile && <div className="row-inline">
         <span role="status">{locale === 'tr' ? 'Dosya bu cihazda okunuyor…' : 'Reading file on this device…'}</span>
         <button type="button" className="btn btn-sm" data-testid="cancel-file-read" onClick={onCancelRead}>
@@ -98,14 +127,16 @@ export function DiscoverDocumentSetup({
           </select>
         </div>
         <div className="field">
-          <label htmlFor="input-format-select">{t('discover.b03.sourceDocumentFormat')}</label>
+          <div className="row-inline">
+            <label htmlFor="input-format-select">{t('discover.b03.sourceDocumentFormat')}</label>
+            <ContextualHelp label={t('discover.b03.aboutSourceFormat')}
+            description={t('discover.b03.markdownExcludesCodeFencesInlineCode')}/>
+          </div>
           <select id="input-format-select" className="select" value={inputFormat} disabled={applying||analyzing||!processingLimitsReady}
             onChange={event=>onInputFormatChange(event.target.value as Exclude<DocumentFormat,'docx'>)}>
             <option value="txt">{t('discover.b03.plainTextTxt')}</option>
             <option value="markdown">{t('discover.b03.structuredMarkdownMd')}</option>
           </select>
-          <ContextualHelp label={t('discover.b03.aboutSourceFormat')}
-            description={t('discover.b03.markdownExcludesCodeFencesInlineCode')}/>
         </div>
       </div>
       {sourceLanguage!=='en'&&<div className="banner banner-warning small" data-testid="discover-turkish-language-notice">
