@@ -47,28 +47,35 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
     createInitialAiSessionState(),
   );
   const mountedRef = useRef(true);
+  const statusController = useRef<AbortController | null>(null);
   const statusRequestIdRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      statusController.current?.abort();
     };
   }, []);
 
   const refreshProviderStatus = useCallback(async () => {
     const requestId = ++statusRequestIdRef.current;
+    statusController.current?.abort();
+    const controller = new AbortController();
+    statusController.current = controller;
+    const deadline = setTimeout(() => controller.abort(), 15_000);
     setState((prev) => ({ ...prev, statusLoading: true }));
     const fetchProviderCapabilities = async () => {
       let snapshot: AiProvidersStatusResponse | null = null;
       try {
         const response = await fetch('/api/ai-review/status', {
           method: 'GET',
+          signal: controller.signal,
           cache: 'no-store',
         });
         if (response.ok) {
           const data = await response.json() as AiProvidersStatusResponse;
-          if (data && typeof data === 'object' && 'providers' in data) snapshot = data;
+          if (data && typeof data === 'object' && (!('ok' in data) || data.ok === true) && 'providers' in data) snapshot = data;
         }
       } catch {
         // API-key provider status is independent of local ChatGPT plan status.
@@ -82,13 +89,14 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
       try {
         const response = await fetch('/api/ai-auth/chatgpt/status', {
           method: 'GET',
+          signal: controller.signal,
           headers: { 'x-termforge-local-model-request': '1' },
           credentials: 'same-origin',
           cache: 'no-store',
         });
         if (response.ok) {
-          const data = await response.json() as { connection?: LocalChatgptStatusSnapshot };
-          snapshot = data?.connection ?? null;
+          const data = await response.json() as { ok?: boolean; connection?: LocalChatgptStatusSnapshot };
+          snapshot = data?.ok === false ? null : data?.connection ?? null;
         }
       } catch {
         // A failed local status read clears only local ChatGPT plan state.
@@ -97,7 +105,12 @@ export function AiSessionProvider({ children }: { children: React.ReactNode }) {
       setState((prev) => applyLocalChatgptStatusSnapshot(prev, snapshot));
     };
 
-    await Promise.all([fetchProviderCapabilities(), fetchLocalChatgptStatus()]);
+    try {
+      await Promise.all([fetchProviderCapabilities(), fetchLocalChatgptStatus()]);
+    } finally {
+      clearTimeout(deadline);
+      if (statusController.current === controller) statusController.current = null;
+    }
     if (mountedRef.current && requestId === statusRequestIdRef.current) {
       setState((prev) => ({ ...prev, statusChecked: true, statusLoading: false }));
     }
