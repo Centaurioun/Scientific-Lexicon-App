@@ -54,3 +54,23 @@ Remaining hands-on checks include keyboard and screen-reader use on large lists,
 ### Review safety and selection follow-up
 
 Staged edits now require confirmation before discard (e908b44). The Selected list joins pages without widening empty selections (59235d7). The bottom shortcut returns focus to results, and clearing the selection resets Shift-click (3ac77ad). The mobile bar measured 129.8 CSS pixels at 390 px before adjustment and now passes the 115 px upper bound in English and Turkish. These are synthetic Chromium checks. See PR 80 for the latest native workflow.
+
+### Discover and Lexicon integration checkpoint
+
+| Area and classification | Change and regression evidence |
+|---|---|
+| Input and interruption, confirmed defects | 0a77150 and fe719eb unify TXT/MD drop and selection, preserve the draft on invalid input, discard late reads and report completed blocks. Browser tests cancel a delayed file and interrupt a multi-block run before retry. |
+| Candidate uncertainty, scientific integrity risk | cfd68e3 moves two uncertain fragments in the bilingual example out of the six recommendations. Four remain new and two stay available for review. No recall or precision claim. |
+| Consent scope, high data integrity risk | 29d9529 closes the empty Lexicon filter fallback on both entry paths. Before the fix both defaulted to explicit-all. After the fix zero matches disable consent and local review. Switching to all and back clears consent. ce782f1 checks the actual Discover preview JSON candidate surfaces against the visible shortlist. Context may still contain known words. No live request was made. |
+| Commit timing, high reliability risk | d114948 and 1ad8e31 warn during a write, wait for a committed revision before testing reload and open the approval dialog on the summary with exact term rows. Reload before completion had produced revision zero. A browser warning cannot guarantee writes after forced termination. |
+| Register usability, evidence-supported improvement | ce782f1 clears search, role and language while preserving lookup mode. The register now uses the available width until a concept is opened or edited. The empty state links to Discover and controlled test import. Decision Memory remains accessible and opt-in. |
+
+#### W1-N1 reproduction and correction
+
+The original test passed twelve consecutive local production runs, then the same assertion failed with three cards and an empty input. An instrumented run reproduced one failure in 24 attempts. Its focus and mutation log showed search focus at 739.3 ms while approval was still open, a disabled input at 742.6 ms during refresh, beforeinput at 745.6 ms and focus loss without an input event. This explains the reproduced failure. The historical workflow trace was unavailable for attribution.
+
+Block lookup while approval or apply is pending, continuing through snapshot loading. The regression asserts disabled controls during preview, exact PD input after save, revision four, two concept cards and two expression rows with unchanged timeouts. Reproduce with Playwright on library-ui.spec.ts using -g "duplicate PD" --repeat-each=24 --workers=3. The corrected production build passed all 24 repeats with tracing enabled and 13 related browser checks. See PR 80 for native candidate results.
+
+#### Remaining qualification
+
+Use the PR head and its linked native workflow as the integration record. Keep G1 parsing, G4 personal data, G5 scientific evaluation and G6 release approval separate. Next run a timed first-use task and keyboard and screen-reader checks on physical devices, verify model assets and offline inference, and use authorized provider fixtures only with explicit consent. No new package, model fallback, canonical schema change, deployment or merge.

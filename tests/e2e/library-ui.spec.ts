@@ -74,11 +74,15 @@ test.describe('bilingual terminology library workspace (A5)', () => {
       await page.getByLabel('Language', { exact: true }).selectOption('en');
       await page.getByLabel('Role', { exact: true }).selectOption('abbreviation');
       await page.getByRole('button', { name: 'Preview change' }).click();
+      await expect(page.locator('#library-search')).toBeDisabled();
+      await expect(page.locator('#library-lookup-mode')).toBeDisabled();
       await page.getByRole('button', { name: 'Approve and save' }).click();
     }
 
     await page.locator('#library-lookup-mode').selectOption('substring');
     await page.locator('#library-search').fill('PD');
+    await expect(page.locator('#library-search')).toHaveValue('PD');
+    await expect(page.getByTestId('library-revision')).toContainText('Rev 4');
     await expect(page.getByTestId('concept-card')).toHaveCount(2);
     await expect(page.getByTestId('expression-row')).toHaveCount(2);
   });

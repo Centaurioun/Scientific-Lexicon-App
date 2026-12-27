@@ -50,3 +50,34 @@ test('reset restores the register and search focus without changing scientific l
   await expect(mode).toHaveValue('exact');
   await expect(reset).toBeHidden();
 });
+
+test('empty register offers direct entry and reserves the inspector for actual work', async ({page}) => {
+  await page.setViewportSize({width: 1366, height: 850});
+  await page.goto('/library');
+  await expect(page.getByRole('heading', {name: 'Your terminology library is empty'})).toBeVisible();
+  const inspector = page.locator('.lexicon-inspector-column');
+  await expect(inspector).toBeHidden();
+  const tools = page.getByTestId('lexicon-record-tools');
+  await expect(tools).not.toHaveAttribute('open', '');
+  await tools.locator('summary').click();
+  await expect(tools.getByRole('checkbox', {name: /Enable scoped advisory/})).not.toBeChecked();
+  await page.getByRole('button', {name: 'Find terms in text'}).click();
+  await expect(page.locator('#source-text-area')).toBeVisible();
+  await page.goto('/library');
+  await page.getByTestId('ui-locale-tr').click();
+  await page.getByRole('button', {name: 'Örnek liste içe aktar'}).click();
+  await expect(page.getByTestId('data-task-import')).toHaveAttribute('aria-selected', 'true');
+  await page.goto('/library');
+  await page.getByTestId('ui-locale-en').click();
+  await page.getByRole('button', {name: 'Create first concept'}).click();
+  await expect(inspector).toBeVisible();
+  await page.locator('#editor-text-input').fill('CD4+');
+  await page.getByRole('button', {name: 'Preview change'}).click();
+  await page.getByRole('button', {name: 'Approve and save'}).click();
+  const row = page.getByTestId('lexicon-concept-row');
+  await expect(row).toHaveCount(1);
+  await expect(inspector).toBeHidden();
+  expect((await row.boundingBox())!.width).toBeGreaterThan(880);
+  await row.getByRole('button', {name: 'CD4+', exact: true}).click();
+  await expect(inspector).toBeVisible();
+});
