@@ -5,6 +5,7 @@ import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticInde
 import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
 import { getInventoryPresentation } from './settings-index-presentation';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { useUiContrast } from '@/features/ui-contrast/UiContrastProvider';
 import { SEARCH_COPY, readinessMessage } from '@/features/global-search/terminology-search-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 export type { SettingsPanelKey as SettingsSection } from '@/features/global-search/global-search-types';
@@ -15,6 +16,7 @@ export function SettingsInformationPanel({section}:{section:SettingsSection}){
   const semanticIdx=useOptionalSemanticIndex();
   const search=useGlobalSearch();
   const {locale,setLocale,t}=useUiLocale();
+  const {preference,setContrast,resetContrast}=useUiContrast();
   const copy=SEARCH_COPY[locale];
   const status=search.semanticStatus;
   if(section==='general')return <div className="stack-sm">
@@ -24,6 +26,13 @@ export function SettingsInformationPanel({section}:{section:SettingsSection}){
       <button type="button" className={locale==='tr'?'btn btn-primary':'btn'} data-testid="settings-locale-tr" lang="tr" aria-pressed={locale==='tr'} onClick={()=>setLocale('tr')}>Türkçe</button>
     </div>
     <p>{t('settings.languageBody')}</p>
+    <h3>{t('settings.contrastTitle')}</h3>
+    <div className="row-inline" role="group" aria-label={t('settings.contrastTitle')}>
+      <button type="button" className={preference===null?'btn btn-primary':'btn'} data-testid="settings-contrast-system" aria-pressed={preference===null} onClick={resetContrast}>{t('settings.contrastSystem')}</button>
+      <button type="button" className={preference==='default'?'btn btn-primary':'btn'} data-testid="settings-contrast-default" aria-pressed={preference==='default'} onClick={()=>setContrast('default')}>{t('settings.contrastDefault')}</button>
+      <button type="button" className={preference==='high'?'btn btn-primary':'btn'} data-testid="settings-contrast-high" aria-pressed={preference==='high'} onClick={()=>setContrast('high')}>{t('settings.contrastHigh')}</button>
+    </div>
+    <p>{t('settings.contrastBody')}</p>
     <h3>{t('shell.localWorkspace')}</h3>
     <p>{t('settings.localBody')}</p>
     <p className="small muted">{t('settings.noAuto')}</p>
