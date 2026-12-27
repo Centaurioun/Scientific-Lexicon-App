@@ -6,6 +6,7 @@ import { readinessMessage } from '@/features/global-search/terminology-search-co
 import { AppHeader } from '@/components/AppHeader';
 import { AiConnectionSettingsPanel } from '@/components/AiConnectionSettingsPanel';
 import { LocalModelInstallCard } from '@/components/LocalModelInstallCard';
+import { StatusBanner } from '@/components/StatusBanner';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import { useOptionalSemanticIndex } from '@/features/semantic-index/SemanticIndexProvider';
 import { useGlobalSearch } from '@/features/global-search/GlobalSearchProvider';
@@ -84,7 +85,7 @@ export function SettingsWorkspace() {
 
             {section === 'local-model-settings' ? (
               <>
-                <div className="banner banner-info small">{t('settings.modelPurpose')}</div>
+                <StatusBanner variant="info" live="off" compact>{t('settings.modelPurpose')}</StatusBanner>
                 <dl className="settings-status-list" data-testid="settings-model-summary">
                   <dt>{t('settings.installation')}</dt><dd>{t(`install.${state.status}`)}</dd>
                   <dt>{t('settings.runtime')}</dt><dd>{t(`runtime.${runtimeState.status}`)}</dd>

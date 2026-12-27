@@ -1,4 +1,5 @@
 import type { ChangeEvent } from 'react';
+import { StatusBanner } from '@/components/StatusBanner';
 import {
   APPROVED_SYNTHETIC_IMPORT_FIXTURES,
   DELIMITED_INTAKE_LIMITS,
@@ -260,8 +261,8 @@ export function StagingIntakeView({
 
           {/* Re-import detection banner */}
           {importPreview.reimportDetection.kind !== 'new-source' && (
-            <div
-              className="banner banner-warning"
+            <StatusBanner
+              variant="warning"
               data-testid="staging-reimport-warning"
               style={{ marginBottom: 0 }}
             >
@@ -269,7 +270,7 @@ export function StagingIntakeView({
                 {tr ? 'Yeniden İçe Aktarım Algılandı:' : 'Re-Import Detected:'}
               </strong>{' '}
               {importPreview.reimportDetection.message}
-            </div>
+            </StatusBanner>
           )}
 
           <div className="form-grid">

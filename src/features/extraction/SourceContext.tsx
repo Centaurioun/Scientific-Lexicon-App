@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { StatusBanner } from '@/components/StatusBanner';
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -295,7 +296,7 @@ export const SourceContext = memo(function SourceContext({
       </div>
 
       {active && (
-        <div className="banner banner-info" style={{ marginBottom: 0 }}>
+        <StatusBanner variant="info" live="off" style={{ marginBottom: 0 }}>
           <div className="row-inline" style={{ justifyContent: 'space-between' }}>
             <div>
               <strong>{t('source.selected')}</strong> <span className="mono">{active.surface}</span>{' '}
@@ -341,7 +342,7 @@ export const SourceContext = memo(function SourceContext({
                 .join(' · ')}
             </div>
           )}
-        </div>
+        </StatusBanner>
       )}
     </section>
   );

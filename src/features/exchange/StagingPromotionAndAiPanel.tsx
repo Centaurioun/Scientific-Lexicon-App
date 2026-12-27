@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StatusBanner } from '@/components/StatusBanner';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   computeAiReviewConsentKey,
@@ -1960,17 +1961,15 @@ export function StagingPromotionAndAiPanel({
         </div>
 
         {/* Task B: Mandatory pre-commit backup artifact export + separate explicit acknowledgment */}
-        <div
-          className={
-            isCurrentBackupOfferValid && hasBackupProof
-              ? 'banner banner-success stack-xs'
-              : 'banner banner-warning stack-xs'
-          }
+        <StatusBanner
+          variant={isCurrentBackupOfferValid && hasBackupProof ? 'success' : 'warning'}
+          live="off"
+          className="stack-xs"
           style={{ marginBottom: 0 }}
           data-testid="staging-promotion-backup-banner"
         >
           <div className="row-inline" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-            <div className="stack-xs" style={{ flex: '1 1 24rem' }}>
+            <div className="stack-xs" style={{ flex: '1 1 24rem' }} role="status" aria-atomic="true">
               <span className="small" data-testid="staging-promotion-backup-status">
                 {isCurrentBackupOfferValid && offeredBackupMeta
                   ? tr
@@ -2016,7 +2015,7 @@ export function StagingPromotionAndAiPanel({
                 : 'I have saved the offered canonical backup artifact for this plan and revision'}
             </span>
           </label>
-        </div>
+        </StatusBanner>
 
         {/* Crash recovery alert when canonical batches exist in snapshot without staging receipts */}
         {recoveryCheck.recoveredReceipts.length > 0 && (

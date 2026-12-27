@@ -5,6 +5,7 @@ import { presentAiPartialCoverageWarning } from '@/features/extraction/ai-scope-
 
 import { useEffect, useRef, useState } from 'react';
 import type { ProposedChange } from '@/domain/changes';
+import { StatusBanner } from '@/components/StatusBanner';
 
 export interface BatchApprovalProgressSummary {
   readonly currentBatch: number;
@@ -141,32 +142,43 @@ export function ChangeApprovalDialog({
           </div>
         </div>
 
-        {batchProgress && batchProgress.totalBatches > 1 && (
-          <div className="banner banner-info" data-testid="approval-batch-progress">
-            <strong>
-              {locale==='tr'?`Çok gruplu onay (${batchProgress.totalBatches} gruptan ${batchProgress.currentBatch}.):`:`Multi-batch approval (${batchProgress.currentBatch} of ${batchProgress.totalBatches}):`}
-            </strong>{' '}
-            {locale==='tr'?`${batchProgress.committedBatches} grup kaydedildi · Bu gruptan sonra ${batchProgress.remainingBatches} grup kalır (her atomik kayıt için en fazla 250 işlem).`:`${batchProgress.committedBatches} batch(es) committed · ${batchProgress.remainingBatches} remaining after this batch (bounded at ≤ 250 operations per atomic commit).`}
-          </div>
-        )}
+        <StatusBanner
+          variant="info"
+          persistRegion
+          data-testid="approval-batch-progress"
+        >
+          {batchProgress && batchProgress.totalBatches > 1 ? (
+            <>
+              <strong>
+                {locale==='tr'?`Çok gruplu onay (${batchProgress.totalBatches} gruptan ${batchProgress.currentBatch}.):`:`Multi-batch approval (${batchProgress.currentBatch} of ${batchProgress.totalBatches}):`}
+              </strong>{' '}
+              {locale==='tr'?`${batchProgress.committedBatches} grup kaydedildi · Bu gruptan sonra ${batchProgress.remainingBatches} grup kalır (her atomik kayıt için en fazla 250 işlem).`:`${batchProgress.committedBatches} batch(es) committed · ${batchProgress.remainingBatches} remaining after this batch (bounded at ≤ 250 operations per atomic commit).`}
+            </>
+          ) : null}
+        </StatusBanner>
 
         {partialCoverageWarning && (
-          <div className="banner banner-warning stack-sm" role="alert" data-testid="partial-coverage-warning">
-            <div>
-              <strong>{t('approval.partialWarning')}</strong> {presentAiPartialCoverageWarning(locale, partialCoverageWarning)}
-            </div>
-            <label className="checkbox-row small">
-              <input
-                type="checkbox"
-                data-testid="partial-coverage-confirm-checkbox"
-                checked={partialCoverageConfirmed}
-                onChange={(e) => setPartialCoverageConfirmed(e.target.checked)}
-              />
-              <span>
-                {t('approval.partialConsent')}
-              </span>
-            </label>
-          </div>
+          <StatusBanner
+            variant="warning"
+            live="assertive"
+            className="stack-sm"
+            data-testid="partial-coverage-warning"
+            actions={
+              <label className="checkbox-row small">
+                <input
+                  type="checkbox"
+                  data-testid="partial-coverage-confirm-checkbox"
+                  checked={partialCoverageConfirmed}
+                  onChange={(e) => setPartialCoverageConfirmed(e.target.checked)}
+                />
+                <span>
+                  {t('approval.partialConsent')}
+                </span>
+              </label>
+            }
+          >
+            <strong>{t('approval.partialWarning')}</strong> {presentAiPartialCoverageWarning(locale, partialCoverageWarning)}
+          </StatusBanner>
         )}
 
         <div>
@@ -196,12 +208,12 @@ export function ChangeApprovalDialog({
               <strong>{proposal.payload.ops.length}</strong>
             </div>
           </div>
-          <div className="banner banner-info" style={{ marginTop: '0.5rem', marginBottom: 0 }}>
+          <StatusBanner variant="info" live="off" style={{ marginTop: '0.5rem', marginBottom: 0 }}>
             <strong>{t('approval.digest')}</strong>{' '}
             <span className="mono" style={{ wordBreak: 'break-all' }}>
               {proposal.digest}
             </span>
-          </div>
+          </StatusBanner>
         </details>
 
         <div className="form-actions">

@@ -2,7 +2,9 @@
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useLiveAnnouncer } from '@/components/LiveAnnouncerProvider';
+import { StatusBanner } from '@/components/StatusBanner';
 import { formatBytesCompact } from '@/domain/local-model-manifest';
 import { useLocalModel } from '@/features/local-model/LocalModelProvider';
 import type {
@@ -50,6 +52,8 @@ function resolveRuntimeStatusTagClass(status: LocalModelRuntimeStatus): string {
 
 export function LocalModelInstallCard({ includeSemanticIndex = true }: { includeSemanticIndex?: boolean } = {}) {
   const {t}=useUiLocale();
+  const { announcePolite } = useLiveAnnouncer();
+  const lastDiagnosticRef = useRef<unknown>(null);
   const {
     manifest,
     state,
@@ -69,6 +73,17 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
 
   const [confirmClearBrowserOpen, setConfirmClearBrowserOpen] = useState(false);
   const [confirmClearManagedOpen, setConfirmClearManagedOpen] = useState(false);
+
+  useEffect(() => {
+    if (runtimeState.diagnostic && runtimeState.diagnostic !== lastDiagnosticRef.current) {
+      lastDiagnosticRef.current = runtimeState.diagnostic;
+      announcePolite(
+        `${t('model.testPassed')} ${t('settings.backend')}: ${runtimeState.diagnostic.backend.toUpperCase()} · ${runtimeState.diagnostic.durationMs} ms`,
+      );
+    } else if (!runtimeState.diagnostic) {
+      lastDiagnosticRef.current = null;
+    }
+  }, [runtimeState.diagnostic, announcePolite, t]);
 
   const totalRequired = Math.max(1, state.totalBytesRequired);
   const progressBytes = Math.min(state.downloadedBytes, totalRequired);
@@ -358,22 +373,19 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             </div>
           )}
 
-          {(runtimeState.status === 'error' ||
-            runtimeState.status === 'cancelled') &&
-            runtimeState.errorMessage && (
-              <div
-                className="small"
-                style={{
-                  color:
-                    runtimeState.status === 'cancelled'
-                      ? 'var(--muted)'
-                      : 'var(--danger)',
-                }}
-                data-testid="local-model-runtime-error"
-              >
-                {runtimeState.status==='cancelled'?t('runtime.cancelled'):t('runtime.error')}. {t('model.retryBody')}
-              </div>
-            )}
+          <StatusBanner
+            variant={runtimeState.status === 'cancelled' ? 'info' : 'error'}
+            compact
+            persistRegion
+            style={{ marginBottom: 0 }}
+            data-testid="local-model-runtime-error"
+          >
+            {(runtimeState.status === 'error' ||
+              runtimeState.status === 'cancelled') &&
+            runtimeState.errorMessage
+              ? `${runtimeState.status==='cancelled'?t('runtime.cancelled'):t('runtime.error')}. ${t('model.retryBody')}`
+              : null}
+          </StatusBanner>
 
           <div className="row-inline" style={{ gap: '0.4rem', flexWrap: 'wrap' }}>
             {!isRuntimeBusy && (
@@ -423,32 +435,33 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
 
       {includeSemanticIndex && <SemanticIndexSettingsPanel />}
 
-      {state.status === 'repair-required' && (
-        <div
-          className="small"
-          style={{ color: 'var(--amber)' }}
-          data-testid="local-model-repair-note"
-        >
-          {state.missingOrInvalidFiles.length} {t('model.missing')}
-        </div>
-      )}
+      <StatusBanner
+        variant="warning"
+        compact
+        persistRegion
+        style={{ marginBottom: 0 }}
+        data-testid="local-model-repair-note"
+      >
+        {state.status === 'repair-required'
+          ? `${state.missingOrInvalidFiles.length} ${t('model.missing')}`
+          : null}
+      </StatusBanner>
 
-      {(state.status === 'error' ||
-        state.status === 'metadata-blocked' ||
-        state.status === 'unsupported-storage' ||
-        state.status === 'cancelled') &&
-        state.errorMessage && (
-          <div
-            className="small"
-            style={{
-              color:
-                state.status === 'cancelled' ? 'var(--muted)' : 'var(--danger)',
-            }}
-            data-testid="local-model-error-note"
-          >
-            {t(`install.${state.status}`)}. {t('model.retryBody')}
-          </div>
-        )}
+      <StatusBanner
+        variant={state.status === 'cancelled' ? 'info' : 'error'}
+        compact
+        persistRegion
+        style={{ marginBottom: 0 }}
+        data-testid="local-model-error-note"
+      >
+        {(state.status === 'error' ||
+          state.status === 'metadata-blocked' ||
+          state.status === 'unsupported-storage' ||
+          state.status === 'cancelled') &&
+        state.errorMessage
+          ? `${t(`install.${state.status}`)}. ${t('model.retryBody')}`
+          : null}
+      </StatusBanner>
 
       <div
         className="row-inline"
@@ -549,7 +562,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             style={{ gap: '0.35rem', flexWrap: 'wrap' }}
             data-testid="local-model-clear-confirmation"
           >
-            <span className="small" style={{ color: 'var(--danger)' }}>
+            <span className="small" role="alert" aria-atomic="true" style={{ color: 'var(--danger)' }}>
               {t('model.clearBrowserBody')}
             </span>
             <button
@@ -577,7 +590,7 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
             style={{ gap: '0.35rem', flexWrap: 'wrap' }}
             data-testid="local-model-clear-managed-confirmation"
           >
-            <span className="small" style={{ color: 'var(--danger)' }}>
+            <span className="small" role="alert" aria-atomic="true" style={{ color: 'var(--danger)' }}>
               {t('model.clearDiskBody')}
             </span>
             <button

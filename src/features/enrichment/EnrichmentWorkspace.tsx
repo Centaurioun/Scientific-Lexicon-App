@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StatusBanner } from '@/components/StatusBanner';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { discoverMissingFieldTasks } from '@/application/enrichment-tasks';
 import { listLibrary } from '@/application/library';
@@ -558,9 +559,9 @@ export function EnrichmentWorkspace() {
           </div>
         </div>
 
-        <div className="banner banner-warning" data-testid="wp04-synthetic-gate-banner" role="note">
+        <StatusBanner variant="warning" live="off" role="note" data-testid="wp04-synthetic-gate-banner">
           <strong>{t('review.b03.testExamplesOnlyRealTerminologyNot')}</strong> <details className="small"><summary>{t('shell.details')}</summary>G4 NOT READY / G5 NOT ESTABLISHED</details> {t('review.b03.noRealTerminologyRemoteRequestsApi')}
-        </div>
+        </StatusBanner>
 
         {!freshnessConfirmed && (
           <div className="banner banner-error" role="alert" data-testid="enrichment-freshness-banner">
@@ -934,12 +935,14 @@ export function EnrichmentWorkspace() {
                   onChange={(e) => void handleResponseFileUpload(e)}
                 />
               </div>
-              {viewState.rejectedResponseErrors.length > 0 && (
-                <div className="banner banner-error small" data-testid="f5-rejected-summary">
-                  <strong>{t('notice.review.rejectedCount').replace('{count}', String(viewState.rejectedResponseErrors.length))}</strong>{' '}
-                  {presentRejectedResponse(locale, viewState.rejectedResponseErrors[viewState.rejectedResponseErrors.length - 1])}
-                </div>
-              )}
+              <StatusBanner variant="error" compact persistRegion data-testid="f5-rejected-summary">
+                {viewState.rejectedResponseErrors.length > 0 ? (
+                  <>
+                    <strong>{t('notice.review.rejectedCount').replace('{count}', String(viewState.rejectedResponseErrors.length))}</strong>{' '}
+                    {presentRejectedResponse(locale, viewState.rejectedResponseErrors[viewState.rejectedResponseErrors.length - 1])}
+                  </>
+                ) : null}
+              </StatusBanner>
             </div>
           </div>
 
@@ -993,9 +996,9 @@ export function EnrichmentWorkspace() {
 
           {viewState.plannedEnrichment && (
             <div className="stack-md" data-testid="f7-planned-proposal-panel">
-              <div className="banner banner-warning small">
+              <StatusBanner variant="warning" live="off" compact>
                 {viewState.plannedEnrichment.provenanceLimitationDisclosure}
-              </div>
+              </StatusBanner>
 
               <div className="table-wrap">
                 <table className="data-table">
@@ -1029,23 +1032,26 @@ export function EnrichmentWorkspace() {
               </div>
 
               {!viewState.backupProof && (
-                <div
-                  className="banner banner-warning small"
+                <StatusBanner
+                  variant="warning"
+                  compact
                   data-testid="enrichment-backup-required-banner"
                 >
                   <strong>{t('review.backupRequired')}</strong> {t('review.backupBody')}{' '}
                   {viewState.plannedEnrichment.proposal.payload.baseLibraryRevision} {t('review.beforeCommit')}
-                </div>
+                </StatusBanner>
               )}
 
-              {viewState.preCommitBackupNotice && (
-                <div
-                  className="banner banner-info small"
-                  data-testid="enrichment-backup-notice"
-                >
-                  {presentScientificWorkflowNotice(locale, viewState.preCommitBackupNotice)}
-                </div>
-              )}
+              <StatusBanner
+                variant="info"
+                compact
+                persistRegion
+                data-testid="enrichment-backup-notice"
+              >
+                {viewState.preCommitBackupNotice
+                  ? presentScientificWorkflowNotice(locale, viewState.preCommitBackupNotice)
+                  : null}
+              </StatusBanner>
 
               <div className="stack-sm">
                 <label className="checkbox-row">

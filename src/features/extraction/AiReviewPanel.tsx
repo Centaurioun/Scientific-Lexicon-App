@@ -1,6 +1,7 @@
 'use client';
 
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
+import { StatusBanner } from '@/components/StatusBanner';
 import { presentDiscoverReviewNotice } from './ai-review-copy';
 import { presentAiScopePreview, presentAiContextSummary } from './ai-scope-copy';
 import { DiscoverAiRecommendationResults } from './ai-review/DiscoverAiRecommendationResults';
@@ -2461,24 +2462,21 @@ export function AiReviewPanel({
         />
       )}
 
-      {errorMessage && (
-        <div
-          role="alert"
-          data-testid="ai-review-error-banner"
-          className="banner banner-error"
-        >
-          {presentDiscoverReviewNotice(locale, errorMessage, 'error')}
-        </div>
-      )}
+      <StatusBanner
+        variant="error"
+        persistRegion
+        data-testid="ai-review-error-banner"
+      >
+        {errorMessage ? presentDiscoverReviewNotice(locale, errorMessage, 'error') : null}
+      </StatusBanner>
 
-      {statusMessage && (
-        <div
-          data-testid="ai-review-status-banner"
-          className="banner banner-success"
-        >
-          {presentDiscoverReviewNotice(locale, statusMessage, 'status')}
-        </div>
-      )}
+      <StatusBanner
+        variant="success"
+        persistRegion
+        data-testid="ai-review-status-banner"
+      >
+        {statusMessage ? presentDiscoverReviewNotice(locale, statusMessage, 'status') : null}
+      </StatusBanner>
 
       {evaluatedReview && (
         <div className="stack-md">
