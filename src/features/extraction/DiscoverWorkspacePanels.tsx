@@ -13,7 +13,7 @@ import type { DiscoverSourceLanguageMode } from './bulk-approval-coordinator';
 /** Controlled setup: policy invalidation, cancellation and analysis stay parent-owned. */
 export function DiscoverDocumentSetup({
   processingLimits, inputFormat, onInputFormatChange, sourceLanguage, researchField, documentScope, topN, sourceText,
-  applying, analyzing, loadingLibrary, processingLimitsReady, hasSnapshot,
+  applying, analyzing, readingFile, blockProgress, onCancelRead, loadingLibrary, processingLimitsReady, hasSnapshot,
   onLanguageChange, onResearchFieldChange, onDocumentScopeChange, onChangeTopN,
   onSourceTextChange, onFileChange, onAnalyze, onCancelAnalysis, onClearSession,
 }: {
@@ -27,6 +27,9 @@ export function DiscoverDocumentSetup({
   sourceText: string;
   applying: boolean;
   analyzing: boolean;
+  readingFile: boolean;
+  blockProgress: { completedBlocks: number; totalBlocks: number } | null;
+  onCancelRead: () => void;
   loadingLibrary: boolean;
   processingLimitsReady: boolean;
   hasSnapshot: boolean;
@@ -41,7 +44,7 @@ export function DiscoverDocumentSetup({
   onClearSession: () => void;
 }) {
   const { t, locale } = useUiLocale();
-  const busy = applying || analyzing;
+  const busy = applying || analyzing || readingFile;
   const sample = sourceLanguage==='tr'
     ? 'Periodontitis diş destek dokularını etkiler. Periodontal ligament hücreleri TNF-α eksprese eder.'
     : sourceLanguage==='mixed'
@@ -65,7 +68,7 @@ export function DiscoverDocumentSetup({
         <div className="field">
           <label htmlFor="txt-file-input">{t('discover.b03.orLoadLocalUtf8Txt')}</label>
           <input id="txt-file-input" type="file" accept=".txt,.md,.markdown,text/plain,text/markdown"
-            className="input" disabled={applying} onChange={event=>void onFileChange(event)}/>
+            className="input" disabled={applying || analyzing || !processingLimitsReady} onChange={event=>void onFileChange(event)}/>
         </div>
         <button type="button" className="btn" data-testid="discover-example-text"
           disabled={busy||sourceText.length>0}
@@ -74,6 +77,12 @@ export function DiscoverDocumentSetup({
         </button>
         <span className="small muted">{t('discover.b03.exampleLoadingIsAvailableWhenThe')}</span>
       </div>
+      {readingFile && <div className="row-inline">
+        <span role="status">{locale === 'tr' ? 'Dosya bu cihazda okunuyor…' : 'Reading file on this device…'}</span>
+        <button type="button" className="btn btn-sm" data-testid="cancel-file-read" onClick={onCancelRead}>
+          {locale === 'tr' ? 'Okumayı iptal et' : 'Cancel file read'}
+        </button>
+      </div>}
       <div className="form-grid" data-testid="discover-setup-options">
         <div className="field">
           <div className="row-inline">
@@ -103,8 +112,14 @@ export function DiscoverDocumentSetup({
         {t('discover.b03.turkishAndMixedCandidatesUseLanguage')}
       </div>}
       <div className="row-inline">
-        <button type="button" className="btn btn-primary" disabled={analyzing||applying||loadingLibrary||!processingLimitsReady||!hasSnapshot||!sourceText.trim()}
+        <button type="button" className="btn btn-primary" disabled={busy||loadingLibrary||!processingLimitsReady||!hasSnapshot||!sourceText.trim()}
           onClick={()=>void onAnalyze()}>{analyzing?(t('discover.b03.analyzingLocally')):(t('discover.b03.analyzeLocally'))}</button>
+        {analyzing && blockProgress && blockProgress.totalBlocks > 1 && (
+          <label className="row-inline small">
+            {locale === 'tr' ? 'İşlenen bölüm' : 'Blocks processed'} {blockProgress.completedBlocks}/{blockProgress.totalBlocks}
+            <progress max={blockProgress.totalBlocks} value={blockProgress.completedBlocks} />
+          </label>
+        )}
         {analyzing&&<button type="button" className="btn btn-danger" onClick={onCancelAnalysis}>{t('discover.b03.cancelAnalysis')}</button>}
         <button type="button" className="btn" onClick={onClearSession} disabled={applying||(analyzing&&!sourceText)}>{t('discover.b03.clearSession')}</button>
       </div>

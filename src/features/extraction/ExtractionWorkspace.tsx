@@ -302,7 +302,14 @@ export function ExtractionWorkspace() {
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
-  const fileReadSeqRef = useRef(0);
+  const pendingFile = useRef<AbortController | null>(null);
+  const [readingFile, setReadingFile] = useState(false);
+  const [blockProgress, setBlockProgress] = useState<{ completedBlocks: number; totalBlocks: number } | null>(null);
+  const cancelFileRead = useCallback(() => {
+    pendingFile.current?.abort();
+    pendingFile.current = null;
+    setReadingFile(false);
+  }, []);
   const proposalSeqRef = useRef(0);
   const packUploadSeqRef = useRef(0);
   const snapshotLoadSeqRef = useRef(0);
@@ -368,6 +375,7 @@ export function ExtractionWorkspace() {
       matcherRef.current?.invalidate();
       abortRef.current?.abort();
       abortRef.current = null;
+      cancelFileRead();
       requestSeqRef.current += 1;
       proposalSeqRef.current += 1;
       setAnalyzing(false);
@@ -383,11 +391,12 @@ export function ExtractionWorkspace() {
     });
     return () => {
       mountedRef.current = false;
+      pendingFile.current?.abort();
       unsub();
       abortRef.current?.abort();
       nlpRef.current?.terminate();
     };
-  }, [loadSnapshot]);
+  }, [loadSnapshot, cancelFileRead]);
 
   useEffect(() => {
     const result = readProcessingLimits();
@@ -420,6 +429,7 @@ export function ExtractionWorkspace() {
     if (nextText === sourceText || !confirmDiscardStaged()) return;
     abortRef.current?.abort();
     abortRef.current = null;
+    cancelFileRead();
     requestSeqRef.current += 1;
     setAnalyzing(false);
     setSourceText(nextText);
@@ -449,6 +459,7 @@ export function ExtractionWorkspace() {
   const clearActiveRunForPolicyChange = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    cancelFileRead();
     requestSeqRef.current += 1;
     setAnalyzing(false);
     setRun(null);
@@ -567,9 +578,10 @@ export function ExtractionWorkspace() {
     event.target.value = '';
     if (!file) return;
     // A newer selection supersedes even a pending read of a valid file.
-    const fileSeq = ++fileReadSeqRef.current;
+    cancelFileRead();
+    const reader = new AbortController();
     const contextSeq = requestSeqRef.current;
-    const isCurrent = () => mountedRef.current && fileSeq === fileReadSeqRef.current &&
+    const isCurrent = () => mountedRef.current && pendingFile.current === reader &&
       contextSeq === requestSeqRef.current;
     // File chooser accept is only a hint; enforce the admitted extensions before
     // invalidating the existing document, run or draft. DOCX remains unsupported.
@@ -578,10 +590,12 @@ export function ExtractionWorkspace() {
       return;
     }
 
+    pendingFile.current = reader;
+    setReadingFile(true);
     // Keep the active draft and review until decoding and validation succeed.
     setAnalysisError(null);
     try {
-      const parsedDoc = await readDocument(file, processingLimits, undefined, {
+      const parsedDoc = await readDocument(file, processingLimits, reader.signal, {
         enableAcademicMarkupExclusion,
         allowChunkedDocumentCapacity: true,
       });
@@ -600,17 +614,20 @@ export function ExtractionWorkspace() {
     } catch (error) {
       if (!isCurrent()) return;
       setAnalysisError(error instanceof Error ? error.message : 'Unable to read local document file.');
+    } finally {
+      if (mountedRef.current && pendingFile.current === reader) cancelFileRead();
     }
   };
 
   const handleAnalyze = async () => {
-    if (!snapshot || !processingLimitsReady || !confirmDiscardStaged()) return;
+    if (pendingFile.current || !snapshot || !processingLimitsReady || !confirmDiscardStaged()) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
 
+    setBlockProgress(null);
     setAnalyzing(true);
     setAnalysisError(null);
     setStatusNotice(null);
@@ -646,6 +663,11 @@ export function ExtractionWorkspace() {
         matcherRef.current!,
         {
           signal: controller.signal,
+          onBlockProgress: progress => {
+            if (mountedRef.current && seq === requestSeqRef.current && !controller.signal.aborted) {
+              setBlockProgress(progress);
+            }
+          },
           limits: processingLimits,
           grammarMode,
           parsedDocument: parsedDoc,
@@ -718,6 +740,7 @@ export function ExtractionWorkspace() {
   const handleCancelAnalysis = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    cancelFileRead();
     requestSeqRef.current += 1;
     setAnalyzing(false);
     setStatusNotice('In-flight analysis cancelled.');
@@ -1876,13 +1899,14 @@ export function ExtractionWorkspace() {
       abortActiveAnalysis: () => {
         abortRef.current?.abort();
         abortRef.current = null;
+        cancelFileRead();
         requestSeqRef.current += 1;
         if (mountedRef.current) {
           setAnalyzing(false);
         }
       },
       setApplying: (busy) => {
-        if (busy) fileReadSeqRef.current += 1;
+        if (busy) cancelFileRead();
         setApplying(busy);
       },
       clearPendingIfBatchMatches: (batchId) => {
@@ -2108,7 +2132,7 @@ export function ExtractionWorkspace() {
             {!sourceText && !run && globalSearch && (
               <div className="row-inline">
                 <span className="small muted">{tr ? 'CSV/TSV için yalnızca onaylı test listeleri' : 'CSV/TSV approved test lists only'}</span>
-                <button className="btn btn-sm" type="button" disabled={applying || analyzing}
+                <button className="btn btn-sm" type="button" disabled={applying || analyzing || readingFile}
                   onClick={event => globalSearch.navigateFromShell({
                     kind: 'workspace-route', route: '/exchange', label: importLabel,
                   }, event.currentTarget)}>{importLabel}</button>
@@ -2127,6 +2151,9 @@ export function ExtractionWorkspace() {
           sourceText={sourceText}
           applying={applying}
           analyzing={analyzing}
+          readingFile={readingFile}
+          blockProgress={blockProgress}
+          onCancelRead={cancelFileRead}
           loadingLibrary={loadingLibrary}
           processingLimitsReady={processingLimitsReady}
           hasSnapshot={Boolean(snapshot)}

@@ -329,3 +329,54 @@ test('mobile selection bar leaves space for results in both languages', async ({
     await expect(bar.getByRole('button')).toHaveCount(3);
   }
 });
+
+test('a pending file cannot analyze the old draft and cancellation ignores late bytes', async ({page}) => {
+  await page.addInitScript(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = async function () {
+      if (this.name === 'held.txt') {
+        const data = await read.call(this);
+        await new Promise<void>(resolve => window.addEventListener('release-file', () => resolve(), {once:true}));
+        return data;
+      }
+      return read.call(this);
+    };
+  });
+  await page.goto('/extraction');
+  const source = page.locator('#source-text-area');
+  await source.fill('SYM1+.');
+  await page.locator('#txt-file-input').setInputFiles({name:'held.txt', mimeType:'text/plain', buffer:Buffer.from('SYM2+.')});
+  const analyze = page.getByRole('button', {name:'Analyze locally'});
+  await expect(analyze).toBeDisabled({timeout:2000});
+  await page.getByTestId('cancel-file-read').click();
+  await expect(analyze).toBeEnabled();
+  await page.evaluate(() => window.dispatchEvent(new Event('release-file')));
+  await analyze.click();
+  await expect(page.locator('.review-group-title')).toHaveText(['SYM1+']);
+  await expect(source).toHaveValue('SYM1+.');
+});
+
+test('multi-block analysis reports completed work and cancel never publishes a partial list', async ({page}) => {
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    let blocks = 0;
+    Worker.prototype.postMessage = function (message, options?: StructuredSerializeOptions | Transferable[]) {
+      if (typeof message?.text === 'string' && message.text.includes('SYM1+') && ++blocks === 2) return;
+      Reflect.apply(post, this, [message, options]);
+    };
+  });
+  await page.goto('/extraction');
+  const source = page.locator('#source-text-area');
+  const passage = ('SYM1+. ' + 'the and '.repeat(120) + '\n').repeat(42);
+  await source.fill(passage);
+  const analyze = page.getByRole('button', {name:'Analyze locally'});
+  await analyze.click();
+  const progress = page.locator('[data-testid="discover-document-entry"] progress');
+  await expect(progress).toHaveAttribute('value', '1');
+  await page.getByRole('button', {name:/cancel analysis/i}).click();
+  await expect(progress).toHaveCount(0);
+  await expect(source).toHaveValue(passage);
+  await expect(page.getByTestId('grouped-candidate-list')).toHaveCount(0);
+  await analyze.click();
+  await expect(page.getByTestId('shortlist-newTerms')).toBeVisible();
+});
