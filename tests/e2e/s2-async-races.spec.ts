@@ -283,3 +283,33 @@ test('unreadable replacement files preserve the source, review and selection', a
   await expect(source).toHaveValue('SYM3+.');
   await expect(page.getByTestId('grouped-candidate-list')).toHaveCount(0);
 });
+
+test('Turkish analysis waits for the initial Lexicon read before accepting a run', async ({page}) => {
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    const held: IDBOpenDBRequest[] = [];
+    let released = false;
+    IDBFactory.prototype.open = function (...args: Parameters<IDBFactory['open']>) {
+      const request = open.apply(this, args);
+      request.addEventListener('success', event => {
+        if (!released) {
+          event.stopImmediatePropagation();
+          held.push(request);
+        }
+      }, { capture: true, once: true });
+      return request;
+    };
+    window.addEventListener('release-library', () => {
+      released = true;
+      held.forEach(request => request.dispatchEvent(new Event('success')));
+    }, {once: true});
+  });
+  await page.goto('/turkish');
+  await page.getByTestId('tr-text-input').fill('Sentetik CD4+ yanıtı incelendi.');
+  const run = page.getByTestId('tr-run-btn');
+  await expect(run).toBeDisabled({timeout: 1500});
+  await page.evaluate(() => window.dispatchEvent(new Event('release-library')));
+  await expect(run).toBeEnabled();
+  await run.click();
+  await expect(page.getByTestId('tr-results-section')).toBeVisible();
+});

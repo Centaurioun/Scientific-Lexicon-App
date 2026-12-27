@@ -131,6 +131,8 @@ export function TurkishWorkspace() {
   const [exportError, setExportError] = useState<UiMessageKey | null>(null);
 
   const t = COPY[locale];
+  // Installing the first snapshot invalidates results computed against null.
+  const waitingForLibrary = !state.canonicalSnapshot && libraryError === null;
 
   const globalSearch = useOptionalGlobalSearch();
   const stateRef = useRef(state);
@@ -273,7 +275,11 @@ export function TurkishWorkspace() {
                 </h2>
               </div>
               <span className="tag tag-mono" data-testid="tr-expr-count-tag">
-                {state.canonicalSnapshot?state.canonicalSnapshot.expressions.length+' '+(locale==='tr'?'ifade':'expr'):ui('qa.unavailable')}
+                {waitingForLibrary
+                  ? (locale === 'tr' ? 'Sözlük yükleniyor…' : 'Loading Lexicon…')
+                  : state.canonicalSnapshot
+                    ? state.canonicalSnapshot.expressions.length + ' ' + (locale === 'tr' ? 'ifade' : 'expr')
+                    : ui('qa.unavailable')}
               </span>
             </div>
 
@@ -434,7 +440,7 @@ export function TurkishWorkspace() {
                   type="button"
                   className="btn btn-primary"
                   data-testid="tr-run-btn"
-                  disabled={state.status === 'running' || state.text.trim().length === 0}
+                  disabled={waitingForLibrary || state.status === 'running' || state.text.trim().length === 0}
                   onClick={() => void controller.runAnalysis()}
                 >
                   {state.status === 'running' ? t.runningBtn : t.runBtn}
