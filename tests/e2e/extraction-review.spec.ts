@@ -203,7 +203,9 @@ test('PR02: reviewing candidates on page >= 2 retains active page anchor across 
   await sym27Card.getByTestId('stage-concept-btn').click();
   await expect(page.getByTestId('group-pagination')).toContainText('Page 2 of 2');
   await expect(sym27Card.getByTestId('staged-cart-badge').first()).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
   await page.getByTestId('clear-staged-cart-btn').click();
+  await expect(page.getByTestId('curation-cart-row')).toHaveCount(0);
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 
   // Approve Create concept on SYM27+ -> removed from New candidates (28 -> 27), stays on Page 2!

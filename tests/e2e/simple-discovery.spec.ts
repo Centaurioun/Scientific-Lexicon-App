@@ -243,3 +243,36 @@ test('expanded term details change language without translating scientific forms
   await expect(row).toContainText('CD4+');
   await expect(row).not.toContainText(/new-candidate|Unresolved|Scientific symbol/);
 });
+
+test('staged work survives cancelled reanalysis, file replacement, policy changes and clearing', async ({page}) => {
+  await page.goto('/extraction');
+  const source = page.locator('#source-text-area');
+  await source.fill('SYM1+.');
+  const analyze = page.getByRole('button', {name:'Analyze locally'});
+  await analyze.click();
+  await page.getByTestId('review-group-toggle').click();
+  await page.getByTestId('stage-concept-btn').click();
+  const row = page.getByTestId('curation-cart-row');
+  await expect(row).toHaveCount(1);
+  await page.getByTestId('discover-toggle-source-setup').click();
+  const messages: string[] = [];
+  page.on('dialog', async dialog => {
+    messages.push(dialog.message());
+    if (messages.length === 6) await dialog.accept();
+    else await dialog.dismiss();
+  });
+  await analyze.click();
+  await expect(row).toHaveCount(1);
+  await page.locator('#input-format-select').selectOption('markdown');
+  await expect(page.locator('#input-format-select')).toHaveValue('txt');
+  await page.locator('#txt-file-input').setInputFiles({name:'replacement.txt', mimeType:'text/plain', buffer:Buffer.from('SYM2+.')});
+  await expect.poll(() => messages.length).toBe(3);
+  await expect(source).toHaveValue('SYM1+.');
+  await page.getByRole('button', {name:'Clear session',exact:true}).click();
+  await page.getByTestId('clear-staged-cart-btn').click();
+  await expect(row).toHaveCount(1);
+  await page.getByTestId('clear-staged-cart-btn').click();
+  await expect(row).toHaveCount(0);
+  expect(messages).toHaveLength(6);
+  await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+});

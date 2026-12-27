@@ -409,8 +409,15 @@ export function ExtractionWorkspace() {
     }
   }, [run, sourceText]);
 
+  const confirmDiscardStaged = () => {
+    const count = curationCartRef.current?.items.length ?? 0;
+    return count === 0 || window.confirm(tr
+      ? `İnceleme listesindeki ${count} kaydedilmemiş işlem silinecek. Devam edilsin mi?`
+      : `Discard ${count} unsaved change(s) in the review list and continue?`);
+  };
+
   const handleSourceTextChange = (nextText: string) => {
-    if (nextText === sourceText) return;
+    if (nextText === sourceText || !confirmDiscardStaged()) return;
     abortRef.current?.abort();
     abortRef.current = null;
     requestSeqRef.current += 1;
@@ -463,6 +470,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleSaveProcessingLimits = (nextLimits: ProcessingLimits) => {
+    if (!confirmDiscardStaged()) return;
     setProcessingLimitsNotice(null);
     const saved = writeProcessingLimits(nextLimits);
     clearActiveRunForPolicyChange();
@@ -473,6 +481,7 @@ export function ExtractionWorkspace() {
 
   const handleGrammarModeChange = (nextMode: CandidateGrammarMode) => {
     if (nextMode === grammarMode) return;
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setGrammarMode(nextMode);
     setStatusNotice(
@@ -482,6 +491,7 @@ export function ExtractionWorkspace() {
 
   const handleInputFormatChange = (nextFormat: Exclude<DocumentFormat, 'docx'>) => {
     if (nextFormat === inputFormat) return;
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setInputFormat(nextFormat);
     setStatusNotice(
@@ -498,6 +508,7 @@ export function ExtractionWorkspace() {
       if (!mountedRef.current || contextSeq !== requestSeqRef.current || uploadSeq !== packUploadSeqRef.current) {
         return;
       }
+      if (!confirmDiscardStaged()) return;
       clearActiveRunForPolicyChange();
       setDictionaryPack(validated);
       setSessionDictionaryPack(validated);
@@ -513,6 +524,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleClearDictionaryPack = () => {
+    if (!confirmDiscardStaged()) return;
     packUploadSeqRef.current += 1;
     clearActiveRunForPolicyChange();
     setDictionaryPack(null);
@@ -523,11 +535,13 @@ export function ExtractionWorkspace() {
   };
 
   const handleUsePackAsHintsChange = (enabled: boolean) => {
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setUsePackAsHints(enabled);
   };
 
   const handleEnableEnglishAdvisoryMorphologyChange = (enabled: boolean) => {
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setEnableEnglishAdvisoryMorphology(enabled);
     setStatusNotice(
@@ -538,6 +552,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleEnableAcademicMarkupExclusionChange = (enabled: boolean) => {
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setEnableAcademicMarkupExclusion(enabled);
     setStatusNotice(
@@ -573,6 +588,7 @@ export function ExtractionWorkspace() {
       if (!isCurrent()) return;
       const nextFormat: Exclude<DocumentFormat, 'docx'> =
         parsedDoc.format === 'markdown' ? 'markdown' : 'txt';
+      if (!confirmDiscardStaged()) return;
       proposalSeqRef.current += 1;
       clearActiveRunForPolicyChange();
       setInputFormat(nextFormat);
@@ -588,7 +604,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleAnalyze = async () => {
-    if (!snapshot || !processingLimitsReady) return;
+    if (!snapshot || !processingLimitsReady || !confirmDiscardStaged()) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -708,6 +724,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleClearSession = () => {
+    if (!confirmDiscardStaged()) return;
     handleCancelAnalysis();
     setSourceText('');
     setRun(null);
@@ -1207,9 +1224,12 @@ export function ExtractionWorkspace() {
   };
 
   const handleClearCurationCart = async () => {
-    if (!run) return;
+    if (!run || !confirmDiscardStaged()) return;
+    const previous = curationCartRef.current;
+    const context = requestSeqRef.current;
     setAnalysisError(null);
     const emptyCart = await createEmptyCurationCart(run);
+    if (!mountedRef.current || requestSeqRef.current !== context || previous !== curationCartRef.current) return;
     setCurationCart(emptyCart);
     setSessionCurationCart(emptyCart);
     setIncludeRetainInCart(false);
@@ -2111,6 +2131,7 @@ export function ExtractionWorkspace() {
           onLanguageChange={(e) => {
           const nextLang = e.target.value as 'en' | 'tr' | 'mixed';
           if (nextLang !== sourceLanguage) {
+            if (!confirmDiscardStaged()) return;
             clearActiveRunForPolicyChange();
             setSourceLanguage(nextLang);
             setStatusNotice(
@@ -2123,6 +2144,7 @@ export function ExtractionWorkspace() {
           onResearchFieldChange={(e) => {
           const nextField = e.target.value;
           if (nextField !== researchField) {
+            if (!confirmDiscardStaged()) return;
             clearActiveRunForPolicyChange();
             setResearchField(nextField);
             setStatusNotice(
@@ -2133,6 +2155,7 @@ export function ExtractionWorkspace() {
           onDocumentScopeChange={(e) => {
           const nextScope = e.target.value as DocumentScopePreset;
           if (nextScope !== documentScope) {
+            if (!confirmDiscardStaged()) return;
             clearActiveRunForPolicyChange();
             setDocumentScope(nextScope);
             setStatusNotice(
