@@ -335,6 +335,11 @@ export function LibraryWorkspace() {
     [filteredExpressions],
   );
 
+  const matchingPageIds = useMemo(
+    () => currentPageConceptIds.filter((id) => filteredConceptIds.has(id)),
+    [currentPageConceptIds, filteredConceptIds],
+  );
+
   const inboxPendingCount = useMemo(
     () =>
       reviewInbox?.evaluations.filter(
@@ -873,9 +878,7 @@ export function LibraryWorkspace() {
                 handleOpenAiReview(
                   selectedConceptIds.size > 0
                     ? 'selected-ids'
-                    : filteredConceptIds.size > 0
-                      ? 'current-filter'
-                      : 'explicit-all',
+                    : 'current-filter',
                 )
               }
             >
@@ -978,7 +981,7 @@ export function LibraryWorkspace() {
                   snapshot={snapshot}
                   focusedConceptId={selectedConceptId}
                   selectedConceptIds={selectedConceptIds}
-                  currentPageConceptIds={currentPageConceptIds}
+                  currentPageConceptIds={matchingPageIds}
                   filteredConceptIds={filteredConceptIds}
                   initialSelectionMode={aiReviewInitialMode}
                   disabled={storageUnavailable || applying}

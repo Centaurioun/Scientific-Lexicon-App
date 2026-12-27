@@ -164,9 +164,7 @@ export function SavedLexiconAiReviewPanel({
       initialSelectionMode ??
       (selectedConceptIds.size > 0
         ? 'selected-ids'
-        : filteredConceptIds.size > 0
-          ? 'current-filter'
-          : 'explicit-all'),
+        : 'current-filter'),
   );
   const [countLimit, setCountLimit] = useState<number>(100);
   const [useAllCount, setUseAllCount] = useState<boolean>(false);

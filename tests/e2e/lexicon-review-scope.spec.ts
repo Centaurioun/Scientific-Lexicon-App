@@ -1,0 +1,31 @@
+import { test, expect } from '@playwright/test';
+
+for (const entry of ['lexicon-open-ai-review-btn', 'lexicon-tab-ai-review']) {
+  test(`zero matches cannot default to a whole-library review via ${entry}`, async ({page}) => {
+    await page.goto('/library');
+    await page.getByRole('button',{name:'New concept'}).click();
+    await page.locator('#editor-text-input').fill('CD4+');
+    await page.getByRole('button',{name:'Preview change'}).click();
+    await page.getByRole('button',{name:'Approve and save'}).click();
+    await expect(page.getByTestId('library-revision')).toContainText('Rev 1');
+    await expect(page.getByTestId('lexicon-concept-row')).toHaveCount(1);
+    await page.locator('#library-search').fill('no-matches');
+    await expect(page.getByTestId('lexicon-concept-row')).toHaveCount(0);
+    await page.getByTestId(entry).click();
+    const mode = page.getByTestId('saved-review-scope-select');
+    const badge = page.getByTestId('saved-review-eligible-badge');
+    await expect(mode).toHaveValue('current-filter');
+    await expect(badge).toHaveText('0 selected / 0 eligible');
+    await expect(page.getByTestId('saved-review-run-local-btn')).toBeDisabled();
+    await expect(page.getByTestId('saved-review-consent-checkbox')).toBeDisabled();
+    await mode.selectOption('current-page');
+    await expect(badge).toHaveText('0 selected / 0 eligible');
+    await mode.selectOption('explicit-all');
+    await expect(badge).toHaveText('1 selected / 1 eligible');
+    await expect(page.getByTestId('saved-review-consent-checkbox')).toBeEnabled();
+    await page.getByTestId('saved-review-consent-checkbox').check();
+    await mode.selectOption('current-filter');
+    await expect(page.getByTestId('saved-review-consent-checkbox')).not.toBeChecked();
+    await expect(page.getByTestId('saved-review-consent-checkbox')).toBeDisabled();
+  });
+}

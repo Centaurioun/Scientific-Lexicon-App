@@ -252,6 +252,22 @@ function makeProviderRecommendation(params: {
 }
 
 describe('TF-AI-01 G02 — Saved Lexicon AI Review, Shared Inbox & Bounded Opt-In Persistence', () => {
+  it('never substitutes the whole Lexicon for a missing or empty filter', async () => {
+    const snapshot = buildSyntheticSavedLibrary({ count: 2 });
+    const allTargets = await projectSavedLexiconReviewTargets(snapshot);
+    expect(allTargets).toHaveLength(2);
+    for (const filteredConceptIds of [undefined, new Set<string>()]) {
+      const scope = resolveSavedLexiconReviewScope({
+        allTargets, filteredConceptIds, selectionMode: 'current-filter',
+        libraryGeneration: snapshot.libraryGeneration,
+        libraryRevision: snapshot.libraryRevision,
+        reviewObjective: 'fill-missing', excludeAlreadyCovered: true,
+      });
+      expect(scope.selectedTargets).toEqual([]);
+      expect(scope.totalEligibleCount).toBe(0);
+    }
+  });
+
   it('selects 100 from 300 saved concepts deterministically with no Discover document and builds bounded packets <= 256 KiB', async () => {
     const snapshot = buildSyntheticSavedLibrary({ count: 300 });
     const allTargets = await projectSavedLexiconReviewTargets(snapshot);
