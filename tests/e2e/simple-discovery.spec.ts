@@ -298,3 +298,18 @@ test('selected list brings terms from different pages together without widening 
   await page.getByTestId('shortlist-newTerms').click();
   await expect(page.getByTestId('shortlist-newTerms')).toHaveText('New terms 27');
 });
+
+test('sticky selection shortcut restores focus and clearing resets the Shift anchor', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill(Array.from({length:25}, (_, i) => `SYM${i+1}+.`).join(' '));
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  await page.getByTestId('select-review-group-SYM1+').check();
+  await page.getByTestId('bulk-deselect-all-btn').click();
+  await page.getByTestId('select-review-group-SYM24+').click({modifiers:['Shift']});
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('1 selected');
+  const shortcut = page.getByTestId('sticky-show-selected');
+  await expect(shortcut).toBeInViewport();
+  await shortcut.click();
+  await expect(page.locator('#candidate-review-heading')).toBeFocused();
+  await expect(page.locator('.review-group-title')).toHaveText(['SYM24+']);
+});

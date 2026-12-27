@@ -2642,6 +2642,17 @@ export function ExtractionWorkspace() {
 
             <DiscoverSelectionBar selectedCount={selectedGroupKeys.size}
               runIsStale={runIsStale} applying={applying}
+              onShowSelected={() => {
+                showAllGroups();
+                setFilter('all');
+                setBucket('selected');
+                setGroupedView(true);
+                setCenterViewMode('candidates');
+                requestAnimationFrame(() => {
+                  resultsHeading.current?.focus({ preventScroll: true });
+                  resultsHeading.current?.scrollIntoView({ block: 'start' });
+                });
+              }}
               onClearSelection={handleDeselectAllGroups}
               onPreviewChanges={() => void handleBulkCreateSelected()} />
 

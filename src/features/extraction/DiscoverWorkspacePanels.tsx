@@ -330,22 +330,26 @@ export function DiscoverRunMetrics({
 }
 
 export function DiscoverSelectionBar({
-  selectedCount, runIsStale, applying, onClearSelection, onPreviewChanges,
+  selectedCount, runIsStale, applying, onClearSelection, onPreviewChanges, onShowSelected,
 }: {
   selectedCount: number;
   runIsStale: boolean;
   applying: boolean;
+  onShowSelected: () => void;
   onClearSelection: () => void;
   onPreviewChanges: () => void;
 }) {
-  const { t } = useUiLocale();
+  const { t, locale } = useUiLocale();
   return (
     <>
       {/* OP03: Sticky bottom approval bar when items are selected */}
       {selectedCount > 0 && (
         <div className="d-action-bar" data-testid="discover-sticky-approval-bar">
           <div className="row-inline" style={{ gap: '0.6rem', flexWrap: 'wrap' }}>
-            <strong>{selectedCount} {t('discover.b03.selected')}</strong>
+            <button type="button" className="btn btn-sm" data-testid="sticky-show-selected"
+              disabled={applying} onClick={onShowSelected}>
+              {locale === 'tr' ? 'Seçilenleri göster' : 'Show selected'} ({selectedCount})
+            </button>
             <span className="small muted">
               {t('discover.selectionReview')}
             </span>

@@ -414,6 +414,9 @@ export function CandidateTable({
   );
   const showingGroups = groupedView && occurrences.length > 0 && groupSlice.items.length > 0;
   const rangeAnchor = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!selectedGroupKeys?.size) rangeAnchor.current = null;
+  }, [selectedGroupKeys]);
   const publishedKeys = useRef<readonly string[] | null>(null);
   const pageListener = useRef(onPageKeysChange);
   useLayoutEffect(() => {
