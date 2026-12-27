@@ -4,6 +4,7 @@ import {
   formatLanguageUse,
   isExpressionProtected,
   languageMatchesFilter,
+  languageUseEquals,
   type Expression,
   type LanguageUse,
   type LibrarySnapshot,
@@ -94,12 +95,55 @@ function retainedExpressionFrequency(
   return count > 0 ? count : null;
 }
 
-export function selectExportRows(
+function resolveOccurrenceLanguage(
+  expressionIds: readonly string[],
+  expressionsById: ReadonlyMap<string, Expression>,
+): LanguageUse {
+  if (expressionIds.length === 0) {
+    return { kind: 'undetermined' };
+  }
+
+  let resolvedLanguage: LanguageUse | null = null;
+  for (const exprId of expressionIds) {
+    const matchedExpr = expressionsById.get(exprId);
+    if (!matchedExpr) {
+      return { kind: 'undetermined' };
+    }
+    if (resolvedLanguage === null) {
+      resolvedLanguage = matchedExpr.language;
+    } else if (!languageUseEquals(resolvedLanguage, matchedExpr.language)) {
+      return { kind: 'undetermined' };
+    }
+  }
+
+  return resolvedLanguage ?? { kind: 'undetermined' };
+}
+
+export interface InactiveExportPreviewSummary {
+  inactiveRowCount: number;
+  inactiveConceptCount: number;
+  inactiveExpressionCount: number;
+}
+
+export interface ExportProjection {
+  rows: ExportRow[];
+  inactiveSummary: InactiveExportPreviewSummary;
+}
+
+interface ProjectedExportEntry {
+  row: ExportRow;
+  inactiveConceptIds: readonly string[];
+  inactiveExpressionIds: readonly string[];
+}
+
+export function selectExportProjection(
   snapshot: LibrarySnapshot,
   run: ExtractionRun | null,
   selection: ExportSelection,
-): ExportRow[] {
-  const rows: ExportRow[] = [];
+): ExportProjection {
+  const entries: ProjectedExportEntry[] = [];
+  const conceptsById = new Map(snapshot.concepts.map((c) => [c.id, c]));
+  const expressionsById = new Map(snapshot.expressions.map((e) => [e.id, e]));
 
   if (selection.scope === 'library-concepts') {
     for (const concept of snapshot.concepts) {
@@ -117,13 +161,17 @@ export function selectExportRows(
       }
 
       const display = matchingForms[0];
-      rows.push({
-        id: concept.id,
-        conceptId: concept.id,
-        text: display.text,
-        language: formatLanguageUse(display.language),
-        frequency: retainedConceptFrequency(snapshot, concept.id),
-        state: isExpressionProtected(display, snapshot.assertions) ? 'user-confirmed' : 'unasserted',
+      entries.push({
+        row: {
+          id: concept.id,
+          conceptId: concept.id,
+          text: display.text,
+          language: formatLanguageUse(display.language),
+          frequency: retainedConceptFrequency(snapshot, concept.id),
+          state: isExpressionProtected(display, snapshot.assertions) ? 'user-confirmed' : 'unasserted',
+        },
+        inactiveConceptIds: concept.lifecycleStatus !== 'active' ? [concept.id] : [],
+        inactiveExpressionIds: display.lifecycleStatus !== 'active' ? [display.id] : [],
       });
     }
   } else if (selection.scope === 'library-expressions') {
@@ -131,19 +179,33 @@ export function selectExportRows(
       if (!languageMatchesFilter(expr.language, selection.language)) {
         continue;
       }
-      rows.push({
-        id: expr.id,
-        conceptId: expr.conceptId,
-        text: expr.text,
-        language: formatLanguageUse(expr.language),
-        frequency: retainedExpressionFrequency(snapshot, expr),
-        state: isExpressionProtected(expr, snapshot.assertions) ? 'user-confirmed' : 'unasserted',
+      const parentConcept = conceptsById.get(expr.conceptId);
+      entries.push({
+        row: {
+          id: expr.id,
+          conceptId: expr.conceptId,
+          text: expr.text,
+          language: formatLanguageUse(expr.language),
+          frequency: retainedExpressionFrequency(snapshot, expr),
+          state: isExpressionProtected(expr, snapshot.assertions) ? 'user-confirmed' : 'unasserted',
+        },
+        inactiveConceptIds:
+          parentConcept && parentConcept.lifecycleStatus !== 'active' ? [parentConcept.id] : [],
+        inactiveExpressionIds: expr.lifecycleStatus !== 'active' ? [expr.id] : [],
       });
     }
   } else if (selection.scope === 'current-run') {
-    if (!run) return [];
+    if (!run) {
+      return {
+        rows: [],
+        inactiveSummary: {
+          inactiveRowCount: 0,
+          inactiveConceptCount: 0,
+          inactiveExpressionCount: 0,
+        },
+      };
+    }
 
-    const expressionsById = new Map(snapshot.expressions.map((e) => [e.id, e]));
     const groups = new Map<
       string,
       {
@@ -153,6 +215,8 @@ export function selectExportRows(
         languageUse: LanguageUse;
         frequency: number;
         state: string;
+        inactiveConceptIds: Set<string>;
+        inactiveExpressionIds: Set<string>;
       }
     >();
 
@@ -165,46 +229,104 @@ export function selectExportRows(
       const sortedExprIds = [...occ.expressionIds].sort(compareCodeUnits).join(',');
       const groupKey = `${occ.surface}\u0000${occ.state}\u0000${occ.resolvedConceptId ?? 'null'}\u0000${sortedConceptIds}\u0000${sortedExprIds}`;
 
-      let languageUse: LanguageUse = { kind: 'language', tag: 'en' };
-      if (occ.expressionIds.length === 1) {
-        const matchedExpr = expressionsById.get(occ.expressionIds[0]);
-        if (matchedExpr) {
-          languageUse = matchedExpr.language;
-        }
-      }
+      const languageUse = resolveOccurrenceLanguage(occ.expressionIds, expressionsById);
 
       if (!languageMatchesFilter(languageUse, selection.language)) {
         continue;
       }
 
-      const existing = groups.get(groupKey);
-      if (existing) {
-        existing.frequency += 1;
+      let group = groups.get(groupKey);
+      if (group) {
+        group.frequency += 1;
       } else {
-        groups.set(groupKey, {
+        group = {
           id: `run:${occ.surface}:${occ.state}:${occ.resolvedConceptId ?? 'null'}:${sortedConceptIds || 'none'}`,
           conceptId: occ.resolvedConceptId,
           text: occ.surface,
           languageUse,
           frequency: 1,
           state: occ.state,
-        });
+          inactiveConceptIds: new Set<string>(),
+          inactiveExpressionIds: new Set<string>(),
+        };
+        groups.set(groupKey, group);
+      }
+
+      const candidateConceptIds = occ.resolvedConceptId
+        ? [occ.resolvedConceptId, ...occ.conceptIds]
+        : occ.conceptIds;
+      for (const cid of candidateConceptIds) {
+        const concept = conceptsById.get(cid);
+        if (concept && concept.lifecycleStatus !== 'active') {
+          group.inactiveConceptIds.add(concept.id);
+        }
+      }
+      for (const eid of occ.expressionIds) {
+        const expr = expressionsById.get(eid);
+        if (expr && expr.lifecycleStatus !== 'active') {
+          group.inactiveExpressionIds.add(expr.id);
+        }
       }
     }
 
     for (const g of groups.values()) {
-      rows.push({
-        id: g.id,
-        conceptId: g.conceptId,
-        text: g.text,
-        language: formatLanguageUse(g.languageUse),
-        frequency: g.frequency,
-        state: g.state,
+      entries.push({
+        row: {
+          id: g.id,
+          conceptId: g.conceptId,
+          text: g.text,
+          language: formatLanguageUse(g.languageUse),
+          frequency: g.frequency,
+          state: g.state,
+        },
+        inactiveConceptIds: [...g.inactiveConceptIds],
+        inactiveExpressionIds: [...g.inactiveExpressionIds],
       });
     }
   }
 
-  return rows.sort((a, b) => compareExportRows(a, b, selection.sort));
+  entries.sort((a, b) => compareExportRows(a.row, b.row, selection.sort));
+
+  const inactiveConceptIds = new Set<string>();
+  const inactiveExpressionIds = new Set<string>();
+  let inactiveRowCount = 0;
+
+  for (const entry of entries) {
+    if (entry.inactiveConceptIds.length > 0 || entry.inactiveExpressionIds.length > 0) {
+      inactiveRowCount += 1;
+    }
+    for (const cid of entry.inactiveConceptIds) {
+      inactiveConceptIds.add(cid);
+    }
+    for (const eid of entry.inactiveExpressionIds) {
+      inactiveExpressionIds.add(eid);
+    }
+  }
+
+  return {
+    rows: entries.map((entry) => entry.row),
+    inactiveSummary: {
+      inactiveRowCount,
+      inactiveConceptCount: inactiveConceptIds.size,
+      inactiveExpressionCount: inactiveExpressionIds.size,
+    },
+  };
+}
+
+export function selectExportRows(
+  snapshot: LibrarySnapshot,
+  run: ExtractionRun | null,
+  selection: ExportSelection,
+): ExportRow[] {
+  return selectExportProjection(snapshot, run, selection).rows;
+}
+
+export function summarizeInactiveExportRecords(
+  snapshot: LibrarySnapshot,
+  run: ExtractionRun | null,
+  selection: ExportSelection,
+): InactiveExportPreviewSummary {
+  return selectExportProjection(snapshot, run, selection).inactiveSummary;
 }
 
 const CSV_FORMULA_TRIGGER_RE = /^[ \t\r\n]*[=+\-@\t\r\n]/;
