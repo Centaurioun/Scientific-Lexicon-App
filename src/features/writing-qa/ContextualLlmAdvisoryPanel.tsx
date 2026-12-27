@@ -903,7 +903,7 @@ export function ContextualLlmAdvisoryPanel({
             </button>
           </div>
 
-          {showConnectionSettings && <AiConnectionSettingsPanel compact />}
+          {showConnectionSettings && <AiConnectionSettingsPanel compact headingLevel="h4" />}
 
           {statusChecked && (!badge.readyForDirectInvocation || openAiMissingCredential) && (
             <div
