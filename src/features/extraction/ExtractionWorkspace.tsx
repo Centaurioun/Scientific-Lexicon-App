@@ -181,7 +181,7 @@ export function ExtractionWorkspace() {
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
   const [sourceSetupCollapsed, setSourceSetupCollapsed] = useState(true);
   const [pageKeys, setPageKeys] = useState<ReadonlySet<string>>(new Set());
-  const [bucket, setBucket] = useState<'newTerms' | 'known' | 'needsReview' | 'excluded' | 'all'>('newTerms');
+  const [bucket, setBucket] = useState<'newTerms' | 'known' | 'needsReview' | 'excluded' | 'all' | 'selected'>('newTerms');
   const [termSearch, setTermSearch] = useState('');
   const shortlistSearch = useRef<HTMLInputElement>(null);
   const resultsHeading = useRef<HTMLHeadingElement>(null);
@@ -853,8 +853,10 @@ export function ExtractionWorkspace() {
     setSelectedGroupKeys(previous => new Set([...previous].filter(key => !rejectedGroupKeys.has(key))));
   }, [selectedGroupKeys, rejectedGroupKeys]);
 
-  const bucketKeys = useMemo(() => bucket === 'all' ? null :
+  const projectedKeys = useMemo(() => bucket === 'all' || bucket === 'selected' ? null :
     new Set(shortlist[bucket].map(group => group.key)), [bucket, shortlist]);
+  // Keep an empty selection empty until the user explicitly chooses another list.
+  const bucketKeys = bucket === 'selected' ? selectedGroupKeys : projectedKeys;
 
   const visibleReviewGroups = useMemo(() => {
     // Search is a display filter. Keep original labels, identities and offsets intact.
@@ -2312,11 +2314,12 @@ export function ExtractionWorkspace() {
                     ['known', tr ? 'Sözlüğümde' : 'Already saved'],
                     ['excluded', tr ? 'Elenenler' : 'Excluded'],
                     ['all', tr ? 'Tümü' : 'All groups'],
-                  ] as const).map(([id, label]) => (
+                    ['selected', tr ? 'Seçilenler' : 'Selected'],
+                  ] as const).map(([id, label]) => id === 'selected' && !selectedGroupKeys.size && bucket !== id ? null : (
                     <button key={id} type="button" data-testid={'shortlist-' + id}
                       aria-pressed={bucket === id} onClick={() => {
                         showAllGroups(); setBucket(id); setFilter('all'); setGroupedView(true);
-                      }}>{label} <span>{id === 'all' ? allRunReviewGroups.length : shortlist[id].length}</span></button>
+                      }}>{label} <span>{id === 'selected' ? selectedGroupKeys.size : id === 'all' ? allRunReviewGroups.length : shortlist[id].length}</span></button>
                   ))}
                 </div>
                 {/* A later rejection edit or a new run replaces the set and invalidates undo. */}
@@ -2504,6 +2507,7 @@ export function ExtractionWorkspace() {
                   <p role="status" className="small">
                     {termSearch || qualityFilter !== 'all' || filter !== 'all'
                       ? (tr ? 'Bu filtreyle eşleşen terim yok.' : 'No terms match these filters.')
+                      : bucket === 'selected' ? (tr ? 'Seçili terim kalmadı. Başka bir gruptan terim seçebilirsiniz.' : 'No terms selected. Choose another group to select terms.')
                       : bucket === 'newTerms' ? (tr ? 'Yeni terim bulunamadı. Diğer grupları kontrol edebilirsiniz.' : 'No new terms found. You can inspect the other groups.')
                       : (tr ? 'Bu grupta terim yok.' : 'This group is empty.')}
                   </p>

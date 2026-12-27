@@ -276,3 +276,25 @@ test('staged work survives cancelled reanalysis, file replacement, policy change
   expect(messages).toHaveLength(6);
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 });
+
+test('selected list brings terms from different pages together without widening an empty selection', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill(Array.from({length:27}, (_, i) => `SYM${i+1}+.`).join(' '));
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  await page.getByTestId('select-review-group-SYM1+').check();
+  await page.getByTestId('group-pagination').getByRole('button',{name:'Next'}).click();
+  await page.getByTestId('select-review-group-SYM27+').check();
+  await page.getByRole('searchbox',{name:'Search this list'}).fill('SYM27');
+  const selected = page.getByTestId('shortlist-selected');
+  await selected.click({timeout:3000});
+  await expect(page.locator('.review-group-title')).toHaveText(['SYM1+', 'SYM27+']);
+  await expect(page.getByTestId('select-review-group-SYM1+')).toBeChecked();
+  await page.getByTestId('select-review-group-SYM1+').click();
+  await expect(page.getByTestId('select-review-group-SYM1+')).toHaveCount(0);
+  await expect(page.locator('.review-group-title')).toHaveText(['SYM27+']);
+  await page.getByTestId('bulk-deselect-all-btn').click();
+  await expect(selected).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.review-group-title')).toHaveCount(0);
+  await page.getByTestId('shortlist-newTerms').click();
+  await expect(page.getByTestId('shortlist-newTerms')).toHaveText('New terms 27');
+});
