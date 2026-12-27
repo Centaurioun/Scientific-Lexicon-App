@@ -44,6 +44,7 @@ interface CandidateTableProps {
   selectedOccurrenceId: string | null;
   revealOccurrenceSeq?: number;
   rejectedIds: ReadonlySet<string>;
+  rejectedGroupKeys: ReadonlySet<string>;
   sessionResolvedMap: ReadonlyMap<string, string>;
   stagedSurfaces?: ReadonlySet<string>;
   staleWarning: boolean;
@@ -92,6 +93,7 @@ export function CandidateTable({
   selectedOccurrenceId,
   revealOccurrenceSeq = 0,
   rejectedIds,
+  rejectedGroupKeys,
   sessionResolvedMap,
   stagedSurfaces,
   staleWarning,
@@ -767,6 +769,9 @@ export function CandidateTable({
 
   if (showingGroups) {
     const selectedCount = selectedGroupKeys?.size ?? 0;
+    const selectable = (group: ReviewGroup) => !rejectedGroupKeys.has(group.key);
+    const pageChoices = groupSlice.items.filter(selectable);
+    const listChoices = effectiveReviewGroups.filter(selectable);
 
     return (
       <div className="stack-sm" data-testid="grouped-candidate-list">
@@ -794,22 +799,24 @@ export function CandidateTable({
                 <button
                   type="button"
                   className="btn btn-sm"
+                  disabled={pageChoices.length === 0}
                   data-testid="bulk-select-visible-btn"
-                  onClick={() => onSelectVisibleGroups(groupSlice.items.map((g) => g.key))}
+                  onClick={() => onSelectVisibleGroups(pageChoices.map((g) => g.key))}
                 >
-                  {tr ? 'Sayfayı seç' : 'Select page'} ({groupSlice.items.length})
+                  {tr ? 'Sayfayı seç' : 'Select page'} ({pageChoices.length})
                 </button>
               )}
               {onSelectAllEligibleGroups && (
                 <button
                   type="button"
                   className="btn btn-sm"
+                  disabled={listChoices.length === 0}
                   data-testid="bulk-select-all-btn"
                   onClick={() =>
-                    onSelectAllEligibleGroups(effectiveReviewGroups.map((g) => g.key))
+                    onSelectAllEligibleGroups(listChoices.map((g) => g.key))
                   }
                 >
-                  {tr ? 'Tümünü seç' : 'Select all'} ({effectiveReviewGroups.length})
+                  {tr ? 'Tümünü seç' : 'Select all'} ({listChoices.length})
                 </button>
               )}
               {onDeselectAllGroups && selectedCount > 0 && (

@@ -464,6 +464,7 @@ export function ReviewGroupCard({
             type="checkbox"
             aria-label={tr ? `${group.displaySurface} terimini seç` : `Select review group ${group.displaySurface}`}
             data-testid={`select-review-group-${group.displaySurface}`}
+            disabled={rejectedCount > 0}
             checked={Boolean(isChecked)}
             onChange={onToggleSelect}
             style={{ marginTop: '0.2rem', flexShrink: 0 }}

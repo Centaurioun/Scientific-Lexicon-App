@@ -106,3 +106,24 @@ test('Home prioritizes discovery and offers controlled import before drafting', 
   await status.getByRole('button').click();
   await expect(page.getByTestId('data-task-import')).toHaveAttribute('aria-selected', 'true');
 });
+
+test('selection counts exclude rejections and hidden terms can be removed before preview', async ({ page }) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('SYM1+. SYM2+. SYM3+.');
+  await page.getByRole('button', {name: 'Analyze locally'}).click();
+  await page.getByTestId('select-review-group-SYM1+').check();
+  await page.getByTestId('bulk-reject-session-btn').click();
+  await page.getByTestId('shortlist-all').click();
+  await expect(page.getByTestId('select-review-group-SYM1+')).toBeDisabled();
+  await expect(page.getByTestId('bulk-select-visible-btn')).toContainText('(2)');
+  await expect(page.getByTestId('bulk-select-all-btn')).toContainText('(2)');
+  await page.getByTestId('bulk-select-all-btn').click();
+  await page.getByRole('searchbox', {name: 'Search this list'}).fill('SYM3');
+  await expect(page.getByTestId('outside-filter')).toContainText('1 outside this list');
+  await page.getByTestId('keep-visible-selection').click();
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('1 selected');
+  await page.getByTestId('bulk-create-concepts-btn').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('SYM3+');
+  await expect(dialog).not.toContainText('SYM2+');
+});

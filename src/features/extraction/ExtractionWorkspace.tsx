@@ -863,6 +863,10 @@ export function ExtractionWorkspace() {
     revealedHiddenGroupKey,
   ]);
 
+  const selectedInList = useMemo(() => visibleReviewGroups
+    .filter(group => selectedGroupKeys.has(group.key)).map(group => group.key),
+    [visibleReviewGroups, selectedGroupKeys]);
+  const hiddenSelectionCount = selectedGroupKeys.size - selectedInList.length;
   const totalReviewGroupsCount = allRunReviewGroups.length;
 
   const displayOccurrences = useMemo(() => {
@@ -2269,9 +2273,17 @@ export function ExtractionWorkspace() {
                       }}>{label} <span>{id === 'all' ? allRunReviewGroups.length : shortlist[id].length}</span></button>
                   ))}
                 </div>
-                {selectedGroupKeys.size > 0 && <p className="small" role="status">
-                  {tr ? 'Seçilen / bu listede görünen' : 'Selected / in this list'} {selectedGroupKeys.size} / {visibleReviewGroups.filter(g => selectedGroupKeys.has(g.key)).length}
-                </p>}
+                {hiddenSelectionCount > 0 && (
+                  <div className="row-inline banner banner-warning small" data-testid="outside-filter">
+                    <span role="status">{tr
+                      ? `Seçilen ${selectedGroupKeys.size} terimden ${hiddenSelectionCount} tanesi bu listenin dışında. İşleme onlar da dahil.`
+                      : `${selectedGroupKeys.size} selected, ${hiddenSelectionCount} outside this list. Actions include those terms too.`}</span>
+                    <button type="button" className="btn btn-sm" data-testid="keep-visible-selection"
+                      disabled={applying} onClick={() => setSelectedGroupKeys(new Set(selectedInList))}>
+                      {tr ? 'Liste dışındakilerin seçimini kaldır' : 'Deselect terms outside this list'}
+                    </button>
+                  </div>
+                )}
                 <DiscoverCandidateReviewHeaderView
                   primaryLayout={primaryLayout}
                   groupedView={groupedView}
@@ -2469,6 +2481,7 @@ export function ExtractionWorkspace() {
                     selectedOccurrenceId={selectedOccurrenceId}
                     revealOccurrenceSeq={revealOccurrenceSeq}
                     rejectedIds={rejectedIds}
+                    rejectedGroupKeys={rejectedGroupKeys}
                     sessionResolvedMap={sessionResolvedMap}
                     stagedSurfaces={stagedSurfacesSet}
                     staleWarning={runIsStale}
