@@ -12,8 +12,14 @@ interface UiLocaleContextValue {
 const UiLocaleContext = createContext<UiLocaleContextValue | null>(null);
 
 /** Only the allowlisted UI preference is persisted. No document/controller identity depends on locale. */
-export function UiLocaleProvider({ children }: { readonly children: ReactNode }) {
-  const [locale, setLocaleState] = useState<UiLocale>(DEFAULT_UI_LOCALE);
+export function UiLocaleProvider({
+  children,
+  initialLocale = DEFAULT_UI_LOCALE,
+}: {
+  readonly children: ReactNode;
+  readonly initialLocale?: UiLocale;
+}) {
+  const [locale, setLocaleState] = useState<UiLocale>(() => normalizeUiLocale(initialLocale));
   const explicitlyChanged = useRef(false);
 
   useEffect(() => {

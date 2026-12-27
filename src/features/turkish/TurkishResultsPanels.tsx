@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { LangText } from '@/components/LangText';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 import { createTurkishResultPresenter } from './turkish-result-copy';
 
@@ -9,7 +10,27 @@ import type {
   TurkishAnalysisResult,
   TurkishCandidateKind,
   TurkishCombinedSpanItem,
+  TurkishExactMatch,
 } from '@/domain/turkish-analysis';
+
+function resolveExactMatchLanguage(languageLabels: readonly string[]): string | undefined {
+  if (languageLabels.length !== 1) return undefined;
+  return languageLabels[0];
+}
+
+function resolveCombinedItemLanguage(
+  item: TurkishCombinedSpanItem,
+  exactMatchById: ReadonlyMap<string, TurkishExactMatch>,
+): string | undefined {
+  if (item.exactMatchId) {
+    const exact = exactMatchById.get(item.exactMatchId);
+    return exact ? resolveExactMatchLanguage(exact.languageLabels) : undefined;
+  }
+  if (item.morphologyHypothesisId) {
+    return 'tr';
+  }
+  return undefined;
+}
 
 export type TurkishResultTab =
   | 'combined'
@@ -115,6 +136,10 @@ export function TurkishResultsSection({
   readonly onExport: (format: TurkishExportFormat) => void;
 }) {
   const presenter = useMemo(() => createTurkishResultPresenter(locale, result), [locale, result]);
+  const exactMatchById = useMemo(
+    () => new Map(result.exactMatches.map((m) => [m.id, m])),
+    [result.exactMatches],
+  );
   return (
     <section className="stack-md" data-testid="tr-results-section">
       {result.incomplete && (
@@ -173,7 +198,16 @@ export function TurkishResultsSection({
           <h3>{locale === 'tr' ? 'Seçili Öğe Ayrıntısı' : 'Selected Item Detail'}</h3>
           {selectedItem ? (
             <div className="stack-sm">
-              <div data-testid="tr-observed-surface"><p className="status-label">{locale === 'tr' ? 'Gözlenen yüzey' : 'Observed surface'}</p><strong>{selectedItem.surface}</strong></div>
+              <div data-testid="tr-observed-surface">
+                <p className="status-label">{locale === 'tr' ? 'Gözlenen yüzey' : 'Observed surface'}</p>
+                <LangText
+                  as="strong"
+                  language={resolveCombinedItemLanguage(selectedItem, exactMatchById)}
+                  uiLocale={locale}
+                >
+                  {selectedItem.surface}
+                </LangText>
+              </div>
               <div className="row-inline">
                 {selectedItem.kindsPresent.map((k) => {
                   const b = kindBadge(k, locale);
@@ -319,13 +353,16 @@ export function TurkishResultsSection({
                       onClick={() => onSelectSpanKey(item.spanKey)}
                     >
                       <td>
-                        <button
+                        <LangText
+                          as="button"
+                          language={resolveCombinedItemLanguage(item, exactMatchById)}
+                          uiLocale={locale}
                           type="button"
                           className="btn btn-sm btn-subtle mono"
                           onClick={() => onSelectSpanKey(item.spanKey)}
                         >
                           {item.surface}
-                        </button>
+                        </LangText>
                       </td>
                       <td>
                         <div className="stack-sm" style={{ alignItems: 'flex-start' }}>
@@ -367,7 +404,14 @@ export function TurkishResultsSection({
               <tbody>
                 {result.exactMatches.map((m) => (
                   <tr key={m.id} onClick={() => onSelectSpanKey(`${m.start}:${m.end}`)}>
-                    <td className="mono">{m.surface}</td>
+                    <td className="mono">
+                      <LangText
+                        language={resolveExactMatchLanguage(m.languageLabels)}
+                        uiLocale={locale}
+                      >
+                        {m.surface}
+                      </LangText>
+                    </td>
                     <td className="mono small">{m.conceptIds.join(', ')}</td>
                     <td className="small">{m.languageLabels.join(', ')}</td>
                     <td className="mono small">
@@ -401,11 +445,17 @@ export function TurkishResultsSection({
               <tbody>
                 {result.morphologyHypotheses.map((h) => (
                   <tr key={h.id} onClick={() => onSelectSpanKey(`${h.start}:${h.end}`)}>
-                    <td className="mono">{h.surface}</td>
+                    <td className="mono">
+                      <LangText language="tr" uiLocale={locale}>{h.surface}</LangText>
+                    </td>
                     <td className="small">
-                      {h.analyses
-                        .map((a) => `${a.baseText} (+${a.suffixChain.join('-')})`)
-                        .join(' · ')}
+                      {h.analyses.map((a, idx) => (
+                        <span key={`${a.baseText}-${a.ruleId}-${idx}`}>
+                          {idx > 0 ? ' · ' : null}
+                          <LangText language="tr" uiLocale={locale}>{a.baseText}</LangText>
+                          {` (+${a.suffixChain.join('-')})`}
+                        </span>
+                      ))}
                     </td>
                     <td className="mono small">
                       {h.analyses.map((a) => `${a.ruleId} [${translate(locale, `trResult.harmony.${a.harmonyCheck}`)}]`).join('; ')}
@@ -493,7 +543,10 @@ export function TurkishResultsSection({
                   <ul className="preview-list">
                     {g.expressions.map((e) => (
                       <li key={e.expressionId} className="small">
-                        <strong>{e.text}</strong> ({e.languageLabel} · {translate(locale, `termRole.${e.role}`)})
+                        <LangText as="strong" language={e.languageLabel} uiLocale={locale}>
+                          {e.text}
+                        </LangText>{' '}
+                        ({e.languageLabel} · {translate(locale, `termRole.${e.role}`)})
                         {e.protectedByAssertion
                           ? locale === 'tr'
                             ? ' [Korumalı]'

@@ -1,4 +1,5 @@
 import type { FormEvent } from 'react';
+import { LangText } from '@/components/LangText';
 import type { PhraseSearchEntry } from '@/application/phrasebank-discovery';
 import type { VariantRole } from '@/domain/phrasebank';
 import { formatLanguageUse } from '@/domain/schema';
@@ -145,7 +146,9 @@ export function PhrasebankRegisterView({
                         {formatLanguageUse(variant.language)}
                       </span>{' '}
                       <span className="tag">{t(`termRole.${variant.role}`)}</span>{' '}
-                      <strong>{variant.text}</strong>
+                      <LangText as="strong" language={variant.language}>
+                        {variant.text}
+                      </LangText>
                     </div>
                   </div>
                 ))}

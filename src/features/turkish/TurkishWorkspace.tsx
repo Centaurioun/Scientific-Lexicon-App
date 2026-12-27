@@ -1,6 +1,7 @@
 'use client';
 
 import { ContextualHelp } from '@/components/ContextualHelp';
+import { resolveContentLang } from '@/components/LangText';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import { listLibrary } from '@/application/library';
@@ -237,7 +238,7 @@ export function TurkishWorkspace() {
   return (
     <>
       <AppHeader revision={browserSnapshot?.libraryRevision ?? null} />
-      <main className="workspace-container stack-md turkish-workspace" lang={locale}>
+      <main className="workspace-container stack-md turkish-workspace">
         <div className="workspace-header" style={{ marginBottom: 0 }}>
           <div>
             <p className="eyebrow">{t.eyebrow}</p>
@@ -397,6 +398,7 @@ export function TurkishWorkspace() {
                 className="textarea textarea-mono"
                 rows={9}
                 data-testid="tr-text-input"
+                lang={resolveContentLang(state.mode === 'tr' ? 'tr' : undefined, locale)}
                 value={state.text}
                 onChange={(e) => controller.setText(e.target.value)}
                 placeholder={ui('closure.turkish.example')}
