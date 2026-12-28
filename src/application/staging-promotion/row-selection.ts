@@ -3,6 +3,7 @@ import type {
   LanguageTag,
   LanguageUse,
   LibrarySnapshot,
+  StagedImportFieldOrigin,
   StructuredProvenanceRef,
 } from '@/domain/schema';
 import type {
@@ -96,14 +97,35 @@ export function hasValidStagingSourceProvenance(
 }
 
 
-export function resolveHumanSelectedFieldValue(params: {
+export interface ResolvedHumanSelectedField {
+  readonly value: string | null;
+  readonly fieldOrigin: StagedImportFieldOrigin | null;
+}
+
+function resolveWorkingFieldOrigin(
+  workingClean: string | null,
+  originalValue: string | null | undefined,
+): StagedImportFieldOrigin | null {
+  if (!workingClean) return null;
+  if (originalValue !== undefined) {
+    const originalClean = originalValue?.trim() || null;
+    if (workingClean !== originalClean) {
+      return 'human-edited';
+    }
+  }
+  return 'raw-import';
+}
+
+export function resolveHumanSelectedFieldSelection(params: {
   readonly fieldKind: ReviewFieldKind;
+  readonly originalValue?: string | null;
   readonly workingValue: string | null;
   readonly evaluation: SharedReviewTargetEvaluation | null;
   readonly selectedComplementaryFields: readonly ReviewFieldKind[];
   readonly restrictByComplementarySelection: boolean;
-}): string | null {
+}): ResolvedHumanSelectedField {
   const workingClean = params.workingValue?.trim() || null;
+  const workingOrigin = resolveWorkingFieldOrigin(workingClean, params.originalValue);
 
   if (params.evaluation) {
     const fp = params.evaluation.fieldProposals.find(
@@ -117,7 +139,7 @@ export function resolveHumanSelectedFieldValue(params: {
         fp.humanDecision === 'exclude' ||
         fp.humanDecision === 'defer'
       ) {
-        return null;
+        return { value: null, fieldOrigin: null };
       }
       // Explicit human "Keep Original / Working Value" selection preserves Layer 2 working value.
       if (fp.humanDecision === 'keep-original') {
@@ -125,16 +147,27 @@ export function resolveHumanSelectedFieldValue(params: {
           params.restrictByComplementarySelection &&
           !params.selectedComplementaryFields.includes(params.fieldKind)
         ) {
-          return null;
+          return { value: null, fieldOrigin: null };
         }
-        return workingClean;
+        return { value: workingClean, fieldOrigin: workingOrigin };
       }
       if (fp.humanDecision === 'edit') {
-        return fp.editedValue?.trim() || null;
+        const editedClean = fp.editedValue?.trim() || null;
+        return {
+          value: editedClean,
+          fieldOrigin: editedClean ? 'human-edited' : null,
+        };
       }
       if (fp.humanDecision === 'accept') {
-        const accepted = fp.proposedValue?.trim() || fp.editedValue?.trim() || workingClean;
-        return accepted;
+        const proposedClean = fp.proposedValue?.trim() || null;
+        if (proposedClean) {
+          return { value: proposedClean, fieldOrigin: 'ai-accepted' };
+        }
+        const editedClean = fp.editedValue?.trim() || null;
+        if (editedClean) {
+          return { value: editedClean, fieldOrigin: 'human-edited' };
+        }
+        return { value: workingClean, fieldOrigin: workingOrigin };
       }
       // Pending AI decision: NEVER auto-apply any unapproved AI `proposedValue`,
       // and NEVER erase an existing Layer 2 working value when AI abstained/omitted/flagged.
@@ -142,9 +175,9 @@ export function resolveHumanSelectedFieldValue(params: {
         params.restrictByComplementarySelection &&
         !params.selectedComplementaryFields.includes(params.fieldKind)
       ) {
-        return null;
+        return { value: null, fieldOrigin: null };
       }
-      return workingClean;
+      return { value: workingClean, fieldOrigin: workingOrigin };
     }
   }
 
@@ -152,9 +185,20 @@ export function resolveHumanSelectedFieldValue(params: {
     params.restrictByComplementarySelection &&
     !params.selectedComplementaryFields.includes(params.fieldKind)
   ) {
-    return null;
+    return { value: null, fieldOrigin: null };
   }
-  return workingClean;
+  return { value: workingClean, fieldOrigin: workingOrigin };
+}
+
+export function resolveHumanSelectedFieldValue(params: {
+  readonly fieldKind: ReviewFieldKind;
+  readonly originalValue?: string | null;
+  readonly workingValue: string | null;
+  readonly evaluation: SharedReviewTargetEvaluation | null;
+  readonly selectedComplementaryFields: readonly ReviewFieldKind[];
+  readonly restrictByComplementarySelection: boolean;
+}): string | null {
+  return resolveHumanSelectedFieldSelection(params).value;
 }
 
 /**
@@ -204,41 +248,52 @@ export function projectRowToFiveLayerInspector(params: {
   const restrictComplementary =
     dec.kind === 'prepare-complementary-fields' && dec.selectedComplementaryFields.length > 0;
 
-  const finalEn = resolveHumanSelectedFieldValue({
+  const finalEnSel = resolveHumanSelectedFieldSelection({
     fieldKind: 'en-expression',
+    originalValue: row.originalValues.enExpression,
     workingValue: row.workingValues.enExpression,
     evaluation,
     selectedComplementaryFields: dec.selectedComplementaryFields,
     restrictByComplementarySelection: restrictComplementary,
   });
-  const finalTr = resolveHumanSelectedFieldValue({
+  const finalTrSel = resolveHumanSelectedFieldSelection({
     fieldKind: 'tr-expression',
+    originalValue: row.originalValues.trExpression,
     workingValue: row.workingValues.trExpression,
     evaluation,
     selectedComplementaryFields: dec.selectedComplementaryFields,
     restrictByComplementarySelection: restrictComplementary,
   });
-  const finalAbbr = resolveHumanSelectedFieldValue({
+  const finalAbbrSel = resolveHumanSelectedFieldSelection({
     fieldKind: 'abbreviation',
+    originalValue: row.originalValues.abbreviation,
     workingValue: row.workingValues.abbreviation,
     evaluation,
     selectedComplementaryFields: dec.selectedComplementaryFields,
     restrictByComplementarySelection: restrictComplementary,
   });
-  const finalSubj = resolveHumanSelectedFieldValue({
+  const finalSubjSel = resolveHumanSelectedFieldSelection({
     fieldKind: 'subject-field',
+    originalValue: row.originalValues.subjectField,
     workingValue: row.workingValues.subjectField,
     evaluation,
     selectedComplementaryFields: dec.selectedComplementaryFields,
     restrictByComplementarySelection: restrictComplementary,
   });
-  const finalDef = resolveHumanSelectedFieldValue({
+  const finalDefSel = resolveHumanSelectedFieldSelection({
     fieldKind: 'definition',
+    originalValue: row.originalValues.definition,
     workingValue: row.workingValues.definition,
     evaluation,
     selectedComplementaryFields: dec.selectedComplementaryFields,
     restrictByComplementarySelection: restrictComplementary,
   });
+
+  const finalEn = finalEnSel.value;
+  const finalTr = finalTrSel.value;
+  const finalAbbr = finalAbbrSel.value;
+  const finalSubj = finalSubjSel.value;
+  const finalDef = finalDefSel.value;
 
   // Determine readiness
   let readiness: FiveLayerRowInspectorView['layer5FinalSelected']['readiness'] = 'excluded';
@@ -335,6 +390,13 @@ export function projectRowToFiveLayerInspector(params: {
       abbreviation: finalAbbr,
       subjectField: finalSubj,
       definition: finalDef,
+      fieldOrigins: {
+        enExpression: finalEnSel.fieldOrigin,
+        trExpression: finalTrSel.fieldOrigin,
+        abbreviation: finalAbbrSel.fieldOrigin,
+        subjectField: finalSubjSel.fieldOrigin,
+        definition: finalDefSel.fieldOrigin,
+      },
       decisionKind: dec.kind,
       suitabilityDecision,
       readiness,
@@ -348,6 +410,7 @@ export function buildStagedImportProvenanceRef(params: {
   readonly row: StagedCollectionRow;
   readonly reviewedAction: 'create-new-concept' | 'link-existing-concept';
   readonly targetConceptId?: string;
+  readonly fieldOrigin?: StagedImportFieldOrigin;
 }): StructuredProvenanceRef {
   if (!hasValidStagingSourceProvenance(params.sourceReceipt)) {
     throw new Error(
@@ -363,6 +426,7 @@ export function buildStagedImportProvenanceRef(params: {
     rowId: params.row.rowId,
     reviewedAction: params.reviewedAction,
     ...(params.targetConceptId ? { targetConceptId: params.targetConceptId } : {}),
+    ...(params.fieldOrigin ? { fieldOrigin: params.fieldOrigin } : {}),
     sourceLabel: (params.sourceReceipt.sourceName || params.row.sourceName).slice(0, 512),
   };
 }

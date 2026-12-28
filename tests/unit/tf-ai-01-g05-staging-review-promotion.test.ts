@@ -1566,5 +1566,229 @@ describe('TF-AI-01 G05 — Shared Staging AI Review, 5-Layer Inspector, Selectiv
       'unverified source receipt provenance',
     );
   });
+
+  it('9. Records staged-import fieldOrigin (raw-import, ai-accepted, human-edited) across createConcept and enrich promotion paths', async () => {
+    const baseSnap = createEmptySnapshot();
+    const existingConceptId = 'concept-enrich-origin';
+    const snapshot: LibrarySnapshot = {
+      ...baseSnap,
+      libraryRevision: 1,
+      concepts: [
+        createConceptRecord({
+          id: existingConceptId,
+          createdAt: NOW,
+          updatedAt: NOW,
+        }),
+      ],
+      expressions: [
+        createExpressionRecord({
+          id: 'expr-enrich-en',
+          conceptId: existingConceptId,
+          text: 'Alveolar bone loss',
+          language: { kind: 'language', tag: 'en' },
+          role: 'preferred',
+          createdAt: NOW,
+          updatedAt: NOW,
+        }),
+      ],
+    };
+
+    const csv = [
+      'en,tr,abbr,domain,definition',
+      'Peri-implant mucositis,,PIM,Periodontology,Inflammation around implant.',
+      'Alveolar bone loss,Alveolar kemik kaybi,ABL,Periodontology,Loss of supporting bone.',
+    ].join('\n');
+
+    const stage = await stageBoundedGeneralSyntheticDelimitedInput(csv, {
+      delimiter: ',',
+      sourceName: 'field-origin-test.csv',
+      allowGeneralSyntheticQualification: true,
+    });
+    let col = await createEmptyStagingCollection({
+      name: 'Field Origin Test',
+      nowIso: NOW,
+    });
+    const mapping = inferDefaultCollectionColumnMapping(stage.stage.headers);
+    const mapped = await mapDelimitedStageToCollectionRows({
+      collectionId: col.collectionId,
+      rawStage: stage.stage,
+      mapping,
+      intakeMode: 'bounded-general-synthetic-qualification',
+      nowIso: NOW,
+    });
+    col = await appendMappedSourceToCollection({
+      collection: col,
+      sourceReceipt: mapped.sourceReceipt,
+      incomingRows: mapped.rows,
+      nowIso: NOW,
+    });
+
+    const rowCreate = col.rows[0]!;
+    const rowEnrich = col.rows[1]!;
+
+    // Row 1 (create-new-concept):
+    // - EN expression remains raw CSV cell -> 'raw-import'
+    // - TR expression accepted from AI proposal -> 'ai-accepted'
+    // - Abbreviation edited via AI review humanDecision='edit' -> 'human-edited'
+    col = await updateStagedRowReconciliationDecision({
+      collection: col,
+      rowIds: [rowCreate.rowId],
+      decision: {
+        kind: 'prepare-new-concept',
+        selectedTargetConceptId: null,
+        selectedComplementaryFields: [],
+        decisionNote: 'Create with mixed field origins',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(rowCreate),
+      },
+      nowIso: NOW,
+    });
+
+    // Row 2 (enrich-existing-concept):
+    // - TR expression manually edited in Layer 2 workingValues (without AI) -> 'human-edited'
+    // - Abbreviation kept from raw CSV cell -> 'raw-import'
+    col = await updateStagedRowWorkingValues({
+      collection: col,
+      rowId: rowEnrich.rowId,
+      workingValuesPatch: {
+        trExpression: 'Alveolar kemik erimesi (düzenlendi)',
+      },
+      nowIso: NOW,
+    });
+    const editedRowEnrich = col.rows.find((r) => r.rowId === rowEnrich.rowId)!;
+    col = await updateStagedRowReconciliationDecision({
+      collection: col,
+      rowIds: [rowEnrich.rowId],
+      decision: {
+        kind: 'prepare-complementary-fields',
+        selectedTargetConceptId: existingConceptId,
+        selectedComplementaryFields: ['tr-expression', 'abbreviation'],
+        decisionNote: 'Enrich with edited TR and raw abbreviation',
+        decidedAtIso: NOW,
+        decidedAgainstLibraryGeneration: snapshot.libraryGeneration,
+        decidedAgainstLibraryRevision: snapshot.libraryRevision,
+        decidedAgainstRowDigest: computeStagedRowWorkingDigestSync(editedRowEnrich),
+      },
+      nowIso: NOW,
+    });
+
+    const latestRowCreate = col.rows.find((r) => r.rowId === rowCreate.rowId)!;
+    const evalWithMixedDecisions: SharedReviewTargetEvaluation = {
+      identity: {
+        sourceKind: 'staging-collection',
+        targetId: latestRowCreate.rowId,
+        libraryGeneration: snapshot.libraryGeneration,
+        baseLibraryRevision: snapshot.libraryRevision,
+        sourceRunId: col.collectionId,
+        sourceTextDigest: col.collectionGeneration,
+        contentDigest: computeStagedRowWorkingDigestSync(latestRowCreate),
+      },
+      displaySurface: 'Peri-implant mucositis',
+      normalizedSurface: 'peri-implant mucositis',
+      languageTag: 'en',
+      occurrenceCount: 1,
+      representativeOccurrenceId: latestRowCreate.rowId,
+      contextSnippet: 'Peri-implant mucositis',
+      recommendedAction: 'approve-create-concept',
+      objective: 'fill-missing',
+      deepReview: false,
+      providerId: 'gemini',
+      modelId: 'gemini-2.5-flash',
+      suitability: {
+        targetId: latestRowCreate.rowId,
+        classification: 'suitable',
+        rationale: 'Suitable clinical term',
+        independentOfEnrichment: true,
+        humanDecision: 'keep-for-lexicon',
+      },
+      fieldProposals: [
+        {
+          proposalId: 'prop-tr-ai',
+          targetId: latestRowCreate.rowId,
+          fieldKind: 'tr-expression',
+          fieldLabel: 'Turkish Expression',
+          languageTag: 'tr',
+          expressionRole: 'preferred',
+          originalValue: null,
+          proposedValue: 'Peri-implant mukozit',
+          status: 'proposed',
+          rationale: 'AI Turkish equivalent',
+          hasConflict: false,
+          isProtectedNotation: false,
+          humanDecision: 'accept',
+        },
+        {
+          proposalId: 'prop-abbr-edit',
+          targetId: latestRowCreate.rowId,
+          fieldKind: 'abbreviation',
+          fieldLabel: 'Abbreviation',
+          languageTag: 'en',
+          expressionRole: 'abbreviation',
+          originalValue: 'PIM',
+          proposedValue: 'P-IM',
+          status: 'proposed',
+          rationale: 'AI abbreviation suggestion',
+          hasConflict: false,
+          isProtectedNotation: false,
+          humanDecision: 'edit',
+          editedValue: 'PIM-ED',
+        },
+      ],
+      hasAnyConflict: false,
+      isProtected: false,
+      humanTargetStatus: 'decided',
+    };
+
+    const plan = buildStagingPromotionPlan({
+      collection: col,
+      snapshot,
+      evaluationsByRowIdRAM: new Map([[latestRowCreate.rowId, evalWithMixedDecisions]]),
+      nowIso: NOW,
+    });
+
+    expect(plan.batches).toHaveLength(1);
+    const ops = plan.batches[0]!.batchPayload.ops;
+
+    const findProvByExprText = (text: string) => {
+      for (const op of ops) {
+        if (op.kind === 'createConcept' && op.firstExpression.text === text) {
+          return op.provenance;
+        }
+        if (op.kind === 'addExpression' && op.expression.text === text) {
+          return op.provenance;
+        }
+      }
+      return undefined;
+    };
+
+    const enProv = findProvByExprText('Peri-implant mucositis');
+    const trProv = findProvByExprText('Peri-implant mukozit');
+    const abbrEditProv = findProvByExprText('PIM-ED');
+    const enrichTrProv = findProvByExprText('Alveolar kemik erimesi (düzenlendi)');
+    const enrichAbbrProv = findProvByExprText('ABL');
+
+    expect(enProv?.externalRef).toMatchObject({
+      origin: 'staged-import',
+      fieldOrigin: 'raw-import',
+    });
+    expect(trProv?.externalRef).toMatchObject({
+      origin: 'staged-import',
+      fieldOrigin: 'ai-accepted',
+    });
+    expect(abbrEditProv?.externalRef).toMatchObject({
+      origin: 'staged-import',
+      fieldOrigin: 'human-edited',
+    });
+    expect(enrichTrProv?.externalRef).toMatchObject({
+      origin: 'staged-import',
+      fieldOrigin: 'human-edited',
+    });
+    expect(enrichAbbrProv?.externalRef).toMatchObject({
+      origin: 'staged-import',
+      fieldOrigin: 'raw-import',
+    });
+  });
 });
 

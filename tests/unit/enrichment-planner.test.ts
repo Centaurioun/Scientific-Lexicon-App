@@ -146,6 +146,9 @@ describe('WP04 F7: Approved enrichment proposal planner & H1/H2 commit guard reu
     });
     expect(reportJson).toContain('NON_CANONICAL_SESSION_EVIDENCE_REPORT');
     expect(reportJson).toContain(packet.taskDigest);
+    const parsedReport = JSON.parse(reportJson) as { warning: string };
+    expect(parsedReport.warning).toContain(ENRICHMENT_PROVENANCE_LIMITATION_DISCLOSURE);
+    expect(parsedReport.warning).not.toContain('manual/source:null');
 
     // Zero writes prior to explicit backup offer & approval
     expect((await repo.snapshot()).libraryRevision).toBe(2);
