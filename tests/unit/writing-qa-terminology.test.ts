@@ -242,3 +242,71 @@ describe('WP06 Q2 — Read-only terminology & scoped glossary QA', () => {
     expect(plaqueGlossary?.ambiguous).toBe(true);
   });
 });
+
+describe('Strict en tag matching baseline characterization (en-GB / en-US)', () => {
+  it('omits user-confirmed en-GB expressions from protectedSpans while reporting complete coverage and skipping en-GB preferred forms', async () => {
+    const snapshot = legacySnapshotFixtureAsV2({
+      schemaVersion: 1,
+      libraryRevision: 1,
+      concepts: [{ id: 'c-hb', revision: 0, createdAt: TS, updatedAt: TS }],
+      expressions: [
+        {
+          id: 'e-hb-gb',
+          conceptId: 'c-hb',
+          revision: 0,
+          text: 'haemoglobin',
+          language: { kind: 'language', tag: 'en-GB' },
+          role: 'preferred',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+        {
+          id: 'e-hb-abbr',
+          conceptId: 'c-hb',
+          revision: 0,
+          text: 'Hb',
+          language: { kind: 'language', tag: 'en' },
+          role: 'abbreviation',
+          createdAt: TS,
+          updatedAt: TS,
+        },
+      ],
+      assertions: [
+        {
+          id: 'a-hb-gb',
+          expressionId: 'e-hb-gb',
+          kind: 'user-confirmed',
+          field: 'text',
+          value: 'haemoglobin',
+          recordRevision: 0,
+          actor: 'local-user',
+          assertedAt: TS,
+        },
+      ],
+      provenance: [],
+      documents: [],
+      runs: [],
+      batches: [],
+      audit: [],
+    });
+
+    const out = await runTerminologyQaCheck({
+      snapshot,
+      text: 'Hb levels were measured before haemoglobin was defined.',
+      format: 'txt',
+      language: 'en',
+      section: 'results',
+      side: 'single',
+      segmentId: null,
+      maxFindings: 500,
+    });
+
+    // Strict equality in protectedExpressionRelevantToLanguage drops en-GB while returning complete
+    expect(out.protectedCoverage.status).toBe('complete');
+    expect(out.protectedCoverage.protectedExpressionCount).toBe(0);
+    expect(out.protectedSpans).toEqual([]);
+
+    // Strict equality in expressionMatchesLanguage skips en-GB preferred form in abbreviation check
+    expect(out.findings.some((f) => f.kind === 'abbreviation-used-before-expansion')).toBe(false);
+  });
+});
