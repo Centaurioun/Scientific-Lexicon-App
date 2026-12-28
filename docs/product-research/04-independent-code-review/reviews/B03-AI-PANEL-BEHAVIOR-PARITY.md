@@ -1,0 +1,128 @@
+# B03 — Discover AI Review panel behavior and modularization parity
+
+**Review baseline:** `4fad756f14d5707373eb25423456544c89708982`\
+**Reviewed file blob:** `src/features/extraction/AiReviewPanel.tsx` — `be622e80175a4a7ab11c86f85b7d0e8e67835eb3` (3,991 lines)\
+**Controller blob:** `src/features/extraction/ai-review-controller.ts` — `f47677c97b1c215fa5d0b1775ee86377f9375f08`\
+**Disposition:** No confirmed runtime defect in the in-scope panel behavior was established by this static review. The material finding is a **coverage gap**: the existing unit tests cover several pure contracts well, but there is no Discover-panel browser journey for exact-consent invalidation, external packet lifecycle, Discover manual JSON import, or canonical commit status. Treat these as migration gates before/while decomposing the component.
+**Execution:** No tests, build, live provider request, or product code change was made. Source and test files were inspected at the pinned commit; historical CI is not a B03 test run.
+
+## 1. Scope and authority
+
+The panel is a client component at `src/features/extraction/AiReviewPanel.tsx:170-3991`. This review characterizes its observable workflow so future module extraction can preserve behavior. It does not authorize a redesign, new provider policy, persistence change, or replacement review engine.
+
+The controlling product requirements are explicit per-run payload consent; exact source and target identity; provider/account/model separation; partial and uncertain lifecycle status; user-selected field decisions; source-grounded proposals; explicit review before canonical application; RAM-only default with separately bounded retention; and EN/TR operation across representative screen widths. See `docs/architecture/MASTER-DESIGN-BASELINE-v1.0.md:5,24,42-50`, `docs/product-design/tf-ai-01/OWNER-REQUIREMENTS.md:42-54,71-74`, `docs/product-design/tf-ai-01/G01-SHARED-REVIEW-DISCOVER.md`, and the approved G01 plan. The final TF-HARDEN-01 correction records require preserving exact consent/transport and field-level decisions while keeping synthetic verification and G1/G4/G5/G6 boundaries; see `docs/product-design/tf-research-03-hardening/FINAL-CORRECTION-DISPATCH.md:83-108` and `FINAL-CORRECTIONS-AND-REVIEW.md`.
+
+The approved TF-OU-01 B03 receipt is useful evidence of the accepted presentation boundary: presentation changes were intended to retain existing Discover, review, and approval handlers and controller contracts, not to substitute new workflow semantics (`docs/product-design/ux-rethink-2026-12-04/unified/TF-OU-01-B03-RECEIPT.md`, especially “Authority and scope,” “Source changes,” and “Six-Cycle refinement”). Its historical report states native tests and independent review were not run at that B03 stage; later qualification does not remove the need to test the current shared review panel's full journey.
+
+## 2. Current behavior map
+
+### Scope, plan, and review origin
+
+- Initial mode is the offline `manual-packet` path unless authorized Gemini is available and no user provider choice has been made (`AiReviewPanel.tsx:211-223,293-304`). The panel keeps local scope, objective, deep-review, packet-cap, and selection state (`:226-275`).
+- Scope is resolved from the full Discover groups, rejected occurrences, current filter/page/explicit selection, prior session coverage, and count cap (`:306-354`). Packet planning binds the current eligible groups, snapshot, provider/model/mode, objective, instruction, packet cap, and available local semantic context (`:551-600`).
+- Review origin remains separately represented as `local`, `external`, or `imported`. Local rule review is invoked directly without the provider endpoint; it builds grounded results, applies them with no auto-selection, and reports local coverage (`:1119-1162`). The controller’s deterministic packet status states are not a substitute for human field decisions.
+
+### Consent and provider identity
+
+- The outbound consent context binds source kind, plan digest, serialized packet digests, ordered targets, requested fields, objective, deep-review flag, custom instruction, provider, model, connection mode, account, credential epoch, session epoch, run/source fingerprint, library generation/revision, and research field (`AiReviewPanel.tsx:898-952`; key construction in `src/application/ai-review-consent.ts:89-184`). A changed key clears consent and unknown-retry consent (`:954-980`).
+- An external attempt revalidates exact consent before dispatch, requires fresh plan identity, checks the selected mode/token, and passes account/credential identity and expected session/scope identity to the controller (`:1164-1200,1264-1298`). Session epoch changes abort current work and clear consent and unknown-retry authorization (`:522-532`).
+- The UI exposes a provider selector and distinct ChatGPT plan versus separately billed API-key mode; it does not advertise a silent fallback (`:2538-2680`). External consent appears in two locations, both representing the same `userConsented` value (`:2690-2718,2796-2819`). The packet preview identifies the bounded groups/context and explicitly presents full source text as excluded (`:2722-2794`).
+
+### Packet lifecycle, manual exchange, and late results
+
+- `DiscoverAiPlanExecutionController` owns tokenized sequential execution and checks live plan identity before dispatch and after each asynchronous boundary. It preserves completed evidence, keeps `unknown` separate from retryable `failed`, pauses after a completed packet, and makes uncertain retry explicit (`ai-review-controller.ts:393-903`; reducer at `:109-250`, selector at `:303-323`, pause/cancel at `:420-435`, execution at `:481-903`).
+- Panel controls map to `start-or-resume`, `retry-failed`, `retry-unknown-consented`, and `continue-remaining`; pause requests wait for the current packet, while cancel invalidates and aborts and the ledger maps a dispatched active packet to unknown and unstarted pending packets to cancelled (`AiReviewPanel.tsx:1341-1377`; controller `:195-213,420-435,481-903`).
+- Manual exchange exports one bounded packet or copies the provider prompt only after an explicit user action. JSON import resolves the packet digest (or current inspected packet), validates and grounds against the expected packet/current run/groups/snapshot, and records omitted group keys as unreviewed rather than successful (`AiReviewPanel.tsx:1379-1480`).
+- Async shared-evaluation construction uses a sequence guard; authoritative context changes invalidate in-flight evaluation, clear consent, rebuild the plan, clear old review results, and reset selections. Scope/count changes rebuild and clear consent while preserving compatible same-context completed results (`AiReviewPanel.tsx:647-790`).
+
+### Decisions, coverage, and canonical application
+
+- Grounded external/imported/local results flow to both the legacy group recommendation table and the shared field-level workbench (`:1083-1117,3110-3810`). Field decisions accept/edit/reject/defer, and suitability is an independent decision (`:1642-1686`).
+- The field workbench exposes requested/covered field counts and labels omitted provider proposals as unreviewed (`:3349-3360,3445-3505`). Filters affect display; bulk actions are by field kind and exclude conflicts (`:1674-1686,3144-3202`).
+- `planSharedReviewCanonicalApplication` produces drafts, preview rows, skipped unattached proposals, and canonical batches from current evaluations/run/snapshot (`:1780-1795`). Staging marks decisions `staged`; canonical proposal marks them `approved-pending-commit`; only a later commit receipt notification marks them `committed`, and cancellation returns pending decisions to not-applied (`:464-493,1690-1838`). The UI shows a before/after diff before either staging or application (`:3690-3809`).
+- A second, older group-level recommendation path remains available and separately approves selected grounded group/missing-term recommendations (`:1524-1639,3812-3988`). It has different selection state and callback behavior from the field-level apply path; future decomposition must not accidentally merge these two authorization paths.
+
+### Privacy and retention
+
+- Discover packet transport is bounded and consented; the preview calls out that full document text is excluded. Packet export/copy are explicit actions (`:1379-1406,2722-2794`). No credentials or Discover source are stored by this component.
+- Discover evaluations are published to the shared in-memory Review Inbox (`:361-376`). The approved Inbox design defaults to `ram-only`; pending proposal persistence is limited to `saved-lexicon`, never Discover (`ReviewInboxProvider.tsx:132-135,236-245,403-431`; `G02-PERSISTENCE-CONTRACT-DESIGN.md:18-19`). Existing G03 persistence E2E chiefly exercises Saved Lexicon; it does not prove Discover panel behavior through reload. Preserve this source distinction and the default no-retention boundary.
+
+## 3. Requirement-to-test coverage
+
+| Behavior | Existing evidence at pinned SHA | B03 assessment |
+|---|---|---|
+| Stable scope/count and bounded external/local packet caps | `tests/unit/tf-ai-01-g01-shared-review-discover.test.ts:150-244`; `fc01-residual-closure.test.ts:114-212` | Good pure-function/controller coverage. |
+| Pause after current packet; continue remaining; retry known failure; unknown requires explicit re-consent; late/stale discard | G01 unit tests `:246-455,911-1041`; G02/G03 correction unit test includes completed/unknown resume `tests/unit/tf-ai-01-g02-corrections-and-g03-qualification.test.ts:553-610` | Good controller-level evidence. No Discover UI interaction test for these controls or their displayed counts. |
+| Field omissions, grounding, protected notation, compatible decision restoration, selective 3-of-5 application | G01 unit tests `:457-910,1042-1192`; `tf-research-03-b02-ai-scientific-ux.test.ts:361-396` | Strong application-level tests; they do not drive the Discover React controls end-to-end. |
+| Staging vs approved-pending vs committed status | G01 unit test `:1193-1400`; source receipt/cancel handling `AiReviewPanel.tsx:464-493` | Pure status transitions tested. No Discover E2E proving UI changes only after actual commit callback/receipt. |
+| Exact consent bound to account/instruction and server rejects stale SIWC identity | Shared consent helper test (Saved Lexicon plan) in `tests/unit/tf-ai-01-g02-corrections-and-g03-qualification.test.ts:266-362`; Discover route `tests/unit/tf-ai-01-discover-consent-bound-route.test.ts:97-144` | Helper and route are tested, but there is no Discover panel E2E that checks checkbox invalidation after changing provider, account/model, mode, scope, objective, source, or library and observes zero dispatch until re-consent. |
+| Discover offline/local path and field diff | `tests/e2e/tf-ai-01-g01-discover-journey.spec.ts:1-54` | One EN 1440×900 vertical journey: local review, two field rejects, diff count, cart staging. It does not intercept/assert provider requests, import JSON, or execute canonical application. |
+| Discover JSON export/import, including invalid/mismatched packet, omitted targets and no network | Source `AiReviewPanel.tsx:1379-1480`; current Staging manual-import E2E `tests/e2e/tf-ai-01-g05-staging-review-promotion-idb.spec.ts:156-190` | No equivalent Discover panel journey found. Staging is a different adapter and does not establish Discover import state/coverage. |
+| Partial/unknown visible counts and failed-vs-unknown presentation | `tf-ou01-ai-review-copy.test.ts:9-67`; ledger unit tests above | Copy helpers and ledger math tested; panel summary intentionally aggregates unknown with failed in the top coverage strip (`AiReviewPanel.tsx:1037-1055`) while the detailed breakdown separates them. Preserve both the arithmetic and explicit detailed states; avoid relabeling the aggregate as confirmed failure. |
+| EN/TR locale state retention | `tests/e2e/tf-ou01-localization-coverage.spec.ts:3-22,69-84` and copy unit tests | These Discover checks cover advanced/local status and scope/shortlist, not the AI Review workbench/consent/import states. |
+| Responsive AI panel/workbench and keyboard path | `tests/e2e/tf-ou01-b07-visual-evidence.spec.ts:93-250` covers broad route/workspace viewports | No state-specific AI panel assertion at 390/1280/1440 across both locales was found. A route screenshot or broad visual case is not evidence that packet controls and a wide field row remain operable after opening AI Review. |
+| RAM-only default and optional pending retention | G03 integrated E2E `tests/e2e/tf-ai-01-g03-integrated-review-and-idb.spec.ts:81-230`, but it opens Saved Lexicon AI Review | Good shared-store coverage with a source-specific limit. Add a Discover-source persistence assertion if decomposition changes Inbox integration or retention plumbing. |
+
+### Finding B03-1 — Discover UI state integration is not covered at the same level as its pure contracts
+
+**Classification:** Coverage gap (not a confirmed runtime defect). **Priority:** High for the modularization gate, not a release severity rating. The actual consent and lifecycle logic is spread between React state/effects, `DiscoverAiPlanExecutionController`, consent helper, and caller callbacks. Current pure tests cover the controller/helper well, but the Discover browser test reaches only local deterministic review and cart staging. A refactor can preserve all existing unit tests while disconnecting a checkbox, retry control, import flow, or receipt callback.
+
+**Evidence:** `AiReviewPanel.tsx:522-532,647-790,898-980,1164-1377,1379-1480,1739-1838`; `tests/e2e/tf-ai-01-g01-discover-journey.spec.ts:1-54`; controller/grounding tests `tests/unit/tf-ai-01-g01-shared-review-discover.test.ts:246-455,911-1400`.
+
+**Minimal corrective verification:** Add/retain one deterministic browser or mounted-component suite using the real Discover panel, injected session/provider state, fake transport and the same synthetic fixture set on both pinned-original and modularized candidate. Do not add a live AI request. Verify behavior at each boundary below; existing unit tests remain the fast lower-level oracle.
+
+## 4. Differential test design
+
+### Oracle and fixture strategy
+
+Use the pinned source as the reference implementation and a candidate tree with only the proposed panel split. Run the same tests, synthetic fixture builders, fake provider responses, clock and UI locale against both trees. Keep application/domain helpers and provider semantics constant during this comparison. The comparator should collect **observable contract events**, not React hook state or incidental DOM order:
+
+1. Exact request count/order and normalized POST body (`provider`, model/mode/account epoch, plan and packet digests, target order, requested fields, consent true); assert full manuscript text is absent.
+2. Ledger event sequence after each checkpoint (packet index, status, omitted keys, reviewed/failed/unknown/cancelled counts, complete/partial flag).
+3. Review outputs and identity (origin, target/occurrence IDs and UTF-16 spans, grounded proposal IDs/values/abstentions/conflicts/coverage, suitability decision).
+4. Human decisions and final plan (accepted/edited/rejected/deferred field IDs, preview rows, operations, batch digests, pending/staged/committed status and receipt revision).
+5. Persistence/network observation (outbound calls, IndexedDB database/store writes, RAM-only default, Discover absent from persisted pending proposals).
+6. Accessible controls and relevant status text per locale; layout operability at the selected viewports, without freezing the full markup tree.
+
+A normalized event log is a compact differential oracle. Normalize only nondeterministic timestamps/IDs that have no contractual meaning; do **not** normalize packet/payload digests, target order, operation values, statuses, calls, or counts.
+
+### Prioritized cases and checkpoints
+
+| Checkpoint | Shared synthetic case and transition | Required observable equality / safety assertion |
+|---|---|---|
+| P0: Consent boundary | One run with two targets and one packet; inspect exact bounded packet; check consent; independently mutate provider, ChatGPT plan/API mode, account, model, credential epoch, caller session epoch, selected scope/order/count, objective, deep review, custom instruction, research field, source text, and library generation/revision. Restore each and re-consent. | Any payload-affecting change clears checkbox and blocks request. No request before fresh consent. After re-consent, request body/digest matches the newly shown plan; exact stable unchanged plan does not spuriously invalidate. Test provider switch out of and back into plan mode; no implicit account/model substitution. |
+| P1: Lifecycle and late response | Three deterministic packets. Complete packet 1, pause after packet 2 completes, continue; make packet 2 known failure; retry it; time out packet 3 after dispatch; try ordinary resume and then explicit unknown retry. A second scenario holds fetch response, mutates session/provider/scope/library, then resolves the old response. | Completed targets never resend; pause leaves remaining packets pending; known failure retries only failed packet; unknown is never retried without separate explicit acknowledgment; an old response cannot alter current results/coverage/application plan. State/counters are mutually exclusive at each checkpoint. |
+| P2: Manual exchange | Export/copy one packet; import valid full response, valid partial response omitting one group, wrong/unknown digest, malformed JSON, out-of-scope target, unsupported span, and duplicate response. | No network is called. Only exact packet responses ground; missing targets remain unreviewed/omitted; bad output leaves prior ledger/evaluations/decisions intact; correct import origin is `imported`. Reimport/idempotence behavior must match the baseline. |
+| P3: Local deterministic | Use a fixture with exact duplicate, ambiguous homonym, noisy fragment, phrasebank candidate and a protected scientific symbol; run without credentials and with a transport spy. | Zero provider calls; `local` origin; no external-AI claim; same recommendations/rationales/flags and coverage as pinned source. No external consent needed; no accidental selection or canonical write. |
+| P4: Human decision and canonical boundary | One existing concept with five applicable fields; provider grounds three, omits two. Independently accept/edit/reject/defer fields, change a proposal value on reevaluation, reject primary expression while accepting dependent metadata, then preview, stage, propose, cancel and commit through fake caller callbacks/gateway. | Omitted fields are not covered. Compatible existing decisions survive only identical proposals; changed values reset to pending. No dependent unapproved concept creation. Preview contains only accepted/edited fields and matches callback payload. Stage is not commit; approval is pending until receipt; cancellation is not applied; only actual receipt changes to committed. |
+| P5: Privacy/retention | Observe outbound transport and IndexedDB while the same Discover evaluation is published to the shared Inbox in RAM-only, receipts-only, and receipts+pending-proposals modes. Then reload. | Default Discover review creates no persistent pending proposal or manuscript copy. All modes retain source-kind restrictions; no raw source, credentials, full prompts, or unapproved Discover proposal values persist. UI after reload is truthful and no provider call is replayed. |
+| P6: Locale/viewport | Repeat P0/P2/P4 core checkpoints in EN and TR, switch locale with a consented plan/draft/field decision, and run 1440×900, 1280×800, 390×844. | Locale only changes presentation; it does not change request digest, source, decisions, proposal IDs or spans. No auto-resend/re-consent on display-only locale switch. Every critical action, error, and coverage value remains reachable by keyboard and usable without horizontal page overflow; inner review table may scroll horizontally as designed. |
+
+The tests should assert both sides of the split: pure reducer/planner unit tests still pass unchanged, while the same user-level scenario emits the same request, status, decision, preview and commit events. Existing test IDs can help locate controls, but should not be the sole oracle because a deliberate presentation extraction can change DOM nesting. Preserve accessible names, focus/keyboard reachability, and stable target identity.
+
+## 5. Modularization checkpoints and rollback rules
+
+1. **Freeze P0–P6 fixtures and baseline event logs before moving code.** Record current exact SHA, fixture hashes, provider fake responses, run command, and observed logs. No production/provider call is required.
+2. **Extract pure view models/copy helpers first.** Run unchanged pure unit tests and P0/P2 smoke. Stop if serialized packets, digests, ordering, validation results, or consent changes.
+3. **Extract presentational cards/tables without moving controller, effects, consent, or application state.** Compare DOM accessibility/control affordances and P0/P6 smoke. Stop if focus, pending state, checkbox identity, or viewport reachability changes.
+4. **Move one state/effect boundary at a time.** After each move run its differential subset plus all G01 unit tests. Never change packet planning, provider identity, ledger, coverage origin, or apply callbacks in the same slice as a component move.
+5. **Integrate the full panel and callbacks.** Run P0–P6, including zero-network and IndexedDB assertions, then relevant full unit/E2E/typecheck/build qualification required by the active implementation plan. Report actual result and exact candidate SHA.
+
+**Immediate rollback/stop conditions:** any dispatch before exact fresh consent; payload/account/model/provider mismatch; successful or unknown packet resent without its specified mode/consent; late response changes the active target set; an omitted/ungrounded field is marked reviewed/covered; local output appears as external-AI reviewed; protected identity/span or user decision changes; staged/pending state is shown committed without a receipt; preview differs from proposed operations; an unauthorized canonical write or Discover persistence occurs; a test is deleted/weakened to get green; or a required view/control is unreachable at supported locale/viewport. First identify whether the change broke behavior or the oracle is stale, then fix the narrowest owner; do not waive the invariant or fold a new UX decision into the extraction.
+
+## 6. Six-Cycle assessment
+
+1. **Intent and scope:** The aim is source-safe extraction of a very large panel while preserving the already approved G01 workflow. No second review engine, broader product redesign, or live provider qualification is implied.
+2. **Architecture and semantics:** The panel mixes state orchestration, provider controls, manual exchange, two approval surfaces and a shared Inbox projection. Extracting presentation is low-risk; moving hooks/effects across component boundaries is behavior-changing unless controlled by differential tests. Keep pure planner/reducer/consent functions as the behavioral boundary.
+3. **Evidence and reuse:** Reuse the current controller, consent helper, packet/grounding pipeline, shared review planner and canonical gateway; existing unit tests already cover much of their contract. Add the missing React/Discover integration cases instead of duplicating every unit scenario.
+4. **Failure and integrity:** Primary risks are stale consent/result, ambiguous provider outcome, false coverage, field-dependency drift, accidental canonical status, data retention, and test isolation from real user data. The test matrix fails closed and checks call/persistence side effects.
+5. **Efficiency and delivery:** A fixed fixture set plus normalized event log can run at every extraction checkpoint without paid tokens. Tests should center on six discriminating user journeys (P0–P6, with lifecycle and field cases combined where safe), and reuse provider fakes rather than introduce a new test framework or mock live account state.
+6. **Challenge and reconciliation:** Preserve observable product guarantees rather than pixel-identical DOM. If desired behavior is intentionally changing (e.g., consent semantics, persistent Discover results, different status wording or canonical action), stop the parity exercise and obtain an explicit design decision; do not silently call it refactoring. Reconcile differences against approved requirements and the original source; document intentional deviations and re-baseline only after approval.
+
+## 7. Review checks actually performed and limitations
+
+- Confirmed HEAD and clean tracked source at `4fad756f14d5707373eb25423456544c89708982`; the only existing untracked path was the shared `docs/product-research/04-independent-code-review/` report directory.
+- Read `AiReviewPanel.tsx` in source slices across lines 1–3991; inspected controller/reducer, shared exact-consent helper, Discover/G01/Saved/G03/Staging/G05 tests, Inbox retention provider, G01 requirements and final correction records.
+- Used Trail as navigation, then verified the cited source/test claims in checked-out files. Trail graph output was not treated as evidence by itself.
+- Did not run tests or build. This report characterizes test source; it does not certify current runtime behavior or reproduce a defect.
+- The output is a behavior characterization and migration test plan, not approval of any modularization candidate, CI result, provider account, scientific accuracy, G4/G5/G6 readiness, or release.
