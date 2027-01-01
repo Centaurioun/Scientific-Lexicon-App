@@ -1,5 +1,7 @@
 # Local TermForge candidate, 2027-01-01
 
+The [WASM and connection follow-up](../qualification/TERMFORGE-WASM-AND-CONNECTIONS-2027-01-01.md) supersedes the earlier WASM failure and tracing warning. The owner deferred sign-in. Authenticated provider inference remains unverified.
+
 Use the [local verification report](../qualification/TERMFORGE-LOCAL-2027-01-01.md) for the current implementation on `codex/termforge-completion-20270101`. The owner requested local work only. The shared draft remains at its previous revision. The [Discover plan](../superpowers/plans/2026-12-27-simple-discovery.md) and its data, provider and release limits still apply. Earlier checkpoints below describe prior work.
 
 ---

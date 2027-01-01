@@ -1,6 +1,28 @@
 import { expect, test } from '@playwright/test';
 
 test.describe('FC-B07 Global Search and Quick Navigation', () => {
+  test('the mounted search dialog owns keyboard focus before the next animation frame', async ({ page }) => {
+    await page.goto('/settings');
+    const trigger = page.getByTestId('global-search-trigger');
+    await expect(trigger).toBeVisible();
+    // Observe the mount itself. A retrying focus assertion would miss a lost early Escape.
+    await page.evaluate(() => {
+      const observer = new MutationObserver(() => {
+        const dialog = document.querySelector('[data-global-search-dialog]');
+        if (!dialog) return;
+        observer.disconnect();
+        dialog.setAttribute('data-focused-at-mount', String(dialog.contains(document.activeElement)));
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    await trigger.click();
+    const dialog = page.getByTestId('global-search-dialog');
+    expect(await dialog.getAttribute('data-focused-at-mount')).toBe('true');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+  });
+
   test('opens via header button and Cmd/Ctrl+K, restores focus on Escape, navigates to Lexicon record without URL leakage, and reflows cleanly at 390px', async ({
     page,
   }) => {

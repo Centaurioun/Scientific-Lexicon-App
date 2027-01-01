@@ -26,12 +26,20 @@ interface SiwcStatus {
     readonly authenticated: boolean;
     readonly planUsageEnabled: boolean;
     readonly accountRef: string | null;
+    readonly credentialEpoch: number;
     readonly accessTokenExpiresAt: string | null;
     readonly accessTokenFresh: boolean;
     readonly models: readonly SiwcModel[];
     readonly modelsFetchedAt: string | null;
-    readonly lastSuccessfulRequestIso: string | null;
+    readonly selectedModelId: string | null;
+    readonly lastSuccessfulTestIso: string | null;
   };
+}
+
+function chooseModel(models: readonly SiwcModel[], current: string, tested?: string | null): string {
+  if (models.some((model) => model.id === current)) return current;
+  if (tested && models.some((model) => model.id === tested)) return tested;
+  return models[0]?.id ?? '';
 }
 
 const LOCAL_HEADER = { 'x-termforge-local-model-request': '1' };
@@ -48,7 +56,7 @@ export function LocalChatgptConnectionCard() {
   const [error, setError] = useState('');
 
   const currentCheck = React.useRef<AbortController | null>(null);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (callback?: string | null) => {
     currentCheck.current?.abort();
     const controller = new AbortController();
     currentCheck.current = controller;
@@ -74,8 +82,15 @@ export function LocalChatgptConnectionCard() {
         throw new Error('Invalid connection status');
       }
       setStatus(data);
-      setAccountRef((current) => current || data.connection.accountRef || '');
-      setModelId((current) => current || data.connection.models[0]?.id || '');
+      setAccountRef((current) => data.accounts.some((account) => account.accountRef === current)
+        ? current : data.connection.accountRef ?? '');
+      setModelId((current) => chooseModel(data.connection.models, current, data.connection.selectedModelId));
+      if (data.connection.authenticated && (callback === 'connected' || callback === 'permission-needed')) {
+        setMessage(data.connection.planUsageEnabled
+          ? (tr ? 'ChatGPT hesabı bağlandı.' : 'ChatGPT account connected.')
+          : (tr ? 'Oturum açıldı ancak ChatGPT plan izni verilmedi.' : 'Signed in without ChatGPT plan permission.'));
+      }
+      return data.connection;
     } catch {
       if (controller !== currentCheck.current) return;
       setStatus(null);
@@ -90,17 +105,24 @@ export function LocalChatgptConnectionCard() {
   }, [tr]);
 
   useEffect(() => {
-    void refresh();
     const query = new URLSearchParams(window.location.search).get('chatgpt');
-    if (query === 'connected') setMessage(tr ? 'ChatGPT hesabı bağlandı.' : 'ChatGPT account connected.');
-    else if (query === 'permission-needed') setMessage(tr ? 'Giriş başarılı; plan kullanımı izni verilmedi.' : 'Signed in; ChatGPT plan use was not granted.');
-    else if (query === 'cancelled') setMessage(tr ? 'Giriş iptal edildi.' : 'Sign-in was cancelled.');
+    setMessage('');
+    void refresh(query);
+    if (query === 'cancelled') setMessage(tr ? 'Giriş iptal edildi.' : 'Sign-in was cancelled.');
     else if (query === 'failed' || query === 'expired' || query === 'unavailable') setError(tr ? 'ChatGPT bağlantısı tamamlanamadı. Durumu yenileyip tekrar deneyin.' : 'ChatGPT connection did not complete. Refresh status and try again.');
     return () => {
       currentCheck.current?.abort();
       currentCheck.current = null;
     };
   }, [refresh, tr]);
+
+  // The card and review panels read separate snapshots. Recheck both after
+  // a failed operation because token refresh can also end the local session.
+  const refreshConnection = () => {
+    setMessage('');
+    void refreshProviderStatus();
+    return refresh();
+  };
 
   const beginSignIn = async () => {
     setBusy(true);
@@ -147,6 +169,7 @@ export function LocalChatgptConnectionCard() {
 
   const refreshModels = async () => {
     setBusy(true);
+    setMessage('');
     setError('');
     try {
       const response = await fetch('/api/ai-auth/chatgpt/models', {
@@ -158,10 +181,22 @@ export function LocalChatgptConnectionCard() {
       const data = await response.json() as { ok?: boolean; models?: readonly SiwcModel[]; message?: string };
       if (!response.ok || data.ok !== true || !Array.isArray(data.models) ||
           !data.models.every(model => typeof model?.id === 'string' && typeof model.displayName === 'string')) throw new Error(data.message || 'ChatGPT model list could not be refreshed.');
-      setStatus((current) => current ? { ...current, connection: { ...current.connection, models: data.models!, modelsFetchedAt: new Date().toISOString() } } : current);
-      setModelId((current) => current || data.models![0]?.id || '');
-      setMessage(tr ? 'Modeller imzalı hesaptan yenilendi.' : 'Models refreshed from the signed-in account.');
+      const models = data.models;
+      setStatus((current) => {
+        if (!current) return current;
+        const connection = current.connection;
+        const retained = models.some((model) => model.id === connection.selectedModelId);
+        return { ...current, connection: {
+          ...connection, models, modelsFetchedAt: new Date().toISOString(),
+          selectedModelId: retained ? connection.selectedModelId : null,
+          lastSuccessfulTestIso: retained ? connection.lastSuccessfulTestIso : null,
+        } };
+      });
+      setModelId((current) => chooseModel(models, current));
+      if (models.length) setMessage(tr ? 'Model listesi yenilendi.' : 'Models refreshed from the signed-in account.');
+      await refreshProviderStatus();
     } catch (caught) {
+      await refreshConnection();
       setError(caught instanceof Error ? caught.message : 'ChatGPT model list could not be refreshed.');
     } finally {
       setBusy(false);
@@ -183,6 +218,7 @@ export function LocalChatgptConnectionCard() {
       const data = await response.json() as {
         ok?: boolean;
         message?: string;
+        completed?: boolean;
         stageDiagnostic?: {
           readonly stage?: string;
           readonly outcomeClassification?: string;
@@ -192,7 +228,7 @@ export function LocalChatgptConnectionCard() {
           readonly errorCode?: string;
         };
       };
-      if (!response.ok || !data.ok) {
+      if (!response.ok || data.ok !== true || data.completed !== true) {
         const diag = data.stageDiagnostic;
         const diagText = diag
           ? ` [stage=${diag.stage ?? 'unknown'}, outcome=${diag.outcomeClassification ?? 'unknown'}, duration=${Math.max(0, Math.round(diag.durationMs ?? 0))}ms, req=${Math.max(0, Math.round(diag.requestByteLength ?? 0))}B${
@@ -201,10 +237,15 @@ export function LocalChatgptConnectionCard() {
           : '';
         throw new Error(`${data.message || 'ChatGPT plan test did not complete.'}${diagText}`);
       }
-      setMessage(tr ? 'ChatGPT plan bağlantısı yanıt verdi.' : 'ChatGPT plan connection completed a response.');
-      await refresh();
-      await refreshProviderStatus();
+      const connection = await refreshConnection();
+      if (connection?.authenticated && connection.planUsageEnabled &&
+          connection.accountRef === status?.connection.accountRef &&
+          connection.credentialEpoch === status?.connection.credentialEpoch &&
+          connection.selectedModelId === modelId && connection.lastSuccessfulTestIso) {
+        setMessage(tr ? 'ChatGPT plan bağlantısı yanıt verdi.' : 'ChatGPT plan connection completed a response.');
+      }
     } catch (caught) {
+      await refreshConnection();
       setError(caught instanceof Error ? caught.message : 'ChatGPT plan test did not complete.');
     } finally {
       setBusy(false);
@@ -273,6 +314,8 @@ export function LocalChatgptConnectionCard() {
   const connected = Boolean(status?.connection.authenticated);
   const planReady = Boolean(status?.connection.planUsageEnabled);
   const models = status?.connection.models ?? [];
+  const testedModel = models.find((model) => model.id === status?.connection.selectedModelId);
+  const testedAt = status?.connection.lastSuccessfulTestIso;
 
   return (
     <section className="stack-sm" data-testid="local-chatgpt-connection-card" style={{ padding: '0.75rem', background: '#fff', border: '1px solid var(--d-border)', borderRadius: '6px' }}>
@@ -292,9 +335,18 @@ export function LocalChatgptConnectionCard() {
       {connected && <dl className="settings-status-list">
         <dt>{tr ? 'Plan kullanımı izni' : 'Plan use permission'}</dt><dd>{planReady ? (tr ? 'Verildi' : 'Granted') : (tr ? 'Verilmedi' : 'Not granted')}</dd>
         <dt>{tr ? 'Erişim belirteci' : 'Access token'}</dt><dd>{status?.connection.accessTokenFresh === true ? (tr ? 'Etkin' : 'Fresh') : (tr ? 'Yenilenmesi gerekiyor' : 'Needs refresh')}</dd>
-        <dt>{tr ? 'Son model listesi' : 'Model catalogue'}</dt><dd>{models.length ? `${models.length} ${tr ? 'hesap modeli' : 'account models'}` : (tr ? 'Henüz alınmadı' : 'Not fetched yet')}</dd>
-        <dt>{tr ? 'Son başarılı test' : 'Last successful test'}</dt><dd>{status?.connection.lastSuccessfulRequestIso ?? (tr ? 'Henüz test edilmedi' : 'Not tested')}</dd>
+        <dt>{tr ? 'Son model listesi' : 'Model catalogue'}</dt>
+        <dd>{models.length || status?.connection.modelsFetchedAt
+          ? `${models.length} ${tr ? 'hesap modeli' : 'account models'}` : (tr ? 'Henüz alınmadı' : 'Not fetched yet')}</dd>
+        <dt>{tr ? 'Son başarılı test' : 'Last successful test'}</dt>
+        <dd>{testedModel && typeof testedAt === 'string' && Number.isFinite(Date.parse(testedAt))
+          ? `${testedModel.displayName} · ${testedAt}` : (tr ? 'Henüz test edilmedi' : 'Not tested')}</dd>
       </dl>}
+      {connected && planReady && status?.connection.modelsFetchedAt && !models.length &&
+        <div className="banner banner-warning small" role="status">
+          {tr ? 'Hesap listesinden test edilebilecek bir model alınamadı. Plan iznini kontrol edip modelleri yenileyin.'
+            : 'No testable model was found in the account catalogue. Check plan access and refresh models.'}
+        </div>}
       {Boolean(status?.accounts.length) && <label className="small">
         {tr ? 'Kayıtlı hesap bağlantısı' : 'Saved account registration'}
         <select className="input" value={accountRef} onChange={(event) => setAccountRef(event.target.value)} style={{ width: '100%' }}>
@@ -310,12 +362,12 @@ export function LocalChatgptConnectionCard() {
         {models.length > 0 && <select className="input" aria-label={tr ? 'ChatGPT modeli' : 'ChatGPT model'} value={modelId} onChange={(event) => setModelId(event.target.value)}>
           {models.map((model) => <option key={model.id} value={model.id}>{model.displayName}</option>)}
         </select>}
-        <button className="btn btn-sm" type="button" disabled={busy || !planReady || !modelId} onClick={() => void testConnection()}>{tr ? 'Bağlantıyı test et' : 'Test connection'}</button>
+        <button className="btn btn-sm" type="button" disabled={busy || !planReady || !models.some((model) => model.id === modelId)} onClick={() => void testConnection()}>{tr ? 'Bağlantıyı test et' : 'Test connection'}</button>
         <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void disconnect()}>{tr ? 'Bu oturumdan ayır' : 'Disconnect this session'}</button>
       </div>}
       <div className="row-inline" style={{ flexWrap: 'wrap' }}>
         {!connected && <button className="btn btn-sm btn-primary" type="button" disabled={busy || !status?.localRuntimeEnabled || !status.localUsePathAvailable} onClick={() => void beginSignIn()}>{busy ? (tr ? 'Bekleyin…' : 'Please wait…') : (tr ? 'ChatGPT ile devam et' : 'Continue with ChatGPT')}</button>}
-        <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void refresh()}>{tr ? 'Durumu yenile' : 'Refresh status'}</button>
+        <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void refreshConnection()}>{tr ? 'Durumu yenile' : 'Refresh status'}</button>
       </div>
       {message && <div className="small" role="status">{message}</div>}
       {error && <div className="banner banner-warning small" role="alert">{error}</div>}

@@ -68,20 +68,6 @@ export function GlobalSearchDialog() {
     }
   }, [activeIndex, items.length]);
 
-  // Focus search input when dialog opens
-  useEffect(() => {
-    if (!isOpen) return;
-    const focusInput = () => {
-      inputRef.current?.focus();
-    };
-    if (typeof requestAnimationFrame === 'function') {
-      const id = requestAnimationFrame(focusInput);
-      return () => cancelAnimationFrame(id);
-    }
-    focusInput();
-    return undefined;
-  }, [isOpen]);
-
   // Keep active option visible inside scroll container
   useEffect(() => {
     if (!isOpen || items.length === 0) return;
@@ -221,6 +207,7 @@ export function GlobalSearchDialog() {
             </label>
             <input
               ref={inputRef}
+              autoFocus
               id={inputId}
               type="text"
               role="combobox"

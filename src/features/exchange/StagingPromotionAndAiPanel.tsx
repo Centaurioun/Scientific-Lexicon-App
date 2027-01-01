@@ -57,7 +57,8 @@ import type {
   StagingPersistenceMode,
 } from '@/domain/staging-collections';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
-import { buildCallerAuthHeaders } from '@/features/ai-session/ai-session-store';
+import { buildCallerAuthHeaders, describeProviderConnectionBadge } from '@/features/ai-session/ai-session-store';
+import { presentProviderBadge } from '@/features/ui-locale/ai-connection-copy';
 import {
   createInitialAiReviewLedger,
   DiscoverAiPlanExecutionController,
@@ -304,12 +305,22 @@ export function StagingPromotionAndAiPanel({
         reason: '',
       };
     }
-    if (providerId === 'chatgpt-siwc' && chatgptMode === 'chatgpt-plan') {
+    const statusRec = aiSession.providerStatus?.providers[providerId];
+    const planMode = providerId === 'chatgpt-siwc' && chatgptMode === 'chatgpt-plan';
+    const badge = describeProviderConnectionBadge({
+      meta: statusRec,
+      callerAccessToken: aiSession.callerAccessToken,
+      chatgptPlanMode: planMode,
+      localChatgptPlanReady: aiSession.localChatgptPlanReady,
+      localChatgptLastSuccessAt: aiSession.localChatgptLastSuccessAt,
+    });
+    const reason = badge.readyForDirectInvocation ? '' : presentProviderBadge(locale, badge.label);
+    if (planMode) {
       const connected = Boolean(
         aiSession.localChatgptPlanReady && aiSession.localChatgptSelectedModelId,
       );
       return {
-        ready: connected,
+        ready: connected && badge.readyForDirectInvocation,
         modelId: aiSession.localChatgptSelectedModelId ?? '',
         endpoint: '/api/ai-review/chatgpt',
         label: connected
@@ -318,16 +329,12 @@ export function StagingPromotionAndAiPanel({
             ? 'ChatGPT Plan (Bağlı değil — Ayarlar > AI Kontrol Merkezi)'
             : 'ChatGPT Plan (Not connected — Settings > AI Control Center)',
         reason: connected
-          ? ''
+          ? reason
           : tr
             ? 'Aktif yerel ChatGPT plan oturumu yok; ücretli API yedeğine gizlice geçilmez.'
             : 'No active local ChatGPT plan session; never falls back silently to paid API.',
       };
     }
-    const statusRec = aiSession.providerStatus?.providers[providerId];
-    const configured = Boolean(
-      statusRec?.configured && statusRec?.authorizedEndpointEnabled,
-    );
     const endpoint =
       providerId === 'gemini'
         ? '/api/ai-review/gemini'
@@ -335,12 +342,12 @@ export function StagingPromotionAndAiPanel({
           ? '/api/ai-review/claude'
           : '/api/ai-review/chatgpt';
     return {
-      ready: configured,
+      ready: badge.readyForDirectInvocation,
       modelId: statusRec?.defaultModelId ?? 'default',
       endpoint,
       label: `${providerId} (${statusRec?.defaultModelId ?? 'unconfigured'})`,
-      reason: configured
-        ? ''
+      reason: statusRec?.configured
+        ? reason
         : statusRec?.setupRequirementNote ||
           (tr
             ? 'Sağlayıcı yapılandırılmadı. Yerel Deterministik Kontrolü veya Manuel Paket akışını kullanabilirsiniz.'
@@ -351,7 +358,10 @@ export function StagingPromotionAndAiPanel({
     chatgptMode,
     aiSession.localChatgptPlanReady,
     aiSession.localChatgptSelectedModelId,
+    aiSession.callerAccessToken,
+    aiSession.localChatgptLastSuccessAt,
     aiSession.providerStatus,
+    locale,
     tr,
   ]);
 
@@ -824,7 +834,11 @@ export function StagingPromotionAndAiPanel({
           initialLedger,
           mode,
           endpoint: providerCapability.endpoint,
+          requireCallerToken: true,
           authHeaders,
+          onProviderSuccess: (id) => {
+            if (effectiveConnectionMode !== 'chatgpt-plan') aiSession.markProviderSuccess(id);
+          },
           chatgptConnectionMode:
             providerId === 'chatgpt-siwc' ? chatgptMode : undefined,
           chatgptAccountRef: aiSession.localChatgptAccountRef,
@@ -924,7 +938,7 @@ export function StagingPromotionAndAiPanel({
             },
           );
           onUpsertRamEvaluations(reconciled, coveredKeys, coveredFieldKeys);
-          aiSession.markProviderSuccess(providerId);
+          if (effectiveConnectionMode === 'chatgpt-plan') void aiSession.refreshProviderStatus();
         }
 
         const coverageSummary = summarizeStagingAiReviewCoverage(allEvaluations);
@@ -968,6 +982,7 @@ export function StagingPromotionAndAiPanel({
       aiSession,
       providerId,
       chatgptMode,
+      effectiveConnectionMode,
       objective,
       requestedFields,
       deepReview,

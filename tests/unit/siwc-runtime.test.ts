@@ -13,7 +13,7 @@ function session(scopes = ['openid', 'offline_access', 'resource.invoke', 'chatg
       scopes: new Set(scopes), expiresAtMs: Date.now() + 300_000, credentialEpoch: 1,
       models: [{ id: 'synthetic-model', displayName: 'Synthetic model' }], modelsFetchedAt: new Date().toISOString(), lastSuccessAt: null,
     },
-    selectedModelId: null, pendingAuthorization: null, pendingAuthorizationEpoch: null,
+    selectedModelId: null, lastSuccessfulTestIso: null, pendingAuthorization: null, pendingAuthorizationEpoch: null,
     authorizationAttemptGeneration: 0, authorizationAttemptAccountRef: null, authorizationAttemptSubject: null,
     exchangeInFlight: false, accounts: [],
     activeOperations: new Set(),

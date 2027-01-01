@@ -26,6 +26,8 @@ npm run build
 
 On macOS, double-click [TermForge.command](scripts/TermForge.command) to serve an existing build at [Discover](http://127.0.0.1:3379/extraction). Keep the Terminal window open and press Ctrl+C there to stop the server. The launcher binds only to this Mac. Use the same browser profile and address to return to the same local library. Use synthetic examples only. See the [local verification report](docs/qualification/TERMFORGE-LOCAL-2027-01-01.md) for scope and limitations.
 
+To use the verified Q4 model on macOS, stop the preview and double-click [TermForge-Yerel-Model.command](scripts/TermForge-Yerel-Model.command). Open [Local Model settings](http://127.0.0.1:3379/settings?section=local-model-settings) in the same browser profile and use the load and test control. The launcher uses the loopback development bridge and the existing model directory. See [WASM and connection verification](docs/qualification/TERMFORGE-WASM-AND-CONNECTIONS-2027-01-01.md).
+
 ## Data lifecycle
 
 - The active library uses strict Canonical Schema v2 with a library generation and monotonic revision. Legacy v1 backup validation and digest semantics remain available for guarded migration and recovery.
@@ -36,4 +38,4 @@ On macOS, double-click [TermForge.command](scripts/TermForge.command) to serve a
 
 ## Privacy and scope
 
-Canonical lexicon storage stays strictly local in the browser. Optional AI review workflows require explicit per-request outbound payload consent and never perform unapproved canonical writes; user API keys remain session-only in browser RAM and local ChatGPT PKCE sessions remain loopback-only. Real source documents, cloud database/storage, analytics, and unconsented network transmissions are out of scope. Do not assign a project-wide license without an owner decision. G1 is PASS, G4 is NOT READY, G5 is NOT ESTABLISHED, G6 is NOT APPROVED, and DOCX is EXCLUDED.
+Canonical lexicon storage stays strictly local in the browser. Optional AI review workflows require explicit per-request outbound payload consent and never perform unapproved canonical writes; provider API keys stay on the server, the caller token stays in browser memory and local ChatGPT PKCE sessions remain loopback-only. Real source documents, cloud database/storage, analytics, and unconsented network transmissions are out of scope. Do not assign a project-wide license without an owner decision. G1 is PASS, G4 is NOT READY, G5 is NOT ESTABLISHED, G6 is NOT APPROVED, and DOCX is EXCLUDED.

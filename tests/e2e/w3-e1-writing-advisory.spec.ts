@@ -3,9 +3,9 @@ import { digest } from '../../src/domain/changes';
 
 const models = {
   'manual-packet': 'local-scientific-prioritizer-v1',
-  gemini: 'gemini-2.5-flash',
-  'chatgpt-siwc': 'gpt-4o-mini',
-  claude: 'claude-3-5-sonnet-latest',
+  gemini: 'gemini-3.5-flash-lite',
+  'chatgpt-siwc': 'gpt-6-luna',
+  claude: 'claude-sonnet-4-6',
 };
 const providers = Object.fromEntries(Object.entries(models).map(([providerId, model]) => [providerId, {
   providerId, displayName: providerId, defaultModelId: model, allowedModels: [model],
@@ -135,7 +135,7 @@ test('W3-E1 Studio sends only the consented excerpt and selected terminology and
   await send.click();
 
   const results = byId('studio-llm-advisory-results');
-  await expect(results).toContainText('Grounded Advisory Notes (1) · gemini-2.5-flash');
+  await expect(results).toContainText('Grounded Advisory Notes (1) · gemini-3.5-flash-lite');
   await expect(results).toContainText('Read-only · Auto-rewrite forbidden');
   await expect(results).toContainText('specimen');
   await expect(results).toContainText('Advisory phrasing: the sample');
@@ -147,5 +147,66 @@ test('W3-E1 Studio sends only the consented excerpt and selected terminology and
   expect(requests[0].postDataJSON()).toEqual({
     payload, consent: { userConsented: true, digestVersion, payloadDigest },
   });
+  expect(unexpected).toEqual([]);
+});
+
+test('Writing QA revokes consent when the provider closes and cannot send through an unavailable provider', async ({
+  page, context, baseURL,
+}) => {
+  let callerAuthOpen = true;
+  const unexpected: string[] = [];
+  await context.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin === baseURL && req.method() === 'GET') {
+      if (!url.pathname.startsWith('/api/')) return route.continue();
+      if (url.pathname === '/api/ai-review/status') {
+        const gemini = { ...providers.gemini, callerAuthOpen, authorizedEndpointEnabled: callerAuthOpen };
+        return route.fulfill({ json: { providers: { ...providers, gemini } } });
+      }
+      if (url.pathname === '/api/ai-auth/chatgpt/status') {
+        return route.fulfill({ json: {
+          ok: true, connection: null, accounts: [], localRuntimeEnabled: false, localUsePathAvailable: false,
+        } });
+      }
+    }
+    unexpected.push(req.method() + ' ' + url.pathname);
+    await route.abort();
+  });
+
+  const byId = (id: string) => page.getByTestId(id);
+  await page.goto('/writing-qa');
+  await expect(byId('qa-termbase-badge')).toContainText('0 expressions');
+  await byId('qa-single-textarea').fill('This specimen is fictional.');
+  await byId('run-qa-btn').click();
+  await byId('toggle-studio-llm-advisory-btn').click();
+  await byId('studio-manage-ai-connections-btn').click();
+  await byId('ai-caller-access-token-input').fill('SYNTHETIC_CALLER_NOT_A_SECRET');
+  const consent = byId('studio-llm-consent-checkbox');
+  const send = byId('request-studio-llm-advisory-btn');
+  const refresh = byId('ai-refresh-provider-status-btn');
+  await consent.check();
+  await expect(send).toBeEnabled();
+
+  callerAuthOpen = false;
+  await refresh.click();
+  await expect(send).toBeDisabled();
+  await expect(consent).not.toBeChecked();
+  await expect(consent).toBeDisabled();
+  await expect(byId('studio-llm-gated-notice')).toBeVisible();
+
+  callerAuthOpen = true;
+  await refresh.click();
+  await expect(consent).toBeEnabled();
+  await expect(consent).not.toBeChecked();
+  await expect(send).toBeDisabled();
+  await consent.check();
+  await expect(send).toBeEnabled();
+
+  await byId('studio-advisory-provider-select').selectOption('claude');
+  await expect(byId('studio-llm-gated-notice')).toBeVisible();
+  await expect(byId('studio-llm-payload-digest')).toHaveText(/\b[a-f0-9]{64}\b/);
+  await expect(consent).toBeDisabled();
+  await expect(send).toBeDisabled();
   expect(unexpected).toEqual([]);
 });

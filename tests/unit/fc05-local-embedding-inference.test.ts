@@ -14,11 +14,11 @@ import {
   computeSha256Hex,
   type LocalModelManifest,
 } from '@/domain/local-model-manifest';
+import { GET as getOrtRuntimeRoute } from '@/app/api/local-model/ort-runtime/[file]/route';
 import {
-  GET as getOrtRuntimeRoute,
   getAllowedOrtRuntimeFilenames,
   resolveAllowlistedOrtRuntimeAsset,
-} from '@/app/api/local-model/ort-runtime/[file]/route';
+} from '@/server/local-model/ort-runtime-assets';
 import {
   type CacheInstanceLike,
   type CacheResponseLike,
@@ -474,6 +474,7 @@ describe('FC-B05 (FC05) — Exact @huggingface/transformers@4.3.2 admission, ORT
     // Mock Transformers.js module verifying exact config & loader sequence
     const modelCreateSnapshots: Array<{
       device?: unknown;
+      cache_dir?: unknown;
       dtype?: unknown;
       vision_config?: unknown;
       audio_config?: unknown;
@@ -540,6 +541,7 @@ describe('FC-B05 (FC05) — Exact @huggingface/transformers@4.3.2 admission, ORT
           const cfg = opts?.config as LoadedConfigLike;
           modelCreateSnapshots.push({
             device: opts?.device,
+            cache_dir: opts?.cache_dir,
             dtype: opts?.dtype,
             vision_config: cfg.vision_config,
             audio_config: cfg.audio_config,
@@ -614,6 +616,9 @@ describe('FC-B05 (FC05) — Exact @huggingface/transformers@4.3.2 admission, ORT
 
     // Exact config & loader invariants verified
     expect(modelCreateSnapshots).toHaveLength(2);
+    // Transformers keys a pending file read by revision and cache_dir, not by device.
+    // An unfinished WebGPU read must never be shared with the WASM fallback.
+    expect(modelCreateSnapshots[0]?.cache_dir).not.toBe(modelCreateSnapshots[1]?.cache_dir);
     for (const snap of modelCreateSnapshots) {
       expect(snap.vision_config).toBeNull();
       expect(snap.audio_config).toBeNull();
@@ -664,6 +669,68 @@ describe('FC-B05 (FC05) — Exact @huggingface/transformers@4.3.2 admission, ORT
     expect(modelDisposals).toBe(1);
     expect(infCtrl.getRuntimeState().status).toBe('unloaded');
   });
+
+  it.each(['config.json', 'tokenizer.json'])(
+    'isolates an immediate retry while a cancelled %s read is pending',
+    async (delayedFile) => {
+      const { controller } = await createInstalledResolverFixture();
+      let signalFirst!: () => void;
+      let signalRetry!: () => void;
+      let rejectFirst!: (error: Error) => void;
+      const firstStarted = new Promise<void>(resolve => { signalFirst = resolve; });
+      const retryStarted = new Promise<void>(resolve => { signalRetry = resolve; });
+      const pending = new Promise<void>((_, reject) => { rejectFirst = reject; });
+
+      // Transformers 4.3.2 shares an in-flight read when the file, revision
+      // and cache_dir match. Hold the first read until the retry requests it.
+      const reads = new Map<unknown, Promise<void>>();
+      function read(file: string, cacheDir: unknown) {
+        if (file !== delayedFile) return;
+        if (reads.size === 0) {
+          reads.set(cacheDir, pending);
+          signalFirst();
+        } else {
+          signalRetry();
+        }
+        return reads.get(cacheDir);
+      }
+
+      const infCtrl = new LocalModelInferenceController(controller, {
+        loadRuntime: async () => ({
+          env: {
+            allowRemoteModels: false, allowLocalModels: true, localModelPath: '/models/',
+            useFS: false, useFSCache: false, useBrowserCache: false,
+            useCustomCache: true, customCache: null, useWasmCache: false,
+            backends: { onnx: { wasm: {} } },
+          },
+          AutoConfig: { async from_pretrained(_, options) {
+            await read('config.json', options?.cache_dir);
+            return {};
+          } },
+          AutoTokenizer: { async from_pretrained(_, options) {
+            await read('tokenizer.json', options?.cache_dir);
+            return () => ({ input_ids: [[1], [2]] });
+          } },
+          AutoModel: { from_pretrained: async () => async () => ({
+            sentence_embedding: makeMockEmbeddingTensor(2, 1),
+          }) },
+        }),
+        probeWebGpu: async () => false,
+        isWasmSupported: () => true,
+      });
+
+      const cancelled = infCtrl.ensureLoaded();
+      await firstStarted;
+      await infCtrl.cancelLoad();
+      const retry = infCtrl.ensureLoaded();
+      await retryStarted;
+      rejectFirst(new Error('Cancelled asset read'));
+      expect((await cancelled).status).toBe('cancelled');
+      expect((await retry).status).toBe('ready');
+      expect(infCtrl.getRuntimeState().status).toBe('ready');
+      await infCtrl.dispose();
+    },
+  );
 
   it('delays safe model disposal until non-interruptible inference settles, never double-disposes, and discards cancelled outputs', async () => {
     const { controller } = await createInstalledResolverFixture();

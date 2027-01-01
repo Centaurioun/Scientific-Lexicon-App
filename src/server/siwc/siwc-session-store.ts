@@ -51,6 +51,7 @@ export interface SiwcLocalSession {
   credentialEpoch: number;
   credentials: SiwcRamCredentials | null;
   selectedModelId: string | null;
+  lastSuccessfulTestIso: string | null;
   pendingAuthorization: PendingSiwcAuthorization | null;
   pendingAuthorizationEpoch: number | null;
   authorizationAttemptGeneration: number;
@@ -148,6 +149,7 @@ export function getOrCreateSiwcSession(request: Request, accounts: readonly Siwc
     credentialEpoch: 0,
     credentials: null,
     selectedModelId: null,
+    lastSuccessfulTestIso: null,
     pendingAuthorization: null,
     pendingAuthorizationEpoch: null,
     authorizationAttemptGeneration: 0,
@@ -180,13 +182,18 @@ export function findSiwcSession(request: Request): SiwcLocalSession | null {
   return session ?? null;
 }
 
+export function clearSiwcTestResult(session: SiwcLocalSession): void {
+  session.selectedModelId = null;
+  session.lastSuccessfulTestIso = null;
+}
+
 export function clearSiwcSession(session: SiwcLocalSession): void {
   session.credentialEpoch += 1;
   session.authorizationAttemptGeneration += 1;
   for (const controller of session.activeOperations) controller.abort(new Error('SIWC session changed.'));
   session.activeOperations.clear();
   session.credentials = null;
-  session.selectedModelId = null;
+  clearSiwcTestResult(session);
   session.pendingAuthorization = null;
   session.pendingAuthorizationEpoch = null;
   session.authorizationAttemptAccountRef = null;

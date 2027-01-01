@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   ALLOWED_EMBEDDING_MODELS,
   ALLOWED_PROVIDER_MODELS,
+  isAllowedProviderModel,
   type AiProvidersStatusResponse,
   type ProviderReachabilityStatus,
 } from '@/application/ai-providers';
@@ -9,6 +10,8 @@ import { RETIRED_GEMINI_EMBEDDING_MODEL } from '@/domain/semantic-embeddings';
 import {
   getProviderLastSuccessIso,
   isExternalAiEndpointAuthConfigured,
+  resolveConfiguredProviderDefaultModel,
+  resolveProviderCredentialForExecution,
 } from '@/server/ai-provider-transport';
 
 function computeReachability(params: {
@@ -26,11 +29,18 @@ function computeReachability(params: {
 
 export async function GET() {
   const authEnabled = isExternalAiEndpointAuthConfigured();
-  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const openAiApiKey = process.env.OPENAI_API_KEY?.trim() ?? '';
-  const hasOpenAiApiKey = Boolean(openAiApiKey);
-  const chatgptConfigured = hasOpenAiApiKey;
-  const claudeConfigured = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
+  const geminiModel = resolveConfiguredProviderDefaultModel('gemini');
+  const chatgptModel = resolveConfiguredProviderDefaultModel('chatgpt-siwc');
+  const claudeModel = resolveConfiguredProviderDefaultModel('claude');
+  const hasGeminiKey = resolveProviderCredentialForExecution('gemini').ok;
+  const hasOpenAiApiKey = resolveProviderCredentialForExecution('chatgpt-siwc').ok;
+  const hasClaudeKey = resolveProviderCredentialForExecution('claude').ok;
+  const validGemini = isAllowedProviderModel('gemini', geminiModel);
+  const validChatgpt = isAllowedProviderModel('chatgpt-siwc', chatgptModel);
+  const validClaude = isAllowedProviderModel('claude', claudeModel);
+  const geminiConfigured = hasGeminiKey && validGemini;
+  const chatgptConfigured = hasOpenAiApiKey && validChatgpt;
+  const claudeConfigured = hasClaudeKey && validClaude;
   const embeddingModel =
     process.env.GEMINI_EMBEDDING_MODEL?.trim() || RETIRED_GEMINI_EMBEDDING_MODEL;
 
@@ -41,10 +51,6 @@ export async function GET() {
   const authGateNote = authEnabled
     ? 'Server caller authorization gate is open (requires matching session caller token).'
     : 'Caller authorization gate closed until TERMFORGE_EXTERNAL_AI_ENABLED=true and TERMFORGE_AI_ACCESS_TOKEN are configured.';
-  const geminiAuthGateNote = authEnabled
-    ? 'Server caller authorization gate is open (requires matching session caller token).'
-    : authGateNote;
-
   const response: AiProvidersStatusResponse = {
     providers: {
       'manual-packet': {
@@ -69,20 +75,22 @@ export async function GET() {
         displayName: 'Google Gemini Structured Terminology Review',
         configured: geminiConfigured,
         callerAuthOpen: authEnabled,
-        hasServerCredential: geminiConfigured,
+        hasServerCredential: hasGeminiKey,
         authorizedEndpointEnabled: authEnabled && geminiConfigured,
         reachabilityStatus: computeReachability({
           providerConfigured: geminiConfigured,
-          hasServerCredential: geminiConfigured,
+          hasServerCredential: hasGeminiKey,
           authEnabled,
           lastSuccess: geminiLast,
         }),
         lastSuccessfulRequestIso: geminiLast,
         authMechanism: 'Server-side GEMINI_API_KEY + Session Caller Token',
-        defaultModelId: process.env.GEMINI_REVIEW_MODEL?.trim() || 'gemini-2.5-flash',
+        defaultModelId: validGemini ? geminiModel : '',
         allowedModels: ALLOWED_PROVIDER_MODELS.gemini,
-        setupRequirementNote: geminiConfigured
-          ? `GEMINI_API_KEY configured. ${geminiAuthGateNote} Live reachability remains unverified until an authorized consented call succeeds.`
+        setupRequirementNote: !validGemini
+          ? 'Select a supported model for GEMINI_REVIEW_MODEL on the server.'
+          : geminiConfigured
+          ? `GEMINI_API_KEY configured. ${authGateNote} Live reachability remains unverified until an authorized consented call succeeds.`
           : 'Credential prerequisite missing: requires server-side GEMINI_API_KEY and caller authorization gate. Use Local Rule Review or Manual Packet Exchange.',
         fallbackModeLabel: 'Export Packet for Gemini / Import JSON Response',
         costOrBillingDisclosure:
@@ -94,7 +102,7 @@ export async function GET() {
         configured: chatgptConfigured,
         callerAuthOpen: authEnabled,
         hasServerCredential: hasOpenAiApiKey,
-        authorizedEndpointEnabled: authEnabled && hasOpenAiApiKey,
+        authorizedEndpointEnabled: authEnabled && chatgptConfigured,
         reachabilityStatus: computeReachability({
           providerConfigured: chatgptConfigured,
           hasServerCredential: hasOpenAiApiKey,
@@ -105,9 +113,11 @@ export async function GET() {
         authMechanism: hasOpenAiApiKey
           ? 'Server-side OPENAI_API_KEY (separately billed API mode) + Session Caller Token'
           : 'Official local SIWC session or separately configured API key; select the mode per request.',
-        defaultModelId: process.env.OPENAI_REVIEW_MODEL?.trim() || 'gpt-4o-mini',
+        defaultModelId: validChatgpt ? chatgptModel : '',
         allowedModels: ALLOWED_PROVIDER_MODELS['chatgpt-siwc'],
-        setupRequirementNote: hasOpenAiApiKey
+        setupRequirementNote: !validChatgpt
+          ? 'Select a supported model for OPENAI_REVIEW_MODEL on the server.'
+          : hasOpenAiApiKey
           ? `OPENAI_API_KEY configured for the separately billed Responses API mode. ${authGateNote} Live reachability remains unverified until invoked.`
           : 'Connect ChatGPT plan access in the local AI Control Center, or configure OPENAI_API_KEY for separately billed API access. Caller authorization is required for external review routes.',
         fallbackModeLabel: 'Manual ChatGPT Packet Exchange (Export / Import JSON)',
@@ -119,20 +129,21 @@ export async function GET() {
         displayName: 'Anthropic Claude Terminology Review',
         configured: claudeConfigured,
         callerAuthOpen: authEnabled,
-        hasServerCredential: claudeConfigured,
+        hasServerCredential: hasClaudeKey,
         authorizedEndpointEnabled: authEnabled && claudeConfigured,
         reachabilityStatus: computeReachability({
           providerConfigured: claudeConfigured,
-          hasServerCredential: claudeConfigured,
+          hasServerCredential: hasClaudeKey,
           authEnabled,
           lastSuccess: claudeLast,
         }),
         lastSuccessfulRequestIso: claudeLast,
         authMechanism: 'Official Anthropic Messages API + Session Caller Token',
-        defaultModelId:
-          process.env.ANTHROPIC_REVIEW_MODEL?.trim() || 'claude-3-5-sonnet-latest',
+        defaultModelId: validClaude ? claudeModel : '',
         allowedModels: ALLOWED_PROVIDER_MODELS.claude,
-        setupRequirementNote: claudeConfigured
+        setupRequirementNote: !validClaude
+          ? 'Select a supported model for ANTHROPIC_REVIEW_MODEL on the server.'
+          : claudeConfigured
           ? `ANTHROPIC_API_KEY configured. ${authGateNote} Live reachability remains unverified until invoked.`
           : 'Credential prerequisite missing: requires server-side ANTHROPIC_API_KEY and caller authorization gate. Consumer Claude OAuth tokens are not permitted.',
         fallbackModeLabel: 'Manual Claude Packet Exchange (Export / Import JSON)',

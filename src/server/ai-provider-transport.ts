@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import {
+  DEFAULT_REVIEW_MODELS,
   isAllowedEmbeddingModel,
   isAllowedProviderModel,
   parseUpstreamProviderJsonResponse,
@@ -265,6 +266,17 @@ export function isPlaceholderGeminiApiKey(apiKey: string | undefined): boolean {
     trimmed === 'GEMINI_API_KEY' ||
     trimmed === 'YOUR_GEMINI_API_KEY'
   );
+}
+
+function unattachedGeminiKey(): TransportFailure {
+  return {
+    ok: false,
+    httpStatus: 422,
+    errorCode: 'GEMINI_API_KEY_UNATTACHED',
+    errorMessage: 'Replace the GEMINI_API_KEY placeholder with a server-side API key.',
+    reachabilityStatus: 'auth-or-config-missing',
+    errorBoundary: 'app-route',
+  };
 }
 
 export function isExternalAiEndpointAuthConfigured(): boolean {
@@ -819,12 +831,12 @@ export function resolveApprovedProviderEndpoint(
 
 export function resolveConfiguredProviderDefaultModel(provider: StudioAiProviderId): string {
   if (provider === 'gemini') {
-    return process.env.GEMINI_REVIEW_MODEL?.trim() || 'gemini-2.5-flash';
+    return process.env.GEMINI_REVIEW_MODEL?.trim() || DEFAULT_REVIEW_MODELS.gemini;
   }
   if (provider === 'chatgpt-siwc') {
-    return process.env.OPENAI_REVIEW_MODEL?.trim() || 'gpt-4o-mini';
+    return process.env.OPENAI_REVIEW_MODEL?.trim() || DEFAULT_REVIEW_MODELS['chatgpt-siwc'];
   }
-  return process.env.ANTHROPIC_REVIEW_MODEL?.trim() || 'claude-3-5-sonnet-latest';
+  return process.env.ANTHROPIC_REVIEW_MODEL?.trim() || DEFAULT_REVIEW_MODELS.claude;
 }
 
 export interface ResolvedProviderCredential {
@@ -843,6 +855,7 @@ export function resolveProviderCredentialForExecution(
   | (TransportFailure & { readonly setupInstructions?: string }) {
   if (provider === 'gemini') {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (isPlaceholderGeminiApiKey(apiKey)) return unattachedGeminiKey();
     if (!apiKey) {
       return {
         ok: false,
@@ -1012,15 +1025,7 @@ export async function invokeApprovedProviderJsonPrompt(params: {
 
   if (params.provider === 'gemini') {
     if (isPlaceholderGeminiApiKey(params.credential.bearerOrKey)) {
-      return {
-        ok: false,
-        httpStatus: 422,
-        errorCode: 'GEMINI_API_KEY_UNATTACHED',
-        errorMessage:
-          'Server-side GEMINI_API_KEY is not attached yet. Open Settings > Secrets to verify or select your Gemini API key.',
-        reachabilityStatus: 'auth-or-config-missing',
-        errorBoundary: 'app-route',
-      };
+      return unattachedGeminiKey();
     }
 
     const endpointCheck = resolveApprovedProviderEndpoint(
@@ -1030,11 +1035,10 @@ export async function invokeApprovedProviderJsonPrompt(params: {
     );
     if (!endpointCheck.ok) return endpointCheck;
 
-    const isGemini4Model = params.modelId.startsWith('gemini-4-');
     const generationConfig: Record<string, unknown> = {
       responseMimeType: 'application/json',
     };
-    if (!isGemini4Model) {
+    if (params.modelId.startsWith('gemini-2.5-')) {
       generationConfig.temperature = 0.1;
     }
     if (typeof params.maxOutputTokens === 'number' && params.maxOutputTokens > 0) {
@@ -1265,7 +1269,6 @@ export async function invokeApprovedProviderJsonPrompt(params: {
     body: JSON.stringify({
       model: params.modelId,
       max_tokens: params.maxOutputTokens ?? 4096,
-      temperature: 0.1,
       messages: [{ role: 'user', content: params.prompt }],
     }),
   });

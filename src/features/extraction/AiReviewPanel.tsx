@@ -12,6 +12,7 @@ import { SharedReviewApplicationBar } from './ai-review/SharedReviewApplicationB
 import { SharedReviewTargetTable } from './ai-review/SharedReviewTargetTable';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_REVIEW_MODELS } from '@/application/ai-providers';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItemDraft } from '@/application/curation-cart';
 import {
@@ -504,22 +505,18 @@ export function AiReviewPanel({
         meta: activeProviderMeta,
         callerAccessToken,
         localChatgptPlanReady,
+        localChatgptLastSuccessAt,
         chatgptPlanMode: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan',
       }),
-    [activeProviderMeta, callerAccessToken, localChatgptPlanReady, selectedProvider, chatgptConnectionMode],
+    [activeProviderMeta, callerAccessToken, localChatgptPlanReady, localChatgptLastSuccessAt, selectedProvider, chatgptConnectionMode],
   );
 
   const effectiveModelId = useMemo(() => {
     if (selectedProvider === 'manual-packet') return 'local-rule-v1';
-    if (
-      selectedProvider === 'chatgpt-siwc' &&
-      chatgptConnectionMode === 'chatgpt-plan' &&
-      localChatgptPlanReady &&
-      localChatgptSelectedModelId
-    ) {
-      return localChatgptSelectedModelId;
+    if (selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan') {
+      return localChatgptPlanReady ? localChatgptSelectedModelId ?? '' : '';
     }
-    return activeProviderMeta?.defaultModelId ?? 'gemini-2.5-flash';
+    return activeProviderMeta?.defaultModelId ?? DEFAULT_REVIEW_MODELS[selectedProvider];
   }, [selectedProvider, activeProviderMeta, chatgptConnectionMode, localChatgptPlanReady, localChatgptSelectedModelId]);
 
   const orderedEligibleTargetIds = useMemo(
@@ -527,22 +524,10 @@ export function AiReviewPanel({
     [eligibleGroups],
   );
 
-  const isSelectedProviderReady = useMemo(() => {
-    if (selectedProvider === 'manual-packet') return true;
-    if (selectedProvider === 'chatgpt-siwc') {
-      if (chatgptConnectionMode === 'chatgpt-plan') return localChatgptPlanReady;
-      if (chatgptConnectionMode === 'api-key') {
-        return Boolean(activeProviderMeta?.hasServerCredential);
-      }
-      return false;
-    }
-    return Boolean(activeProviderMeta?.hasServerCredential);
-  }, [
-    selectedProvider,
-    chatgptConnectionMode,
-    localChatgptPlanReady,
-    activeProviderMeta,
-  ]);
+  const isSelectedProviderReady = selectedProvider === 'manual-packet' ||
+    (activeProviderBadge.readyForDirectInvocation &&
+      (selectedProvider !== 'chatgpt-siwc' || chatgptConnectionMode === 'api-key' ||
+        (chatgptConnectionMode === 'chatgpt-plan' && Boolean(localChatgptSelectedModelId))));
 
   const liveIdentityRef = useRef<AiReviewLiveIdentity>({
     run,
@@ -1492,9 +1477,8 @@ export function AiReviewPanel({
 
     if (
       selectedProvider === 'chatgpt-siwc' &&
-      !localChatgptPlanReady &&
-      activeProviderMeta &&
-      !activeProviderMeta.hasServerCredential
+      chatgptConnectionMode === 'api-key' &&
+      !activeProviderMeta?.hasServerCredential
     ) {
       setErrorMessage(
         'Connect ChatGPT in AI Control Center or configure a server API key. The API key path is billed separately.',

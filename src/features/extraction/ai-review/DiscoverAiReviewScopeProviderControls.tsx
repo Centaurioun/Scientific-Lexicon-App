@@ -381,11 +381,11 @@ export function DiscoverAiReviewScopeProviderControls({
             </option>
             <option value="chatgpt-siwc">
               OpenAI ChatGPT — Responses API (
-              {localChatgptPlanReady
+              {localChatgptPlanReady && chatgptConnectionMode !== 'api-key'
                 ? locale === 'tr'
                   ? 'plan bağlantısı hazır'
                   : 'plan connection ready'
-                : providerStatus?.providers['chatgpt-siwc'].hasServerCredential
+                : providerStatus?.providers['chatgpt-siwc'].configured && chatgptConnectionMode !== 'chatgpt-plan'
                   ? t('aiReview.configured')
                   : t('aiReview.manualAvailable')}
               )
@@ -440,7 +440,7 @@ export function DiscoverAiReviewScopeProviderControls({
                   ? locale === 'tr'
                     ? 'Bu istek sunucu OpenAI API anahtarını kullanır; ChatGPT plan kotasından ayrıdır.'
                     : 'This request uses the server OpenAI API key; it is separate from ChatGPT plan usage.'
-                  : localChatgptPlanReady && !localChatgptSelectedModelId
+                  : !localChatgptSelectedModelId && !activeProviderMeta?.hasServerCredential
                     ? locale === 'tr'
                       ? 'Plan modelini önce AI Control Center üzerinden seçip bağlantı testini tamamlayın.'
                       : 'Choose and test a plan model in AI Control Center first.'
@@ -474,7 +474,9 @@ export function DiscoverAiReviewScopeProviderControls({
               {presentProviderBadge(locale, activeProviderBadge.label)}
             </div>
             <div style={{ marginTop: '0.2rem' }}>
-              {presentProviderSetup(locale, activeProviderMeta.setupRequirementNote)}
+              {selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+                ? localChatgptSelectedModelId ?? (locale === 'tr' ? 'Plan modeli seçilmedi.' : 'No plan model selected.')
+                : presentProviderSetup(locale, activeProviderMeta.setupRequirementNote)}
             </div>
             {activeProviderMeta.lastSuccessfulRequestIso && (
               <div className="mono" style={{ marginTop: '0.2rem', fontSize: '0.72rem' }}>
