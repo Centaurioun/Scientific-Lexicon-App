@@ -1,12 +1,13 @@
 import { isSpanEligibleInDocument, type ParsedDocument } from '@/domain/document-input';
-import { checkScientificBoundary } from '@/domain/extraction';
-import { OccurrenceLimitTracker } from '@/domain/processing-limits';
+import { checkScientificBoundary, makeOccurrenceId } from '@/domain/extraction';
+import type { OccurrenceSpanTracker } from '@/domain/processing-limits';
 import {
   compareCodeUnits,
   activeCanonicalExpressions,
   isExpressionProtected,
   type Expression,
   type LibrarySnapshot,
+  type Occurrence,
 } from '@/domain/schema';
 
 export const ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION = 'en-morph-v1' as const;
@@ -54,7 +55,7 @@ export interface AnalyzeEnglishAdvisoryInput {
   readonly parsedDocument?: ParsedDocument;
   readonly selectedExpressions?: readonly Expression[];
   readonly exactSpanKeys?: ReadonlySet<string>;
-  readonly occurrenceTracker?: OccurrenceLimitTracker;
+  readonly occurrenceTracker?: OccurrenceSpanTracker;
   readonly maxScanOpsBudget?: number;
   readonly signal?: AbortSignal;
 }
@@ -64,6 +65,34 @@ export interface AnalyzeEnglishAdvisoryOutput {
   readonly hypotheses: readonly EnglishAdvisoryHypothesis[];
   readonly incomplete: boolean;
   readonly incompleteReason: string | null;
+}
+
+/** Use the same span precedence during analysis and after a local library write. */
+export function addEnglishAdvisoryOccurrences(
+  bySpan: Map<string, Occurrence>,
+  input: Omit<AnalyzeEnglishAdvisoryInput, 'exactSpanKeys'>,
+  sessionResolutions?: ReadonlyMap<string, string>,
+): void {
+  const scan = analyzeEnglishAdvisoryInflections({ ...input, exactSpanKeys: new Set(bySpan.keys()) });
+  if (scan.incomplete) throw new RangeError(scan.incompleteReason ?? 'Incomplete advisory scan.');
+  for (const hyp of scan.hypotheses) {
+    const key = `${hyp.start}:${hyp.end}`;
+    if (bySpan.has(key)) continue;
+    const id = makeOccurrenceId(hyp.start, hyp.end);
+    const choice = sessionResolutions?.get(id);
+    bySpan.set(key, {
+      id,
+      start: hyp.start,
+      end: hyp.end,
+      surface: hyp.surface,
+      expressionIds: [...hyp.possibleBaseExpressionIds],
+      conceptIds: [...hyp.possibleBaseConceptIds],
+      state: hyp.ambiguous ? 'ambiguous' : 'possible-new-form',
+      resolvedConceptId: hyp.ambiguous
+        ? (choice && hyp.possibleBaseConceptIds.includes(choice) ? choice : null)
+        : hyp.resolvedConceptId,
+    });
+  }
 }
 
 interface EnglishWordToken {

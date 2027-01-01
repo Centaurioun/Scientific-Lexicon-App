@@ -20,6 +20,7 @@ import {
   type Expression,
   type LibrarySnapshot,
   type Occurrence,
+  type VerificationAssertion,
 } from '@/domain/schema';
 import {
   compareQaFindings,
@@ -81,6 +82,18 @@ export function parseQaDocument(
   });
 }
 
+// Bucket locally for each scan. The canonical predicate still checks exact text and revocation.
+export function createQaProtectionLookup(assertions: readonly VerificationAssertion[]) {
+  const byExpression = new Map<string, VerificationAssertion[]>();
+  for (const assertion of assertions) {
+    const id = assertion.expressionId;
+    const bucket = byExpression.get(id);
+    if (bucket) bucket.push(assertion);
+    else byExpression.set(id, [assertion]);
+  }
+  return (expr: Expression): boolean => isExpressionProtected(expr, byExpression.get(expr.id) ?? []);
+}
+
 export function selectBoundedCanonicalExpressions(
   snapshot: LibrarySnapshot,
   selectedExpressionIds?: readonly string[] | null,
@@ -115,11 +128,12 @@ export function selectBoundedCanonicalExpressions(
   // in deterministic code-unit order, keeping each concept's EN/TR/sibling expressions together.
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedConceptIds = new Set<string>();
+  const isProtected = createQaProtectionLookup(snapshot.assertions);
   for (const expr of allSorted) {
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push(expr);
     exprsByConcept.set(expr.conceptId, list);
-    if (isExpressionProtected(expr, snapshot.assertions)) {
+    if (isProtected(expr)) {
       protectedConceptIds.add(expr.conceptId);
     }
   }
@@ -216,12 +230,9 @@ export async function scanProtectedCanonicalCoverage(input: {
     };
   }
 
+  const isProtected = createQaProtectionLookup(input.snapshot.assertions);
   const protectedExpressions = activeCanonicalExpressions(input.snapshot)
-    .filter(
-      (expr) =>
-        isExpressionProtected(expr, input.snapshot!.assertions) &&
-        protectedExpressionRelevantToLanguage(expr, input.language),
-    )
+    .filter((expr) => isProtected(expr) && protectedExpressionRelevantToLanguage(expr, input.language))
     .sort((a, b) => compareCodeUnits(a.id, b.id));
 
   if (protectedExpressions.length > maxProtectedExpressions) {
@@ -409,13 +420,14 @@ export async function runTerminologyQaCheck(
   const exprById = new Map<string, Expression>();
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedExprIds = new Set<string>();
+  const isProtected = createQaProtectionLookup(input.snapshot.assertions);
 
   for (const expr of activeCanonicalExpressions(input.snapshot)) {
     exprById.set(expr.id, expr);
     const bucket = exprsByConcept.get(expr.conceptId) ?? [];
     bucket.push(expr);
     exprsByConcept.set(expr.conceptId, bucket);
-    if (isExpressionProtected(expr, input.snapshot.assertions)) {
+    if (isProtected(expr)) {
       protectedExprIds.add(expr.id);
     }
   }

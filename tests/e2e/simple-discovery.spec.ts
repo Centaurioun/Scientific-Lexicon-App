@@ -426,6 +426,39 @@ test('large approval opens on the review title and exposes exact terms before te
   await expect(dialog.getByText(/Create concept .*with initial expression/)).toHaveCount(30);
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('header-revision')).toHaveText('Rev 0');
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('30 selected');
+  await expect(page.getByTestId('bulk-create-concepts-btn')).toBeFocused();
+  await page.getByTestId('group-pagination').getByRole('button', {name: 'Next'}).click();
+  await expect(page.getByTestId('select-review-group-SYM30+')).toBeChecked();
+});
+
+test('each batch requires approval and cancelling keeps just the uncommitted selection', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill(Array.from({length: 251}, (_, i) => `SYM${i+1}+.`).join(' '));
+  await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.getByTestId('bulk-select-all-btn').click();
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('251 selected');
+  const review = page.getByTestId('bulk-create-concepts-btn');
+  await review.click();
+  const dialog = page.getByRole('dialog');
+  const terms = dialog.getByTestId('approval-term');
+  await expect(terms).toHaveCount(250);
+  await dialog.getByRole('button', { name: 'Approve and save' }).click();
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 1');
+  await expect(terms).toHaveCount(1);
+  await expect(terms).toContainText('SYM251+');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByTestId('bulk-selected-count')).toHaveText('1 selected');
+  await expect(page.getByTestId('select-review-group-SYM251+')).toBeChecked();
+  await expect(review).toBeFocused();
+  await expect(page.getByTestId('shortlist-known')).toContainText('250');
+  await review.click();
+  await expect(terms).toHaveCount(1);
+  await expect(terms).toContainText('SYM251+');
+  await dialog.getByRole('button', { name: 'Approve and save' }).click();
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 2');
+  await expect(page.getByTestId('shortlist-known')).toContainText('251');
+  await expect(review).toHaveCount(0);
 });
 
 test('bottom pagination returns keyboard users to the new range in both languages', async ({page}) => {

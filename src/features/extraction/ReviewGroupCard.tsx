@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   REVIEW_GROUP_CASE_POLICY_VERSION,
   type ReviewGroup,
@@ -346,6 +346,15 @@ export function ReviewGroupCard({
   const prevSubgroupsRef = useRef<PreviousSubgroupPaginationState[]>([]);
   const lastRevealRef = useRef<number>(revealOccurrenceSeq);
 
+  // The first selection can add several lines of bulk actions above the focused row.
+  const checkboxRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const checkbox = checkboxRef.current;
+    if (checkbox && checkbox === document.activeElement) {
+      checkbox.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [isChecked]);
+
   const isExplicitReveal = revealOccurrenceSeq !== lastRevealRef.current;
 
   const reconciledSubgroups = useMemo(
@@ -471,6 +480,7 @@ export function ReviewGroupCard({
       <div className="review-group-header">
         {onToggleSelect && (
           <input
+            ref={checkboxRef}
             type="checkbox"
             aria-label={tr ? `${group.displaySurface} terimini seç` : `Select review group ${group.displaySurface}`}
             data-testid={`select-review-group-${group.displaySurface}`}

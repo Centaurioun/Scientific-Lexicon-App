@@ -18,6 +18,8 @@ Synthetic data only. No change to real-data gates, remote consent, dependency lo
 
 ## Progress ledger, 2026-12-27
 
+For the subsequent local-only implementation and verification on 2027-01-01, see the [candidate report](../../qualification/TERMFORGE-LOCAL-2027-01-01.md). File expansion remains deferred.
+
 | Finding | Impact and remediation | Evidence and limits |
 |---|---|---|
 | High, confirmed scope defect | An empty filter could expand to all groups and page review used the first 20. Bind targets to actual page keys and prevent empty packets. | Chromium, synthetic symbols. All three rendered lists and local review surfaces matched the expected ordered 25, 25 and 3. Empty filter disabled review. |

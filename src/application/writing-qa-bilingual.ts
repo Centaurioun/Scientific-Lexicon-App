@@ -2,12 +2,12 @@ import {
   AHOCORASICK_TABLE_ADAPTER_VERSION,
 } from '@/adapters/matching/registered-matcher';
 import {
+  createQaProtectionLookup,
   parseQaDocument,
   selectBoundedCanonicalExpressions,
 } from '@/application/writing-qa-terminology';
 import {
   activeCanonicalExpressions,
-  isExpressionProtected,
   type Expression,
 } from '@/domain/schema';
 import {
@@ -51,11 +51,12 @@ export async function runBilingualConsistencyQaCheck(
 
   const exprsByConcept = new Map<string, Expression[]>();
   const protectedExprIds = new Set<string>();
+  const isProtected = createQaProtectionLookup(input.snapshot.assertions);
   for (const expr of activeCanonicalExpressions(input.snapshot)) {
     const list = exprsByConcept.get(expr.conceptId) ?? [];
     list.push(expr);
     exprsByConcept.set(expr.conceptId, list);
-    if (isExpressionProtected(expr, input.snapshot.assertions)) {
+    if (isProtected(expr)) {
       protectedExprIds.add(expr.id);
     }
   }

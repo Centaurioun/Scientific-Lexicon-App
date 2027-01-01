@@ -371,7 +371,10 @@ export function LocalModelInstallCard({ includeSemanticIndex = true }: { include
                 }}
                 data-testid="local-model-runtime-error"
               >
-                {runtimeState.status==='cancelled'?t('runtime.cancelled'):t('runtime.error')}. {t('model.retryBody')}
+                {runtimeState.status === 'cancelled' ? t('runtime.cancelled') : t('runtime.error')}.{' '}
+                {runtimeState.errorCode === 'ALL_BACKENDS_FAILED' || runtimeState.errorCode === 'NO_SUPPORTED_BACKEND'
+                  ? t('model.backendUnavailable')
+                  : t('model.retryBody')}
               </div>
             )}
 

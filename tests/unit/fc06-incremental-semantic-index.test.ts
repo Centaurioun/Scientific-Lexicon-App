@@ -511,6 +511,44 @@ afterEach(() => {
 });
 
 describe('FC-B06B: Persistent and incremental semantic index', () => {
+  it('opens one channel after mount and ignores invalidations after disposal', async () => {
+    const channel = {
+      close: vi.fn(),
+      postMessage: vi.fn(),
+      onmessage: null,
+    } as unknown as BroadcastChannel;
+    const createBroadcastChannel = vi.fn(() => channel);
+    const readCanonicalLexicon = vi.fn(async () => buildSyntheticLibrary({ conceptCount: 1 }));
+    const coordinator = new SemanticIndexCoordinator({
+      readCanonicalLexicon,
+      readCanonicalPhrasebank: async () => null,
+      getRuntimeState: () => makeRuntimeState(),
+      getInstallState: () => makeReadyInstallState(1),
+      embedTextBatch: makeMockEmbedder().embedTextBatch,
+      derivedStore: new InMemoryDerivedSemanticIndexStore(),
+      createBroadcastChannel,
+    });
+
+    // A React render can be discarded without ever running effect cleanup.
+    coordinator.getState();
+    expect(createBroadcastChannel).not.toHaveBeenCalled();
+    await coordinator.initialize();
+    await coordinator.initialize();
+    expect(createBroadcastChannel).toHaveBeenCalledTimes(1);
+    const invalidate = () => channel.onmessage?.(
+      new MessageEvent('message', { data: { type: 'canonical-changed' } }),
+    );
+    invalidate();
+    await vi.waitFor(() => expect(coordinator.getState().lastLibraryGeneration).toBe('gen-lex-1'));
+    expect(readCanonicalLexicon).toHaveBeenCalledTimes(1);
+    expect(channel.postMessage).not.toHaveBeenCalled();
+
+    coordinator.dispose();
+    expect(channel.close).toHaveBeenCalledTimes(1);
+    invalidate();
+    expect(readCanonicalLexicon).toHaveBeenCalledTimes(1);
+  });
+
   it('1. Canonical input serialization & digest v2 covers all effective inputs, preserves exact scientific forms, compacts secondary context, and flags oversized primary surfaces', async () => {
     // Order-insensitive canonical alias list -> identical digest
     const dAliases1 = await computeEmbeddingContentDigest({

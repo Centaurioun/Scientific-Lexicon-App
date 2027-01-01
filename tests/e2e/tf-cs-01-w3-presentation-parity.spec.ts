@@ -7,6 +7,15 @@ test.describe('TF-CS-01 W3 — Mounted Presentation Boundary Parity (EN/TR, Mobi
   }) => {
     const consoleErrors: string[] = [];
     const unexpectedRequests: string[] = [];
+    const source = 'Periodontal ligament cells express TNF-α, IL-1β, and CD4+ in gingival crevicular fluid.';
+    await page.addInitScript((passage) => {
+      const post = Worker.prototype.postMessage;
+      let calls = 0;
+      Worker.prototype.postMessage = function(message, options?: StructuredSerializeOptions | Transferable[]) {
+        if (message?.text === passage) document.documentElement.dataset.analysisCalls = String(++calls);
+        Reflect.apply(post, this, [message, options]);
+      };
+    }, source);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/extraction');
     const appOrigin = new URL(page.url()).origin;
@@ -16,15 +25,22 @@ test.describe('TF-CS-01 W3 — Mounted Presentation Boundary Parity (EN/TR, Mobi
     });
     page.on('request', (req) => {
       const url = req.url();
-      if (!url.startsWith(appOrigin) && !url.startsWith('blob:') && !url.startsWith('data:')) {
+      if ((new URL(url).origin !== appOrigin && !url.startsWith('blob:') && !url.startsWith('data:')) ||
+          (req.method() === 'POST' && new URL(url).pathname.startsWith('/api/ai-review/'))) {
         unexpectedRequests.push(url);
       }
     });
 
-    await page
-      .getByLabel('Scientific source text')
-      .fill('Periodontal ligament cells express TNF-α, IL-1β, and CD4+ in gingival crevicular fluid.');
+    await page.getByLabel('Scientific source text').fill(source);
     await page.getByRole('button', { name: 'Analyze locally' }).click();
+    await expect(page.locator('#candidate-review-heading')).toBeFocused();
+    await expect(page.locator('html')).toHaveAttribute('data-analysis-calls', '1');
+    const selection = page.getByTestId('select-review-group-CD4+');
+    await selection.check();
+    const selectedCard = page.getByTestId('review-group-card').filter({ has: selection });
+    const key = await selectedCard.getAttribute('data-group-key');
+    // The group key includes the original extraction run identifier.
+    expect(JSON.parse(key!)[1]).toBeTruthy();
 
     await page.getByTestId('discovery-options').locator(':scope > summary').click();
     const total = page.getByTestId('occurrence-total');
@@ -61,6 +77,9 @@ test.describe('TF-CS-01 W3 — Mounted Presentation Boundary Parity (EN/TR, Mobi
     await expect(page.getByTestId('scientific-quality-and-embedding-bar')).toBeVisible();
     await page.getByTestId('ui-locale-en').click();
     await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+    await expect(selectedCard).toHaveAttribute('data-group-key', key!);
+    await expect(selection).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('data-analysis-calls', '1');
 
     expect(consoleErrors).toEqual([]);
     expect(unexpectedRequests).toEqual([]);
@@ -97,7 +116,11 @@ test.describe('TF-CS-01 W3 — Mounted Presentation Boundary Parity (EN/TR, Mobi
     await page.getByTestId('staging-inspect-row-4').click();
     await expect(page.getByTestId('staging-orig-tr')).toHaveText('Klinik bağlantı kaybı');
     await page.getByTestId('staging-work-tr-input').fill('Klinik ataşman kaybı (W3 test)');
+    const workingRow = page.getByTestId('staging-row-4');
+    await expect(workingRow).toContainText('Klinik bağlantı kaybı');
+    await expect(workingRow).not.toContainText('Klinik ataşman kaybı (W3 test)');
     await page.getByTestId('staging-save-working-btn').click();
+    await expect(workingRow).toContainText('Klinik ataşman kaybı (W3 test)');
     await expect(page.getByTestId('staging-orig-tr')).toHaveText('Klinik bağlantı kaybı');
     await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
 
@@ -111,6 +134,7 @@ test.describe('TF-CS-01 W3 — Mounted Presentation Boundary Parity (EN/TR, Mobi
     // Locale switch EN -> TR -> EN preserves working value & row inspection state
     await page.getByTestId('ui-locale-tr').click();
     await expect(page.getByTestId('staging-orig-tr')).toHaveText('Klinik bağlantı kaybı');
+    await expect(page.getByTestId('staging-work-tr-input')).toHaveValue('Klinik ataşman kaybı (W3 test)');
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId('staging-reconciliation-table')).toBeVisible();
     await page.getByTestId('ui-locale-en').click();

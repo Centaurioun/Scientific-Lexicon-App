@@ -24,6 +24,8 @@ npm run test:e2e
 npm run build
 ```
 
+On macOS, double-click [TermForge.command](scripts/TermForge.command) to serve an existing build at [Discover](http://127.0.0.1:3379/extraction). Keep the Terminal window open and press Ctrl+C there to stop the server. The launcher binds only to this Mac. Use the same browser profile and address to return to the same local library. Use synthetic examples only. See the [local verification report](docs/qualification/TERMFORGE-LOCAL-2027-01-01.md) for scope and limitations.
+
 ## Data lifecycle
 
 - The active library uses strict Canonical Schema v2 with a library generation and monotonic revision. Legacy v1 backup validation and digest semantics remain available for guarded migration and recovery.

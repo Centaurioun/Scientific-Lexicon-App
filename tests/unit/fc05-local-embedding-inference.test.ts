@@ -767,7 +767,10 @@ describe('FC-B05 (FC05) — Exact @huggingface/transformers@4.3.2 admission, ORT
     expect(disposeCalls).toBe(1);
   });
 
-  it('fails truthfully when neither WebGPU nor WASM is supported and renders separated UI states without auto-download', async () => {
+  it.each([
+    { wasm: false, code: 'NO_SUPPORTED_BACKEND' },
+    { wasm: true, code: 'ALL_BACKENDS_FAILED' },
+  ])('keeps installed files separate from inference readiness on $code', async ({ wasm, code }) => {
     const { controller } = await createInstalledResolverFixture();
 
     const unsupportedInfCtrl = new LocalModelInferenceController(controller, {
@@ -786,16 +789,18 @@ describe('FC-B05 (FC05) — Exact @huggingface/transformers@4.3.2 admission, ORT
         },
         AutoConfig: { from_pretrained: async () => ({}) },
         AutoTokenizer: { from_pretrained: async () => (() => ({ input_ids: [] })) as never },
-        AutoModel: { from_pretrained: async () => (() => Promise.resolve({})) as never },
+        AutoModel: { from_pretrained: async () => {
+          throw new Error('Could not find an implementation for GatherBlockQuantized(1)');
+        } },
       }),
       probeWebGpu: async () => false,
-      isWasmSupported: () => false,
+      isWasmSupported: () => wasm,
     });
 
     const failedState = await unsupportedInfCtrl.runSyntheticDiagnostic();
     expect(failedState.status).toBe('error');
     expect(failedState.backend).toBe('none');
-    expect(failedState.errorCode).toBe('NO_SUPPORTED_BACKEND');
+    expect(failedState.errorCode).toBe(code);
 
     const html = renderToStaticMarkup(
       React.createElement(UiLocaleProvider,null,React.createElement(AiSessionProvider, {
@@ -810,6 +815,8 @@ describe('FC-B05 (FC05) — Exact @huggingface/transformers@4.3.2 admission, ORT
     expect(html).toContain('Files installed');
     expect(html).toContain('Runtime failed');
     expect(html).toContain('Retry load &amp; test');
+    expect(html).toContain('Try a browser with WebGPU');
+    expect(html).not.toContain('GatherBlockQuantized');
     expect(html).toContain('use lexical search without the model');
     expect(html).not.toContain('AI ready');
     expect(html).not.toContain('Semantic search active');

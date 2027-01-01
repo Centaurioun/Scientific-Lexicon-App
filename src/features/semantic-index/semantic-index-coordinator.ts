@@ -345,8 +345,12 @@ export class SemanticIndexCoordinator {
       errorCode: null,
       errorMessage: null,
     };
+  }
 
-    const channelFactory = deps.createBroadcastChannel ?? createBroadcastChannelSafe;
+  // React may discard a render without running cleanup. Connect only after mount.
+  private connectBroadcastChannel(): void {
+    if (this.disposed || this.broadcastChannel) return;
+    const channelFactory = this.deps.createBroadcastChannel ?? createBroadcastChannelSafe;
     this.broadcastChannel = channelFactory();
     if (this.broadcastChannel) {
       this.broadcastChannel.onmessage = (event) => {
@@ -509,6 +513,7 @@ export class SemanticIndexCoordinator {
    * rows against authoritative canonical stores only when persistence is opted in.
    */
   public async initialize(): Promise<SemanticIndexState> {
+    this.connectBroadcastChannel();
     if (!this.deps.derivedStore.isSupported()) {
       return this.recomputeStateAndEmit({
         status: 'disabled',

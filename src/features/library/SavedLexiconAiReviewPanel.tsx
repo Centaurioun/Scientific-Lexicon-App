@@ -246,7 +246,9 @@ export function SavedLexiconAiReviewPanel({
     }
   }, [initialSelectionMode]);
 
-  // Project saved Lexicon targets & hydrate opt-in local review store on snapshot change
+  // Hydration itself replaces the inbox arrays. Depend on the stable loader
+  // so publishing those results cannot trigger another read of the same snapshot.
+  const hydrateForSnapshot = inbox?.hydrateForSnapshot;
   useEffect(() => {
     const seq = ++projectionSeqRef.current;
     setTargetsLoading(true);
@@ -254,14 +256,9 @@ export function SavedLexiconAiReviewPanel({
       if (seq !== projectionSeqRef.current) return;
       setSavedTargets(projected);
       setTargetsLoading(false);
-      if (inbox) {
-        await inbox.hydrateForSnapshot({
-          snapshot,
-          savedTargets: projected,
-        });
-      }
+      await hydrateForSnapshot?.({ snapshot, savedTargets: projected });
     });
-  }, [snapshot, inbox]);
+  }, [snapshot, hydrateForSnapshot]);
 
   const evaluations = useMemo(
     () => inbox?.evaluations ?? [],
@@ -711,6 +708,7 @@ export function SavedLexiconAiReviewPanel({
     if (checked && activeConsentKey) {
       setConsentedKey(activeConsentKey);
     } else {
+      if (isExecuting) controllerRef.current?.pauseAfterCurrentPacket();
       setConsentedKey(null);
       setUnknownRetryConsented(false);
     }
@@ -899,6 +897,8 @@ export function SavedLexiconAiReviewPanel({
         });
       };
 
+      const explicitUnknownRetryConsented = mode === 'retry-unknown-consented' && unknownRetryConsented;
+      setUnknownRetryConsented(false);
       setIsExecuting(true);
       try {
         const outcome = await controllerRef.current!.execute({
@@ -915,8 +915,7 @@ export function SavedLexiconAiReviewPanel({
           expectedScopeKey: capturedScopeKey,
           expectedSessionEpoch: capturedSessionEpoch,
           userConsented: true,
-          explicitUnknownRetryConsented:
-            mode === 'retry-unknown-consented' && unknownRetryConsented,
+          explicitUnknownRetryConsented,
           onLedgerUpdate: (next) => {
             if (isStillLiveForPublication()) {
               setLedger(next);
@@ -928,10 +927,6 @@ export function SavedLexiconAiReviewPanel({
             }
           },
         });
-
-        if (mode === 'retry-unknown-consented') {
-          setUnknownRetryConsented(false);
-        }
 
         if (
           outcome.status === 'stale-discarded' ||

@@ -8,6 +8,12 @@ import {
   selectExportRows,
   serializeBackupFile,
 } from '@/application/exchange';
+import {
+  createWorkspaceBundleEnvelope,
+  MAX_WORKSPACE_BUNDLE_BYTES,
+  parseAndValidateWorkspaceBundle,
+  serializeWorkspaceBundleEnvelope,
+} from '@/application/workspace-bundle';
 import { buildAdditiveImportPlan } from '@/application/import-planner';
 import { applyChange, approveChange, proposeChange } from '@/application/library';
 import { inspectLibraryQuality } from '@/application/quality-inspector';
@@ -270,6 +276,20 @@ describe('WP03 E9: G4 synthetic operational probes (multi-instance CAS, isolated
       /QuotaExceededError/
     );
   });
+
+  it('refuses to offer a 10k bundle below the byte limit that exceeds the inspector node budget', async () => {
+    const bundle = await createWorkspaceBundleEnvelope({
+      lexiconSnapshot: buildSyntheticScaleSnapshot(10_000),
+      phrasebankSnapshot: null,
+    });
+    const raw = JSON.stringify(bundle, null, 2);
+    expect(new TextEncoder().encode(raw).byteLength).toBeLessThan(MAX_WORKSPACE_BUNDLE_BYTES);
+    await expect(parseAndValidateWorkspaceBundle(raw)).rejects.toThrow(/node count/i);
+    expect(() => serializeWorkspaceBundleEnvelope(bundle)).toThrow(/node count/i);
+
+    const standalone = await parseBackupFileText(serializeBackupFile(bundle.lexiconBackup));
+    expect(standalone.digest).toBe(bundle.lexiconBackup.digest);
+  }, 30_000);
 
   it('measures realistic 10,000 and 50,000 synthetic expression scale for matcher rebuild, 250-op import planning, quality inspection, export projection, and 16 MiB backup limit compliance', async () => {
     const csv250 = build250RowSyntheticCsv();

@@ -335,6 +335,7 @@ export class PhrasebankSessionController {
     this.portableGen += 1;
     this.setState({
       workspace: sample,
+      persistenceIdentity: null,
       sampleLoaded: true,
       pendingProposal: null,
       proposingBusy: false,
@@ -849,7 +850,7 @@ export class PhrasebankSessionController {
     readonly syntheticConsentChecked: boolean;
     readonly confirmDiscardNonEmpty: boolean;
   }): boolean {
-    if (!this.mounted) return false;
+    if (!this.mounted || this.state.persistenceBusy || this.applyingLock) return false;
     const staged = this.state.stagedPortable;
     if (!staged) {
       this.setState({ error: 'No verified portable phrase/editorial file is staged.' });
@@ -868,6 +869,7 @@ export class PhrasebankSessionController {
 
     this.setState({
       workspace: plan.nextSnapshot,
+      persistenceIdentity: null,
       sampleLoaded: plan.nextSnapshot.phrases.some((p) => p.sourceMarker === 'synthetic-sample'),
       pendingProposal: null,
       proposingBusy: false,

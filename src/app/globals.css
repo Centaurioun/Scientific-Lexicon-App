@@ -1911,6 +1911,7 @@ footer {
   height: 1.5rem;
   accent-color: var(--accent);
   cursor: pointer;
+  scroll-margin-block: .75rem;
 }
 .discover-workspace .review-group-card:has(.review-group-header > input:checked) {
   border-color: var(--accent);
@@ -1930,6 +1931,27 @@ button.review-group-title:is(:hover, :focus-visible) {
 }
 
 @media (max-width: 600px) {
+  /* Stack each occurrence while keeping its column headings accessible. */
+  .discover-workspace .review-group-detail :is(table, tbody, tr, td) { display: block; }
+  .discover-workspace .review-group-detail thead {
+    display: block;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .discover-workspace .review-group-detail td {
+    border: 0;
+    padding: .35rem .65rem;
+    overflow-wrap: anywhere;
+  }
+  .discover-workspace .review-group-detail tr + tr { border-top: 1px solid var(--line); }
+  .discover-workspace .review-group-detail :is(.tag, .btn) {
+    max-width: 100%;
+    white-space: normal;
+  }
+
   .discovery-actions {
     padding: .45rem .6rem;
     gap: .4rem;

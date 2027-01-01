@@ -80,13 +80,35 @@ test('the provisional 10,000 hard ceiling is configurable and renders without tr
 });
 
 test('cancellation during bounded analysis leaves no actionable partial run', async ({ page }) => {
+  // Keep the real worker's result from winning the race with the browser click.
+  // The cancellation must terminate that worker, even on a fast production build.
+  await page.addInitScript(() => {
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (message, options?: StructuredSerializeOptions | Transferable[]) {
+      if (message?.text?.startsWith('CD4+. CD4+.')) {
+        performance.mark('bounded-analysis-started');
+        this.addEventListener('message', event => event.stopImmediatePropagation(), { capture: true, once: true });
+        const terminate = this.terminate.bind(this);
+        this.terminate = () => {
+          terminate();
+          performance.mark('bounded-analysis-terminated');
+        };
+      }
+      Reflect.apply(post, this, [message, options]);
+    };
+  });
   await page.goto('/extraction');
   await page.getByLabel('Scientific source text').fill('CD4+. '.repeat(30_000));
   await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.waitForFunction(() => performance.getEntriesByName('bounded-analysis-started').length > 0);
   await page.getByRole('button', { name: 'Cancel analysis' }).click();
   await expect(page.getByRole('status')).toContainText(/cancelled/i);
+  expect(await page.evaluate(() => performance.getEntriesByName('bounded-analysis-terminated').length)).toBe(1);
   await expect(page.getByTestId('occurrence-total')).toHaveCount(0);
   await expect(page.getByTestId('candidate-row')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Create concept' })).toHaveCount(0);
   await expect(page.getByTestId('header-revision')).toContainText('Rev 0');
+  await page.getByLabel('Scientific source text').fill('CD4+.');
+  await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await expect(page.getByTestId('occurrence-total')).toHaveText('1');
 });

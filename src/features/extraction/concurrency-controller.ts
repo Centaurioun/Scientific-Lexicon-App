@@ -1,4 +1,4 @@
-import type { ApplyResult, ProposedChange } from '@/domain/changes';
+import type { ApplyResult, ChangePayload, ProposedChange } from '@/domain/changes';
 import type { LibrarySnapshot } from '@/domain/schema';
 
 export interface RetainedRunMeta {
@@ -11,6 +11,18 @@ export interface PendingProposalEntry {
   proposal: ProposedChange;
   retainMeta: RetainedRunMeta | null;
   stagedItemIds?: readonly string[];
+  /** Only these groups leave the selection when this specific batch is saved. */
+  bulkGroupKeys?: readonly string[];
+  /** A receipt and any continuation belong only to the successfully previewed change. */
+  canonicalQueue?: {
+    readonly activeBatchTargetIds: readonly string[];
+    readonly remainingBatches: readonly {
+      readonly payload: ChangePayload;
+      readonly targetIds: readonly string[];
+    }[];
+    readonly totalBatches: number;
+    readonly committedBatches: number;
+  };
 }
 
 export interface ProposalGuardInput {
@@ -448,7 +460,16 @@ export class RevisionReconciliationController {
       // Publish final commit status notice without hiding legitimate committed transactions.
       if (ctx.isMounted() && isCommittedResult && committedRevision !== null) {
         if (this.freshnessConfirmed && !viewStaleAfterCommit && latestSnapshot !== null) {
-          await ctx.onOwnCommitReconciled?.(latestSnapshot);
+          // A second tab can commit before its notification reaches this tab.
+          if (latestSnapshot.libraryGeneration !== ctx.proposal.payload.libraryGeneration ||
+              latestSnapshot.libraryRevision !== committedRevision) {
+            externalRevisionsObserved = true;
+            ctx.setAnalysisError(
+              'STALE: The library changed after this save. Review the remaining items against the latest library.',
+            );
+          } else {
+            await ctx.onOwnCommitReconciled?.(latestSnapshot);
+          }
         }
         const latestRev = latestSnapshot?.libraryRevision ?? committedRevision;
         if (!this.freshnessConfirmed && this.pendingHighWaterRevision !== null) {

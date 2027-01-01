@@ -16,6 +16,7 @@ import { assessReviewGroupsScientificQuality } from '@/application/candidate-qua
 import { analyzeText } from '@/application/extraction';
 import { WinkNlpEngine } from '@/adapters/nlp/wink-engine';
 import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-matcher';
+import { MAX_BACKUP_FILE_BYTES } from '@/domain/backup';
 import { createEmptyPhraseEditorialWorkspace } from '@/domain/phrasebank';
 import { createEmptySnapshot, type LibrarySnapshot } from '@/domain/schema';
 import {
@@ -82,6 +83,21 @@ describe('R1 (H01): Workspace bundle consistency, error handling, validation, an
         { maxAttempts: 2 },
       ),
     ).rejects.toThrow(/STALE_SNAPSHOT/i);
+  });
+
+  it.each([
+    [MAX_BACKUP_FILE_BYTES, /16 MiB/i],
+    [MAX_WORKSPACE_BUNDLE_BYTES, /exceeds maximum allowed size/i],
+  ] as const)('refuses to offer a bundle exceeding the %i byte restore boundary', async (limit, reason) => {
+    const lex = makeSnapshot();
+    const bundle = await createWorkspaceBundleEnvelope({
+      lexiconSnapshot: {
+        ...lex,
+        expressions: [expressionFixture('e1', 'c1', 'ş'.repeat(limit / 2))],
+      },
+      phrasebankSnapshot: null,
+    });
+    expect(() => serializeWorkspaceBundleEnvelope(bundle)).toThrow(reason);
   });
 
   it('validates outer and nested digests, rejects tampered/oversized/malformed bundles, and extracts independently restorable files', async () => {

@@ -305,6 +305,74 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
     expect(localResult.groundedGroups.length).toBe(120);
   });
 
+  it.each([
+    ['interrupted stream', () => new Response(new ReadableStream({
+      start(stream) { stream.error(new TypeError('connection lost after headers')); },
+    }))],
+    ['truncated JSON', () => new Response('{"ok":true,')],
+    ['null JSON', () => Response.json(null)],
+    ['missing result', () => Response.json({})],
+    ['empty failure', () => Response.json({ ok: false })],
+    ['contradictory HTTP status', () => Response.json({ ok: true, rawResponseJson: '{}' }, { status: 502 })],
+    ['invalid success', () => Response.json({ ok: 'true', rawResponseJson: '{}' })],
+    ['missing output', () => Response.json({ ok: true })],
+    ['invalid output', () => Response.json({ ok: true, rawResponseJson: {} })],
+    ['unreadable gateway response', () => new Response('bad gateway', { status: 502 })],
+    ['upstream transport error', () => Response.json({
+      ok: false, errorBoundary: 'unknown', errorCode: 'UPSTREAM_TRANSPORT_ERROR',
+    }, { status: 502 })],
+    ['request cancelled', () => Response.json({
+      ok: false, errorBoundary: 'unknown', errorCode: 'REQUEST_CANCELLED',
+    }, { status: 499 })],
+  ] as const)('requires renewed consent after an uncertain response (%s)', async (_, response) => {
+    const input = makeSyntheticGroups(1);
+    const identity: AiReviewLiveIdentity = {
+      ...input, providerId: 'gemini', modelId: 'gemini-2.5-flash', refinementInstruction: '',
+    };
+    const plan = await buildDiscoverAiReviewPacketPlan({ ...identity, qualityByGroupKey: new Map() });
+    const controller = new DiscoverAiPlanExecutionController();
+    const fetchImpl = vi.fn(async () => response());
+    const options = {
+      plan, endpoint: '/api/ai-review/gemini', userConsented: true,
+      getLiveIdentity: () => identity, fetchImpl, onLedgerUpdate: vi.fn(),
+    };
+    const outcome = await controller.execute({ ...options, mode: 'start-or-resume' });
+    expect(outcome.summary).toMatchObject({ runningGroups: 0, failedGroups: 0, unknownGroups: 1 });
+    expect(options.onLedgerUpdate).toHaveBeenLastCalledWith(outcome.ledger, outcome.summary);
+
+    const retry = { ...options, initialLedger: outcome.ledger };
+    for (const mode of ['retry-failed', 'start-or-resume', 'continue-remaining', 'retry-unknown-consented'] as const) {
+      await controller.execute({ ...retry, mode });
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await controller.execute({ ...retry, mode: 'retry-unknown-consented', explicitUnknownRetryConsented: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels the remaining queue when the user aborts while reading a response body', async () => {
+    const identity: AiReviewLiveIdentity = {
+      ...makeSyntheticGroups(21), providerId: 'chatgpt-siwc', connectionMode: 'chatgpt-plan',
+      modelId: 'gpt-5', refinementInstruction: '',
+    };
+    const plan = await buildDiscoverAiReviewPacketPlan({ ...identity, qualityByGroupKey: new Map() });
+    const controller = new DiscoverAiPlanExecutionController();
+    const fetchImpl = vi.fn(async () => {
+      const response = new Response();
+      vi.spyOn(response, 'json').mockImplementation(async () => {
+        controller.invalidateAndAbort();
+        throw new DOMException('Cancelled during body read', 'AbortError');
+      });
+      return response;
+    });
+    const outcome = await controller.execute({
+      plan, endpoint: '/api/ai-review/chatgpt', userConsented: true, mode: 'start-or-resume',
+      getLiveIdentity: () => identity, fetchImpl, onLedgerUpdate: vi.fn(),
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(outcome.status).toBe('cancelled');
+    expect(outcome.ledger.plan.packets.map(packet => packet.status)).toEqual(['unknown', 'cancelled']);
+  });
+
   it('supports sequential queue pauseAfterCurrentPacket, continue-remaining, known failed retry vs unknown re-consented retry, and stale discard', async () => {
     const { run, groups, snapshot } = makeSyntheticGroups(60);
     const plan = await buildDiscoverAiReviewPacketPlan({

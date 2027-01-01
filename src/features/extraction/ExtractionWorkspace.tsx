@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentStorageNotice } from '@/features/ui-locale/controller-notice-copy';
 import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
@@ -49,7 +49,7 @@ import { ScopedSemanticEmbeddingIndex } from '@/application/semantic-similarity'
 import { parseDocumentText, readDocument } from '@/application/document-input';
 import { projectDiscoveryShortlist } from '@/application/discovery-shortlist';
 import { rankCandidates } from '@/application/ranking';
-import { projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
+import { makeReviewGroupKey, projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
 import { readDictionaryPackFile } from '@/application/dictionary-pack-file';
 import { AppHeader } from '@/components/AppHeader';
 import {
@@ -185,6 +185,13 @@ export function ExtractionWorkspace() {
   const [termSearch, setTermSearch] = useState('');
   const shortlistSearch = useRef<HTMLInputElement>(null);
   const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterAnalysis = useRef<ExtractionRun | null>(null);
+  useLayoutEffect(() => {
+    if (!run || focusAfterAnalysis.current !== run || !resultsHeading.current) return;
+    focusAfterAnalysis.current = null;
+    resultsHeading.current.focus({ preventScroll: true });
+    resultsHeading.current.scrollIntoView({ block: 'start' });
+  }, [run]);
   const tr = locale === 'tr';
   const activeForms = useMemo(() => {
     if (!snapshot) return null;
@@ -280,17 +287,7 @@ export function ExtractionWorkspace() {
   const [applying, setApplying] = useState(false);
 
   // G01-F04: Multi-batch canonical payload sequence & post-commit target receipt notifications
-  const [pendingCanonicalPayloadQueue, setPendingCanonicalPayloadQueue] = useState<{
-    readonly activeBatchTargetIds: readonly string[];
-    readonly remainingBatches: readonly {
-      readonly payload: ChangePayload;
-      readonly targetIds: readonly string[];
-    }[];
-    readonly totalBatches: number;
-    readonly committedBatches: number;
-  } | null>(null);
-  const pendingCanonicalPayloadQueueRef = useRef(pendingCanonicalPayloadQueue);
-  pendingCanonicalPayloadQueueRef.current = pendingCanonicalPayloadQueue;
+  const pendingCanonicalPayloadQueue = pendingEntry?.canonicalQueue;
   const [lastCommittedCanonicalReceipt, setLastCommittedCanonicalReceipt] =
     useState<CanonicalCommitReceiptNotification | null>(null);
   const [lastCancelledCanonicalSeq, setLastCancelledCanonicalSeq] = useState<number>(0);
@@ -379,6 +376,7 @@ export function ExtractionWorkspace() {
       requestSeqRef.current += 1;
       proposalSeqRef.current += 1;
       setAnalyzing(false);
+      if (pendingEntryRef.current?.canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
       setPendingEntry(null);
       setBulkSequence((prev) =>
         stopBulkApprovalSequenceOnFailureOrStale({
@@ -693,6 +691,7 @@ export function ExtractionWorkspace() {
         return;
       }
 
+      focusAfterAnalysis.current = result;
       setRun(result);
       setBucket('newTerms');
       setTermSearch('');
@@ -700,10 +699,6 @@ export function ExtractionWorkspace() {
       setQualityFilter('all');
       setSourceSetupCollapsed(true);
       setCenterViewMode('candidates');
-      requestAnimationFrame(() => {
-        resultsHeading.current?.focus({ preventScroll: true });
-        resultsHeading.current?.scrollIntoView({ block: 'start' });
-      });
       setBlockCoverage(coverage);
       setSessionExtractionRun(result);
       setCurationCart(emptyCart);
@@ -1100,11 +1095,15 @@ export function ExtractionWorkspace() {
 
   const openProposal = async (
     payload: ChangePayload,
-    retainMeta: RetainedRunMeta | null = null,
-    stagedItemIds?: readonly string[],
+    options: Partial<Omit<PendingProposalEntry, 'proposal'>> & { basis?: LibrarySnapshot } = {},
   ) => {
-    if (!snapshot || reconcilerRef.current?.isCommitInFlight()) return;
+    const { basis = snapshot, retainMeta = null, stagedItemIds, bulkGroupKeys, canonicalQueue } = options;
+    if (!basis || reconcilerRef.current?.isCommitInFlight()) {
+      if (canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
+      return;
+    }
     if (reconcilerRef.current && !reconcilerRef.current.isFreshnessConfirmed()) {
+      if (canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
       setAnalysisError(
         `STALE: Authoritative revision freshness is not confirmed (pending revision high-water mark: Rev ${reconcilerRef.current.getPendingHighWaterRevision() ?? 'unknown'}). Reload latest snapshot before proposing changes.`,
       );
@@ -1115,7 +1114,7 @@ export function ExtractionWorkspace() {
     setAnalysisError(null);
     setStatusNotice(null);
     try {
-      const proposal = await proposeChange(snapshot, payload);
+      const proposal = await proposeChange(basis, payload);
       if (
         !shouldApplyProposalResult({
           mounted: mountedRef.current,
@@ -1127,7 +1126,7 @@ export function ExtractionWorkspace() {
       ) {
         return;
       }
-      setPendingEntry({ proposal, retainMeta, ...(stagedItemIds ? { stagedItemIds } : {}) });
+      setPendingEntry({ proposal, retainMeta, stagedItemIds, bulkGroupKeys, canonicalQueue });
     } catch (error) {
       if (
         !shouldApplyProposalResult({
@@ -1140,6 +1139,7 @@ export function ExtractionWorkspace() {
       ) {
         return;
       }
+      if (canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
       setAnalysisError(error instanceof Error ? error.message : 'Unable to prepare change proposal.');
     }
   };
@@ -1282,7 +1282,7 @@ export function ExtractionWorkspace() {
         retentionTitle,
         retentionConsent,
       });
-      await openProposal(built.payload, built.retainMeta, built.stagedItemIds);
+      await openProposal(built.payload, { retainMeta: built.retainMeta, stagedItemIds: built.stagedItemIds });
     } catch (error) {
       setAnalysisError(error instanceof Error ? error.message : 'Unable to build staged batch proposal.');
     }
@@ -1492,13 +1492,21 @@ export function ExtractionWorkspace() {
     latestSnap: LibrarySnapshot,
     currentRun: ExtractionRun,
   ) => {
+    const contextSeq = requestSeqRef.current;
+    const preparation = ++proposalSeqRef.current;
     const built = await buildLiveBatchProposalPayload({
       batchDrafts: drafts,
       latestSnapshot: latestSnap,
       currentRun,
       existingRetainedRunLink: retainedRunLink,
     });
-    await openProposal(built.payload, built.retainMeta);
+    if (!mountedRef.current || contextSeq !== requestSeqRef.current ||
+        preparation !== proposalSeqRef.current || activeRunIdRef.current !== currentRun.id) return;
+    const ids = new Set(drafts.map(draft => draft.occurrenceId));
+    const bulkGroupKeys = currentRun.occurrences
+      .filter(occ => ids.has(occ.id))
+      .map(occ => makeReviewGroupKey(currentRun.id, occ.surface));
+    await openProposal(built.payload, { retainMeta: built.retainMeta, basis: latestSnap, bulkGroupKeys });
   };
 
   const handleExecuteBulkDraftBatches = async (
@@ -1514,7 +1522,6 @@ export function ExtractionWorkspace() {
     });
     if (!firstBatch) return;
     setBulkSequence(nextBulkState);
-    setSelectedGroupKeys(new Set());
     if (nextBulkState.pendingBatches.length > 0) {
       setStatusNotice(
         `${summaryPrefix}: Prepared ${batches.length} atomic batches (<= 250 ops each). Opening Batch 1 of ${batches.length} for review.`,
@@ -1858,7 +1865,7 @@ export function ExtractionWorkspace() {
           },
         ],
       },
-      { documentId, runId: retainedRunId, forRunId: run.id },
+      { retainMeta: { documentId, runId: retainedRunId, forRunId: run.id } },
     );
   };
 
@@ -1885,6 +1892,7 @@ export function ExtractionWorkspace() {
     if (!entry || !reconciler || reconciler.isCommitInFlight()) return;
     const commitContextSeq = requestSeqRef.current;
     const capturedRunId = activeRunIdRef.current;
+    let prepareNext: (() => Promise<void>) | undefined;
 
     await reconciler.runCommit({
       proposal: entry.proposal,
@@ -1965,6 +1973,24 @@ export function ExtractionWorkspace() {
           }
           setRun(reconciledRun);
           setSessionExtractionRun(reconciledRun);
+          if (sessionResolvedMap.size) {
+            const surviving = new Map<string, string>();
+            for (const occ of reconciledRun.occurrences) {
+              const choice = sessionResolvedMap.get(occ.id);
+              if (choice && occ.state === 'ambiguous' && occ.conceptIds.includes(choice)) {
+                surviving.set(occ.id, choice);
+              }
+            }
+            setSessionResolvedMap(surviving);
+          }
+          const committedKeys = entry.bulkGroupKeys ?? entry.canonicalQueue?.activeBatchTargetIds;
+          if (committedKeys) {
+            setSelectedGroupKeys(previous => {
+              const remaining = new Set(previous);
+              for (const key of committedKeys) remaining.delete(key);
+              return remaining;
+            });
+          }
 
           const currentCart = curationCartRef.current;
           if (currentCart && currentCart.forRunId === currentRun.id) {
@@ -1981,7 +2007,7 @@ export function ExtractionWorkspace() {
           }
 
           // G01-F04: Emit truthful post-commit canonical receipt and advance multi-batch canonical payload queue
-          const activeCanonicalQueue = pendingCanonicalPayloadQueueRef.current;
+          const activeCanonicalQueue = entry.canonicalQueue;
           if (activeCanonicalQueue) {
             if (activeCanonicalQueue.activeBatchTargetIds.length > 0) {
               setLastCommittedCanonicalReceipt({
@@ -1996,7 +2022,7 @@ export function ExtractionWorkspace() {
               if (
                 nextItem.payload.libraryGeneration !== latestSnapshot.libraryGeneration
               ) {
-                setPendingCanonicalPayloadQueue(null);
+                setLastCancelledCanonicalSeq(s => s + 1);
                 setAnalysisError(
                   'Library generation changed between canonical batches; remaining uncommitted batches stopped.',
                 );
@@ -2006,39 +2032,39 @@ export function ExtractionWorkspace() {
                   latestSnapshot,
                 );
                 if (!reconciled.ok) {
-                  setPendingCanonicalPayloadQueue(null);
                   setLastCancelledCanonicalSeq((s) => s + 1);
                   setAnalysisError(reconciled.reason);
                 } else {
-                  setPendingCanonicalPayloadQueue({
-                    activeBatchTargetIds: nextItem.targetIds,
-                    remainingBatches: restItems,
-                    totalBatches: activeCanonicalQueue.totalBatches,
-                    committedBatches: activeCanonicalQueue.committedBatches + 1,
+                  prepareNext = () => openProposal(reconciled.payload, {
+                    basis: latestSnapshot,
+                    canonicalQueue: {
+                      activeBatchTargetIds: nextItem.targetIds,
+                      remainingBatches: restItems,
+                      totalBatches: activeCanonicalQueue.totalBatches,
+                      committedBatches: activeCanonicalQueue.committedBatches + 1,
+                    },
                   });
-                  await openProposal(reconciled.payload, null);
                   return;
                 }
               }
-            } else {
-              setPendingCanonicalPayloadQueue(null);
             }
           }
 
           // PR04 / OP03 / R4: Advance multi-batch sequence safely against latestSnapshot
+          if (!entry.bulkGroupKeys) return;
           const step = advanceBulkApprovalSequenceAfterCommit({
             state: bulkSequence,
             latestSnapshot,
           });
           setBulkSequence(step.nextState);
           if (step.action === 'advance-to-next') {
-            await proposeDraftBatchNow(step.nextBatchDrafts, latestSnapshot, reconciledRun);
+            prepareNext = () => proposeDraftBatchNow(step.nextBatchDrafts, latestSnapshot, reconciledRun);
           } else if (step.action === 'aborted-generation-switch') {
             setAnalysisError(step.reason);
           }
         } catch {
           // If post-commit working-view matching exceeds bounds, fail closed by leaving run at old revision
-          setPendingCanonicalPayloadQueue(null);
+          if (entry.canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({
               state: prev,
@@ -2050,7 +2076,6 @@ export function ExtractionWorkspace() {
       setStatusNotice: (msg) => setStatusNotice(msg),
       setAnalysisError: (msg) => {
         if (msg) {
-          setPendingCanonicalPayloadQueue(null);
           setLastCancelledCanonicalSeq((s) => s + 1);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({
@@ -2062,6 +2087,19 @@ export function ExtractionWorkspace() {
         setAnalysisError(msg);
       },
     });
+    // Opening a preview during reconciliation is blocked by the in-flight guard.
+    // Only prepare the next review after release, against the just-confirmed snapshot.
+    if (prepareNext && mountedRef.current && requestSeqRef.current === commitContextSeq &&
+        activeRunIdRef.current === capturedRunId && reconciler.isFreshnessConfirmed()) {
+      try {
+        await prepareNext();
+      } catch (error) {
+        setBulkSequence(previous => stopBulkApprovalSequenceOnFailureOrStale({
+          state: previous, reason: 'Unable to prepare the next review.',
+        }));
+        setAnalysisError(error instanceof Error ? error.message : 'Unable to prepare the next review.');
+      }
+    }
   };
 
   const handleFilterTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -2455,13 +2493,7 @@ export function ExtractionWorkspace() {
                       if (summaryNotice) {
                         setStatusNotice(summaryNotice);
                       }
-                      setPendingCanonicalPayloadQueue({
-                        activeBatchTargetIds: [],
-                        remainingBatches: [],
-                        totalBatches: 1,
-                        committedBatches: 0,
-                      });
-                      await openProposal(payload, null);
+                      await openProposal(payload);
                     }}
                     onProposeCanonicalBatches={async (
                       batches,
@@ -2478,13 +2510,14 @@ export function ExtractionWorkspace() {
                         payload,
                         targetIds: targetIdsByBatch[idx + 1] ?? [],
                       }));
-                      setPendingCanonicalPayloadQueue({
-                        activeBatchTargetIds: firstTargetIds,
-                        remainingBatches: remaining,
-                        totalBatches: batches.length,
-                        committedBatches: 0,
+                      await openProposal(firstPayload, {
+                        canonicalQueue: {
+                          activeBatchTargetIds: firstTargetIds,
+                          remainingBatches: remaining,
+                          totalBatches: batches.length,
+                          committedBatches: 0,
+                        },
                       });
-                      await openProposal(firstPayload, null);
                     }}
                     lastCommittedCanonicalReceipt={lastCommittedCanonicalReceipt}
                     lastCancelledCanonicalSeq={lastCancelledCanonicalSeq}
@@ -2759,7 +2792,6 @@ export function ExtractionWorkspace() {
         onCancel={() => {
           proposalSeqRef.current += 1;
           setPendingEntry(null);
-          setPendingCanonicalPayloadQueue(null);
           setLastCancelledCanonicalSeq((s) => s + 1);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({

@@ -264,15 +264,6 @@ export function AiReviewPanel({
   const [optionsOpen, setOptionsOpen] = useState(!discoveryKeys);
   const [showConnectionSettings, setShowConnectionSettings] = useState(false);
   const [isRunningProvider, setIsRunningProvider] = useState(false);
-  // Closing the drawer ends consent for future dispatches. An in-flight request
-  // retains its explicit progress controls until it settles.
-  useEffect(() => {
-    if (panelVisible) return;
-    setConsentedPlanDigest(null);
-    setUnknownRetryConsented(false);
-    if (!isRunningProvider) setOptionsOpen(false);
-  }, [panelVisible, isRunningProvider]);
-
   const [pausePending, setPausePending] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -1146,6 +1137,20 @@ export function AiReviewPanel({
 
   const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
 
+  // A running queue captured consent at launch. Finish the current request but
+  // stop before another dispatch when the user closes the drawer or withdraws consent.
+  React.useLayoutEffect(() => {
+    if (isRunningProvider && (!panelVisible || !userConsented)) {
+      controllerRef.current?.pauseAfterCurrentPacket();
+      setPausePending(true);
+    }
+    if (!panelVisible) {
+      setConsentedPlanDigest(null);
+      setUnknownRetryConsented(false);
+      if (!isRunningProvider && discoveryKeys) setOptionsOpen(false);
+    }
+  }, [panelVisible, userConsented, isRunningProvider, discoveryKeys]);
+
   const previousConsentKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (
@@ -1500,6 +1505,9 @@ export function AiReviewPanel({
     const controller = controllerRef.current;
     if (!controller) return;
 
+    // Acknowledgement applies only to the unknown packets at this launch.
+    const explicitUnknownRetryConsented = mode === 'retry-unknown-consented' && unknownRetryConsented;
+    setUnknownRetryConsented(false);
     localReviewSeqRef.current += 1;
     importResponseSeqRef.current += 1;
     setIsRunningProvider(true);
@@ -1520,8 +1528,7 @@ export function AiReviewPanel({
             : `${selectedProvider}:${chatgptConnectionMode}`,
         requireCallerToken: true,
         userConsented: true,
-        explicitUnknownRetryConsented:
-          mode === 'retry-unknown-consented' ? unknownRetryConsented : undefined,
+        explicitUnknownRetryConsented,
         requestTimeoutMs: 190_000,
         authHeaders: buildCallerAuthHeaders(callerAccessToken),
         chatgptConnectionMode:
@@ -1559,10 +1566,6 @@ export function AiReviewPanel({
           }
         },
       });
-
-      if (mode === 'retry-unknown-consented') {
-        setUnknownRetryConsented(false);
-      }
 
       if (
         selectedProvider === 'chatgpt-siwc' &&
