@@ -276,6 +276,7 @@ function HarnessHost({
       >
         {panelMounted && (
           <AiReviewPanel
+            panelVisible={!drawerHidden}
             run={ctx.run}
             groups={ctx.groups}
             visibleGroups={ctx.visibleGroups}

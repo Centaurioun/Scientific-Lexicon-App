@@ -322,11 +322,40 @@ export function selectTargetPacketIndexes(
   return indexes;
 }
 
+// Headers alone cannot establish whether a dispatched request consumed quota.
+// Keep unreadable and incomplete replies out of the ordinary retry path.
+async function readProviderReply(response: Response): Promise<ProviderReviewInvokeResponse | null> {
+  let reply: ProviderReviewInvokeResponse | null;
+  try {
+    reply = await response.json();
+  } catch {
+    return null;
+  }
+  if (!reply || typeof reply.ok !== 'boolean') return null;
+  if (reply.ok) {
+    return response.ok && typeof reply.rawResponseJson === 'string' && reply.rawResponseJson.trim()
+      ? reply
+      : null;
+  }
+  if (reply.outcomeClassification === 'rejected-before-dispatch' ||
+      reply.outcomeClassification === 'rejected-by-provider' ||
+      reply.outcomeClassification === 'uncertain-after-dispatch') return reply;
+  // Legacy routes report a structured error without an explicit classification.
+  return !response.ok && (typeof reply.errorCode === 'string' || typeof reply.errorMessage === 'string')
+    ? reply
+    : null;
+}
+
 function classifyFailedOrUnknownResponse(params: {
   readonly httpStatus: number;
   readonly data: ProviderReviewInvokeResponse;
 }): 'failed' | 'unknown' {
-  if (params.data.outcomeClassification === 'uncertain-after-dispatch') {
+  if (
+    params.data.outcomeClassification === 'uncertain-after-dispatch' ||
+    (params.data.errorBoundary === 'unknown' &&
+      (params.data.errorCode === 'UPSTREAM_TRANSPORT_ERROR' ||
+        params.data.errorCode === 'REQUEST_CANCELLED'))
+  ) {
     return 'unknown';
   }
   if (
@@ -745,23 +774,7 @@ export class DiscoverAiPlanExecutionController {
           };
         }
 
-        let data: ProviderReviewInvokeResponse;
-        try {
-          data = (await res.json()) as ProviderReviewInvokeResponse;
-        } catch {
-          data = {
-            ok: false,
-            configured: false,
-            providerId: options.plan.providerId,
-            modelId: options.plan.modelId,
-            errorCode: 'UPSTREAM_HTML_INTERCEPTED',
-            errorMessage: 'Endpoint did not return a structured JSON response.',
-            outcomeClassification: res.status === 502 || res.status === 504
-              ? 'uncertain-after-dispatch'
-              : 'rejected-by-provider',
-          };
-        }
-
+        const data = await readProviderReply(res);
         const postBodyCheck = this.isExecutionStillValid(
           myToken,
           options.plan,
@@ -769,15 +782,26 @@ export class DiscoverAiPlanExecutionController {
           options.expectedScopeKey,
           options.expectedSessionEpoch,
         );
-        if (!postBodyCheck.valid) {
+        if (!postBodyCheck.valid || runAbortController.signal.aborted) {
+          const cancelled = runAbortController.signal.aborted;
           const cleaned = discardRunningPacket(
-            'Discarded stale response after live context changed.',
+            cancelled
+              ? 'Cancelled while reading response (uncertain provider completion).'
+              : 'Discarded stale response after live context changed.',
+            cancelled,
           );
           return {
-            status: 'stale-discarded',
+            status: cancelled ? 'cancelled' : 'stale-discarded',
             ledger: cleaned,
             summary: summarizeAiReviewLedger(cleaned),
           };
+        }
+
+        if (!data) {
+          const message = `Packet ${packetIdx + 1} outcome uncertain. The response was unreadable or incomplete.`;
+          discardRunningPacket(message);
+          options.onErrorMessage?.(message);
+          break;
         }
 
         if (!res.ok || !data.ok || !data.rawResponseJson) {
@@ -807,7 +831,7 @@ export class DiscoverAiPlanExecutionController {
             }),
           );
           options.onErrorMessage?.(
-            `Packet ${packetIdx + 1} of ${ledger.plan.packets.length} failed: ${errText}`,
+            `Packet ${packetIdx + 1} of ${ledger.plan.packets.length} ${targetStatus === 'unknown' ? 'outcome uncertain' : 'failed'}: ${errText}`,
           );
           break;
         }

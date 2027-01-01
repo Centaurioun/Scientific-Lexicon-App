@@ -11,10 +11,12 @@ test.describe('WP02 D7: Browser performance, occurrence limits, and cancellation
     );
     await page.getByRole('button', { name: 'Analyze locally' }).click();
 
+    await page.getByTestId('discovery-options').locator(':scope > summary').click();
     await expect(page.getByTestId('occurrence-total')).toBeVisible();
     const initialCount = Number(await page.getByTestId('occurrence-total').textContent());
     expect(initialCount).toBeGreaterThan(0);
 
+    await page.getByTestId('discover-toggle-source-setup').click();
     // Editing source clears previous analysis and prevents stale proposal
     await page.locator('#source-text-area').fill('Updated synthetic passage with Gram staining.');
     await expect(page.getByTestId('occurrence-total')).toHaveCount(0);

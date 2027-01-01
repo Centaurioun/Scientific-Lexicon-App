@@ -44,6 +44,7 @@ export interface DiscoverAiReviewScopeProviderControlsProps {
   readonly activeProviderMeta: AiProviderCapabilityStatus | undefined;
   readonly activeProviderBadge: HonestProviderStatusBadge;
   readonly scopePreview: ReturnType<typeof presentAiScopePreview>;
+  readonly showQuickSend: boolean;
   readonly userConsented: boolean;
   readonly isRunningProvider: boolean;
   readonly locale: UiLocale;
@@ -54,7 +55,6 @@ export interface DiscoverAiReviewScopeProviderControlsProps {
   readonly onReviewObjectiveChange: (objective: ReviewObjective) => void;
   readonly onRequestedPacketCapChange: (cap: 'auto' | number) => void;
   readonly onDeepReviewChange: (checked: boolean) => void;
-  readonly onRunLocalReview: () => void;
   readonly onSelectProvider: (provider: DiscoverAiProviderId) => void;
   readonly onChatgptConnectionModeChange: (mode: '' | 'chatgpt-plan' | 'api-key') => void;
   readonly onRefinementInstructionChange: (instruction: string) => void;
@@ -84,6 +84,7 @@ export function DiscoverAiReviewScopeProviderControls({
   activeProviderMeta,
   activeProviderBadge,
   scopePreview,
+  showQuickSend,
   userConsented,
   isRunningProvider,
   locale,
@@ -94,7 +95,6 @@ export function DiscoverAiReviewScopeProviderControls({
   onReviewObjectiveChange,
   onRequestedPacketCapChange,
   onDeepReviewChange,
-  onRunLocalReview,
   onSelectProvider,
   onChatgptConnectionModeChange,
   onRefinementInstructionChange,
@@ -131,7 +131,7 @@ export function DiscoverAiReviewScopeProviderControls({
               {resolvedScope.fullRunGroupCount})
             </option>
             <option value="current-page">
-              {locale === 'tr' ? 'Geçerli Sayfa (ilk 20)' : 'Current Page (first 20)'} (
+              {locale === 'tr' ? 'Geçerli Sayfa' : 'Current Page'} (
               {currentPageGroupCount} of {resolvedScope.fullRunGroupCount})
             </option>
             <option value="selected-subset">
@@ -349,30 +349,6 @@ export function DiscoverAiReviewScopeProviderControls({
         </label>
       </div>
 
-      <div
-        style={{
-          padding: '0.75rem',
-          backgroundColor: '#ffffff',
-          border: '1px solid var(--d-border)',
-          borderRadius: '6px',
-        }}
-      >
-        <div className="row-inline" style={{ justifyContent: 'space-between' }}>
-          <strong className="small">{t('aiReview.local')}</strong>
-          <span className="tag tag-green">{t('aiReview.offline')}</span>
-        </div>
-        <p className="small muted" style={{ margin: '0.25rem 0 0.6rem' }}>
-          {t('aiReview.localBody').replace('{count}', String(eligibleGroupsCount))}
-        </p>
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          data-testid="run-local-ai-review-btn"
-          onClick={onRunLocalReview}
-        >
-          {t('aiReview.localRun')} ({eligibleGroupsCount} {t('aiReview.groups')})
-        </button>
-      </div>
 
       <div
         style={{
@@ -405,11 +381,11 @@ export function DiscoverAiReviewScopeProviderControls({
             </option>
             <option value="chatgpt-siwc">
               OpenAI ChatGPT — Responses API (
-              {localChatgptPlanReady
+              {localChatgptPlanReady && chatgptConnectionMode !== 'api-key'
                 ? locale === 'tr'
                   ? 'plan bağlantısı hazır'
                   : 'plan connection ready'
-                : providerStatus?.providers['chatgpt-siwc'].hasServerCredential
+                : providerStatus?.providers['chatgpt-siwc'].configured && chatgptConnectionMode !== 'chatgpt-plan'
                   ? t('aiReview.configured')
                   : t('aiReview.manualAvailable')}
               )
@@ -464,7 +440,7 @@ export function DiscoverAiReviewScopeProviderControls({
                   ? locale === 'tr'
                     ? 'Bu istek sunucu OpenAI API anahtarını kullanır; ChatGPT plan kotasından ayrıdır.'
                     : 'This request uses the server OpenAI API key; it is separate from ChatGPT plan usage.'
-                  : localChatgptPlanReady && !localChatgptSelectedModelId
+                  : !localChatgptSelectedModelId && !activeProviderMeta?.hasServerCredential
                     ? locale === 'tr'
                       ? 'Plan modelini önce AI Control Center üzerinden seçip bağlantı testini tamamlayın.'
                       : 'Choose and test a plan model in AI Control Center first.'
@@ -498,7 +474,9 @@ export function DiscoverAiReviewScopeProviderControls({
               {presentProviderBadge(locale, activeProviderBadge.label)}
             </div>
             <div style={{ marginTop: '0.2rem' }}>
-              {presentProviderSetup(locale, activeProviderMeta.setupRequirementNote)}
+              {selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan'
+                ? localChatgptSelectedModelId ?? (locale === 'tr' ? 'Plan modeli seçilmedi.' : 'No plan model selected.')
+                : presentProviderSetup(locale, activeProviderMeta.setupRequirementNote)}
             </div>
             {activeProviderMeta.lastSuccessfulRequestIso && (
               <div className="mono" style={{ marginTop: '0.2rem', fontSize: '0.72rem' }}>
@@ -524,7 +502,7 @@ export function DiscoverAiReviewScopeProviderControls({
           />
         </label>
 
-        {selectedProvider !== 'manual-packet' && (
+        {showQuickSend && selectedProvider !== 'manual-packet' && (
           <div
             className="stack-xs"
             style={{
@@ -544,7 +522,7 @@ export function DiscoverAiReviewScopeProviderControls({
               <input
                 type="checkbox"
                 checked={userConsented}
-                disabled={!scopePreview.planKnown}
+                disabled={!scopePreview.planKnown || eligibleGroupsCount === 0}
                 onChange={(e) => onQuickConsentChange(e.target.checked)}
               />
               <span>
@@ -556,7 +534,7 @@ export function DiscoverAiReviewScopeProviderControls({
                 type="button"
                 className="btn btn-sm btn-primary"
                 data-testid="quick-invoke-external-ai-provider-btn"
-                disabled={isRunningProvider}
+                disabled={isRunningProvider || eligibleGroupsCount === 0}
                 onClick={onQuickInvokeExternalProvider}
               >
                 {isRunningProvider ? t('aiReview.request') : scopePreview.send}

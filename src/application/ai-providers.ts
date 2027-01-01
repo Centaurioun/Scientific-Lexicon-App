@@ -119,17 +119,25 @@ export function formatSanitizedStageDiagnostic(
   return `[${parts.join(', ')}]`;
 }
 
+// Separately billed API defaults. ChatGPT plan models come from the signed-in account.
+export const DEFAULT_REVIEW_MODELS = {
+  gemini: 'gemini-3.5-flash-lite',
+  'chatgpt-siwc': 'gpt-6-luna',
+  claude: 'claude-sonnet-4-6',
+} as const;
+
 export const ALLOWED_PROVIDER_MODELS: Record<DiscoverAiProviderId, readonly string[]> = {
   'manual-packet': ['local-scientific-prioritizer-v1'],
   gemini: [
+    DEFAULT_REVIEW_MODELS.gemini,
     'gemini-2.5-flash',
     'gemini-2.5-pro',
     'gemini-3.1-flash-lite',
     'gemini-3-flash-preview',
     'gemini-4-hydrogen',
   ],
-  'chatgpt-siwc': ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
-  claude: ['claude-3-5-sonnet-latest', 'claude-3-5-haiku-latest', 'claude-3-7-sonnet-latest'],
+  'chatgpt-siwc': [DEFAULT_REVIEW_MODELS['chatgpt-siwc'], 'gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1'],
+  claude: [DEFAULT_REVIEW_MODELS.claude, 'claude-haiku-4-5-20251001'],
 };
 
 export const ALLOWED_EMBEDDING_MODELS: readonly string[] = [

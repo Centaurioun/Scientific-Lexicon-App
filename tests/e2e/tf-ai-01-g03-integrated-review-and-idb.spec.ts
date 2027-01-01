@@ -100,6 +100,16 @@ test.describe('G03 Integrated Review, Real Browser IndexedDB, Corruption Recover
 
     await seedTwoSavedConcepts(page);
 
+    // Count inbox loads through one unchanged library snapshot, including a
+    // review that updates the inbox itself. The next reload resets the probe.
+    await page.evaluate(() => {
+      const get = IDBObjectStore.prototype.get;
+      IDBObjectStore.prototype.get = function (key) {
+        if (key === 'review-inbox-meta') performance.mark('inbox-meta-read');
+        return get.call(this, key);
+      };
+    });
+
     // Open Saved Lexicon AI Review
     await page.getByTestId('lexicon-open-ai-review-btn').click();
     await expect(page.getByTestId('saved-lexicon-ai-review-panel')).toBeVisible({ timeout: 10000 });
@@ -133,6 +143,8 @@ test.describe('G03 Integrated Review, Real Browser IndexedDB, Corruption Recover
     // Run local check in RAM-only mode -> inbox shows items, IDB remains empty (0 rows)
     await page.getByTestId('saved-review-run-local-btn').click();
     await expect(page.getByTestId('shared-review-inbox-list')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId('saved-review-notice')).toBeVisible();
+    expect(await page.evaluate(() => performance.getEntriesByName('inbox-meta-read').length)).toBe(1);
 
     const ramOnlyIdb = await inspectReviewInboxIdb(page);
     expect(ramOnlyIdb.receiptsCount).toBe(0);

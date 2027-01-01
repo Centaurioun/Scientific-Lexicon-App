@@ -70,6 +70,7 @@ test('Discover session scope and shortlist follow the locale without invalidatin
   await page.goto('/extraction');
   await page.getByLabel('Scientific source text', { exact: true }).fill('Periodontal ligament cells express TNF-α and CD4+.');
   await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.getByTestId('discovery-options').locator(':scope > summary').click();
   const total = page.getByTestId('occurrence-total');
   await expect(total).toBeVisible();
   const occurrenceCount = await total.innerText();
@@ -298,6 +299,7 @@ test('Discover local analysis notice follows locale without restarting the run o
   const source = 'Periodontal ligament cells express TNF-α and CD4+.';
   await page.getByLabel('Scientific source text').fill(source);
   await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.getByTestId('discovery-options').locator(':scope > summary').click();
   const total = page.getByTestId('occurrence-total');
   await expect(total).toBeVisible();
   const count = await total.innerText();

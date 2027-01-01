@@ -14,7 +14,7 @@ import {
   type SiwcListedModel,
 } from './siwc-core';
 import type { SiwcLocalSession, SiwcRamCredentials } from './siwc-session-store';
-import { beginSiwcOperation, invalidateSiwcOperations } from './siwc-session-store';
+import { beginSiwcOperation, clearSiwcTestResult, invalidateSiwcOperations } from './siwc-session-store';
 
 const DISCOVERY_URL = 'https://auth.openai.com/.well-known/openid-configuration';
 const MAX_JSON_RESPONSE_BYTES = 128 * 1024;
@@ -402,6 +402,7 @@ export async function finishSiwcAuthorization(params: {
     params.session.accounts = [...params.session.accounts.filter((account) => account.accountRef !== registration.accountRef), registration];
     invalidateSiwcOperations(params.session);
     params.session.credentialEpoch += 1;
+    clearSiwcTestResult(params.session);
     params.session.credentials = {
       accountRef: registration.accountRef,
       subject: identity.subject,
@@ -499,6 +500,7 @@ export async function ensureFreshSiwcCredentials(session: SiwcLocalSession, requ
       session.credentials === current && session.credentialEpoch === current.credentialEpoch) {
       session.credentialEpoch += 1;
       session.credentials = null;
+      clearSiwcTestResult(session);
       return { ok: false, status: 401, errorCode: 'CHATGPT_SIGN_IN_REQUIRED', message: 'The ChatGPT authorization expired. Sign in again.' };
     }
     if (session.credentials !== current || session.credentialEpoch !== current.credentialEpoch) {
@@ -581,6 +583,7 @@ export async function fetchSiwcModels(session: SiwcLocalSession): Promise<SiwcOp
       return { ok: false, status: 409, errorCode: 'STALE_CONNECTION', message: 'The ChatGPT connection changed during model discovery.' };
     }
     session.credentials = { ...live, models, modelsFetchedAt: fetchedAt };
+    if (!models.some((model) => model.id === session.selectedModelId)) clearSiwcTestResult(session);
     return { ok: true, value: { models, fetchedAt } };
   } finally {
     operation.finish();

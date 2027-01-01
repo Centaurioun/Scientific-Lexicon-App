@@ -68,6 +68,20 @@ export interface ExtractedWorkspaceBackupFiles {
   readonly combinedCrossStoreDestructiveRestoreEnabled: false;
 }
 
+function assertWorkspaceBundleSize(rawText: string): void {
+  if (rawText.length > MAX_WORKSPACE_BUNDLE_BYTES) {
+    throw new Error(
+      `Workspace bundle (${rawText.length} characters) exceeds maximum allowed size (${MAX_WORKSPACE_BUNDLE_BYTES} bytes) and was rejected before parsing.`,
+    );
+  }
+  const byteLength = new TextEncoder().encode(rawText).byteLength;
+  if (byteLength > MAX_WORKSPACE_BUNDLE_BYTES) {
+    throw new Error(
+      `Workspace bundle (${byteLength} bytes) exceeds maximum allowed size (${MAX_WORKSPACE_BUNDLE_BYTES} bytes) and was rejected before parsing.`,
+    );
+  }
+}
+
 function assertBoundedSafeBundleTree(root: unknown): void {
   const stack: Array<{ node: unknown; depth: number }> = [{ node: root, depth: 1 }];
   let visited = 0;
@@ -293,17 +307,7 @@ export async function parseAndValidateWorkspaceBundle(
   if (typeof rawText !== 'string' || rawText.length === 0) {
     throw new Error('Workspace bundle file is empty.');
   }
-  if (rawText.length > MAX_WORKSPACE_BUNDLE_BYTES) {
-    throw new Error(
-      `Workspace bundle (${rawText.length} characters) exceeds maximum allowed size (${MAX_WORKSPACE_BUNDLE_BYTES} bytes) and was rejected before parsing.`,
-    );
-  }
-  const byteLength = new TextEncoder().encode(rawText).byteLength;
-  if (byteLength > MAX_WORKSPACE_BUNDLE_BYTES) {
-    throw new Error(
-      `Workspace bundle (${byteLength} bytes) exceeds maximum allowed size (${MAX_WORKSPACE_BUNDLE_BYTES} bytes) and was rejected before parsing.`,
-    );
-  }
+  assertWorkspaceBundleSize(rawText);
   if (rawText.trim().length === 0) {
     throw new Error('Workspace bundle file is empty.');
   }
@@ -481,5 +485,11 @@ export function extractIndependentlyRestorableFiles(
 export function serializeWorkspaceBundleEnvelope(
   bundle: WorkspaceBundleEnvelopeV1,
 ): string {
-  return JSON.stringify(bundle, null, 2);
+  // Match the inspector's limits and the separate Lexicon extraction limit.
+  // The Phrasebank serializer has already checked its portable file at capture.
+  assertBoundedSafeBundleTree(bundle);
+  const serialized = JSON.stringify(bundle, null, 2);
+  assertWorkspaceBundleSize(serialized);
+  serializeBackupFile(bundle.lexiconBackup);
+  return serialized;
 }

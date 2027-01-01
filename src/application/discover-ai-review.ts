@@ -292,7 +292,7 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
   }> = [];
   let cursor = 0;
 
-  while (cursor < params.groups.length || (params.groups.length === 0 && builtSlices.length === 0)) {
+  while (cursor < params.groups.length) {
     let sliceSize = Math.min(maxGroupsPerPacket, Math.max(1, params.groups.length - cursor));
     let built: {
       packet: DiscoverAiReviewPacketV1;
@@ -330,7 +330,6 @@ export async function buildDiscoverAiReviewPacketPlan(params: {
 
     if (!built) break;
     builtSlices.push(built);
-    if (params.groups.length === 0) break;
     cursor += sliceSize;
   }
 

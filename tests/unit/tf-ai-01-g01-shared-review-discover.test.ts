@@ -147,6 +147,68 @@ function makeSyntheticGroups(count: number, baseText?: string): {
 }
 
 describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Vertical Journey', () => {
+  it.each(['active-filter', 'current-page', 'selected-subset'] as const)(
+    'never widens a missing or empty %s scope',
+    async (scopeMode) => {
+      const { run, groups, snapshot } = makeSyntheticGroups(53);
+      for (const keys of [undefined, new Set<string>()]) {
+        const scope = resolveDiscoverAiReviewScope({
+          allRunGroups: groups,
+          scopeMode,
+          activeFilterGroupKeys: keys,
+          currentPageGroupKeys: keys,
+          selectedGroupKeys: keys,
+        });
+        const plan = await buildDiscoverAiReviewPacketPlan({
+          run,
+          groups: scope.eligibleGroupsForReview,
+          qualityByGroupKey: new Map(),
+          snapshot,
+          providerId: 'chatgpt-siwc',
+          connectionMode: 'chatgpt-plan',
+          modelId: 'gpt-5',
+          reviewObjective: 'fill-missing',
+          deepReview: false,
+        });
+        expect(plan.packets).toEqual([]);
+        expect(scope.eligibleGroupsForReview).toEqual([]);
+        expect(scope.readyForAiPoolCount).toBe(0);
+      }
+    },
+  );
+
+  it('uses exact page IDs after reordering and filtering, excluding rejections before limits', async () => {
+    const { run, groups, snapshot } = makeSyntheticGroups(53);
+    for (const view of [groups, [...groups].reverse(), groups.slice(3)]) {
+      for (let start = 0; start < view.length; start += 25) {
+        const page = view.slice(start, start + 25);
+        const params = {
+          allRunGroups: groups,
+          scopeMode: 'current-page' as const,
+          currentPageGroupKeys: new Set(page.map((g) => g.key)),
+        };
+        const scope = resolveDiscoverAiReviewScope(params);
+        const plan = await buildDiscoverAiReviewPacketPlan({
+          run,
+          groups: scope.eligibleGroupsForReview,
+          qualityByGroupKey: new Map(),
+          snapshot,
+          providerId: 'chatgpt-siwc',
+          connectionMode: 'chatgpt-plan',
+          modelId: 'gpt-5',
+        });
+        const ids = plan.packets.flatMap(({ packet }) => packet.candidateGroups.map((g) => g.groupKey));
+        expect(ids).toEqual(page.map((group) => group.key));
+        const limited = resolveDiscoverAiReviewScope({
+          ...params,
+          rejectedOccurrenceIds: new Set(page[0]!.occurrences.map((occ) => occ.id)),
+          maxSelectedCount: 2,
+        });
+        expect(limited.eligibleGroupsForReview).toEqual(page.slice(1, 3));
+      }
+    }
+  });
+
   it('supports scope and count selection over 1, 5, 20, 120, and 2,310 groups without re-analysis and excludes already-covered items', () => {
     for (const total of [1, 5, 20, 120, 2310]) {
       const { groups } = makeSyntheticGroups(total);
@@ -241,6 +303,74 @@ describe('TF-AI-01 G01 — Shared Terminology Review Foundation & Discover Verti
       snapshot,
     });
     expect(localResult.groundedGroups.length).toBe(120);
+  });
+
+  it.each([
+    ['interrupted stream', () => new Response(new ReadableStream({
+      start(stream) { stream.error(new TypeError('connection lost after headers')); },
+    }))],
+    ['truncated JSON', () => new Response('{"ok":true,')],
+    ['null JSON', () => Response.json(null)],
+    ['missing result', () => Response.json({})],
+    ['empty failure', () => Response.json({ ok: false })],
+    ['contradictory HTTP status', () => Response.json({ ok: true, rawResponseJson: '{}' }, { status: 502 })],
+    ['invalid success', () => Response.json({ ok: 'true', rawResponseJson: '{}' })],
+    ['missing output', () => Response.json({ ok: true })],
+    ['invalid output', () => Response.json({ ok: true, rawResponseJson: {} })],
+    ['unreadable gateway response', () => new Response('bad gateway', { status: 502 })],
+    ['upstream transport error', () => Response.json({
+      ok: false, errorBoundary: 'unknown', errorCode: 'UPSTREAM_TRANSPORT_ERROR',
+    }, { status: 502 })],
+    ['request cancelled', () => Response.json({
+      ok: false, errorBoundary: 'unknown', errorCode: 'REQUEST_CANCELLED',
+    }, { status: 499 })],
+  ] as const)('requires renewed consent after an uncertain response (%s)', async (_, response) => {
+    const input = makeSyntheticGroups(1);
+    const identity: AiReviewLiveIdentity = {
+      ...input, providerId: 'gemini', modelId: 'gemini-2.5-flash', refinementInstruction: '',
+    };
+    const plan = await buildDiscoverAiReviewPacketPlan({ ...identity, qualityByGroupKey: new Map() });
+    const controller = new DiscoverAiPlanExecutionController();
+    const fetchImpl = vi.fn(async () => response());
+    const options = {
+      plan, endpoint: '/api/ai-review/gemini', userConsented: true,
+      getLiveIdentity: () => identity, fetchImpl, onLedgerUpdate: vi.fn(),
+    };
+    const outcome = await controller.execute({ ...options, mode: 'start-or-resume' });
+    expect(outcome.summary).toMatchObject({ runningGroups: 0, failedGroups: 0, unknownGroups: 1 });
+    expect(options.onLedgerUpdate).toHaveBeenLastCalledWith(outcome.ledger, outcome.summary);
+
+    const retry = { ...options, initialLedger: outcome.ledger };
+    for (const mode of ['retry-failed', 'start-or-resume', 'continue-remaining', 'retry-unknown-consented'] as const) {
+      await controller.execute({ ...retry, mode });
+    }
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await controller.execute({ ...retry, mode: 'retry-unknown-consented', explicitUnknownRetryConsented: true });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('cancels the remaining queue when the user aborts while reading a response body', async () => {
+    const identity: AiReviewLiveIdentity = {
+      ...makeSyntheticGroups(21), providerId: 'chatgpt-siwc', connectionMode: 'chatgpt-plan',
+      modelId: 'gpt-5', refinementInstruction: '',
+    };
+    const plan = await buildDiscoverAiReviewPacketPlan({ ...identity, qualityByGroupKey: new Map() });
+    const controller = new DiscoverAiPlanExecutionController();
+    const fetchImpl = vi.fn(async () => {
+      const response = new Response();
+      vi.spyOn(response, 'json').mockImplementation(async () => {
+        controller.invalidateAndAbort();
+        throw new DOMException('Cancelled during body read', 'AbortError');
+      });
+      return response;
+    });
+    const outcome = await controller.execute({
+      plan, endpoint: '/api/ai-review/chatgpt', userConsented: true, mode: 'start-or-resume',
+      getLiveIdentity: () => identity, fetchImpl, onLedgerUpdate: vi.fn(),
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(outcome.status).toBe('cancelled');
+    expect(outcome.ledger.plan.packets.map(packet => packet.status)).toEqual(['unknown', 'cancelled']);
   });
 
   it('supports sequential queue pauseAfterCurrentPacket, continue-remaining, known failed retry vs unknown re-consented retry, and stale discard', async () => {

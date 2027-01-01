@@ -12,6 +12,7 @@ import { SharedReviewApplicationBar } from './ai-review/SharedReviewApplicationB
 import { SharedReviewTargetTable } from './ai-review/SharedReviewTargetTable';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_REVIEW_MODELS } from '@/application/ai-providers';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
 import type { CurationCartItemDraft } from '@/application/curation-cart';
 import {
@@ -93,7 +94,7 @@ import {
 } from '@/features/extraction/bulk-approval-coordinator';
 
 const MAX_EXPLICIT_AI_SEMANTIC_QUERIES = 16 as const;
-const CURRENT_PAGE_DEFAULT_GROUP_COUNT = 20 as const;
+const EMPTY_PAGE_KEYS: ReadonlySet<string> = new Set();
 
 export interface CanonicalCommitReceiptNotification {
   readonly seq: number;
@@ -105,6 +106,10 @@ export interface AiReviewPanelProps {
   run: ExtractionRun;
   /** Full run review groups (or active scope groups) */
   groups: readonly ReviewGroup[];
+  /** Group IDs in displayed page order. */
+  pageKeys?: ReadonlySet<string>;
+  discoveryKeys?: ReadonlySet<string>;
+  panelVisible?: boolean;
   /** Currently visible filtered groups in the Discover table */
   visibleGroups?: readonly ReviewGroup[];
   /** Currently visible filtered groups count in the Discover table */
@@ -152,6 +157,9 @@ function toLanguageUse(tag: 'en' | 'en-US' | 'en-GB' | 'tr'): LanguageUse {
 export function AiReviewPanel({
   run,
   groups,
+  discoveryKeys,
+  panelVisible = true,
+  pageKeys: displayedPage = EMPTY_PAGE_KEYS,
   visibleGroups,
   visibleGroupsCount,
   explicitSelectedGroupKeys,
@@ -199,7 +207,11 @@ export function AiReviewPanel({
   const hasUserSelectedProviderRef = useRef(false);
 
   // G01 Task 3: Scope, Count, Objective & Packet Operating Cap state
-  const [scopeMode, setScopeMode] = useState<DiscoverAiScopeMode>('all-eligible');
+  const [scopeMode, setScopeMode] = useState<DiscoverAiScopeMode>(discoveryKeys ? 'active-filter' : 'all-eligible');
+  // Changing the selected set must never silently widen review to the whole run.
+  useEffect(() => {
+    if (discoveryKeys && explicitSelectedGroupKeys?.size) setScopeMode('selected-subset');
+  }, [explicitSelectedGroupKeys, !!discoveryKeys]);
   const [excludeAlreadyCovered, setExcludeAlreadyCovered] = useState<boolean>(true);
   const [maxSelectedCount, setMaxSelectedCount] = useState<number | 'all'>('all');
   const [reviewObjective, setReviewObjective] = useState<ReviewObjective>('fill-missing');
@@ -250,6 +262,7 @@ export function AiReviewPanel({
 
   const [importJsonText, setImportJsonText] = useState('');
   const [showPacketInspector, setShowPacketInspector] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(!discoveryKeys);
   const [showConnectionSettings, setShowConnectionSettings] = useState(false);
   const [isRunningProvider, setIsRunningProvider] = useState(false);
   const [pausePending, setPausePending] = useState(false);
@@ -285,15 +298,21 @@ export function AiReviewPanel({
     setAppliedTargetGroupKeys(new Set());
   }, [run.id]);
 
-  const activeFilterGroupKeys = useMemo(() => {
-    const source = visibleGroups ?? groups;
-    return new Set(source.map((g) => g.key));
-  }, [visibleGroups, groups]);
-
-  const currentPageGroupKeys = useMemo(() => {
-    const source = visibleGroups ?? groups;
-    return new Set(source.slice(0, CURRENT_PAGE_DEFAULT_GROUP_COUNT).map((g) => g.key));
-  }, [visibleGroups, groups]);
+  // Ordinary discovery stays restricted to novel terms even when inspecting exclusions.
+  // An explicit audit or all-run scope remains available for intentional broader review.
+  const restrictToNew = reviewObjective !== 'audit-existing' && discoveryKeys;
+  const activeFilterGroupKeys = useMemo(
+    () => new Set(visibleGroups?.filter(g => !restrictToNew || restrictToNew.has(g.key)).map(g => g.key)),
+    [visibleGroups, restrictToNew],
+  );
+  const currentPageGroupKeys = useMemo(
+    () => new Set([...displayedPage].filter(key => activeFilterGroupKeys.has(key))),
+    [displayedPage, activeFilterGroupKeys],
+  );
+  const selectedTargets = useMemo(
+    () => new Set([...(explicitSelectedGroupKeys ?? [])].filter(key => !restrictToNew || restrictToNew.has(key))),
+    [explicitSelectedGroupKeys, restrictToNew],
+  );
 
   const planCoverageTriggerKey = useMemo(() => {
     const rejectedKey = rejectedOccurrenceIds
@@ -405,9 +424,9 @@ export function AiReviewPanel({
   const resolvedScope = useMemo(() => {
     return resolveDiscoverAiReviewScope({
       allRunGroups: groups,
-      visibleFilteredGroupCount: visibleGroupsCount ?? (visibleGroups?.length ?? groups.length),
+      visibleFilteredGroupCount: visibleGroupsCount ?? activeFilterGroupKeys.size,
       scopeMode,
-      selectedGroupKeys: scopeMode === 'selected-subset' ? explicitSelectedGroupKeys : undefined,
+      selectedGroupKeys: scopeMode === 'selected-subset' ? selectedTargets : undefined,
       currentPageGroupKeys: scopeMode === 'current-page' ? currentPageGroupKeys : undefined,
       activeFilterGroupKeys: scopeMode === 'active-filter' ? activeFilterGroupKeys : undefined,
       rejectedOccurrenceIds,
@@ -417,10 +436,9 @@ export function AiReviewPanel({
     });
   }, [
     groups,
-    visibleGroups,
     visibleGroupsCount,
     scopeMode,
-    explicitSelectedGroupKeys,
+    selectedTargets,
     currentPageGroupKeys,
     activeFilterGroupKeys,
     rejectedOccurrenceIds,
@@ -487,22 +505,18 @@ export function AiReviewPanel({
         meta: activeProviderMeta,
         callerAccessToken,
         localChatgptPlanReady,
+        localChatgptLastSuccessAt,
         chatgptPlanMode: selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan',
       }),
-    [activeProviderMeta, callerAccessToken, localChatgptPlanReady, selectedProvider, chatgptConnectionMode],
+    [activeProviderMeta, callerAccessToken, localChatgptPlanReady, localChatgptLastSuccessAt, selectedProvider, chatgptConnectionMode],
   );
 
   const effectiveModelId = useMemo(() => {
     if (selectedProvider === 'manual-packet') return 'local-rule-v1';
-    if (
-      selectedProvider === 'chatgpt-siwc' &&
-      chatgptConnectionMode === 'chatgpt-plan' &&
-      localChatgptPlanReady &&
-      localChatgptSelectedModelId
-    ) {
-      return localChatgptSelectedModelId;
+    if (selectedProvider === 'chatgpt-siwc' && chatgptConnectionMode === 'chatgpt-plan') {
+      return localChatgptPlanReady ? localChatgptSelectedModelId ?? '' : '';
     }
-    return activeProviderMeta?.defaultModelId ?? 'gemini-2.5-flash';
+    return activeProviderMeta?.defaultModelId ?? DEFAULT_REVIEW_MODELS[selectedProvider];
   }, [selectedProvider, activeProviderMeta, chatgptConnectionMode, localChatgptPlanReady, localChatgptSelectedModelId]);
 
   const orderedEligibleTargetIds = useMemo(
@@ -510,22 +524,10 @@ export function AiReviewPanel({
     [eligibleGroups],
   );
 
-  const isSelectedProviderReady = useMemo(() => {
-    if (selectedProvider === 'manual-packet') return true;
-    if (selectedProvider === 'chatgpt-siwc') {
-      if (chatgptConnectionMode === 'chatgpt-plan') return localChatgptPlanReady;
-      if (chatgptConnectionMode === 'api-key') {
-        return Boolean(activeProviderMeta?.hasServerCredential);
-      }
-      return false;
-    }
-    return Boolean(activeProviderMeta?.hasServerCredential);
-  }, [
-    selectedProvider,
-    chatgptConnectionMode,
-    localChatgptPlanReady,
-    activeProviderMeta,
-  ]);
+  const isSelectedProviderReady = selectedProvider === 'manual-packet' ||
+    (activeProviderBadge.readyForDirectInvocation &&
+      (selectedProvider !== 'chatgpt-siwc' || chatgptConnectionMode === 'api-key' ||
+        (chatgptConnectionMode === 'chatgpt-plan' && Boolean(localChatgptSelectedModelId))));
 
   const liveIdentityRef = useRef<AiReviewLiveIdentity>({
     run,
@@ -1120,6 +1122,20 @@ export function AiReviewPanel({
 
   const userConsented = activeConsentKey !== null && consentedPlanDigest === activeConsentKey;
 
+  // A running queue captured consent at launch. Finish the current request but
+  // stop before another dispatch when the user closes the drawer or withdraws consent.
+  React.useLayoutEffect(() => {
+    if (isRunningProvider && (!panelVisible || !userConsented)) {
+      controllerRef.current?.pauseAfterCurrentPacket();
+      setPausePending(true);
+    }
+    if (!panelVisible) {
+      setConsentedPlanDigest(null);
+      setUnknownRetryConsented(false);
+      if (!isRunningProvider && discoveryKeys) setOptionsOpen(false);
+    }
+  }, [panelVisible, userConsented, isRunningProvider, discoveryKeys]);
+
   const previousConsentKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (
@@ -1373,6 +1389,7 @@ export function AiReviewPanel({
     setErrorMessage(null);
     setStatusMessage(null);
 
+    if (eligibleGroups.length === 0) return;
     const currentPlan = packetPlan;
     const consentCheck = validateAiReviewConsentForDispatch({
       consentedKey: consentedPlanDigest,
@@ -1460,9 +1477,8 @@ export function AiReviewPanel({
 
     if (
       selectedProvider === 'chatgpt-siwc' &&
-      !localChatgptPlanReady &&
-      activeProviderMeta &&
-      !activeProviderMeta.hasServerCredential
+      chatgptConnectionMode === 'api-key' &&
+      !activeProviderMeta?.hasServerCredential
     ) {
       setErrorMessage(
         'Connect ChatGPT in AI Control Center or configure a server API key. The API key path is billed separately.',
@@ -1473,6 +1489,9 @@ export function AiReviewPanel({
     const controller = controllerRef.current;
     if (!controller) return;
 
+    // Acknowledgement applies only to the unknown packets at this launch.
+    const explicitUnknownRetryConsented = mode === 'retry-unknown-consented' && unknownRetryConsented;
+    setUnknownRetryConsented(false);
     localReviewSeqRef.current += 1;
     importResponseSeqRef.current += 1;
     setIsRunningProvider(true);
@@ -1493,8 +1512,7 @@ export function AiReviewPanel({
             : `${selectedProvider}:${chatgptConnectionMode}`,
         requireCallerToken: true,
         userConsented: true,
-        explicitUnknownRetryConsented:
-          mode === 'retry-unknown-consented' ? unknownRetryConsented : undefined,
+        explicitUnknownRetryConsented,
         requestTimeoutMs: 190_000,
         authHeaders: buildCallerAuthHeaders(callerAccessToken),
         chatgptConnectionMode:
@@ -1532,10 +1550,6 @@ export function AiReviewPanel({
           }
         },
       });
-
-      if (mode === 'retry-unknown-consented') {
-        setUnknownRetryConsented(false);
-      }
 
       if (
         selectedProvider === 'chatgpt-siwc' &&
@@ -2268,6 +2282,45 @@ export function AiReviewPanel({
               {locale === 'tr' ? '← Aday Listesine Dön' : '← Return to Discover Candidates'}
             </button>
           )}
+          <button type="button" className="btn btn-primary" data-testid="run-local-ai-review-btn"
+            disabled={!eligibleGroups.length || isRunningProvider}
+            onClick={() => { setUserConsented(false); void handleRunLocalPrioritizer(); }}>
+            {t('aiReview.localRun')} ({eligibleGroups.length})
+          </button>
+          {discoveryKeys && (
+            <button type="button" className="btn" data-testid="review-options-toggle"
+              aria-controls="discover-review-options" aria-expanded={optionsOpen}
+              disabled={isRunningProvider}
+              onClick={() => {
+                if (optionsOpen) setUserConsented(false);
+                setOptionsOpen(!optionsOpen);
+              }}>
+              {locale === 'tr'
+                ? (optionsOpen ? 'Ayarları kapat' : 'Kapsam ve harici yapay zekâ')
+                : (optionsOpen ? 'Close settings' : 'Scope and external AI')}
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="small">
+        {locale === 'tr'
+          ? 'Yerel öneriler kurallara dayanır. Metin dışarı gönderilmez.'
+          : 'Local recommendations use rules. No text leaves this device for this step.'}
+        {discoveryKeys && <p className="small muted" data-testid="review-scope-note">
+          {scopeMode === 'all-eligible' || !restrictToNew
+            ? (locale === 'tr' ? 'Kapsam kayıtlı ve elenen terimleri de içerebilir.' : 'This scope can include saved and excluded terms.')
+            : (locale === 'tr' ? 'Yalnızca yeni terimler incelenir.' : 'Only new terms are reviewed.')}
+          {selectedTargets.size !== (explicitSelectedGroupKeys?.size ?? 0) &&
+            ' ' + ((explicitSelectedGroupKeys?.size ?? 0) - selectedTargets.size) +
+             (locale === 'tr' ? ' seçim kapsam dışında.' : ' selections outside eligibility.')}
+        </p>}
+        {!optionsOpen && !eligibleGroups.length && (
+          <p role="status">{locale === 'tr' ? 'Bu kapsamda uygun terim yok. Seçimi veya kapsamı değiştirin.'
+            : 'No eligible terms. Change the selection or scope.'}</p>
+        )}
+      </div>
+      <div id="discover-review-options" hidden={!optionsOpen} style={{display: optionsOpen ? undefined : 'none'}}>
+        <div className="row-inline">
           {activePacket && packetPlan && (
             <div
               data-testid="ai-review-packet-summary"
@@ -2327,8 +2380,8 @@ export function AiReviewPanel({
             {showConnectionSettings ? t('aiReview.hideConnections') : t('aiReview.manageConnections')}
           </button>
         </div>
-      </div>
 
+        <p className="small muted">{t('aiReview.localBody').replace('{count}', String(eligibleGroups.length))}</p>
       {packetPlan?.packets[safeInspectedIdx]?.contextRetrievalSummary && (
         <div
           className="muted small"
@@ -2371,6 +2424,7 @@ export function AiReviewPanel({
       >
         {/* Left Card: Review Mode, Scope/Count, Objective & Controls */}
         <DiscoverAiReviewScopeProviderControls
+          showQuickSend={!discoveryKeys}
           scopeMode={scopeMode}
           excludeAlreadyCovered={excludeAlreadyCovered}
           maxSelectedCount={maxSelectedCount}
@@ -2382,7 +2436,7 @@ export function AiReviewPanel({
           resolvedScope={resolvedScope}
           activeFilterGroupCount={activeFilterGroupKeys.size}
           currentPageGroupCount={currentPageGroupKeys.size}
-          explicitSelectedGroupCount={explicitSelectedGroupKeys?.size ?? 0}
+          explicitSelectedGroupCount={selectedTargets.size}
           eligibleGroupsCount={eligibleGroups.length}
           selectedProvider={selectedProvider}
           chatgptConnectionMode={chatgptConnectionMode}
@@ -2402,7 +2456,6 @@ export function AiReviewPanel({
           onReviewObjectiveChange={setReviewObjective}
           onRequestedPacketCapChange={setRequestedPacketCap}
           onDeepReviewChange={setDeepReview}
-          onRunLocalReview={() => void handleRunLocalPrioritizer()}
           onSelectProvider={(nextProvider) => {
             hasUserSelectedProviderRef.current = true;
             setErrorMessage(null);
@@ -2421,34 +2474,42 @@ export function AiReviewPanel({
         />
 
         {/* Right Card: Before External Review / Pre-transmission Preview & Batch Controls (Frame 19 & Frame 20) */}
-        <DiscoverAiReviewPacketControls
-          packetPlan={packetPlan}
-          scopePreview={scopePreview}
-          ledgerSummary={ledgerSummary}
-          coverageSummary={coverageSummary}
-          selectedProvider={selectedProvider}
-          userConsented={userConsented}
-          unknownRetryConsented={unknownRetryConsented}
-          isRunningProvider={isRunningProvider}
-          pausePending={pausePending}
-          showPacketInspector={showPacketInspector}
-          locale={locale}
-          t={t}
-          onConsentChange={setUserConsented}
-          onInvokeExternalProvider={() => void handleInvokeExternalProvider()}
-          onPauseAfterCurrentPacket={handlePauseAfterCurrentPacket}
-          onRetryFailedPacketsOnly={() => void handleRetryFailedPacketsOnly()}
-          onContinueRemainingPackets={() => void handleContinueRemainingPackets()}
-          onCancelRemainingPackets={handleCancelRemainingPackets}
-          onDownloadPacketJson={() => void handleDownloadPacketJson()}
-          onCopyProviderPrompt={() => void handleCopyProviderPrompt()}
-          onTogglePacketInspector={() => setShowPacketInspector((v) => !v)}
-          onUnknownRetryConsentChange={setUnknownRetryConsented}
-          onRetryUnknownPacketsConsented={() => void handleRetryUnknownPacketsConsented()}
-        />
+        {eligibleGroups.length === 0 ? (
+          <p role="status">
+            {locale === 'tr'
+              ? 'Bu kapsamda incelenecek uygun grup yok. Kapsamı veya filtreleri değiştirin.'
+              : 'No eligible groups in this scope. Change the scope or filters to review groups.'}
+          </p>
+        ) : (
+          <DiscoverAiReviewPacketControls
+            packetPlan={packetPlan}
+            scopePreview={scopePreview}
+            ledgerSummary={ledgerSummary}
+            coverageSummary={coverageSummary}
+            selectedProvider={selectedProvider}
+            userConsented={userConsented}
+            unknownRetryConsented={unknownRetryConsented}
+            isRunningProvider={isRunningProvider}
+            pausePending={pausePending}
+            showPacketInspector={showPacketInspector}
+            locale={locale}
+            t={t}
+            onConsentChange={setUserConsented}
+            onInvokeExternalProvider={() => void handleInvokeExternalProvider()}
+            onPauseAfterCurrentPacket={handlePauseAfterCurrentPacket}
+            onRetryFailedPacketsOnly={() => void handleRetryFailedPacketsOnly()}
+            onContinueRemainingPackets={() => void handleContinueRemainingPackets()}
+            onCancelRemainingPackets={handleCancelRemainingPackets}
+            onDownloadPacketJson={() => void handleDownloadPacketJson()}
+            onCopyProviderPrompt={() => void handleCopyProviderPrompt()}
+            onTogglePacketInspector={() => setShowPacketInspector((v) => !v)}
+            onUnknownRetryConsentChange={setUnknownRetryConsented}
+            onRetryUnknownPacketsConsented={() => void handleRetryUnknownPacketsConsented()}
+          />
+        )}
       </div>
 
-      {showPacketInspector && (
+      {showPacketInspector && eligibleGroups.length > 0 && (
         <DiscoverAiReviewPacketInspector
           activePacket={activePacket}
           packetPlan={packetPlan}
@@ -2460,6 +2521,8 @@ export function AiReviewPanel({
           onImportResponse={() => void handleImportResponseJson()}
         />
       )}
+
+      </div>
 
       {errorMessage && (
         <div

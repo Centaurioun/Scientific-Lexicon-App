@@ -41,7 +41,7 @@ import {
 import { lookupDictionaryPack } from '@/application/dictionary-lookup';
 import type { DictionaryPack, DictionaryPackSuggestion } from '@/domain/dictionary-pack';
 import {
-  analyzeEnglishAdvisoryInflections,
+  addEnglishAdvisoryOccurrences,
   ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION,
 } from '@/application/english-advisory-morphology';
 
@@ -220,11 +220,12 @@ export interface AnalyzeTextOptions {
 
 export function formatExtractionAlgorithmVersion(options: AnalyzeTextOptions = {}): string {
   const grammarMode: CandidateGrammarMode = options.grammarMode ?? CANDIDATE_GRAMMAR_VERSION;
-  return options.candidateGenerator && !options.grammarMode
+  const base = options.candidateGenerator && !options.grammarMode
     ? EXTRACTION_ALGORITHM_VERSION
-    : options.enableEnglishAdvisoryMorphology
-      ? `${grammarMode}+${MATCH_BOUNDARY_POLICY}+${ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION}`
-      : `${grammarMode}+${MATCH_BOUNDARY_POLICY}`;
+    : `${grammarMode}+${MATCH_BOUNDARY_POLICY}`;
+  return options.enableEnglishAdvisoryMorphology
+    ? `${base}+${ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION}`
+    : base;
 }
 
 function throwIfAborted(signal?: AbortSignal): void {
@@ -322,30 +323,13 @@ export async function analyzeText(
 
   // B1-06: Opt-in English advisory inflection and sentence-initial capitalization recognition
   if (options.enableEnglishAdvisoryMorphology) {
-    const exactSpanKeys = new Set(bySpan.keys());
-    const enAdvisory = analyzeEnglishAdvisoryInflections({
+    addEnglishAdvisoryOccurrences(bySpan, {
       snapshot,
       text,
       parsedDocument: options.parsedDocument,
-      exactSpanKeys,
       occurrenceTracker,
       signal: options.signal,
     });
-    for (const hyp of enAdvisory.hypotheses) {
-      const key = `${hyp.start}:${hyp.end}`;
-      if (!bySpan.has(key)) {
-        bySpan.set(key, {
-          id: makeOccurrenceId(hyp.start, hyp.end),
-          start: hyp.start,
-          end: hyp.end,
-          surface: hyp.surface,
-          expressionIds: [...hyp.possibleBaseExpressionIds],
-          conceptIds: [...hyp.possibleBaseConceptIds],
-          state: hyp.ambiguous ? 'ambiguous' : 'possible-new-form',
-          resolvedConceptId: hyp.ambiguous ? null : hyp.resolvedConceptId,
-        });
-      }
-    }
   }
 
   for (const span of candidateSpans) {

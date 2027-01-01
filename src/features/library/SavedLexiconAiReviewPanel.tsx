@@ -54,7 +54,8 @@ import {
   type SharedReviewTargetEvaluation,
 } from '@/domain/shared-terminology-review';
 import { useAiSession } from '@/features/ai-session/AiSessionProvider';
-import { buildCallerAuthHeaders } from '@/features/ai-session/ai-session-store';
+import { buildCallerAuthHeaders, describeProviderConnectionBadge } from '@/features/ai-session/ai-session-store';
+import { presentProviderBadge } from '@/features/ui-locale/ai-connection-copy';
 import {
   createInitialAiReviewLedger,
   DiscoverAiPlanExecutionController,
@@ -164,9 +165,7 @@ export function SavedLexiconAiReviewPanel({
       initialSelectionMode ??
       (selectedConceptIds.size > 0
         ? 'selected-ids'
-        : filteredConceptIds.size > 0
-          ? 'current-filter'
-          : 'explicit-all'),
+        : 'current-filter'),
   );
   const [countLimit, setCountLimit] = useState<number>(100);
   const [useAllCount, setUseAllCount] = useState<boolean>(false);
@@ -248,7 +247,9 @@ export function SavedLexiconAiReviewPanel({
     }
   }, [initialSelectionMode]);
 
-  // Project saved Lexicon targets & hydrate opt-in local review store on snapshot change
+  // Hydration itself replaces the inbox arrays. Depend on the stable loader
+  // so publishing those results cannot trigger another read of the same snapshot.
+  const hydrateForSnapshot = inbox?.hydrateForSnapshot;
   useEffect(() => {
     const seq = ++projectionSeqRef.current;
     setTargetsLoading(true);
@@ -256,14 +257,9 @@ export function SavedLexiconAiReviewPanel({
       if (seq !== projectionSeqRef.current) return;
       setSavedTargets(projected);
       setTargetsLoading(false);
-      if (inbox) {
-        await inbox.hydrateForSnapshot({
-          snapshot,
-          savedTargets: projected,
-        });
-      }
+      await hydrateForSnapshot?.({ snapshot, savedTargets: projected });
     });
-  }, [snapshot, inbox]);
+  }, [snapshot, hydrateForSnapshot]);
 
   const evaluations = useMemo(
     () => inbox?.evaluations ?? [],
@@ -413,12 +409,22 @@ export function SavedLexiconAiReviewPanel({
         reason: '',
       };
     }
-    if (providerId === 'chatgpt-siwc' && chatgptMode === 'chatgpt-plan') {
+    const statusRec = aiSession.providerStatus?.providers[providerId];
+    const planMode = providerId === 'chatgpt-siwc' && chatgptMode === 'chatgpt-plan';
+    const badge = describeProviderConnectionBadge({
+      meta: statusRec,
+      callerAccessToken: aiSession.callerAccessToken,
+      chatgptPlanMode: planMode,
+      localChatgptPlanReady: aiSession.localChatgptPlanReady,
+      localChatgptLastSuccessAt: aiSession.localChatgptLastSuccessAt,
+    });
+    const reason = badge.readyForDirectInvocation ? '' : presentProviderBadge(locale, badge.label);
+    if (planMode) {
       const connected = Boolean(
         aiSession.localChatgptPlanReady && aiSession.localChatgptSelectedModelId,
       );
       return {
-        ready: connected,
+        ready: connected && badge.readyForDirectInvocation,
         modelId: aiSession.localChatgptSelectedModelId ?? '',
         endpoint: '/api/ai-review/chatgpt',
         label: connected
@@ -427,16 +433,12 @@ export function SavedLexiconAiReviewPanel({
             ? 'ChatGPT Plan (Bağlı değil — Ayarlar > AI Kontrol Merkezi)'
             : 'ChatGPT Plan (Not connected — Settings > AI Control Center)',
         reason: connected
-          ? ''
+          ? reason
           : locale === 'tr'
             ? 'Aktif yerel ChatGPT plan oturumu yok; ücretli API yedeğine gizlice geçilmez.'
             : 'No active local ChatGPT plan session; never falls back silently to paid API.',
       };
     }
-    const statusRec = aiSession.providerStatus?.providers[providerId];
-    const configured = Boolean(
-      statusRec?.configured && statusRec?.authorizedEndpointEnabled,
-    );
     const endpoint =
       providerId === 'gemini'
         ? '/api/ai-review/gemini'
@@ -444,12 +446,12 @@ export function SavedLexiconAiReviewPanel({
           ? '/api/ai-review/claude'
           : '/api/ai-review/chatgpt';
     return {
-      ready: configured,
+      ready: badge.readyForDirectInvocation,
       modelId: statusRec?.defaultModelId ?? 'default',
       endpoint,
       label: `${providerId} (${statusRec?.defaultModelId ?? 'unconfigured'})`,
-      reason: configured
-        ? ''
+      reason: statusRec?.configured
+        ? reason
         : statusRec?.setupRequirementNote ||
           (locale === 'tr'
             ? 'Sağlayıcı yapılandırılmadı. Yerel eksik alan kontrolünü veya Manuel Paket akışını kullanabilirsiniz.'
@@ -460,6 +462,8 @@ export function SavedLexiconAiReviewPanel({
     chatgptMode,
     aiSession.localChatgptPlanReady,
     aiSession.localChatgptSelectedModelId,
+    aiSession.callerAccessToken,
+    aiSession.localChatgptLastSuccessAt,
     aiSession.providerStatus,
     locale,
   ]);
@@ -713,6 +717,7 @@ export function SavedLexiconAiReviewPanel({
     if (checked && activeConsentKey) {
       setConsentedKey(activeConsentKey);
     } else {
+      if (isExecuting) controllerRef.current?.pauseAfterCurrentPacket();
       setConsentedKey(null);
       setUnknownRetryConsented(false);
     }
@@ -901,6 +906,8 @@ export function SavedLexiconAiReviewPanel({
         });
       };
 
+      const explicitUnknownRetryConsented = mode === 'retry-unknown-consented' && unknownRetryConsented;
+      setUnknownRetryConsented(false);
       setIsExecuting(true);
       try {
         const outcome = await controllerRef.current!.execute({
@@ -908,7 +915,11 @@ export function SavedLexiconAiReviewPanel({
           initialLedger,
           mode,
           endpoint: providerCapability.endpoint,
+          requireCallerToken: true,
           authHeaders,
+          onProviderSuccess: (id) => {
+            if (effectiveConnectionMode !== 'chatgpt-plan') aiSession.markProviderSuccess(id);
+          },
           chatgptConnectionMode:
             providerId === 'chatgpt-siwc' ? chatgptMode : undefined,
           chatgptAccountRef: aiSession.localChatgptAccountRef,
@@ -917,8 +928,7 @@ export function SavedLexiconAiReviewPanel({
           expectedScopeKey: capturedScopeKey,
           expectedSessionEpoch: capturedSessionEpoch,
           userConsented: true,
-          explicitUnknownRetryConsented:
-            mode === 'retry-unknown-consented' && unknownRetryConsented,
+          explicitUnknownRetryConsented,
           onLedgerUpdate: (next) => {
             if (isStillLiveForPublication()) {
               setLedger(next);
@@ -930,10 +940,6 @@ export function SavedLexiconAiReviewPanel({
             }
           },
         });
-
-        if (mode === 'retry-unknown-consented') {
-          setUnknownRetryConsented(false);
-        }
 
         if (
           outcome.status === 'stale-discarded' ||
@@ -1000,7 +1006,7 @@ export function SavedLexiconAiReviewPanel({
             evaluations: reconciled,
             queueStatus: 'completed',
           });
-          aiSession.markProviderSuccess(providerId);
+          if (effectiveConnectionMode === 'chatgpt-plan') void aiSession.refreshProviderStatus();
         }
 
         const completedCount = outcome.ledger.plan.packets.filter(
@@ -1042,6 +1048,7 @@ export function SavedLexiconAiReviewPanel({
       aiSession,
       providerId,
       chatgptMode,
+      effectiveConnectionMode,
       objective,
       deepReview,
       requestedFields,

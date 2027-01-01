@@ -4,7 +4,7 @@ import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentRetrievalRejection } from '@/features/ui-locale/retrieval-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
 
-import type { Dispatch, SetStateAction } from 'react';
+import { useRef, type Dispatch, type SetStateAction } from 'react';
 import type { LibraryLanguageFilter, LookupMode } from '@/application/library';
 import type { TerminologyRetrievalReport } from '@/application/semantic-similarity';
 import { EXPRESSION_ROLES, type ExpressionRole, type LibrarySnapshot } from '@/domain/schema';
@@ -75,6 +75,8 @@ export function LibrarySearchToolbar({
   inboxPendingCount?: number;
 }) {
   const { t, locale } = useUiLocale();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const hasFilters = searchQuery !== '' || languageFilter !== 'all' || roleFilter !== 'all';
   return (
     <div className="toolbar" style={{ alignItems: 'flex-end' }}>
       <div className="field field-grow">
@@ -104,6 +106,7 @@ export function LibrarySearchToolbar({
           </button>
         </div>
         <input
+          ref={searchInput}
           id="library-search"
           type="search"
           className="input"
@@ -167,6 +170,23 @@ export function LibrarySearchToolbar({
         </select>
       </div>
     
+      {hasFilters && (viewMode === 'concepts' || viewMode === 'expressions') && (
+        <button
+          type="button"
+          className="btn btn-sm"
+          disabled={storageUnavailable}
+          data-testid="lexicon-reset-filters"
+          onClick={() => {
+            setSearchQuery('');
+            setLanguageFilter('all');
+            setRoleFilter('all');
+            searchInput.current?.focus();
+          }}
+        >
+          {locale === 'tr' ? 'Aramayı ve filtreleri temizle' : 'Clear search and filters'}
+        </button>
+      )}
+
       <div className="tabs" role="tablist" aria-label={t('lexicon.b03.libraryViewMode')}>
         <button
           type="button"

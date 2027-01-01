@@ -86,6 +86,15 @@ export function PersistedRetainedSourcesPanel({
   onProposeDeleteRetained,
 }: PersistedRetainedSourcesPanelProps) {
   const { t, locale } = useUiLocale();
+  if (snapshot.documents.length === 0) {
+    return (
+      <div data-testid="persisted-retained-sources-panel">
+        <p className="muted small" style={{ margin: 0 }}>
+          {t('discover.b03.noSourceDocumentsArePersistedIn')}
+        </p>
+      </div>
+    );
+  }
   return (
     <section
       className="panel stack-md"
@@ -102,11 +111,6 @@ export function PersistedRetainedSourcesPanel({
         </p>
       </div>
 
-      {snapshot.documents.length === 0 ? (
-        <p className="muted small" style={{ margin: 0 }}>
-          {t('discover.b03.noSourceDocumentsArePersistedIn')}
-        </p>
-      ) : (
         <div className="table-wrap">
           <table className="data-table">
             <thead>
@@ -160,7 +164,6 @@ export function PersistedRetainedSourcesPanel({
             </tbody>
           </table>
         </div>
-      )}
     </section>
   );
 }

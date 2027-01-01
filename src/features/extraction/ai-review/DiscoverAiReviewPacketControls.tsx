@@ -266,6 +266,7 @@ export function DiscoverAiReviewPacketControls({
               type="checkbox"
               data-testid="ai-review-unknown-retry-consent-checkbox"
               checked={unknownRetryConsented}
+              disabled={isRunningProvider}
               onChange={(e) => onUnknownRetryConsentChange(e.target.checked)}
             />
             <span>

@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { translate, type UiLocale } from '@/features/ui-locale/locale-catalog';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   REVIEW_GROUP_CASE_POLICY_VERSION,
   type ReviewGroup,
@@ -115,6 +115,8 @@ export function formatBoundedVariants(
 }
 
 export function PaginationBar({
+  itemKind = 'occurrence',
+  rangeRef,
   testId,
   label,
   page,
@@ -124,6 +126,8 @@ export function PaginationBar({
   endIndex,
   onPageChange,
 }: {
+  itemKind?: 'term' | 'occurrence';
+  rangeRef?: React.Ref<HTMLSpanElement>;
   testId: string;
   label: string;
   page: number;
@@ -133,7 +137,10 @@ export function PaginationBar({
   endIndex: number;
   onPageChange: (nextPage: number) => void;
 }) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
+  const format = (n: number) => n.toLocaleString(tr ? 'tr-TR' : 'en-US');
+  const range = `${format(startIndex + 1)}–${format(endIndex)}`;
   if (totalPages <= 1) return null;
   return (
     <nav
@@ -150,10 +157,10 @@ export function PaginationBar({
         borderRadius: '0.5rem',
       }}
     >
-      <span className="small muted mono">
-        Showing {(startIndex + 1).toLocaleString('en-US')}–{endIndex.toLocaleString('en-US')} of{' '}
-        {totalItems.toLocaleString('en-US')} (Page {page.toLocaleString('en-US')} of{' '}
-        {totalPages.toLocaleString('en-US')})
+      <span className="small muted mono" ref={rangeRef} tabIndex={rangeRef ? -1 : undefined}>
+        {tr
+          ? `${format(totalItems)} ${itemKind === 'term' ? 'terimden' : 'kullanımdan'} ${range} gösteriliyor (Sayfa ${format(page)} / ${format(totalPages)})`
+          : `Showing ${range} of ${format(totalItems)} (Page ${format(page)} of ${format(totalPages)})`}
       </span>
       <div className="row-inline" style={{ gap: '0.35rem' }}>
         <button
@@ -208,7 +215,8 @@ export function ReviewSubgroupTable({
   onPageChange: (nextPage: number) => void;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
   const occSlice = paginateItems(
     subgroup.occurrences,
     page,
@@ -222,13 +230,13 @@ export function ReviewSubgroupTable({
         <div className="review-subgroup-header">
           <div className="row-inline" style={{ gap: '0.35rem' }}>
             <strong>{subgroup.surface}</strong>
-            <span className={stateBadgeClass(subgroup.state)}>{subgroup.state}</span>
+            <span className={stateBadgeClass(subgroup.state)}>{t(`occurrence.${subgroup.state}`)}</span>
             <span className="tag tag-mono">
               {subgroup.count.toLocaleString('en-US')}{' '}
-              {subgroup.count === 1 ? 'occurrence' : 'occurrences'}
+              {tr ? 'kullanım' : subgroup.count === 1 ? 'occurrence' : 'occurrences'}
             </span>
             <span className="small muted">
-              Concepts: {subgroup.conceptIds.length} · Forms: {subgroup.expressionIds.length}
+              {tr ? 'Kavramlar' : 'Concepts'}: {subgroup.conceptIds.length} · {tr ? 'Biçimler' : 'Forms'}: {subgroup.expressionIds.length}
             </span>
           </div>
           {rc && rankMode === 'c-value' && (
@@ -253,7 +261,9 @@ export function ReviewSubgroupTable({
       {occSlice.totalPages > 1 && (
         <PaginationBar
           testId="group-occurrences-pagination"
-          label={`Occurrences for ${subgroup.surface} (${subgroup.state})`}
+          label={tr
+            ? `${subgroup.surface} kullanımları (${t(`occurrence.${subgroup.state}`)})`
+            : `Occurrences for ${subgroup.surface} (${subgroup.state})`}
           page={occSlice.page}
           totalPages={occSlice.totalPages}
           totalItems={occSlice.totalItems}
@@ -314,7 +324,7 @@ export function ReviewGroupCard({
   isExpanded: boolean;
   onToggleExpand: () => void;
   isChecked?: boolean;
-  onToggleSelect?: () => void;
+  onToggleSelect?: (extend: boolean) => void;
   isFocused?: boolean;
   onSelectGroup?: () => void;
   qualityAssessment?: ScientificCandidateAssessment;
@@ -329,10 +339,21 @@ export function ReviewGroupCard({
   evidenceBySpan?: ReadonlyMap<string, CandidateEvidence>;
   renderOccurrenceRow: (occ: Occurrence) => React.ReactNode;
 }) {
-  const {t,locale}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
+  const countLabel = tr ? 'kullanım' : group.occurrenceCount === 1 ? 'occurrence' : 'occurrences';
   const [subgroupPageByKey, setSubgroupPageByKey] = useState<Record<string, number>>({});
   const prevSubgroupsRef = useRef<PreviousSubgroupPaginationState[]>([]);
   const lastRevealRef = useRef<number>(revealOccurrenceSeq);
+
+  // The first selection can add several lines of bulk actions above the focused row.
+  const checkboxRef = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    const checkbox = checkboxRef.current;
+    if (checkbox && checkbox === document.activeElement) {
+      checkbox.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }, [isChecked]);
 
   const isExplicitReveal = revealOccurrenceSeq !== lastRevealRef.current;
 
@@ -446,7 +467,8 @@ export function ReviewGroupCard({
 
   const primaryRank = group.primaryRankedCandidate;
   const showExactScoreQualifier = group.variants.length > 1 || group.subgroups.length > 1;
-  const qualityBadge = qualityBadgeInfo(qualityAssessment, locale);
+  const qualityBadge = group.states.every(state => state === 'new-candidate')
+    ? qualityBadgeInfo(qualityAssessment, locale) : null;
 
   return (
     <article
@@ -458,11 +480,14 @@ export function ReviewGroupCard({
       <div className="review-group-header">
         {onToggleSelect && (
           <input
+            ref={checkboxRef}
             type="checkbox"
-            aria-label={`Select review group ${group.displaySurface}`}
+            aria-label={tr ? `${group.displaySurface} terimini seç` : `Select review group ${group.displaySurface}`}
             data-testid={`select-review-group-${group.displaySurface}`}
+            disabled={rejectedCount > 0}
             checked={Boolean(isChecked)}
-            onChange={onToggleSelect}
+            title={tr ? 'Aralık seçmek için Shift ile tıklayın' : 'Shift-click to select a range'}
+            onChange={event => onToggleSelect('shiftKey' in event.nativeEvent && event.nativeEvent.shiftKey === true)}
             style={{ marginTop: '0.2rem', flexShrink: 0 }}
           />
         )}
@@ -472,10 +497,12 @@ export function ReviewGroupCard({
           style={onSelectGroup ? { cursor: 'pointer' } : undefined}
         >
           <div className="row-inline" style={{ gap: '0.4rem' }}>
-            <strong className="review-group-title">{group.displaySurface}</strong>
+            <button type="button" className="review-group-title" aria-expanded={isExpanded}
+              aria-label={tr ? `${group.displaySurface} ayrıntıları` : `${group.displaySurface} details`}
+              onClick={onToggleExpand}>{group.displaySurface}</button>
             <span className="tag tag-mono" data-testid="review-group-occurrence-count">
               {group.occurrenceCount.toLocaleString('en-US')}{' '}
-              {group.occurrenceCount === 1 ? 'occurrence' : 'occurrences'}
+              {countLabel}
             </span>
 
             {group.hasMixedState ? (
@@ -485,13 +512,13 @@ export function ReviewGroupCard({
                 </span>
                 {group.states.map((st) => (
                   <span key={st} className={stateBadgeClass(st)}>
-                    {st}: {(group.countsByState[st] ?? 0).toLocaleString('en-US')}
+                    {t(`occurrence.${st}`)}: {(group.countsByState[st] ?? 0).toLocaleString('en-US')}
                   </span>
                 ))}
               </>
             ) : (
               group.states[0] && (
-                <span className={stateBadgeClass(group.states[0])}>{group.states[0]}</span>
+                <span className={stateBadgeClass(group.states[0])}>{t(`occurrence.${group.states[0]}`)}</span>
               )
             )}
 
@@ -503,13 +530,13 @@ export function ReviewGroupCard({
 
             {group.hasMixedAssociations && (
               <span className="tag tag-amber" data-testid="review-group-mixed-associations">
-                Mixed associations ({group.subgroups.length} subgroups)
+                {tr ? 'Farklı bağlantılar' : 'Mixed associations'} ({group.subgroups.length} {tr ? 'alt grup' : 'subgroups'})
               </span>
             )}
 
             {group.variants.length > 1 && (
               <span className="tag" data-testid="review-group-case-family-tag">
-                EN case variants ({group.variants.length})
+                {tr ? 'İngilizce yazım biçimleri' : 'EN case variants'} ({group.variants.length})
               </span>
             )}
 
@@ -531,27 +558,27 @@ export function ReviewGroupCard({
 
             {hasStaged && (
               <span className="tag tag-indigo" data-testid="staged-cart-badge">
-                staged in cart
+                {tr ? 'İnceleme listesinde' : 'staged in cart'}
               </span>
             )}
             {rejectedCount > 0 && (
-              <span className="tag tag-danger">{rejectedCount} rejected (session)</span>
+              <span className="tag tag-danger">{rejectedCount} {tr ? 'bu oturumda reddedildi' : 'rejected (session)'}</span>
             )}
             {sessionResolvedCount > 0 && (
-              <span className="tag tag-accent">{sessionResolvedCount} resolved (session)</span>
+              <span className="tag tag-accent">{sessionResolvedCount} {tr ? 'bu oturumda eşleştirildi' : 'resolved (session)'}</span>
             )}
           </div>
 
           {group.variants.length > 1 && (
             <div className="small muted" data-testid="review-group-variants">
-              Observed variants: <span className="mono">{formatBoundedVariants(group.variants)}</span>
+              {tr ? 'Metindeki biçimler' : 'Observed variants'}: <span className="mono">{formatBoundedVariants(group.variants)}</span>
             </div>
           )}
 
           {firstHypothesis && (
             <div className="small muted">
-              Hypothesis only: <span className="mono">{firstHypothesis.longForm}</span> (
-              <span className="mono">{firstHypothesis.acronym}</span>) — not auto-linked
+              {tr ? 'Olası açılım' : 'Hypothesis only'}: <span className="mono">{firstHypothesis.longForm}</span> (
+              <span className="mono">{firstHypothesis.acronym}</span>) {tr ? '· Otomatik bağlanmadı' : '· not auto-linked'}
             </div>
           )}
         </div>
@@ -561,7 +588,9 @@ export function ReviewGroupCard({
           className="btn btn-sm"
           data-testid="review-group-toggle"
           aria-expanded={isExpanded}
-          aria-label={`${isExpanded ? 'Collapse' : 'Expand'} review group ${group.displaySurface} (${group.occurrenceCount} ${group.occurrenceCount === 1 ? 'occurrence' : 'occurrences'})`}
+          aria-label={tr
+            ? `${group.displaySurface} kullanımlarını ${isExpanded ? 'gizle' : 'göster'} (${group.occurrenceCount})`
+            : `${isExpanded ? 'Collapse' : 'Expand'} review group ${group.displaySurface} (${group.occurrenceCount} ${countLabel})`}
           onClick={onToggleExpand}
         >
           {isExpanded ? t('groups.hide') : t('groups.inspect')}
@@ -573,10 +602,9 @@ export function ReviewGroupCard({
           {(group.variants.length > 1 || group.subgroups.length > 1) && (
             <div className="small muted">
               {group.variants.length > 1
-                ? `Grouped by conservative EN ordinary-word casing (${REVIEW_GROUP_CASE_POLICY_VERSION}). `
+                ? tr ? `İngilizce yazım biçimleri büyük/küçük harf kuralına göre gruplandı (${REVIEW_GROUP_CASE_POLICY_VERSION}). ` : `Grouped by conservative EN ordinary-word casing (${REVIEW_GROUP_CASE_POLICY_VERSION}). `
                 : ''}
-              Exact surfaces, UTF-16 spans, concept associations, and per-occurrence actions stay
-              separate and require explicit review.
+              {tr ? 'Yazım biçimleri, UTF-16 konumları, kavram bağlantıları ve her kullanıma ait işlemler ayrı tutulur. Her birini inceleyin.' : 'Exact surfaces, UTF-16 spans, concept associations, and per-occurrence actions stay separate and require explicit review.'}
             </div>
           )}
 

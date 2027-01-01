@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   findReviewGroupForOccurrence,
   makeReviewGroupKey,
@@ -11,10 +11,8 @@ import {
   type ReviewGroup,
 } from '@/application/review-groups';
 import type { ScientificCandidateAssessment } from '@/application/candidate-quality';
-import {
-  formatCandidateReason,
-  type CandidateEvidence,
-} from '@/domain/candidate-evidence';
+import type { CandidateEvidence } from '@/domain/candidate-evidence';
+import { candidateReasonLabel } from './candidate-reason-label';
 import type { DictionaryPackSuggestion } from '@/domain/dictionary-pack';
 import type { CandidateFilter } from '@/domain/extraction';
 import type { RankedCandidate, RankMode } from '@/domain/ranking';
@@ -35,6 +33,7 @@ import {
 } from './ReviewGroupCard';
 
 interface CandidateTableProps {
+  onPageKeysChange?: (keys: ReadonlySet<string>) => void;
   occurrences: readonly Occurrence[];
   snapshot: LibrarySnapshot;
   scopeId?: string;
@@ -43,6 +42,7 @@ interface CandidateTableProps {
   selectedOccurrenceId: string | null;
   revealOccurrenceSeq?: number;
   rejectedIds: ReadonlySet<string>;
+  rejectedGroupKeys: ReadonlySet<string>;
   sessionResolvedMap: ReadonlyMap<string, string>;
   stagedSurfaces?: ReadonlySet<string>;
   staleWarning: boolean;
@@ -62,7 +62,7 @@ interface CandidateTableProps {
   onRejectSession: (occ: Occurrence) => void;
   // PR04: Multi-selection & bulk curation
   selectedGroupKeys?: ReadonlySet<string>;
-  onToggleSelectGroup?: (groupKey: string) => void;
+  onToggleSelectGroup?: (groupKey: string, range: readonly string[]) => void;
   onSelectVisibleGroups?: (visibleGroupKeys: readonly string[]) => void;
   onSelectAllEligibleGroups?: (allGroupKeys: readonly string[]) => void;
   onDeselectAllGroups?: () => void;
@@ -91,6 +91,7 @@ export function CandidateTable({
   selectedOccurrenceId,
   revealOccurrenceSeq = 0,
   rejectedIds,
+  rejectedGroupKeys,
   sessionResolvedMap,
   stagedSurfaces,
   staleWarning,
@@ -98,6 +99,7 @@ export function CandidateTable({
   packSuggestionsBySpan,
   rankMode = 'source-order',
   groupedView = true,
+  onPageKeysChange,
   rankedGroups = [],
   reviewGroups,
   onGroupedViewChange,
@@ -125,7 +127,8 @@ export function CandidateTable({
   onSelectTopNRecommended,
   topNRecommendedCount,
 }: CandidateTableProps) {
-  const {t}=useUiLocale();
+  const { t, locale } = useUiLocale();
+  const tr = locale === 'tr';
   const [selectedLinkConceptId, setSelectedLinkConceptId] = useState<string>('');
   const [resolveTargetByOcc, setResolveTargetByOcc] = useState<Record<string, string>>({});
   const [flatPage, setFlatPage] = useState<number>(1);
@@ -373,7 +376,17 @@ export function CandidateTable({
     flatPage,
   ]);
 
+  const rangeRef = useRef<HTMLSpanElement>(null);
+  const focusRange = useRef(false);
+  useLayoutEffect(() => {
+    if (!focusRange.current) return;
+    focusRange.current = false;
+    rangeRef.current?.focus();
+    rangeRef.current?.scrollIntoView({ block: 'center' });
+  }, [groupPage, flatPage]);
+
   const handleGroupPageChange = (nextPage: number) => {
+    focusRange.current = true;
     setGroupPage(nextPage);
     prevGroupPageRef.current = nextPage;
     const firstIdx = (nextPage - 1) * DEFAULT_GROUP_PAGE_SIZE;
@@ -382,6 +395,7 @@ export function CandidateTable({
   };
 
   const handleFlatPageChange = (nextPage: number) => {
+    focusRange.current = true;
     setFlatPage(nextPage);
     prevFlatPageRef.current = nextPage;
     const firstIdx = (nextPage - 1) * DEFAULT_CANDIDATE_PAGE_SIZE;
@@ -405,14 +419,40 @@ export function CandidateTable({
     });
   };
 
-  if (occurrences.length === 0) {
-    return (
-      <div className="empty-state">
-        <h3>{t('candidates.empty')}</h3>
-        <p>{t('candidates.emptyBody')}</p>
-      </div>
-    );
-  }
+  const groupSlice = useMemo(
+    () => paginateItems(effectiveReviewGroups, groupPage, DEFAULT_GROUP_PAGE_SIZE),
+    [effectiveReviewGroups, groupPage],
+  );
+  const showingGroups = groupedView && occurrences.length > 0 && groupSlice.items.length > 0;
+  const rangeAnchor = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!selectedGroupKeys?.size) rangeAnchor.current = null;
+  }, [selectedGroupKeys]);
+  const publishedKeys = useRef<readonly string[] | null>(null);
+  const pageListener = useRef(onPageKeysChange);
+  useLayoutEffect(() => {
+    pageListener.current = onPageKeysChange;
+    if (!onPageKeysChange) {
+      publishedKeys.current = null;
+      return;
+    }
+    const keys = showingGroups ? groupSlice.items.map((group) => group.key) : [];
+    const previous = publishedKeys.current;
+    if (previous?.length === keys.length && keys.every((key, i) => previous[i] === key)) return;
+    rangeAnchor.current = null;
+    publishedKeys.current = keys;
+    onPageKeysChange(new Set(keys));
+  }, [groupSlice, showingGroups, onPageKeysChange]);
+
+  useLayoutEffect(() => {
+    return () => {
+      publishedKeys.current = null;
+      pageListener.current?.(new Set());
+    };
+  }, []);
+
+  // The workspace explains empty results in the context of the active filters.
+  if (occurrences.length === 0) return null;
 
   const effectiveLinkConceptLabel = effectiveLinkConceptId
     ? conceptLabelById.get(effectiveLinkConceptId) ?? effectiveLinkConceptId.slice(0, 8)
@@ -470,15 +510,15 @@ export function CandidateTable({
             <div className="row-inline" style={{ marginTop: '0.3rem', flexWrap: 'wrap', gap: '0.25rem' }}>
               {evidence.reasons.map((tag) => (
                 <span key={tag} className="tag" style={{ fontSize: '0.7rem' }}>
-                  {formatCandidateReason(tag)}
+                  {candidateReasonLabel(tag, locale)}
                 </span>
               ))}
             </div>
           )}
           {evidence?.abbreviationHypothesis && (
             <div className="small muted" style={{ marginTop: '0.25rem' }}>
-              Hypothesis only: <span className="mono">{evidence.abbreviationHypothesis.longForm}</span> (
-              <span className="mono">{evidence.abbreviationHypothesis.acronym}</span>) — not auto-linked
+              {tr ? 'Olası açılım' : 'Hypothesis only'}: <span className="mono">{evidence.abbreviationHypothesis.longForm}</span> (
+              <span className="mono">{evidence.abbreviationHypothesis.acronym}</span>) {tr ? '· Otomatik bağlanmadı' : '· not auto-linked'}
             </div>
           )}
           {rankInfo && rankMode !== 'source-order' && (
@@ -494,16 +534,16 @@ export function CandidateTable({
 
         <td>
           <div className="stack-sm">
-            <span className={stateBadgeClass(occ.state)}>{occ.state}</span>
+            <span className={stateBadgeClass(occ.state)}>{t(`occurrence.${occ.state}`)}</span>
             {stagedSurfaces?.has(occ.surface) && (
               <span className="tag tag-indigo" data-testid="staged-cart-badge">
-                staged in cart
+                {tr ? 'İnceleme listesinde' : 'staged in cart'}
               </span>
             )}
-            {isRejected && <span className="tag tag-danger">rejected (session)</span>}
+            {isRejected && <span className="tag tag-danger">{tr ? 'Bu oturumda reddedildi' : 'rejected (session)'}</span>}
             {sessionResolvedId && (
               <span className="tag tag-accent">
-                resolved (session): {sessionResolvedId.slice(0, 8)}
+                {tr ? 'Bu oturumda eşleştirildi' : 'resolved (session)'}: {sessionResolvedId.slice(0, 8)}
               </span>
             )}
           </div>
@@ -511,13 +551,13 @@ export function CandidateTable({
 
         <td className="small">
           <div>
-            Concepts: <strong>{occ.conceptIds.length}</strong> · Forms:{' '}
+            {tr ? 'Kavramlar' : 'Concepts'}: <strong>{occ.conceptIds.length}</strong> · {tr ? 'Biçimler' : 'Forms'}:{' '}
             <strong>{occ.expressionIds.length}</strong>
           </div>
           <div className="muted">
             {effectiveResolved
-              ? `Resolved concept: ${effectiveResolved.slice(0, 8)}`
-              : 'Unresolved (requires explicit review)'}
+              ? `${tr ? 'Eşleşen kavram' : 'Resolved concept'}: ${effectiveResolved.slice(0, 8)}`
+              : tr ? 'Henüz eşleştirilmedi. İnceleme gerekiyor.' : 'Unresolved (requires explicit review)'}
           </div>
           {occ.conceptIds.length > 0 && (
             <div className="row-inline" style={{ marginTop: '0.3rem', flexWrap: 'wrap', gap: '0.3rem' }}>
@@ -528,7 +568,7 @@ export function CandidateTable({
                   className="btn btn-sm btn-subtle"
                   style={{ textDecoration: 'none', fontSize: '0.72rem' }}
                 >
-                  Inspect {cid.slice(0, 8)}
+                  {tr ? 'İncele' : 'Inspect'} {cid.slice(0, 8)}
                 </Link>
               ))}
             </div>
@@ -706,13 +746,13 @@ export function CandidateTable({
     <div className="review-view-bar" data-testid="review-view-bar">
       <div className="row-inline small" style={{ gap: '0.45rem' }}>
         <span className="tag tag-mono" data-testid="visible-review-group-count">
-          {effectiveReviewGroups.length.toLocaleString('en-US')}{' '}
-          {effectiveReviewGroups.length === 1 ? 'review group' : 'review groups'}
+          {effectiveReviewGroups.length.toLocaleString(tr ? 'tr-TR' : 'en-US')}{' '}
+          {tr ? 'terim' : effectiveReviewGroups.length === 1 ? 'review group' : 'review groups'}
         </span>
         <span className="muted" aria-hidden="true">·</span>
         <span className="tag tag-mono" data-testid="visible-occurrence-count">
-          {orderedOccurrences.length.toLocaleString('en-US')}{' '}
-          {orderedOccurrences.length === 1 ? 'raw occurrence' : 'raw occurrences'}
+          {orderedOccurrences.length.toLocaleString(tr ? 'tr-TR' : 'en-US')}{' '}
+          {tr ? 'kullanım' : orderedOccurrences.length === 1 ? 'raw occurrence' : 'raw occurrences'}
         </span>
       </div>
 
@@ -741,49 +781,56 @@ export function CandidateTable({
     </div>
   );
 
-  if (groupedView && effectiveReviewGroups.length > 0) {
-    const groupSlice = paginateItems(effectiveReviewGroups, groupPage, DEFAULT_GROUP_PAGE_SIZE);
+  if (showingGroups) {
     const selectedCount = selectedGroupKeys?.size ?? 0;
+    const selectable = (group: ReviewGroup) => !rejectedGroupKeys.has(group.key);
+    const pageChoices = groupSlice.items.filter(selectable);
+    const listChoices = effectiveReviewGroups.filter(selectable);
 
     return (
       <div className="stack-sm" data-testid="grouped-candidate-list">
         {viewModeBar}
-        {sharedLinkTargetBar}
+        {sharedLinkTargetBar && <details className="link-target">
+          <summary>{tr ? 'Mevcut terime bağla' : 'Link to an existing term'}</summary>
+          {sharedLinkTargetBar}
+        </details>}
 
         {onToggleSelectGroup && (
           <div className="bulk-selection-bar" data-testid="bulk-selection-bar">
             <div className="row-inline small" style={{ gap: '0.45rem', flexWrap: 'wrap' }}>
-              <strong data-testid="bulk-selected-count">{selectedCount} selected</strong>
-              {onSelectTopNRecommended && (
+              <strong data-testid="bulk-selected-count">{selectedCount} {tr ? 'seçildi' : 'selected'}</strong>
+              {onSelectTopNRecommended && !!topNRecommendedCount && (
                 <button
                   type="button"
                   className="btn btn-sm btn-primary"
                   data-testid="bulk-select-top-n-recommended-btn"
                   onClick={onSelectTopNRecommended}
                 >
-                  Select recommended{topNRecommendedCount !== undefined ? ` (${topNRecommendedCount})` : ''}
+                  {tr ? 'Önerilenleri seç' : 'Select recommended'}{topNRecommendedCount !== undefined ? ` (${topNRecommendedCount})` : ''}
                 </button>
               )}
               {onSelectVisibleGroups && (
                 <button
                   type="button"
                   className="btn btn-sm"
+                  disabled={pageChoices.length === 0}
                   data-testid="bulk-select-visible-btn"
-                  onClick={() => onSelectVisibleGroups(groupSlice.items.map((g) => g.key))}
+                  onClick={() => onSelectVisibleGroups(pageChoices.map((g) => g.key))}
                 >
-                  Select page ({groupSlice.items.length})
+                  {tr ? 'Sayfayı seç' : 'Select page'} ({pageChoices.length})
                 </button>
               )}
               {onSelectAllEligibleGroups && (
                 <button
                   type="button"
                   className="btn btn-sm"
+                  disabled={listChoices.length === 0}
                   data-testid="bulk-select-all-btn"
                   onClick={() =>
-                    onSelectAllEligibleGroups(effectiveReviewGroups.map((g) => g.key))
+                    onSelectAllEligibleGroups(listChoices.map((g) => g.key))
                   }
                 >
-                  Select all ({effectiveReviewGroups.length})
+                  {tr ? 'Tümünü seç' : 'Select all'} ({listChoices.length})
                 </button>
               )}
               {onDeselectAllGroups && selectedCount > 0 && (
@@ -808,7 +855,7 @@ export function CandidateTable({
                     disabled={staleWarning}
                     onClick={onBulkCreateSelected}
                   >
-                    Approve Selected as Concepts ({selectedCount})
+                    {tr ? 'Seçilenleri gözden geçir' : 'Review selected'} ({selectedCount})
                   </button>
                 )}
                 {onBulkStageCreateSelected && (
@@ -830,7 +877,7 @@ export function CandidateTable({
                     disabled={staleWarning}
                     onClick={() => onBulkLinkSelected(effectiveLinkConceptId)}
                   >
-                    Approve Link to {effectiveLinkConceptLabel}
+                    {tr ? 'Bağlantıyı gözden geçir' : 'Approve Link to'} {effectiveLinkConceptLabel}
                   </button>
                 )}
                 {snapshot.concepts.length > 0 &&
@@ -874,7 +921,9 @@ export function CandidateTable({
 
         <PaginationBar
           testId="group-pagination"
-          label="Compact review groups pagination"
+          itemKind="term"
+          rangeRef={rangeRef}
+          label={tr ? 'Terim sayfaları' : 'Compact review groups pagination'}
           page={groupSlice.page}
           totalPages={groupSlice.totalPages}
           totalItems={groupSlice.totalItems}
@@ -890,7 +939,15 @@ export function CandidateTable({
             onToggleExpand={() => toggleGroupExpanded(group.key)}
             isChecked={selectedGroupKeys?.has(group.key)}
             onToggleSelect={
-              onToggleSelectGroup ? () => onToggleSelectGroup(group.key) : undefined
+              onToggleSelectGroup ? (extend) => {
+                const start = extend ? pageChoices.findIndex(g => g.key === rangeAnchor.current) : -1;
+                const end = pageChoices.findIndex(g => g.key === group.key);
+                if (end < 0) return;
+                const range = start < 0 ? [group] :
+                  pageChoices.slice(Math.min(start, end), Math.max(start, end) + 1);
+                rangeAnchor.current = group.key;
+                onToggleSelectGroup(group.key, range.map(g => g.key));
+              } : undefined
             }
             isFocused={selectedGroupKey === group.key}
             onSelectGroup={onSelectGroup ? () => onSelectGroup(group) : undefined}
@@ -909,7 +966,8 @@ export function CandidateTable({
         ))}
         <PaginationBar
           testId="group-pagination-bottom"
-          label="Compact review groups bottom pagination"
+          itemKind="term"
+          label={tr ? 'Terim sayfaları (alt)' : 'Compact review groups bottom pagination'}
           page={groupSlice.page}
           totalPages={groupSlice.totalPages}
           totalItems={groupSlice.totalItems}
@@ -929,7 +987,8 @@ export function CandidateTable({
       {sharedLinkTargetBar}
       <PaginationBar
         testId="candidate-pagination"
-        label="Candidate occurrences pagination"
+        rangeRef={rangeRef}
+        label={tr ? 'Kullanım sayfaları' : 'Candidate occurrences pagination'}
         page={flatSlice.page}
         totalPages={flatSlice.totalPages}
         totalItems={flatSlice.totalItems}
@@ -952,7 +1011,7 @@ export function CandidateTable({
       </div>
       <PaginationBar
         testId="candidate-pagination-bottom"
-        label="Candidate occurrences bottom pagination"
+        label={tr ? 'Kullanım sayfaları (alt)' : 'Candidate occurrences bottom pagination'}
         page={flatSlice.page}
         totalPages={flatSlice.totalPages}
         totalItems={flatSlice.totalItems}

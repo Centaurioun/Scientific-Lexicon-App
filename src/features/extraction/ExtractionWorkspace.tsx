@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentStorageNotice } from '@/features/ui-locale/controller-notice-copy';
 import { presentScientificWorkflowNotice, presentScientificWorkflowError } from '@/features/ui-locale/scientific-workflow-copy';
@@ -47,8 +47,9 @@ import {
 import type { DiscoverWorkspaceLayoutMode } from '@/application/document-session-context';
 import { ScopedSemanticEmbeddingIndex } from '@/application/semantic-similarity';
 import { parseDocumentText, readDocument } from '@/application/document-input';
+import { projectDiscoveryShortlist } from '@/application/discovery-shortlist';
 import { rankCandidates } from '@/application/ranking';
-import { projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
+import { makeReviewGroupKey, projectReviewGroups, type ReviewGroup } from '@/application/review-groups';
 import { readDictionaryPackFile } from '@/application/dictionary-pack-file';
 import { AppHeader } from '@/components/AppHeader';
 import {
@@ -178,7 +179,26 @@ export function ExtractionWorkspace() {
 
   // UXP-04: advanced analysis controls are explicit and initially collapsed.
   const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
-  const [sourceSetupCollapsed, setSourceSetupCollapsed] = useState(false);
+  const [sourceSetupCollapsed, setSourceSetupCollapsed] = useState(true);
+  const [pageKeys, setPageKeys] = useState<ReadonlySet<string>>(new Set());
+  const [bucket, setBucket] = useState<'newTerms' | 'known' | 'needsReview' | 'excluded' | 'all' | 'selected'>('newTerms');
+  const [termSearch, setTermSearch] = useState('');
+  const shortlistSearch = useRef<HTMLInputElement>(null);
+  const resultsHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterAnalysis = useRef<ExtractionRun | null>(null);
+  useLayoutEffect(() => {
+    if (!run || focusAfterAnalysis.current !== run || !resultsHeading.current) return;
+    focusAfterAnalysis.current = null;
+    resultsHeading.current.focus({ preventScroll: true });
+    resultsHeading.current.scrollIntoView({ block: 'start' });
+  }, [run]);
+  const tr = locale === 'tr';
+  const activeForms = useMemo(() => {
+    if (!snapshot) return null;
+    const activeIds = new Set(snapshot.concepts.filter(c => c.lifecycleStatus === 'active').map(c => c.id));
+    return snapshot.expressions.filter(e => e.lifecycleStatus === 'active' && activeIds.has(e.conceptId)).length;
+  }, [snapshot]);
+  const importLabel = tr ? 'Örnek liste içe aktar' : 'Import a test list';
   const initialSessionLayout = getSessionDiscoverLayoutMode();
   const [primaryLayout, setPrimaryLayout] = useState<'research' | 'reading'>(() =>
     initialSessionLayout === 'reading' ? 'reading' : 'research',
@@ -223,6 +243,9 @@ export function ExtractionWorkspace() {
     getSessionSelectedGroupKey(),
   );
   const [revealOccurrenceSeq, setRevealOccurrenceSeq] = useState(0);
+  const [lastRejection, setLastRejection] = useState<{
+    before: Set<string>; after: Set<string>; count: number;
+  } | null>(null);
   const [rejectedIds, setRejectedIds] = useState<Set<string>>(() => new Set());
   const [sessionResolvedMap, setSessionResolvedMap] = useState<Map<string, string>>(
     () => new Map(),
@@ -264,17 +287,7 @@ export function ExtractionWorkspace() {
   const [applying, setApplying] = useState(false);
 
   // G01-F04: Multi-batch canonical payload sequence & post-commit target receipt notifications
-  const [pendingCanonicalPayloadQueue, setPendingCanonicalPayloadQueue] = useState<{
-    readonly activeBatchTargetIds: readonly string[];
-    readonly remainingBatches: readonly {
-      readonly payload: ChangePayload;
-      readonly targetIds: readonly string[];
-    }[];
-    readonly totalBatches: number;
-    readonly committedBatches: number;
-  } | null>(null);
-  const pendingCanonicalPayloadQueueRef = useRef(pendingCanonicalPayloadQueue);
-  pendingCanonicalPayloadQueueRef.current = pendingCanonicalPayloadQueue;
+  const pendingCanonicalPayloadQueue = pendingEntry?.canonicalQueue;
   const [lastCommittedCanonicalReceipt, setLastCommittedCanonicalReceipt] =
     useState<CanonicalCommitReceiptNotification | null>(null);
   const [lastCancelledCanonicalSeq, setLastCancelledCanonicalSeq] = useState<number>(0);
@@ -286,6 +299,14 @@ export function ExtractionWorkspace() {
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const requestSeqRef = useRef(0);
+  const pendingFile = useRef<AbortController | null>(null);
+  const [readingFile, setReadingFile] = useState(false);
+  const [blockProgress, setBlockProgress] = useState<{ completedBlocks: number; totalBlocks: number } | null>(null);
+  const cancelFileRead = useCallback(() => {
+    pendingFile.current?.abort();
+    pendingFile.current = null;
+    setReadingFile(false);
+  }, []);
   const proposalSeqRef = useRef(0);
   const packUploadSeqRef = useRef(0);
   const snapshotLoadSeqRef = useRef(0);
@@ -351,9 +372,11 @@ export function ExtractionWorkspace() {
       matcherRef.current?.invalidate();
       abortRef.current?.abort();
       abortRef.current = null;
+      cancelFileRead();
       requestSeqRef.current += 1;
       proposalSeqRef.current += 1;
       setAnalyzing(false);
+      if (pendingEntryRef.current?.canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
       setPendingEntry(null);
       setBulkSequence((prev) =>
         stopBulkApprovalSequenceOnFailureOrStale({
@@ -366,11 +389,12 @@ export function ExtractionWorkspace() {
     });
     return () => {
       mountedRef.current = false;
+      pendingFile.current?.abort();
       unsub();
       abortRef.current?.abort();
       nlpRef.current?.terminate();
     };
-  }, [loadSnapshot]);
+  }, [loadSnapshot, cancelFileRead]);
 
   useEffect(() => {
     const result = readProcessingLimits();
@@ -392,10 +416,18 @@ export function ExtractionWorkspace() {
     }
   }, [run, sourceText]);
 
+  const confirmDiscardStaged = () => {
+    const count = curationCartRef.current?.items.length ?? 0;
+    return count === 0 || window.confirm(tr
+      ? `İnceleme listesindeki ${count} kaydedilmemiş işlem silinecek. Devam edilsin mi?`
+      : `Discard ${count} unsaved change(s) in the review list and continue?`);
+  };
+
   const handleSourceTextChange = (nextText: string) => {
-    if (nextText === sourceText) return;
+    if (nextText === sourceText || !confirmDiscardStaged()) return;
     abortRef.current?.abort();
     abortRef.current = null;
+    cancelFileRead();
     requestSeqRef.current += 1;
     setAnalyzing(false);
     setSourceText(nextText);
@@ -415,6 +447,7 @@ export function ExtractionWorkspace() {
       setSelectedOccurrenceId(null);
       setSelectedGroupKey(null);
       setSelectedGroupKeys(new Set());
+      setLastRejection(null);
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
       setStatusNotice('Source changed. Previous analysis and review state were cleared; analyze the updated text before acting.');
@@ -424,6 +457,7 @@ export function ExtractionWorkspace() {
   const clearActiveRunForPolicyChange = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    cancelFileRead();
     requestSeqRef.current += 1;
     setAnalyzing(false);
     setRun(null);
@@ -435,6 +469,7 @@ export function ExtractionWorkspace() {
     setSelectedGroupKey(null);
     setSelectedGroupKeys(new Set());
     setBulkSequence(createInitialBulkApprovalSequenceState());
+    setLastRejection(null);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setPendingEntry(null);
@@ -444,6 +479,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleSaveProcessingLimits = (nextLimits: ProcessingLimits) => {
+    if (!confirmDiscardStaged()) return;
     setProcessingLimitsNotice(null);
     const saved = writeProcessingLimits(nextLimits);
     clearActiveRunForPolicyChange();
@@ -454,6 +490,7 @@ export function ExtractionWorkspace() {
 
   const handleGrammarModeChange = (nextMode: CandidateGrammarMode) => {
     if (nextMode === grammarMode) return;
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setGrammarMode(nextMode);
     setStatusNotice(
@@ -463,6 +500,7 @@ export function ExtractionWorkspace() {
 
   const handleInputFormatChange = (nextFormat: Exclude<DocumentFormat, 'docx'>) => {
     if (nextFormat === inputFormat) return;
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setInputFormat(nextFormat);
     setStatusNotice(
@@ -479,6 +517,7 @@ export function ExtractionWorkspace() {
       if (!mountedRef.current || contextSeq !== requestSeqRef.current || uploadSeq !== packUploadSeqRef.current) {
         return;
       }
+      if (!confirmDiscardStaged()) return;
       clearActiveRunForPolicyChange();
       setDictionaryPack(validated);
       setSessionDictionaryPack(validated);
@@ -494,6 +533,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleClearDictionaryPack = () => {
+    if (!confirmDiscardStaged()) return;
     packUploadSeqRef.current += 1;
     clearActiveRunForPolicyChange();
     setDictionaryPack(null);
@@ -504,11 +544,13 @@ export function ExtractionWorkspace() {
   };
 
   const handleUsePackAsHintsChange = (enabled: boolean) => {
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setUsePackAsHints(enabled);
   };
 
   const handleEnableEnglishAdvisoryMorphologyChange = (enabled: boolean) => {
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setEnableEnglishAdvisoryMorphology(enabled);
     setStatusNotice(
@@ -519,6 +561,7 @@ export function ExtractionWorkspace() {
   };
 
   const handleEnableAcademicMarkupExclusionChange = (enabled: boolean) => {
+    if (!confirmDiscardStaged()) return;
     clearActiveRunForPolicyChange();
     setEnableAcademicMarkupExclusion(enabled);
     setStatusNotice(
@@ -528,10 +571,19 @@ export function ExtractionWorkspace() {
     );
   };
 
-  const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
+  const handleFileChange = async (files: readonly File[], dropped: boolean) => {
+    if (applying || analyzing || !processingLimitsReady) return;
+    // A newer selection supersedes even a pending read of a valid file.
+    cancelFileRead();
+    const file = files[0];
+    if (!file || files.length !== 1) {
+      setAnalysisError('Choose one file at a time.');
+      return;
+    }
+    const reader = new AbortController();
+    const contextSeq = requestSeqRef.current;
+    const isCurrent = () => mountedRef.current && pendingFile.current === reader &&
+      contextSeq === requestSeqRef.current;
     // File chooser accept is only a hint; enforce the admitted extensions before
     // invalidating the existing document, run or draft. DOCX remains unsupported.
     if (!/\.(txt|md|markdown)$/i.test(file.name)) {
@@ -539,36 +591,25 @@ export function ExtractionWorkspace() {
       return;
     }
 
-    abortRef.current?.abort();
-    abortRef.current = null;
-    proposalSeqRef.current += 1;
-    setAnalyzing(false);
+    pendingFile.current = reader;
+    setReadingFile(true);
+    // Keep the active draft and review until decoding and validation succeed.
     setAnalysisError(null);
-    setStatusNotice(null);
-    setPendingEntry(null);
-    setBulkSequence(createInitialBulkApprovalSequenceState());
-    setRetainedRunLink(null);
-    setRetentionConsent(false);
-    setRetentionTitle('');
-    setRun(null);
-    setBlockCoverage(null);
-    clearSessionExtractionRun();
-    setSelectedOccurrenceId(null);
-    setSelectedGroupKey(null);
-    setSelectedGroupKeys(new Set());
-    setRejectedIds(new Set());
-    setSessionResolvedMap(new Map());
-    setSourceText('');
-
-    const loadSeq = ++requestSeqRef.current;
     try {
-      const parsedDoc = await readDocument(file, processingLimits, undefined, {
+      const parsedDoc = await readDocument(file, processingLimits, reader.signal, {
         enableAcademicMarkupExclusion,
         allowChunkedDocumentCapacity: true,
       });
-      if (!mountedRef.current || loadSeq !== requestSeqRef.current) return;
+      if (!isCurrent()) return;
       const nextFormat: Exclude<DocumentFormat, 'docx'> =
         parsedDoc.format === 'markdown' ? 'markdown' : 'txt';
+      // Dropping a file can be accidental. Never replace a draft without warning.
+      if (dropped && sourceText.trim() && !curationCartRef.current?.items.length &&
+          !window.confirm(tr ? 'Mevcut metin ve analiz sonuçları değiştirilsin mi?' :
+            'Replace the current text and analysis results?')) return;
+      if (!confirmDiscardStaged()) return;
+      proposalSeqRef.current += 1;
+      clearActiveRunForPolicyChange();
       setInputFormat(nextFormat);
       setSourceText(parsedDoc.text);
       setRetentionTitle(file.name.replace(/\.(?:txt|md|markdown)$/i, '') || 'Local source');
@@ -576,19 +617,22 @@ export function ExtractionWorkspace() {
         `Loaded "${file.name}" (${parsedDoc.format}, ${parsedDoc.text.length.toLocaleString('en-US')} UTF-16 chars) into session memory only.`,
       );
     } catch (error) {
-      if (!mountedRef.current || loadSeq !== requestSeqRef.current) return;
+      if (!isCurrent()) return;
       setAnalysisError(error instanceof Error ? error.message : 'Unable to read local document file.');
+    } finally {
+      if (mountedRef.current && pendingFile.current === reader) cancelFileRead();
     }
   };
 
   const handleAnalyze = async () => {
-    if (!snapshot || !processingLimitsReady) return;
+    if (pendingFile.current || !snapshot || !processingLimitsReady || !confirmDiscardStaged()) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
 
+    setBlockProgress(null);
     setAnalyzing(true);
     setAnalysisError(null);
     setStatusNotice(null);
@@ -601,6 +645,7 @@ export function ExtractionWorkspace() {
     setSelectedGroupKey(null);
     setSelectedGroupKeys(new Set());
     setBulkSequence(createInitialBulkApprovalSequenceState());
+    setLastRejection(null);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setPendingEntry(null);
@@ -623,6 +668,11 @@ export function ExtractionWorkspace() {
         matcherRef.current!,
         {
           signal: controller.signal,
+          onBlockProgress: progress => {
+            if (mountedRef.current && seq === requestSeqRef.current && !controller.signal.aborted) {
+              setBlockProgress(progress);
+            }
+          },
           limits: processingLimits,
           grammarMode,
           parsedDocument: parsedDoc,
@@ -641,19 +691,26 @@ export function ExtractionWorkspace() {
         return;
       }
 
+      focusAfterAnalysis.current = result;
       setRun(result);
+      setBucket('newTerms');
+      setTermSearch('');
+      setFilter('all');
+      setQualityFilter('all');
+      setSourceSetupCollapsed(true);
+      setCenterViewMode('candidates');
       setBlockCoverage(coverage);
       setSessionExtractionRun(result);
       setCurationCart(emptyCart);
       setSessionCurationCart(emptyCart);
-      const firstOccId = result.occurrences[0]?.id ?? null;
-      setSelectedOccurrenceId(firstOccId);
-      setSessionSelectedOccurrenceId(firstOccId);
+      setSelectedOccurrenceId(null);
+      setSessionSelectedOccurrenceId(null);
       setSelectedGroupKey(null);
       setSessionSelectedGroupKey(null);
       setSelectedGroupKeys(new Set());
       setSessionSelectedGroupKeys([]);
       setBulkSequence(createInitialBulkApprovalSequenceState());
+      setLastRejection(null);
       setRejectedIds(new Set());
       setSessionResolvedMap(new Map());
       setRetainedRunLink(null);
@@ -685,12 +742,14 @@ export function ExtractionWorkspace() {
   const handleCancelAnalysis = () => {
     abortRef.current?.abort();
     abortRef.current = null;
+    cancelFileRead();
     requestSeqRef.current += 1;
     setAnalyzing(false);
     setStatusNotice('In-flight analysis cancelled.');
   };
 
   const handleClearSession = () => {
+    if (!confirmDiscardStaged()) return;
     handleCancelAnalysis();
     setSourceText('');
     setRun(null);
@@ -703,6 +762,7 @@ export function ExtractionWorkspace() {
     setSelectedGroupKeys(new Set());
     setBulkSequence(createInitialBulkApprovalSequenceState());
     setExcludedSectionLabels([]);
+    setLastRejection(null);
     setRejectedIds(new Set());
     setSessionResolvedMap(new Map());
     setRetentionTitle('');
@@ -807,26 +867,36 @@ export function ExtractionWorkspace() {
     return assessReviewGroupsScientificQuality(allRunReviewGroups, run.text, sourceLanguage);
   }, [run, allRunReviewGroups, sourceLanguage]);
 
-  const topNRecommendationResult = useMemo(() => {
-    if (!run || allRunReviewGroups.length === 0) {
-      return {
-        recommendedGroups: [] as readonly ReviewGroup[],
-        recommendedGroupKeys: new Set<string>() as ReadonlySet<string>,
-        eligibleCount: 0,
-        totalEvaluatedGroups: 0,
-      };
-    }
-    return selectTopNRecommendedReviewGroups(allRunReviewGroups, qualityByGroupKey, topN);
-  }, [run, allRunReviewGroups, qualityByGroupKey, topN]);
+  const shortlist = useMemo(() => projectDiscoveryShortlist(
+    allRunReviewGroups, qualityByGroupKey, snapshot, rejectedIds,
+  ), [allRunReviewGroups, qualityByGroupKey, snapshot, rejectedIds]);
+  const discoveryKeys = useMemo(() => new Set(shortlist.newTerms.map(g => g.key)), [shortlist]);
+  const rejectedGroupKeys = useMemo(() => new Set(allRunReviewGroups
+    .filter(g => g.occurrences.some(o => rejectedIds.has(o.id))).map(g => g.key)), [allRunReviewGroups, rejectedIds]);
+  useEffect(() => {
+    if (![...selectedGroupKeys].some(key => rejectedGroupKeys.has(key))) return;
+    setSelectedGroupKeys(previous => new Set([...previous].filter(key => !rejectedGroupKeys.has(key))));
+  }, [selectedGroupKeys, rejectedGroupKeys]);
+
+  const projectedKeys = useMemo(() => bucket === 'all' || bucket === 'selected' ? null :
+    new Set(shortlist[bucket].map(group => group.key)), [bucket, shortlist]);
+  // Keep an empty selection empty until the user explicitly chooses another list.
+  const bucketKeys = bucket === 'selected' ? selectedGroupKeys : projectedKeys;
 
   const visibleReviewGroups = useMemo(() => {
-    const filtered =
-      qualityFilter === 'all'
-        ? rawVisibleReviewGroups
-        : rawVisibleReviewGroups.filter((g) => {
-            const assessment = qualityByGroupKey.get(g.key);
-            return assessment ? matchesScientificQualityFilter(assessment, qualityFilter) : true;
-          });
+    // Search is a display filter. Keep original labels, identities and offsets intact.
+    const languages = sourceLanguage === 'mixed' ? ['en', 'tr'] : [sourceLanguage];
+    const query = termSearch.trim().normalize('NFC');
+    const needles = languages.map(lang => ({ lang, text: query.toLocaleLowerCase(lang) }));
+    const filtered = rawVisibleReviewGroups.filter(g => {
+      if (bucketKeys && !bucketKeys.has(g.key)) return false;
+      if (query && !g.variants.some(v => {
+        const surface = v.surface.normalize('NFC');
+        return needles.some(({lang, text}) => surface.toLocaleLowerCase(lang).includes(text));
+      })) return false;
+      const assessment = qualityByGroupKey.get(g.key);
+      return qualityFilter === 'all' || !!assessment && matchesScientificQualityFilter(assessment, qualityFilter);
+    });
     const ordered = prioritizeScientificQuality
       ? sortReviewGroupsByScientificPriority(filtered, qualityByGroupKey)
       : filtered;
@@ -848,11 +918,40 @@ export function ExtractionWorkspace() {
     prioritizeScientificQuality,
     qualityByGroupKey,
     qualityFilter,
-    rawVisibleReviewGroups,
+    rawVisibleReviewGroups, bucketKeys, termSearch, sourceLanguage,
     revealedHiddenGroupKey,
   ]);
 
+  const selectedInList = useMemo(() => visibleReviewGroups
+    .filter(group => selectedGroupKeys.has(group.key)).map(group => group.key),
+    [visibleReviewGroups, selectedGroupKeys]);
+  const hiddenSelectionCount = selectedGroupKeys.size - selectedInList.length;
   const totalReviewGroupsCount = allRunReviewGroups.length;
+
+  const displayOccurrences = useMemo(() => {
+    const ids = new Set(visibleReviewGroups.flatMap(group => group.occurrences.map(o => o.id)));
+    return visibleOccurrences.filter(o => ids.has(o.id));
+  }, [visibleReviewGroups, visibleOccurrences]);
+
+  const topNRecommendationResult = useMemo(() => {
+    const visible = new Set(visibleReviewGroups.map(g => g.key));
+    const candidates = shortlist.newTerms.filter(g => visible.has(g.key));
+    const result = selectTopNRecommendedReviewGroups(candidates, qualityByGroupKey, topN);
+    if (!snapshot || !result.recommendedGroups.length) return result;
+    const plan = planBulkCurationForGroups({
+      selectedGroups: result.recommendedGroups, snapshot, includeRetainInFirstBatch: false,
+    });
+    const recommendedGroupKeys = new Set(plan.eligibleItems.map(item => item.groupKey));
+    return { ...result, recommendedGroupKeys,
+      recommendedGroups: result.recommendedGroups.filter(g => recommendedGroupKeys.has(g.key)) };
+  }, [visibleReviewGroups, shortlist, qualityByGroupKey, topN, snapshot]);
+
+  function showAllGroups() {
+    setBucket('all');
+    setTermSearch('');
+    setQualityFilter('all');
+    setRevealedHiddenGroupKey(null);
+  }
 
   // FC-B07: Consume one-shot RAM-only Global Search focus intents for Discover groups, source session, and retained metadata
   const pendingFocusToken = globalSearch?.pendingFocusIntent?.token ?? null;
@@ -949,13 +1048,14 @@ export function ExtractionWorkspace() {
 
   const handleSelectOccurrenceFromSource = useCallback(
     (occurrenceId: string) => {
-      if (filter !== 'all' && !visibleOccurrences.some((occ) => occ.id === occurrenceId)) {
+      if (!displayOccurrences.some((occ) => occ.id === occurrenceId)) {
+        showAllGroups();
         setFilter('all');
       }
       setSelectedOccurrenceId(occurrenceId);
       setRevealOccurrenceSeq((seq) => seq + 1);
     },
-    [filter, visibleOccurrences],
+    [displayOccurrences],
   );
 
   const counts = useMemo(() => {
@@ -995,11 +1095,15 @@ export function ExtractionWorkspace() {
 
   const openProposal = async (
     payload: ChangePayload,
-    retainMeta: RetainedRunMeta | null = null,
-    stagedItemIds?: readonly string[],
+    options: Partial<Omit<PendingProposalEntry, 'proposal'>> & { basis?: LibrarySnapshot } = {},
   ) => {
-    if (!snapshot || reconcilerRef.current?.isCommitInFlight()) return;
+    const { basis = snapshot, retainMeta = null, stagedItemIds, bulkGroupKeys, canonicalQueue } = options;
+    if (!basis || reconcilerRef.current?.isCommitInFlight()) {
+      if (canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
+      return;
+    }
     if (reconcilerRef.current && !reconcilerRef.current.isFreshnessConfirmed()) {
+      if (canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
       setAnalysisError(
         `STALE: Authoritative revision freshness is not confirmed (pending revision high-water mark: Rev ${reconcilerRef.current.getPendingHighWaterRevision() ?? 'unknown'}). Reload latest snapshot before proposing changes.`,
       );
@@ -1010,7 +1114,7 @@ export function ExtractionWorkspace() {
     setAnalysisError(null);
     setStatusNotice(null);
     try {
-      const proposal = await proposeChange(snapshot, payload);
+      const proposal = await proposeChange(basis, payload);
       if (
         !shouldApplyProposalResult({
           mounted: mountedRef.current,
@@ -1022,7 +1126,7 @@ export function ExtractionWorkspace() {
       ) {
         return;
       }
-      setPendingEntry({ proposal, retainMeta, ...(stagedItemIds ? { stagedItemIds } : {}) });
+      setPendingEntry({ proposal, retainMeta, stagedItemIds, bulkGroupKeys, canonicalQueue });
     } catch (error) {
       if (
         !shouldApplyProposalResult({
@@ -1035,6 +1139,7 @@ export function ExtractionWorkspace() {
       ) {
         return;
       }
+      if (canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
       setAnalysisError(error instanceof Error ? error.message : 'Unable to prepare change proposal.');
     }
   };
@@ -1151,9 +1256,12 @@ export function ExtractionWorkspace() {
   };
 
   const handleClearCurationCart = async () => {
-    if (!run) return;
+    if (!run || !confirmDiscardStaged()) return;
+    const previous = curationCartRef.current;
+    const context = requestSeqRef.current;
     setAnalysisError(null);
     const emptyCart = await createEmptyCurationCart(run);
+    if (!mountedRef.current || requestSeqRef.current !== context || previous !== curationCartRef.current) return;
     setCurationCart(emptyCart);
     setSessionCurationCart(emptyCart);
     setIncludeRetainInCart(false);
@@ -1174,7 +1282,7 @@ export function ExtractionWorkspace() {
         retentionTitle,
         retentionConsent,
       });
-      await openProposal(built.payload, built.retainMeta, built.stagedItemIds);
+      await openProposal(built.payload, { retainMeta: built.retainMeta, stagedItemIds: built.stagedItemIds });
     } catch (error) {
       setAnalysisError(error instanceof Error ? error.message : 'Unable to build staged batch proposal.');
     }
@@ -1332,11 +1440,14 @@ export function ExtractionWorkspace() {
   };
 
   // PR04: Multi-selection & bulk curation handlers
-  const handleToggleSelectGroup = (groupKey: string) => {
+  const handleToggleSelectGroup = (groupKey: string, range: readonly string[]) => {
     setSelectedGroupKeys((prev) => {
       const next = new Set(prev);
-      if (next.has(groupKey)) next.delete(groupKey);
-      else next.add(groupKey);
+      const remove = prev.has(groupKey);
+      for (const key of range) {
+        if (remove) next.delete(key);
+        else next.add(key);
+      }
       return next;
     });
   };
@@ -1373,7 +1484,7 @@ export function ExtractionWorkspace() {
   };
 
   const getSelectedReviewGroups = (): ReviewGroup[] => {
-    return allRunReviewGroups.filter((g) => selectedGroupKeys.has(g.key));
+    return allRunReviewGroups.filter(g => selectedGroupKeys.has(g.key) && !rejectedGroupKeys.has(g.key));
   };
 
   const proposeDraftBatchNow = async (
@@ -1381,13 +1492,21 @@ export function ExtractionWorkspace() {
     latestSnap: LibrarySnapshot,
     currentRun: ExtractionRun,
   ) => {
+    const contextSeq = requestSeqRef.current;
+    const preparation = ++proposalSeqRef.current;
     const built = await buildLiveBatchProposalPayload({
       batchDrafts: drafts,
       latestSnapshot: latestSnap,
       currentRun,
       existingRetainedRunLink: retainedRunLink,
     });
-    await openProposal(built.payload, built.retainMeta);
+    if (!mountedRef.current || contextSeq !== requestSeqRef.current ||
+        preparation !== proposalSeqRef.current || activeRunIdRef.current !== currentRun.id) return;
+    const ids = new Set(drafts.map(draft => draft.occurrenceId));
+    const bulkGroupKeys = currentRun.occurrences
+      .filter(occ => ids.has(occ.id))
+      .map(occ => makeReviewGroupKey(currentRun.id, occ.surface));
+    await openProposal(built.payload, { retainMeta: built.retainMeta, basis: latestSnap, bulkGroupKeys });
   };
 
   const handleExecuteBulkDraftBatches = async (
@@ -1403,7 +1522,6 @@ export function ExtractionWorkspace() {
     });
     if (!firstBatch) return;
     setBulkSequence(nextBulkState);
-    setSelectedGroupKeys(new Set());
     if (nextBulkState.pendingBatches.length > 0) {
       setStatusNotice(
         `${summaryPrefix}: Prepared ${batches.length} atomic batches (<= 250 ops each). Opening Batch 1 of ${batches.length} for review.`,
@@ -1570,19 +1688,14 @@ export function ExtractionWorkspace() {
   const handleBulkRejectSelected = () => {
     const groups = getSelectedReviewGroups();
     if (groups.length === 0) return;
-    setRejectedIds((prev) => {
-      const next = new Set(prev);
-      for (const g of groups) {
-        for (const occ of g.occurrences) {
-          next.add(occ.id);
-        }
-      }
-      return next;
-    });
+    const after = new Set(rejectedIds);
+    for (const group of groups) {
+      for (const occurrence of group.occurrences) after.add(occurrence.id);
+    }
+    setLastRejection({ before: rejectedIds, after, count: groups.length });
+    setRejectedIds(after);
     setSelectedGroupKeys(new Set());
-    setStatusNotice(
-      `Rejected ${groups.length} selected review group(s) across all their occurrences in the current session.`,
-    );
+    setStatusNotice(null);
   };
 
   const handleRoutePhrasesToPhrasebank = async (
@@ -1752,7 +1865,7 @@ export function ExtractionWorkspace() {
           },
         ],
       },
-      { documentId, runId: retainedRunId, forRunId: run.id },
+      { retainMeta: { documentId, runId: retainedRunId, forRunId: run.id } },
     );
   };
 
@@ -1779,6 +1892,7 @@ export function ExtractionWorkspace() {
     if (!entry || !reconciler || reconciler.isCommitInFlight()) return;
     const commitContextSeq = requestSeqRef.current;
     const capturedRunId = activeRunIdRef.current;
+    let prepareNext: (() => Promise<void>) | undefined;
 
     await reconciler.runCommit({
       proposal: entry.proposal,
@@ -1800,12 +1914,16 @@ export function ExtractionWorkspace() {
       abortActiveAnalysis: () => {
         abortRef.current?.abort();
         abortRef.current = null;
+        cancelFileRead();
         requestSeqRef.current += 1;
         if (mountedRef.current) {
           setAnalyzing(false);
         }
       },
-      setApplying: (busy) => setApplying(busy),
+      setApplying: (busy) => {
+        if (busy) cancelFileRead();
+        setApplying(busy);
+      },
       clearPendingIfBatchMatches: (batchId) => {
         setPendingEntry((cur) => (cur?.proposal.payload.batchId === batchId ? null : cur));
       },
@@ -1855,6 +1973,24 @@ export function ExtractionWorkspace() {
           }
           setRun(reconciledRun);
           setSessionExtractionRun(reconciledRun);
+          if (sessionResolvedMap.size) {
+            const surviving = new Map<string, string>();
+            for (const occ of reconciledRun.occurrences) {
+              const choice = sessionResolvedMap.get(occ.id);
+              if (choice && occ.state === 'ambiguous' && occ.conceptIds.includes(choice)) {
+                surviving.set(occ.id, choice);
+              }
+            }
+            setSessionResolvedMap(surviving);
+          }
+          const committedKeys = entry.bulkGroupKeys ?? entry.canonicalQueue?.activeBatchTargetIds;
+          if (committedKeys) {
+            setSelectedGroupKeys(previous => {
+              const remaining = new Set(previous);
+              for (const key of committedKeys) remaining.delete(key);
+              return remaining;
+            });
+          }
 
           const currentCart = curationCartRef.current;
           if (currentCart && currentCart.forRunId === currentRun.id) {
@@ -1871,7 +2007,7 @@ export function ExtractionWorkspace() {
           }
 
           // G01-F04: Emit truthful post-commit canonical receipt and advance multi-batch canonical payload queue
-          const activeCanonicalQueue = pendingCanonicalPayloadQueueRef.current;
+          const activeCanonicalQueue = entry.canonicalQueue;
           if (activeCanonicalQueue) {
             if (activeCanonicalQueue.activeBatchTargetIds.length > 0) {
               setLastCommittedCanonicalReceipt({
@@ -1886,7 +2022,7 @@ export function ExtractionWorkspace() {
               if (
                 nextItem.payload.libraryGeneration !== latestSnapshot.libraryGeneration
               ) {
-                setPendingCanonicalPayloadQueue(null);
+                setLastCancelledCanonicalSeq(s => s + 1);
                 setAnalysisError(
                   'Library generation changed between canonical batches; remaining uncommitted batches stopped.',
                 );
@@ -1896,39 +2032,39 @@ export function ExtractionWorkspace() {
                   latestSnapshot,
                 );
                 if (!reconciled.ok) {
-                  setPendingCanonicalPayloadQueue(null);
                   setLastCancelledCanonicalSeq((s) => s + 1);
                   setAnalysisError(reconciled.reason);
                 } else {
-                  setPendingCanonicalPayloadQueue({
-                    activeBatchTargetIds: nextItem.targetIds,
-                    remainingBatches: restItems,
-                    totalBatches: activeCanonicalQueue.totalBatches,
-                    committedBatches: activeCanonicalQueue.committedBatches + 1,
+                  prepareNext = () => openProposal(reconciled.payload, {
+                    basis: latestSnapshot,
+                    canonicalQueue: {
+                      activeBatchTargetIds: nextItem.targetIds,
+                      remainingBatches: restItems,
+                      totalBatches: activeCanonicalQueue.totalBatches,
+                      committedBatches: activeCanonicalQueue.committedBatches + 1,
+                    },
                   });
-                  await openProposal(reconciled.payload, null);
                   return;
                 }
               }
-            } else {
-              setPendingCanonicalPayloadQueue(null);
             }
           }
 
           // PR04 / OP03 / R4: Advance multi-batch sequence safely against latestSnapshot
+          if (!entry.bulkGroupKeys) return;
           const step = advanceBulkApprovalSequenceAfterCommit({
             state: bulkSequence,
             latestSnapshot,
           });
           setBulkSequence(step.nextState);
           if (step.action === 'advance-to-next') {
-            await proposeDraftBatchNow(step.nextBatchDrafts, latestSnapshot, reconciledRun);
+            prepareNext = () => proposeDraftBatchNow(step.nextBatchDrafts, latestSnapshot, reconciledRun);
           } else if (step.action === 'aborted-generation-switch') {
             setAnalysisError(step.reason);
           }
         } catch {
           // If post-commit working-view matching exceeds bounds, fail closed by leaving run at old revision
-          setPendingCanonicalPayloadQueue(null);
+          if (entry.canonicalQueue) setLastCancelledCanonicalSeq(s => s + 1);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({
               state: prev,
@@ -1940,7 +2076,6 @@ export function ExtractionWorkspace() {
       setStatusNotice: (msg) => setStatusNotice(msg),
       setAnalysisError: (msg) => {
         if (msg) {
-          setPendingCanonicalPayloadQueue(null);
           setLastCancelledCanonicalSeq((s) => s + 1);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({
@@ -1952,6 +2087,19 @@ export function ExtractionWorkspace() {
         setAnalysisError(msg);
       },
     });
+    // Opening a preview during reconciliation is blocked by the in-flight guard.
+    // Only prepare the next review after release, against the just-confirmed snapshot.
+    if (prepareNext && mountedRef.current && requestSeqRef.current === commitContextSeq &&
+        activeRunIdRef.current === capturedRunId && reconciler.isFreshnessConfirmed()) {
+      try {
+        await prepareNext();
+      } catch (error) {
+        setBulkSequence(previous => stopBulkApprovalSequenceOnFailureOrStale({
+          state: previous, reason: 'Unable to prepare the next review.',
+        }));
+        setAnalysisError(error instanceof Error ? error.message : 'Unable to prepare the next review.');
+      }
+    }
   };
 
   const handleFilterTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
@@ -1967,6 +2115,7 @@ export function ExtractionWorkspace() {
     }
     if (nextIndex !== null) {
       event.preventDefault();
+      showAllGroups();
       setFilter(CANDIDATE_FILTER_ORDER[nextIndex]);
       tabButtonRefs.current[nextIndex]?.focus();
     }
@@ -2015,9 +2164,27 @@ export function ExtractionWorkspace() {
 
         {run && <div className="row-inline" style={{justifyContent:'space-between'}}>
           <button type="button" className="btn btn-sm" data-testid="discover-toggle-source-setup" aria-expanded={!sourceSetupCollapsed} aria-controls="discover-source-setup" onClick={() => setSourceSetupCollapsed(value => !value)}>{sourceSetupCollapsed ? (t('discover.b03.showSourceSetup')) : (t('discover.b03.collapseSourceSetup'))}</button>
-          <span className="small muted">{run.text.length.toLocaleString('en-US')} UTF-16 chars · existing analysis</span>
+          <span className="small muted">{tr ? 'Yerel analiz' : 'Local analysis'}</span>
         </div>}
         <div id="discover-source-setup" hidden={Boolean(run && sourceSetupCollapsed)}>
+        {activeForms !== null && !loadingLibrary && !storageError && (
+          <div className="d-session-strip" data-testid="discovery-dictionary">
+            <span>{activeForms
+              ? (tr ? `Sözlüğünüzdeki ${activeForms.toLocaleString('tr-TR')} etkin ifadeyle karşılaştırılacak.`
+                : `Matching against ${activeForms.toLocaleString('en-US')} active Lexicon ${activeForms === 1 ? 'expression' : 'expressions'}.`)
+              : (tr ? 'Sözlüğünüzde etkin ifade yok. Liste olmadan da başlayabilirsiniz.'
+                : 'Your Lexicon is empty or has no active expressions. You can start without a list.')}</span>
+            {!sourceText && !run && globalSearch && (
+              <div className="row-inline">
+                <span className="small muted">{tr ? 'CSV/TSV için yalnızca onaylı test listeleri' : 'CSV/TSV approved test lists only'}</span>
+                <button className="btn btn-sm" type="button" disabled={applying || analyzing || readingFile}
+                  onClick={event => globalSearch.navigateFromShell({
+                    kind: 'workspace-route', route: '/exchange', label: importLabel,
+                  }, event.currentTarget)}>{importLabel}</button>
+              </div>
+            )}
+          </div>
+        )}
         <DiscoverDocumentSetup
           processingLimits={processingLimits}
           inputFormat={inputFormat}
@@ -2029,12 +2196,16 @@ export function ExtractionWorkspace() {
           sourceText={sourceText}
           applying={applying}
           analyzing={analyzing}
+          readingFile={readingFile}
+          blockProgress={blockProgress}
+          onCancelRead={cancelFileRead}
           loadingLibrary={loadingLibrary}
           processingLimitsReady={processingLimitsReady}
           hasSnapshot={Boolean(snapshot)}
           onLanguageChange={(e) => {
           const nextLang = e.target.value as 'en' | 'tr' | 'mixed';
           if (nextLang !== sourceLanguage) {
+            if (!confirmDiscardStaged()) return;
             clearActiveRunForPolicyChange();
             setSourceLanguage(nextLang);
             setStatusNotice(
@@ -2047,6 +2218,7 @@ export function ExtractionWorkspace() {
           onResearchFieldChange={(e) => {
           const nextField = e.target.value;
           if (nextField !== researchField) {
+            if (!confirmDiscardStaged()) return;
             clearActiveRunForPolicyChange();
             setResearchField(nextField);
             setStatusNotice(
@@ -2057,6 +2229,7 @@ export function ExtractionWorkspace() {
           onDocumentScopeChange={(e) => {
           const nextScope = e.target.value as DocumentScopePreset;
           if (nextScope !== documentScope) {
+            if (!confirmDiscardStaged()) return;
             clearActiveRunForPolicyChange();
             setDocumentScope(nextScope);
             setStatusNotice(
@@ -2114,6 +2287,8 @@ export function ExtractionWorkspace() {
         {/* Results full-width 3-pane scientific workspace */}
         {run && snapshot && (
           <>
+            <details className="discovery-options" data-testid="discovery-options">
+              <summary>{tr ? 'Analiz ayrıntıları ve filtreler' : 'Analysis details and filters'}</summary>
             <DiscoverSessionStrip
               sourceLanguage={sourceLanguage} researchField={researchField}
               documentScope={documentScope} excludedSectionLabels={excludedSectionLabels}
@@ -2167,7 +2342,10 @@ export function ExtractionWorkspace() {
               t={t}
             />
 
-            <div className="discover-three-pane-grid" data-layout={primaryLayout} data-testid="discover-review-workbench">
+            </details>
+            <div className="discover-three-pane-grid"  data-layout={primaryLayout} data-testid="discover-review-workbench">
+              <details className="term-context" data-testid="term-context" open={primaryLayout === 'reading'}>
+                <summary>{tr ? 'Kaynak metin' : 'Source text'}</summary>
               <SourceContext
                 text={run.text}
                 occurrences={run.occurrences}
@@ -2178,12 +2356,68 @@ export function ExtractionWorkspace() {
                 onSelectOccurrence={handleSelectOccurrenceFromSource}
                 readingMode={primaryLayout === 'reading'}
               />
+              </details>
 
               <section
                 className="panel stack-md"
                 aria-labelledby="candidate-review-heading"
                 style={aiAssistanceOpen ? { gridColumn: '1 / -1', order: -1 } : undefined}
               >
+                <div className="shortlist-heading">
+                  <h2 id="candidate-review-heading" ref={resultsHeading} tabIndex={-1}>{tr ? 'Terimler' : 'Terms'}</h2>
+                  {(termSearch || qualityFilter !== 'all' || filter !== 'all') && (
+                    <button type="button" className="btn btn-sm" data-testid="clear-shortlist-filters"
+                      onClick={() => {
+                        setTermSearch('');
+                        setFilter('all');
+                        setQualityFilter('all');
+                        setRevealedHiddenGroupKey(null);
+                        shortlistSearch.current?.focus();
+                      }}>{tr ? 'Filtreleri temizle' : 'Clear filters'}</button>
+                  )}
+                  <input ref={shortlistSearch} type="search" value={termSearch} className="input"
+                    aria-label={tr ? 'Listede ara' : 'Search this list'} placeholder={tr ? 'Listede ara' : 'Search this list'}
+                    onChange={e => { setRevealedHiddenGroupKey(null); setTermSearch(e.target.value); }} />
+                </div>
+                <div className="shortlist-filters" role="group" aria-label={tr ? 'Terim grupları' : 'Term groups'}>
+                  {([
+                    ['newTerms', tr ? 'Yeni terimler' : 'New terms'],
+                    ['needsReview', tr ? 'İnceleme gerekiyor' : 'Needs review'],
+                    ['known', tr ? 'Sözlüğümde' : 'Already saved'],
+                    ['excluded', tr ? 'Elenenler' : 'Excluded'],
+                    ['all', tr ? 'Tümü' : 'All groups'],
+                    ['selected', tr ? 'Seçilenler' : 'Selected'],
+                  ] as const).map(([id, label]) => id === 'selected' && !selectedGroupKeys.size && bucket !== id ? null : (
+                    <button key={id} type="button" data-testid={'shortlist-' + id}
+                      aria-pressed={bucket === id} onClick={() => {
+                        showAllGroups(); setBucket(id); setFilter('all'); setGroupedView(true);
+                      }}>{label} <span>{id === 'selected' ? selectedGroupKeys.size : id === 'all' ? allRunReviewGroups.length : shortlist[id].length}</span></button>
+                  ))}
+                </div>
+                {/* A later rejection edit or a new run replaces the set and invalidates undo. */}
+                {lastRejection?.after === rejectedIds && (
+                  <div className="row-inline small">
+                    <span role="status">{tr
+                      ? `${lastRejection.count} terim bu oturumda elendi.`
+                      : `${lastRejection.count} rejected in this session.`}</span>
+                    <button type="button" className="btn btn-sm" data-testid="undo-bulk-rejection"
+                      disabled={applying || runIsStale} onClick={() => {
+                        setRejectedIds(lastRejection.before);
+                        setLastRejection(null);
+                      }}>{tr ? 'Son elemeyi geri al' : 'Undo last rejection'}</button>
+                  </div>
+                )}
+                {hiddenSelectionCount > 0 && (
+                  <div className="row-inline banner banner-warning small" data-testid="outside-filter">
+                    <span role="status">{tr
+                      ? `Seçilen ${selectedGroupKeys.size} terimden ${hiddenSelectionCount} tanesi bu listenin dışında. İşleme onlar da dahil.`
+                      : `${selectedGroupKeys.size} selected, ${hiddenSelectionCount} outside this list. Actions include those terms too.`}</span>
+                    <button type="button" className="btn btn-sm" data-testid="keep-visible-selection"
+                      disabled={applying} onClick={() => setSelectedGroupKeys(new Set(selectedInList))}>
+                      {tr ? 'Liste dışındakilerin seçimini kaldır' : 'Deselect terms outside this list'}
+                    </button>
+                  </div>
+                )}
                 <DiscoverCandidateReviewHeaderView
                   primaryLayout={primaryLayout}
                   groupedView={groupedView}
@@ -2223,7 +2457,10 @@ export function ExtractionWorkspace() {
                 >
                   <AiReviewPanel
                     run={run}
-                    groups={allRunReviewGroups}
+                    groups={runIsStale ? [] : allRunReviewGroups}
+                    discoveryKeys={discoveryKeys}
+                    panelVisible={aiAssistanceOpen}
+                    pageKeys={pageKeys}
                     visibleGroups={visibleReviewGroups}
                     visibleGroupsCount={visibleReviewGroups.length}
                     explicitSelectedGroupKeys={selectedGroupKeys}
@@ -2256,13 +2493,7 @@ export function ExtractionWorkspace() {
                       if (summaryNotice) {
                         setStatusNotice(summaryNotice);
                       }
-                      setPendingCanonicalPayloadQueue({
-                        activeBatchTargetIds: [],
-                        remainingBatches: [],
-                        totalBatches: 1,
-                        committedBatches: 0,
-                      });
-                      await openProposal(payload, null);
+                      await openProposal(payload);
                     }}
                     onProposeCanonicalBatches={async (
                       batches,
@@ -2279,13 +2510,14 @@ export function ExtractionWorkspace() {
                         payload,
                         targetIds: targetIdsByBatch[idx + 1] ?? [],
                       }));
-                      setPendingCanonicalPayloadQueue({
-                        activeBatchTargetIds: firstTargetIds,
-                        remainingBatches: remaining,
-                        totalBatches: batches.length,
-                        committedBatches: 0,
+                      await openProposal(firstPayload, {
+                        canonicalQueue: {
+                          activeBatchTargetIds: firstTargetIds,
+                          remainingBatches: remaining,
+                          totalBatches: batches.length,
+                          committedBatches: 0,
+                        },
                       });
-                      await openProposal(firstPayload, null);
                     }}
                     lastCommittedCanonicalReceipt={lastCommittedCanonicalReceipt}
                     lastCancelledCanonicalSeq={lastCancelledCanonicalSeq}
@@ -2307,7 +2539,9 @@ export function ExtractionWorkspace() {
                   />
                 </div>
 
-                <div className="tabs" role="tablist" aria-label={t('discover.stateFilter')}>
+                <details className="occurrence-filters">
+                <summary>{tr ? 'Metindeki eşleşmeleri filtrele' : 'Filter source occurrences'}</summary>
+                <div className="tabs" role="tablist"  aria-label={t('discover.stateFilter')}>
                   {(
                     [
                       ['all', `${t('discover.topAll')} (${run.occurrences.length})`],
@@ -2327,7 +2561,7 @@ export function ExtractionWorkspace() {
                       aria-selected={filter === value}
                       tabIndex={filter === value ? 0 : -1}
                       className="tab-btn"
-                      onClick={() => setFilter(value)}
+                      onClick={() => { showAllGroups(); setFilter(value); }}
                       onKeyDown={(event) => handleFilterTabKeyDown(event, index)}
                     >
                       {label}
@@ -2335,6 +2569,16 @@ export function ExtractionWorkspace() {
                   ))}
                 </div>
 
+                </details>
+                {!rankingError && visibleReviewGroups.length === 0 && (
+                  <p role="status" className="small">
+                    {termSearch || qualityFilter !== 'all' || filter !== 'all'
+                      ? (tr ? 'Bu filtreyle eşleşen terim yok.' : 'No terms match these filters.')
+                      : bucket === 'selected' ? (tr ? 'Seçili terim kalmadı. Başka bir gruptan terim seçebilirsiniz.' : 'No terms selected. Choose another group to select terms.')
+                      : bucket === 'newTerms' ? (tr ? 'Yeni terim bulunamadı. Diğer grupları kontrol edebilirsiniz.' : 'No new terms found. You can inspect the other groups.')
+                      : (tr ? 'Bu grupta terim yok.' : 'This group is empty.')}
+                  </p>
+                )}
                 {rankingError ? (
                   <div className="banner banner-error stack-sm" role="alert">
                     <div>
@@ -2359,7 +2603,8 @@ export function ExtractionWorkspace() {
                   </div>
                 ) : (
                   <CandidateTable
-                    occurrences={visibleOccurrences}
+                    onPageKeysChange={setPageKeys}
+                    occurrences={displayOccurrences}
                     snapshot={snapshot}
                     scopeId={run.id}
                     filter={filter}
@@ -2367,6 +2612,7 @@ export function ExtractionWorkspace() {
                     selectedOccurrenceId={selectedOccurrenceId}
                     revealOccurrenceSeq={revealOccurrenceSeq}
                     rejectedIds={rejectedIds}
+                    rejectedGroupKeys={rejectedGroupKeys}
                     sessionResolvedMap={sessionResolvedMap}
                     stagedSurfaces={stagedSurfacesSet}
                     staleWarning={runIsStale}
@@ -2411,7 +2657,8 @@ export function ExtractionWorkspace() {
                 )}
               </section>
 
-              <div className="discover-inspector-col">
+              <details className="discover-inspector-col term-context" data-testid="term-inspector">
+                <summary>{tr ? 'Terim ayrıntıları' : 'Term details'}{selectedGroup ? ' · ' + selectedGroup.displaySurface : ''}</summary>
                 <DiscoverInspector
                   runId={run.id}
                   researchField={researchField}
@@ -2457,38 +2704,57 @@ export function ExtractionWorkspace() {
                     void handleRoutePhrasesToPhrasebank([surface], sec)
                   }
                 />
-              </div>
+              </details>
             </div>
 
             <DiscoverSelectionBar selectedCount={selectedGroupKeys.size}
               runIsStale={runIsStale} applying={applying}
+              onShowSelected={() => {
+                showAllGroups();
+                setFilter('all');
+                setBucket('selected');
+                setGroupedView(true);
+                setCenterViewMode('candidates');
+                requestAnimationFrame(() => {
+                  resultsHeading.current?.focus({ preventScroll: true });
+                  resultsHeading.current?.scrollIntoView({ block: 'start' });
+                });
+              }}
               onClearSelection={handleDeselectAllGroups}
               onPreviewChanges={() => void handleBulkCreateSelected()} />
 
-            <StagedCurationCartPanel
-              curationCart={curationCart}
-              run={run}
-              retainedRunLink={retainedRunLink}
-              includeRetainInCart={includeRetainInCart}
-              retentionConsent={retentionConsent}
-              retentionTitle={retentionTitle}
-              runIsStale={runIsStale}
-              applying={applying}
-              onUpdateCartItem={handleUpdateCartItem}
-              onRemoveCartItem={handleRemoveCartItem}
-              onIncludeRetainInCartChange={setIncludeRetainInCart}
-              onProposeStagedCart={() => void handleProposeStagedCart()}
-              onClearCurationCart={() => void handleClearCurationCart()}
-            />
+            {(!!curationCart?.items.length || retainedRunLink?.forRunId === run.id) && (
+              <StagedCurationCartPanel
+                curationCart={curationCart}
+                run={run}
+                retainedRunLink={retainedRunLink}
+                includeRetainInCart={includeRetainInCart}
+                retentionConsent={retentionConsent}
+                retentionTitle={retentionTitle}
+                runIsStale={runIsStale}
+                applying={applying}
+                onUpdateCartItem={handleUpdateCartItem}
+                onRemoveCartItem={handleRemoveCartItem}
+                onIncludeRetainInCartChange={setIncludeRetainInCart}
+                onProposeStagedCart={() => void handleProposeStagedCart()}
+                onClearCurationCart={() => void handleClearCurationCart()}
+              />
+            )}
 
-            <SourceRetentionOptInPanel
-              retentionTitle={retentionTitle}
-              retentionConsent={retentionConsent}
-              runIsStale={runIsStale}
-              onRetentionTitleChange={setRetentionTitle}
-              onRetentionConsentChange={setRetentionConsent}
-              onProposeRetainSource={() => void handleProposeRetainSource()}
-            />
+            <details key={run.id} className="panel" data-testid="source-storage-options">
+              <summary>
+                {tr ? 'Kaynak metni bu cihazda sakla (isteğe bağlı)' : 'Keep source text on this device (optional)'}
+                {retentionConsent && (tr ? ' · Saklama izni verildi' : ' · Retention consent given')}
+              </summary>
+              <SourceRetentionOptInPanel
+                retentionTitle={retentionTitle}
+                retentionConsent={retentionConsent}
+                runIsStale={runIsStale}
+                onRetentionTitleChange={setRetentionTitle}
+                onRetentionConsentChange={setRetentionConsent}
+                onProposeRetainSource={() => void handleProposeRetainSource()}
+              />
+            </details>
           </>
         )}
 
@@ -2526,7 +2792,6 @@ export function ExtractionWorkspace() {
         onCancel={() => {
           proposalSeqRef.current += 1;
           setPendingEntry(null);
-          setPendingCanonicalPayloadQueue(null);
           setLastCancelledCanonicalSeq((s) => s + 1);
           setBulkSequence((prev) =>
             stopBulkApprovalSequenceOnFailureOrStale({

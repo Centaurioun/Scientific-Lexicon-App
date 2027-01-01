@@ -407,7 +407,11 @@ export async function readAndVerifyLocalAssetFromRoot(
 
   let handle: fsPromises.FileHandle | null = null;
   try {
-    handle = await fsPromises.open(targetCheck.leafRealPath, openFlags);
+    // Local model assets are resolved at runtime and must stay out of the server bundle.
+    handle = await fsPromises.open(
+      /* turbopackIgnore: true */ targetCheck.leafRealPath,
+      openFlags,
+    );
     const statBefore = await handle.stat();
 
     if (!statBefore.isFile()) {

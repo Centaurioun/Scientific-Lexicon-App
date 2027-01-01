@@ -215,3 +215,53 @@ test('WP05 end-to-end: /exchange link, session-only /phrasebank, exact vs folded
   expect(consoleErrors).toEqual([]);
   expect(pageErrors).toEqual([]);
 });
+
+test('portable file replacement and cancellation require fresh consent before discarding session edits', async ({ page }) => {
+  await page.goto('/phrasebank');
+  await page.getByTestId('load-synthetic-sample-btn').click();
+  const revision = page.getByTestId('phrasebank-revision');
+  await expect(revision).toContainText('Rev 1');
+
+  const savePortable = async (name: string) => {
+    const pending = page.waitForEvent('download');
+    await page.getByTestId('save-portable-workspace-btn').click();
+    const download = await pending;
+    return { name, mimeType: 'application/json', buffer: await fs.readFile(await download.path()) };
+  };
+  const original = await savePortable('original.json');
+  await page.getByTestId('new-phrase-text-input').fill('Synthetic session edit for portable consent.');
+  await page.getByTestId('propose-create-phrase-btn').click();
+  await page.getByTestId('approve-phrasebank-proposal-btn').click();
+  await expect(revision).toContainText('Rev 2');
+  const edited = await savePortable('edited.json');
+
+  await page.getByTestId('tab-portable').click();
+  const file = page.getByTestId('open-portable-file-input');
+  const preview = page.getByTestId('staged-portable-preview');
+  const consent = page.getByTestId('portable-open-consent');
+  const discard = page.getByTestId('portable-discard-confirm');
+  const open = page.getByTestId('confirm-open-portable-btn');
+  await file.setInputFiles(edited);
+  await expect(preview).toContainText(edited.name);
+  await consent.check();
+  await discard.check();
+  await file.setInputFiles(original);
+  await expect(preview).toContainText(original.name);
+  await expect(consent).not.toBeChecked();
+  await expect(discard).not.toBeChecked();
+  await open.click();
+  await expect(revision).toContainText('Rev 2');
+
+  await consent.check();
+  await discard.check();
+  await preview.getByRole('button', { name: 'Cancel file' }).click();
+  await expect(preview).toBeHidden();
+  await file.setInputFiles(original);
+  await expect(preview).toContainText(original.name);
+  await expect(consent).not.toBeChecked();
+  await expect(discard).not.toBeChecked();
+  await consent.check();
+  await discard.check();
+  await open.click();
+  await expect(revision).toContainText('Rev 1');
+});

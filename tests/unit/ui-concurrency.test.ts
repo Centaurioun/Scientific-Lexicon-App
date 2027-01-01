@@ -342,6 +342,39 @@ describe('QC05 + FH01: ExtractionWorkspace async concurrency and lossless revisi
     expect(statusNotice).toContain('revision 3');
   });
 
+  it.each([
+    { revision: 2, generation: DEFAULT_EMPTY_GENERATION },
+    { revision: 1, generation: 'replacement' },
+  ])('blocks subsequent approvals when the reload has already drifted to $generation / $revision', async ({ revision, generation }) => {
+    const controller = new RevisionReconciliationController();
+    const proposal = makeProposal('batch-first', 0);
+    let continued = false;
+    let error = '';
+    let notice = '';
+    await controller.runCommit({
+      proposal, retainMeta: null, capturedContextSeq: 1,
+      getCurrentContextSeq: () => 1,
+      getActiveRunId: () => 'run',
+      getActivePendingEntry: () => ({ proposal, retainMeta: null }),
+      isMounted: () => true,
+      applyProposal: async () => ({ status: 'applied', revision: 1, generation: DEFAULT_EMPTY_GENERATION }),
+      // No broadcast yet. The read alone must prevent attributing a newer revision to this save.
+      loadSnapshot: async () => ({ ...makeSnapshot(revision), libraryGeneration: generation }),
+      invalidateMatcher: () => {},
+      abortActiveAnalysis: () => {},
+      setApplying: () => {},
+      clearPendingIfBatchMatches: () => {},
+      invalidateStalePendingProposal: () => {},
+      attachRetainedRunLink: () => {},
+      onOwnCommitReconciled: () => { continued = true; },
+      setStatusNotice: msg => { notice = msg ?? ''; },
+      setAnalysisError: msg => { error = msg ?? ''; },
+    });
+    expect(continued).toBe(false);
+    expect(notice).toContain('revision 1');
+    expect(error).toContain('STALE');
+  });
+
   it('FH01-3: preserves newer non-stale proposal and its retainMeta while explicitly invalidating a newer proposal that became stale against the new revision', async () => {
     // Case A: Own replay at Rev 1 while a newer proposal targeting Rev 1 (with retainMeta) is open -> PRESERVED!
     {

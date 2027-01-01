@@ -1,3 +1,4 @@
+import { adaptPinnedQ4GraphForWasm, WASM_Q4_GRAPH_SHA256 } from './wasm-q4-graph';
 import {
   PINNED_EMBEDDING_DIMENSION,
   PINNED_EMBEDDING_MODEL_ID,
@@ -452,6 +453,7 @@ export function resolveScopedManifestAssetPath(
 }
 
 export function createScopedManifestCache(params: {
+  readonly backend?: 'webgpu' | 'wasm';
   readonly resolver: LocalModelAssetResolver;
   readonly expectedSourceGeneration: number;
   readonly expectedSourceKind: LocalModelInstallSourceKind;
@@ -513,11 +515,15 @@ export function createScopedManifestCache(params: {
         );
       }
 
-      return new Response(readRes.bytes.slice(), {
+      const bytes = params.backend === 'wasm' &&
+        entry.path === 'onnx/model_q4.onnx' && entry.sha256 === WASM_Q4_GRAPH_SHA256
+        ? adaptPinnedQ4GraphForWasm(readRes.bytes)
+        : readRes.bytes.slice();
+      return new Response(bytes, {
         status: 200,
         headers: {
           'content-type': entry.contentType,
-          'content-length': String(readRes.bytes.byteLength),
+          'content-length': String(bytes.byteLength),
         },
       });
     },
@@ -1177,12 +1183,12 @@ export class LocalModelInferenceController {
           );
         }
 
-        const scopedCache = createScopedManifestCache({
+        const cacheOptions = {
           resolver: this.resolver,
           expectedSourceGeneration: expectedSourceGen,
           expectedSourceKind: expectedInstallSourceKind,
           isAborted: isAbortedOrStale,
-        });
+        };
 
         runtime.env.allowRemoteModels = false;
         runtime.env.allowLocalModels = true;
@@ -1191,7 +1197,7 @@ export class LocalModelInferenceController {
         runtime.env.useFSCache = false;
         runtime.env.useBrowserCache = false;
         runtime.env.useCustomCache = true;
-        runtime.env.customCache = scopedCache;
+        runtime.env.customCache = createScopedManifestCache(cacheOptions);
         runtime.env.useWasmCache = false;
         runtime.env.fetch = createFailClosedOfflineEnvFetch({
           allowedOrigin: origin,
@@ -1214,7 +1220,10 @@ export class LocalModelInferenceController {
           }
         }
 
+        // Transformers 4.3.2 keys concurrent reads by cache_dir. Scope even
+        // config/tokenizer reads to this load so retries skip cancelled work.
         const baseLoadOptions = {
+          cache_dir: `termforge-${expectedSourceGen}-${myEpoch}`,
           revision: manifest.revision,
           local_files_only: true,
           progress_callback: null,
@@ -1285,10 +1294,13 @@ export class LocalModelInferenceController {
 
           candidateModel = null;
           try {
+            runtime.env.customCache = createScopedManifestCache({ ...cacheOptions, backend: device });
             candidateModel = await runtime.AutoModel.from_pretrained(
               manifest.repoId,
               {
                 ...baseLoadOptions,
+                // The same graph URL yields different bytes on each backend.
+                cache_dir: `${baseLoadOptions.cache_dir}-${device}`,
                 config,
                 dtype: PINNED_EMBEDDING_QUANTIZATION,
                 device,

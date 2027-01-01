@@ -3,6 +3,7 @@ import { RevisionCachedRegisteredMatcher } from '@/adapters/matching/registered-
 import { WinkNlpEngine } from '@/adapters/nlp/wink-engine';
 import { analyzeEnglishAdvisoryInflections } from '@/application/english-advisory-morphology';
 import { analyzeText } from '@/application/extraction';
+import { reconcileExtractionRunAfterOwnCommit } from '@/application/curation-cart';
 import { runTerminologyQaCheck } from '@/application/writing-qa-terminology';
 import {
   BLOCK01_SYNTHETIC_DEV_PARTITION,
@@ -75,6 +76,66 @@ describe('B1-06: English Advisory Inflection and Case Recognition', () => {
     expect(p53Occ?.resolvedConceptId).toBe('dev-c-p53-gene');
     expect(P53Occ?.state).toBe('known-form');
     expect(P53Occ?.resolvedConceptId).toBe('dev-c-P53-prot');
+  });
+
+  it('preserves opted-in morphology across a save with a custom candidate generator', async () => {
+    const matcher = new RevisionCachedRegisteredMatcher();
+    const snapshot = BLOCK01_SYNTHETIC_DEV_PARTITION.snapshot;
+    const run = await analyzeText('periodontal ligaments', snapshot, new WinkNlpEngine(), matcher, {
+      candidateGenerator: { generate: async () => [] },
+      enableEnglishAdvisoryMorphology: true,
+    });
+    expect(run.occurrences[0]?.state).toBe('possible-new-form');
+    const updated = await reconcileExtractionRunAfterOwnCommit({
+      run, matcher, nextSnapshot: { ...snapshot, libraryRevision: snapshot.libraryRevision + 1 },
+    });
+    expect(updated.occurrences).toEqual(run.occurrences);
+  });
+
+  it('rechecks opted-in inflections after each save without dropping identity or overriding exact matches', async () => {
+    const matcher = new RevisionCachedRegisteredMatcher();
+    const nlp = new WinkNlpEngine();
+    const text = 'Cells and periodontal ligaments were observed.';
+    const snapshot = {
+      ...createEmptySnapshot(),
+      concepts: ['bio', 'battery', 'lig'].map(id => conceptFixture(id, { createdAt: TS, updatedAt: TS })),
+      expressions: [
+        expressionFixture('e-bio', 'bio', 'cell', { createdAt: TS, updatedAt: TS }),
+        expressionFixture('e-lig', 'lig', 'periodontal ligament', { createdAt: TS, updatedAt: TS }),
+      ],
+    };
+    const run = await analyzeText(text, snapshot, nlp, matcher, { enableEnglishAdvisoryMorphology: true });
+    const original = run.occurrences.find(o => o.surface === 'periodontal ligaments');
+    expect(original?.state).toBe('possible-new-form');
+    const nextSnapshot = {
+      ...snapshot, libraryRevision: 1,
+      expressions: [
+        ...snapshot.expressions,
+        expressionFixture('e-battery', 'battery', 'cell', { createdAt: TS, updatedAt: TS }),
+      ],
+    };
+    const updated = await reconcileExtractionRunAfterOwnCommit({ run, nextSnapshot, matcher });
+    expect(updated.id).toBe(run.id);
+    expect(updated.occurrences.find(o => o.surface === original!.surface)).toEqual(original);
+    expect(updated.occurrences.find(o => o.surface === 'Cells')).toMatchObject({
+      state: 'ambiguous', conceptIds: ['battery', 'bio'], resolvedConceptId: null,
+    });
+    const registered = await reconcileExtractionRunAfterOwnCommit({
+      run: updated, matcher,
+      nextSnapshot: {
+        ...nextSnapshot, libraryRevision: 2,
+        expressions: [
+          ...nextSnapshot.expressions,
+          expressionFixture('e-exact', 'lig', 'periodontal ligaments', { createdAt: TS, updatedAt: TS }),
+        ],
+      },
+    });
+    expect(registered.occurrences.filter(o => o.surface === original!.surface)).toEqual([
+      expect.objectContaining({ state: 'known-form', expressionIds: ['e-exact'] }),
+    ]);
+    const exactOnly = await analyzeText(text, snapshot, nlp, matcher);
+    const disabled = await reconcileExtractionRunAfterOwnCommit({ run: exactOnly, nextSnapshot, matcher });
+    expect(disabled.occurrences.some(o => o.state === 'possible-new-form' || o.state === 'ambiguous')).toBe(false);
   });
 
   it('preserves homonym ambiguity on inflected English surfaces and integrates with Writing QA terminology when enabled', async () => {

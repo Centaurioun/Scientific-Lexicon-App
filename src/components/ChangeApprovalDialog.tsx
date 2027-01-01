@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentAiPartialCoverageWarning } from '@/features/extraction/ai-scope-copy';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ProposedChange } from '@/domain/changes';
 
 export interface BatchApprovalProgressSummary {
@@ -32,30 +32,43 @@ export function ChangeApprovalDialog({
 }: ChangeApprovalDialogProps) {
   const {t,locale}=useUiLocale();
   const dialogRef = useRef<HTMLDivElement | null>(null);
-  const approveButtonRef = useRef<HTMLButtonElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
+  const lastBatch = useRef<string | null>(null);
   const [partialCoverageConfirmed, setPartialCoverageConfirmed] = useState(false);
+
+  // A click starts an asynchronous transaction. Warn on reload until it settles.
+  useLayoutEffect(() => {
+    if (!busy) return;
+    const warnDuringWrite = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warnDuringWrite);
+    return () => window.removeEventListener('beforeunload', warnDuringWrite);
+  }, [busy]);
 
   useEffect(() => {
     setPartialCoverageConfirmed(false);
   }, [proposal?.payload.batchId, partialCoverageWarning]);
 
-  useEffect(() => {
-    if (proposal && !wasOpenRef.current) {
-      wasOpenRef.current = true;
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      approveButtonRef.current?.focus();
-    } else if (!proposal && wasOpenRef.current) {
-      wasOpenRef.current = false;
+  useLayoutEffect(() => {
+    const batch = proposal?.payload.batchId ?? null;
+    if (batch === lastBatch.current) return;
+    if (batch) {
+      if (!lastBatch.current) {
+        previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      }
+      // Reading starts at the summary. A repeated Enter must not approve a new batch.
+      dialogRef.current?.scrollTo(0, 0);
+      titleRef.current?.focus({ preventScroll: true });
+    } else {
       const target = previousFocusRef.current;
       previousFocusRef.current = null;
-      if (target && target.isConnected) {
-        target.focus();
-      }
+      if (target?.isConnected) target.focus();
     }
-  }, [proposal]);
+    lastBatch.current = batch;
+  }, [proposal?.payload.batchId]);
 
   useEffect(() => {
     if (!proposal) return;
@@ -76,7 +89,7 @@ export function ChangeApprovalDialog({
         const last = focusable[focusable.length - 1];
         const active = document.activeElement as HTMLElement | null;
         if (event.shiftKey) {
-          if (!active || active === first || !dialogRef.current.contains(active)) {
+          if (!active || active === titleRef.current || active === first || !dialogRef.current.contains(active)) {
             event.preventDefault();
             last.focus();
           }
@@ -95,6 +108,13 @@ export function ChangeApprovalDialog({
   const hasRetainOp = proposal.payload.ops.some((op) => op.kind === 'retainDocument');
   const createCount = proposal.payload.ops.filter((op) => op.kind === 'createConcept').length;
   const addExprCount = proposal.payload.ops.filter((op) => op.kind === 'addExpression').length;
+  // Mixed or destructive operations keep the complete canonical preview up front.
+  const termsOnly = createCount > 0 && createCount === proposal.payload.ops.length;
+  const canonicalPreview = (
+    <ul className="preview-list">
+      {proposal.preview.map((line, index) => <li key={index}>{line}</li>)}
+    </ul>
+  );
   const requiresPartialConfirm = Boolean(partialCoverageWarning);
 
   return (
@@ -104,11 +124,12 @@ export function ChangeApprovalDialog({
         className="modal-panel stack-md"
         role="dialog"
         aria-modal="true"
+        aria-busy={busy}
         aria-labelledby="approval-dialog-title"
       >
         <div>
           <p className="status-label">{t('approval.label')}</p>
-          <h2 id="approval-dialog-title">{t('approval.title')}</h2>
+          <h2 ref={titleRef} tabIndex={-1} id="approval-dialog-title">{t('approval.title')}</h2>
           <p className="muted small">
             {t('approval.body')}
           </p>
@@ -170,18 +191,29 @@ export function ChangeApprovalDialog({
         )}
 
         <div>
-          <h3>{t('approval.operations')}</h3>
-          <ul className="preview-list">
-            {proposal.preview.map((line, index) => (
-              <li key={index}>{line}</li>
-            ))}
-          </ul>
+          <h3>{termsOnly ? (locale === 'tr' ? 'Eklenecek terimler' : 'Terms to add') : t('approval.operations')}</h3>
+          {termsOnly ? (
+            <ol className="approval-terms">
+              {proposal.payload.ops.map(op => {
+                if (op.kind !== 'createConcept') return null;
+                const { text, language, role } = op.firstExpression;
+                const tag = language.kind === 'language' ? language.tag : language.kind;
+                return (
+                  <li key={op.opId} data-testid="approval-term">
+                    <strong><bdi>{text}</bdi></strong>
+                    <span className="small muted">{t(`editor.lang.${tag}`)} · {t(`termRole.${role}`)}</span>
+                  </li>
+                );
+              })}
+            </ol>
+          ) : canonicalPreview}
         </div>
 
         <details className="panel-subtle" style={{ padding: '0.75rem 0.9rem' }}>
           <summary className="small" style={{ cursor: 'pointer', fontWeight: 600 }}>
             {t('approval.details')}
           </summary>
+          {termsOnly && canonicalPreview}
           <div className="metrics-strip" style={{ marginTop: '0.65rem' }}>
             <div className="metric-chip">
               <span>{t('approval.batch')}</span>
@@ -204,9 +236,8 @@ export function ChangeApprovalDialog({
           </div>
         </details>
 
-        <div className="form-actions">
+        <div className="form-actions approval-actions">
           <button
-            ref={approveButtonRef}
             type="button"
             className="btn btn-primary"
             onClick={onApprove}

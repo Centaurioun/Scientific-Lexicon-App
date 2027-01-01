@@ -34,6 +34,9 @@ import {
 } from '@/features/writing-qa/studio-advisory-controller';
 import {
   resolveApprovedProviderEndpoint,
+  resolveConfiguredProviderDefaultModel,
+  resolveStrictProviderModel,
+  resolveProviderCredentialForExecution,
   resetServerTransportStateForTests,
 } from '@/server/ai-provider-transport';
 
@@ -259,6 +262,40 @@ describe('FC03 (FC-B02): Common Guarded Generative AI & Academic Studio Integrat
     const digestB = await computeStudioAdvisoryPayloadDigest(payloadB);
     expect(digestA).toMatch(/^[a-f0-9]{64}$/);
     expect(digestB).not.toBe(digestA);
+  });
+
+  it('reports the same API models that the transport will use, without silently replacing explicit choices', async () => {
+    delete process.env.GEMINI_REVIEW_MODEL;
+    delete process.env.OPENAI_REVIEW_MODEL;
+    delete process.env.ANTHROPIC_REVIEW_MODEL;
+    const defaults = { gemini: 'gemini-3.5-flash-lite', 'chatgpt-siwc': 'gpt-6-luna', claude: 'claude-sonnet-4-6' };
+    const { providers } = await (await aiStatusGet()).json();
+    for (const id of ['gemini', 'chatgpt-siwc', 'claude'] as const) {
+      expect(providers[id].defaultModelId).toBe(defaults[id]);
+      expect(providers[id].allowedModels[0]).toBe(defaults[id]);
+      expect(resolveConfiguredProviderDefaultModel(id)).toBe(defaults[id]);
+      expect(resolveStrictProviderModel(id, undefined, defaults[id])).toEqual({ ok: true, modelId: defaults[id] });
+    }
+    process.env.ANTHROPIC_REVIEW_MODEL = 'claude-3-5-sonnet-latest';
+    process.env.ANTHROPIC_API_KEY = 'synthetic';
+    process.env.TERMFORGE_EXTERNAL_AI_ENABLED = 'true';
+    process.env.TERMFORGE_AI_ACCESS_TOKEN = SAMPLE_CALLER_TOKEN;
+    const { providers: updated } = await (await aiStatusGet()).json();
+    expect(updated.claude.authorizedEndpointEnabled).toBe(false);
+    expect(resolveStrictProviderModel('claude', undefined, resolveConfiguredProviderDefaultModel('claude')))
+      .toMatchObject({ ok: false, errorCode: 'INVALID_CONFIGURED_MODEL' });
+  });
+
+  it('does not advertise an unattached Gemini placeholder as a server credential', async () => {
+    process.env.GEMINI_API_KEY = 'YOUR_GEMINI_API_KEY';
+    process.env.TERMFORGE_EXTERNAL_AI_ENABLED = 'true';
+    process.env.TERMFORGE_AI_ACCESS_TOKEN = SAMPLE_CALLER_TOKEN;
+    expect((await (await aiStatusGet()).json()).providers.gemini).toMatchObject({
+      configured: false, hasServerCredential: false, authorizedEndpointEnabled: false,
+    });
+    expect(resolveProviderCredentialForExecution('gemini')).toMatchObject({
+      ok: false, errorCode: 'GEMINI_API_KEY_UNATTACHED',
+    });
   });
 
   it('reports honest /api/ai-review/status distinguishing OPENAI_SIWC_CLIENT_ID from usable credentials and marking paid embeddings disabled', async () => {

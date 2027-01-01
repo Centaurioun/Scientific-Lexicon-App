@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { runBilingualConsistencyQaCheck } from '@/application/writing-qa-bilingual';
-import { legacySnapshotFixtureAsV2 } from '../fixtures/canonical-v2';
+import { assertionFixture, legacySnapshotFixtureAsV2 } from '../fixtures/canonical-v2';
 
 const TS = '2026-11-30T12:00:00.000Z';
 
@@ -118,6 +118,44 @@ function buildBilingualSnapshot() {
 }
 
 describe('WP06 Q4 — Paired EN/TR translation consistency QA', () => {
+  it('keeps exact active protection across assertion history on both sides of a pair', async () => {
+    const snapshot = buildBilingualSnapshot();
+    const active = assertionFixture('a-perio', 'e-perio-en', 'periodontal ligament', 0, TS);
+    const revoked = {
+      ...assertionFixture('a-enamel', 'e-enamel-en', 'dental enamel', 0, TS),
+      status: 'revoked' as const, revokedAt: TS, revocationReason: 'Synthetic withdrawal',
+    };
+    snapshot.assertions = [
+      active,
+      { ...revoked, id: 'a-old', expressionId: active.expressionId, value: active.value },
+      revoked,
+      assertionFixture('a-tr', 'e-enamel-tr', 'diş minesi'.normalize('NFD'), 0, TS),
+    ];
+    const out = await runBilingualConsistencyQaCheck({
+      snapshot,
+      format: 'txt',
+      sourceLanguage: 'en',
+      targetLanguage: 'tr',
+      segments: [{
+        id: 'seg', section: 'methods',
+        sourceText: 'periodontal ligament and dental enamel', targetText: 'örnek',
+      }],
+      enableBilingualTerminology: true,
+      enableSurfaceChecks: false,
+      maxFindings: 50,
+    });
+
+    expect(out.incomplete).toBe(false);
+    expect(out.findings).toMatchObject([
+      { observedSurface: 'periodontal ligament', protectedOverlap: true, suggestedForm: null },
+      { observedSurface: 'dental enamel', protectedOverlap: false, suggestedForm: 'diş minesi' },
+    ]);
+    expect(out.scopedGlossary).toMatchObject([
+      { conceptId: 'c-enamel', hasProtectedExpression: false },
+      { conceptId: 'c-perio', hasProtectedExpression: true },
+    ]);
+  });
+
   it('checks manually paired segments with exact per-side UTF-16 spans, missing target terms, unavailable-translation cannot-assess, variant inconsistency, and localized numeric/placeholder rules', async () => {
     const snapshot = buildBilingualSnapshot();
     const segments = [

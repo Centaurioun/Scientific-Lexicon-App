@@ -42,6 +42,7 @@ export async function GET(request: Request): Promise<NextResponse> {
         selectedModelId: null,
         modelsFetchedAt: null,
         lastSuccessfulRequestIso: null,
+        lastSuccessfulTestIso: null,
       },
     });
   }
@@ -83,6 +84,7 @@ export async function GET(request: Request): Promise<NextResponse> {
             selectedModelId: result.session.selectedModelId,
             modelsFetchedAt: credentials.modelsFetchedAt,
             lastSuccessfulRequestIso: credentials.lastSuccessAt,
+            lastSuccessfulTestIso: result.session.lastSuccessfulTestIso,
           }
         : {
             authenticated: false,
@@ -95,6 +97,7 @@ export async function GET(request: Request): Promise<NextResponse> {
             selectedModelId: null,
             modelsFetchedAt: null,
             lastSuccessfulRequestIso: null,
+            lastSuccessfulTestIso: null,
           },
     }, 200, result.setCookie);
     return response;

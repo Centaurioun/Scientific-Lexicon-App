@@ -8,6 +8,12 @@ import {
   selectExportRows,
   serializeBackupFile,
 } from '@/application/exchange';
+import {
+  createWorkspaceBundleEnvelope,
+  MAX_WORKSPACE_BUNDLE_BYTES,
+  parseAndValidateWorkspaceBundle,
+  serializeWorkspaceBundleEnvelope,
+} from '@/application/workspace-bundle';
 import { buildAdditiveImportPlan } from '@/application/import-planner';
 import { applyChange, approveChange, proposeChange } from '@/application/library';
 import { inspectLibraryQuality } from '@/application/quality-inspector';
@@ -77,15 +83,21 @@ function build250RowSyntheticCsv(): string {
 }
 
 describe('WP03 E9: G4 synthetic operational probes (multi-instance CAS, isolated schema upgrade, simulated quota/security errors, 10k and 50k expression scale)', () => {
-  it('verifies two-instance simultaneous CAS contention against shared state (winner commits, loser receives stale without silent overwrite)', async () => {
+  it.each(['free', 'A', 'B'] as const)('first writer %s verifies two-instance simultaneous CAS contention against shared state (winner commits, loser receives stale without silent overwrite)', async (first) => {
     let sharedState: LibrarySnapshot = createEmptySnapshot();
 
+    // Keep an unconstrained race and force both commit orders without sleeps.
+    let release!: () => void;
+    const committed = new Promise<void>(resolve => { release = resolve; });
     class SharedCasInstanceRepository implements LibraryRepository {
+      constructor(private readonly tab: 'A' | 'B') {}
+
       async snapshot(): Promise<LibrarySnapshot> {
         return parseLibrarySnapshot(structuredClone(sharedState));
       }
 
       async apply(proposal: ProposedChange, approval: Approval) {
+        if (first !== 'free' && first !== this.tab) await committed;
         const outcome = evaluateChangeOnSnapshot(sharedState, proposal.payload, approval);
         if (outcome.kind === 'replay') {
           return { status: 'replay' as const, revision: outcome.revision, generation: outcome.generation };
@@ -94,12 +106,13 @@ describe('WP03 E9: G4 synthetic operational probes (multi-instance CAS, isolated
           return outcome.result;
         }
         sharedState = outcome.nextSnapshot;
+        release();
         return { status: 'applied' as const, revision: outcome.nextRevision, generation: outcome.generation };
       }
     }
 
-    const tabA = new SharedCasInstanceRepository();
-    const tabB = new SharedCasInstanceRepository();
+    const tabA = new SharedCasInstanceRepository('A');
+    const tabB = new SharedCasInstanceRepository('B');
 
     const snapA = await tabA.snapshot();
     const snapB = await tabB.snapshot();
@@ -116,7 +129,7 @@ describe('WP03 E9: G4 synthetic operational probes (multi-instance CAS, isolated
           kind: 'createConcept',
           opId: '00000000-0000-4000-8000-000000000102',
           concept: conceptFixture('00000000-0000-4000-8000-000000000103', { createdAt: TS }),
-          firstExpression: expressionFixture('00000000-0000-4000-8000-000000000104', '00000000-0000-4000-8000-000000000103', 'Tab A Winner Term', { createdAt: TS }),
+          firstExpression: expressionFixture('00000000-0000-4000-8000-000000000104', '00000000-0000-4000-8000-000000000103', 'Tab A Term', { createdAt: TS }),
           provenance: provenanceFixture('00000000-0000-4000-8000-000000000105', '00000000-0000-4000-8000-000000000104', { createdAt: TS }),
         },
       ],
@@ -132,7 +145,7 @@ describe('WP03 E9: G4 synthetic operational probes (multi-instance CAS, isolated
           kind: 'createConcept',
           opId: '00000000-0000-4000-8000-000000000202',
           concept: conceptFixture('00000000-0000-4000-8000-000000000203', { createdAt: TS }),
-          firstExpression: expressionFixture('00000000-0000-4000-8000-000000000204', '00000000-0000-4000-8000-000000000203', 'Tab B Loser Term', { createdAt: TS }),
+          firstExpression: expressionFixture('00000000-0000-4000-8000-000000000204', '00000000-0000-4000-8000-000000000203', 'Tab B Term', { createdAt: TS }),
           provenance: provenanceFixture('00000000-0000-4000-8000-000000000205', '00000000-0000-4000-8000-000000000204', { createdAt: TS }),
         },
       ],
@@ -143,12 +156,22 @@ describe('WP03 E9: G4 synthetic operational probes (multi-instance CAS, isolated
       applyChange(tabB, proposalB, approveChange(proposalB)),
     ]);
 
-    expect(resA).toEqual({ status: 'applied', revision: 1, generation: snapA.libraryGeneration });
-    expect(resB.status).toBe('stale');
+    // Promise.all preserves input order, not completion order.
+    const aWon = resA.status === 'applied';
+    if (first !== 'free') expect(aWon).toBe(first === 'A');
+    expect(aWon ? resA : resB).toEqual({
+      status: 'applied', revision: 1, generation: snapA.libraryGeneration,
+    });
+    expect((aWon ? resB : resA).status).toBe('stale');
 
     const finalSnap = await tabA.snapshot();
+    expect(await tabB.snapshot()).toEqual(finalSnap);
     expect(finalSnap.libraryRevision).toBe(1);
-    expect(finalSnap.expressions.map((e) => e.text)).toEqual(['Tab A Winner Term']);
+    expect(finalSnap.expressions.map(e => e.text)).toEqual([aWon ? 'Tab A Term' : 'Tab B Term']);
+    expect(finalSnap.concepts.map(c => c.id)).toEqual([
+      aWon ? '00000000-0000-4000-8000-000000000103' : '00000000-0000-4000-8000-000000000203',
+    ]);
+    expect(finalSnap.provenance).toHaveLength(1);
   });
 
   it('keeps canonical v2 snapshots valid through an isolated physical v1 -> v2 upgrade and blocked-connection probe', () => {
@@ -253,6 +276,20 @@ describe('WP03 E9: G4 synthetic operational probes (multi-instance CAS, isolated
       /QuotaExceededError/
     );
   });
+
+  it('refuses to offer a 10k bundle below the byte limit that exceeds the inspector node budget', async () => {
+    const bundle = await createWorkspaceBundleEnvelope({
+      lexiconSnapshot: buildSyntheticScaleSnapshot(10_000),
+      phrasebankSnapshot: null,
+    });
+    const raw = JSON.stringify(bundle, null, 2);
+    expect(new TextEncoder().encode(raw).byteLength).toBeLessThan(MAX_WORKSPACE_BUNDLE_BYTES);
+    await expect(parseAndValidateWorkspaceBundle(raw)).rejects.toThrow(/node count/i);
+    expect(() => serializeWorkspaceBundleEnvelope(bundle)).toThrow(/node count/i);
+
+    const standalone = await parseBackupFileText(serializeBackupFile(bundle.lexiconBackup));
+    expect(standalone.digest).toBe(bundle.lexiconBackup.digest);
+  }, 30_000);
 
   it('measures realistic 10,000 and 50,000 synthetic expression scale for matcher rebuild, 250-op import planning, quality inspection, export projection, and 16 MiB backup limit compliance', async () => {
     const csv250 = build250RowSyntheticCsv();

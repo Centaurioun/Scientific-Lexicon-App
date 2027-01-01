@@ -64,7 +64,11 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (result.value.termforge_connection_test !== 'ok') {
     return json({ ok: false, errorCode: 'TEST_RESPONSE_MISMATCH', message: 'ChatGPT completed the test but did not return the expected synthetic marker.' }, 502);
   }
+  if (!session.credentials.models.some((model) => model.id === modelId)) {
+    return json({ ok: false, errorCode: 'MODEL_NOT_IN_ACCOUNT_CATALOG', message: 'The model catalogue changed during the test. Select a current model.' }, 409);
+  }
   session.selectedModelId = modelId;
+  session.lastSuccessfulTestIso = new Date().toISOString();
   return json({ ok: true, completed: true });
   } finally {
     quota.release();

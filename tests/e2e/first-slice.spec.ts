@@ -39,6 +39,10 @@ test.describe('C5 / G3: Integrated first-slice end-to-end journey', () => {
     await expect(page.getByRole('dialog')).toBeVisible();
     await page.getByRole('button', { name: 'Approve and save' }).click();
 
+    // Wait for the actual write receipt, not just the approval click.
+    await expect(page.getByTestId('header-revision')).toHaveText('Rev 1');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
     // 4. Reload extraction and confirm session-only source text is not persisted
     await page.reload();
     await expect(page.getByLabel('Scientific source text')).toHaveValue('');

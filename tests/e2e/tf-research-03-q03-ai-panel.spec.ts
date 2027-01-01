@@ -331,6 +331,126 @@ async function mountHarness(
   return { unexpected, errors };
 }
 
+test('Discover retry consent covers only the uncertain packets present at that launch', async ({ page }) => {
+  const sent: string[] = [];
+  let releaseSecond!: () => void;
+  const secondPacket = new Promise<void>(resolve => { releaseSecond = resolve; });
+  const { errors, unexpected } = await mountHarness(page, CONTEXT_A, {
+    geminiConfigured: true,
+    geminiRouteHandler: async route => {
+      const { packet } = route.request().postDataJSON();
+      sent.push(packet.candidateGroups[0].displaySurface);
+      if (sent.length === 2) await secondPacket;
+      await route.abort('timedout');
+    },
+  });
+  await page.evaluate(() => window.__q03Mount!.setCallerToken('synthetic-session-token'));
+  await page.getByTestId('ai-review-provider-select').selectOption('gemini');
+  await page.getByTestId('ai-review-packet-cap-select').selectOption('1');
+  await expect(page.getByTestId('ai-review-packet-batch-list')).toContainText('Packet 2');
+  await page.getByTestId('ai-review-consent-checkbox').check();
+  const send = page.getByTestId('invoke-external-ai-provider-btn');
+  const acknowledge = page.getByTestId('ai-review-unknown-retry-consent-checkbox');
+  const retry = page.getByTestId('ai-review-retry-unknown-btn');
+
+  // A timed out. Acknowledge its retry, but choose ordinary resume to send only B.
+  await send.click();
+  await acknowledge.check();
+  await expect(retry).toBeEnabled();
+  await send.click();
+  await expect.poll(() => sent).toEqual(CONTEXT_A.surfaces);
+  try {
+    await expect(acknowledge).not.toBeChecked();
+    await expect(acknowledge).toBeDisabled();
+  } finally {
+    releaseSecond();
+  }
+
+  // B also timed out. No earlier acknowledgement authorizes this new set.
+  await expect(acknowledge).toBeEnabled();
+  await expect(acknowledge).not.toBeChecked();
+  await expect(retry).toBeDisabled();
+  await send.click();
+  await expect(send).toBeEnabled();
+  expect(sent).toEqual(CONTEXT_A.surfaces);
+  await acknowledge.check();
+  await retry.click();
+  await expect.poll(() => sent).toEqual([...CONTEXT_A.surfaces, CONTEXT_A.surfaces[0]]);
+  await expect(acknowledge).toBeEnabled();
+  await expect(acknowledge).not.toBeChecked();
+  await expect(retry).toBeDisabled();
+  expect(errors).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
+for (const action of ['closing the drawer', 'unchecking consent']) {
+  test(`Discover stops after the current packet on ${action} and requires fresh consent`, async ({ page }) => {
+    const sent: string[] = [];
+    let release!: () => void;
+    const firstPacket = new Promise<void>(resolve => { release = resolve; });
+    const { errors, unexpected } = await mountHarness(page, CONTEXT_A, {
+      geminiConfigured: true,
+      geminiRouteHandler: async route => {
+        const { packet } = route.request().postDataJSON();
+        const group = packet.candidateGroups[0];
+        sent.push(group.displaySurface);
+        if (sent.length === 1) await firstPacket;
+        if (sent.length === 2) {
+          await route.abort('timedout');
+          return;
+        }
+        await route.fulfill({ json: {
+          ok: true, configured: true, providerId: 'gemini', modelId: 'gemini-2.5-flash',
+          rawResponseJson: JSON.stringify({
+            schemaVersion: packet.schemaVersion, packetDigest: packet.packetDigest,
+            providerId: 'gemini', modelId: 'gemini-2.5-flash', generatedAtIso: '2026-12-08T12:00:00.000Z',
+            groupRecommendations: [{
+              groupKey: group.groupKey, recommendedAction: 'approve-create-concept',
+              suggestedSurface: group.displaySurface, suggestedRole: 'preferred', rationale: 'Synthetic term.',
+            }],
+            missingTerms: [], relationProposals: [],
+          }),
+        } });
+      },
+    });
+    await page.evaluate(() => window.__q03Mount!.setCallerToken('synthetic-session-token'));
+    await page.getByTestId('ai-review-provider-select').selectOption('gemini');
+    await page.getByTestId('ai-review-packet-cap-select').selectOption('1');
+    await expect(page.getByTestId('ai-review-packet-batch-list')).toContainText('Packet 2');
+    const consent = page.getByTestId('ai-review-consent-checkbox');
+    const send = page.getByTestId('invoke-external-ai-provider-btn');
+    const toggle = page.getByTestId('q03-toggle-drawer');
+    await consent.check();
+    await send.click();
+    await expect.poll(() => sent.length).toBe(1);
+    if (action === 'closing the drawer') await toggle.click();
+    else await consent.uncheck();
+    await expect(consent).not.toBeChecked();
+    release();
+    await expect(send).toBeEnabled();
+    if (action === 'closing the drawer') await toggle.click();
+
+    expect(sent).toEqual([CONTEXT_A.surfaces[0]]);
+    await expect(page.getByTestId('ai-review-status-breakdown')).toContainText('Succeeded: 1');
+    const resume = page.getByTestId('ai-review-continue-remaining-btn');
+    await resume.click();
+    await expect(page.getByTestId('ai-review-error-banner')).toBeVisible();
+    expect(sent).toHaveLength(1);
+    await consent.check();
+    await resume.click();
+    await expect(page.getByTestId('ai-review-unknown-retry-box')).toBeVisible();
+    expect(sent).toEqual(CONTEXT_A.surfaces);
+    await consent.uncheck();
+    await consent.check();
+    await expect(page.getByTestId('ai-review-retry-unknown-btn')).toBeDisabled();
+    await send.click();
+    await expect(send).toBeEnabled();
+    expect(sent).toEqual(CONTEXT_A.surfaces);
+    expect(errors).toEqual([]);
+    expect(unexpected).toEqual([]);
+  });
+}
+
 test('Q03 UI-01a: handleRunLocalPrioritizer ignores stale completion across run/library/target switch, newer review, and unmount, while succeeding in same context and hidden drawer', async ({
   page,
 }) => {

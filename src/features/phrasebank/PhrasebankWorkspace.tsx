@@ -3,7 +3,7 @@
 import { useUiLocale } from '@/features/ui-locale/UiLocaleProvider';
 import { presentPhrasebankNotice, presentPhrasebankError, presentPhrasebankContext, presentPhrasebankDenseBlock, presentPhrasebankFocusDetail, type PhrasebankFocusDetail } from './phrasebank-copy';
 import { ContextualHelp } from '@/components/ContextualHelp';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { getBrowserLibraryRepository } from '@/adapters/storage/dexie-library';
 import {
   buildWp06EditorialQaPolicy,
@@ -221,6 +221,19 @@ export function PhrasebankWorkspace() {
       controller.unmount();
     };
   }, []);
+
+  // Each acknowledgment covers only the selected file and the session being replaced.
+  useLayoutEffect(() => {
+    setPortableSyntheticConsent(false);
+    setPortableDiscardConfirm(false);
+  }, [state.stagedPortable, state.workspace]);
+
+  // Saving or discarding a session requires consent for the current snapshot.
+  useLayoutEffect(() => {
+    setSampleDiscardConfirm(false);
+    setDurableDiscardConfirm(false);
+    setDurablePersistenceConsent(false);
+  }, [state.workspace, state.persistenceIdentity]);
 
   const workspace = state.workspace;
   const workspaceIsEmpty = useMemo(

@@ -6,6 +6,7 @@ test('shares an extraction document explicitly with Turkish analysis in session 
   await page.getByLabel('Scientific source text').fill(source);
   await page.getByRole('button', { name: 'Analyze locally' }).click();
   await expect(page.getByTestId('review-group-card').first()).toBeVisible();
+  await page.getByTestId('discover-review-details').locator('summary').click();
   await page.getByRole('button', { name: 'Select as source document for Academic Studio' }).click();
   await page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: 'Turkish Word Analysis', exact: true }).click();
   await page.getByRole('button', { name: /Use shared document/ }).click();

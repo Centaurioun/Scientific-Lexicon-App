@@ -2,6 +2,8 @@
 
 ## Current decisions and work package
 
+- [WASM and connection verification, 2027-01-01](qualification/TERMFORGE-WASM-AND-CONNECTIONS-2027-01-01.md) updates the local model and provider findings below.
+- [Local TermForge candidate, 2027-01-01](qualification/TERMFORGE-LOCAL-2027-01-01.md) covers reviewed saves, recovery, model diagnostics and browser verification on the local branch.
 - [G2 bounded acceptance](qualification/G2-ACCEPTANCE.md) — current S0 decision and limits.
 - [Application starter qualification](qualification/APP-STARTER-QUALIFICATION.md) — added packages, lock graph and verification.
 - [WP01 — Complete Core Application](WP01_COMPLETE_CORE_APPLICATION.md) — consolidated S1a/S1b/S1c package with all 15 tasks.

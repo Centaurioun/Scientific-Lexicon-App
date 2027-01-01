@@ -400,13 +400,15 @@ export function resolveSavedLexiconReviewScope(params: {
       break;
     case 'current-page': {
       const pageSet = new Set(params.currentPageConceptIds ?? []);
-      scopedPool = params.allTargets.filter((t) => pageSet.has(t.conceptId));
+      scopedPool = params.allTargets.filter(
+        (t) => pageSet.has(t.conceptId) && (params.filteredConceptIds?.has(t.conceptId) ?? true),
+      );
       break;
     }
     case 'current-filter':
       scopedPool = params.filteredConceptIds
         ? params.allTargets.filter((t) => params.filteredConceptIds!.has(t.conceptId))
-        : [...params.allTargets];
+        : [];
       break;
     case 'explicit-all':
       scopedPool = [...params.allTargets];

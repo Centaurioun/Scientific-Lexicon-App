@@ -39,6 +39,10 @@ import {
   createProvenanceRecord,
 } from '@/domain/schema';
 import type { ReviewGroup } from './review-groups';
+import {
+  addEnglishAdvisoryOccurrences,
+  ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION,
+} from './english-advisory-morphology';
 import type { RetainedRunMeta } from '@/features/extraction/concurrency-controller';
 
 export const MAX_CURATION_CART_OPS = 250;
@@ -1021,6 +1025,18 @@ export async function reconcileExtractionRunAfterOwnCommit(
     } else {
       bySpan.set(`${occ.start}:${occ.end}`, occ);
     }
+  }
+
+  // Use the policy that produced this run, even if the controls have since changed.
+  // Rebuild links from active expressions so archived IDs cannot survive a save.
+  if (input.run.algorithmVersion.split('+').includes(ENGLISH_ADVISORY_MORPHOLOGY_POLICY_VERSION)) {
+    addEnglishAdvisoryOccurrences(bySpan, {
+      text: input.run.text,
+      parsedDocument: input.run.parsedDocument,
+      snapshot: input.nextSnapshot,
+      occurrenceTracker,
+      signal: input.signal,
+    }, input.sessionResolvedMap);
   }
 
   // Retain existing candidate spans that are still not matched by registered expressions

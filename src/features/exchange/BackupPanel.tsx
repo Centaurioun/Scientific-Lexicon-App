@@ -185,7 +185,13 @@ export function BackupPanel({ snapshot, disabled, onRestored, task }: BackupPane
     try {
       const repo = getBrowserLibraryRepository();
       const { bundle, phrasebankState } = await captureConsistentWorkspaceBundle(repo);
-      const serialized = serializeWorkspaceBundleEnvelope(bundle);
+      let serialized: string;
+      try {
+        serialized = serializeWorkspaceBundleEnvelope(bundle);
+      } catch {
+        setBackupError({ key: 'recovery.bundleUnrestorable' });
+        return;
+      }
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const filename = `termforge-workspace-bundle-rev${bundle.lexiconBackup.snapshot.libraryRevision}-${stamp}.json`;
       triggerUtf8Download(filename, serialized, 'application/json');

@@ -335,6 +335,11 @@ export function LibraryWorkspace() {
     [filteredExpressions],
   );
 
+  const matchingPageIds = useMemo(
+    () => currentPageConceptIds.filter((id) => filteredConceptIds.has(id)),
+    [currentPageConceptIds, filteredConceptIds],
+  );
+
   const inboxPendingCount = useMemo(
     () =>
       reviewInbox?.evaluations.filter(
@@ -842,6 +847,7 @@ export function LibraryWorkspace() {
   };
 
   const storageUnavailable = Boolean(storageError) || loading || !snapshot;
+  const showInspector = !snapshot || !!selectedConceptDetails || editorMode.kind !== 'idle';
 
   return (
     <>
@@ -873,9 +879,7 @@ export function LibraryWorkspace() {
                 handleOpenAiReview(
                   selectedConceptIds.size > 0
                     ? 'selected-ids'
-                    : filteredConceptIds.size > 0
-                      ? 'current-filter'
-                      : 'explicit-all',
+                    : 'current-filter',
                 )
               }
             >
@@ -943,8 +947,12 @@ export function LibraryWorkspace() {
                 searchQuery={searchQuery} setSearchQuery={setSearchQuery}
                 languageFilter={languageFilter} setLanguageFilter={setLanguageFilter}
                 roleFilter={roleFilter} setRoleFilter={setRoleFilter}
-                viewMode={viewMode} setViewMode={setViewMode}
-                storageUnavailable={storageUnavailable}
+                viewMode={viewMode}
+                setViewMode={(mode) => {
+                  if (mode === 'ai-review') handleOpenAiReview();
+                  else setViewMode(mode);
+                }}
+                storageUnavailable={storageUnavailable || pendingProposal !== null || applying}
                 duplicateClusterCount={duplicateProjection?.clusters.length ?? 0}
                 relationCount={snapshot?.relations.length ?? 0}
                 inboxPendingCount={inboxPendingCount}
@@ -953,9 +961,7 @@ export function LibraryWorkspace() {
         <div
           className="lexicon-split-grid"
           style={
-            viewMode === 'ai-review' &&
-            !selectedConceptDetails &&
-            editorMode.kind === 'idle'
+            !showInspector
               ? { gridTemplateColumns: 'minmax(0, 1fr)' }
               : undefined
           }
@@ -978,7 +984,7 @@ export function LibraryWorkspace() {
                   snapshot={snapshot}
                   focusedConceptId={selectedConceptId}
                   selectedConceptIds={selectedConceptIds}
-                  currentPageConceptIds={currentPageConceptIds}
+                  currentPageConceptIds={matchingPageIds}
                   filteredConceptIds={filteredConceptIds}
                   initialSelectionMode={aiReviewInitialMode}
                   disabled={storageUnavailable || applying}
@@ -1066,18 +1072,32 @@ export function LibraryWorkspace() {
                   <p>
                     {t('lexicon.b03.noConceptsOrExpressionsAreSaved')}
                   </p>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={storageUnavailable || applying}
-                    onClick={() => {
-                      if (mutationGuardRef.current.isApplying()) return;
-                      setEditorMode({ kind: 'create-concept' });
-                      setEditorKey((k) => k + 1);
-                    }}
-                  >
-                    {t('lexicon.b03.createFirstConcept')}
-                  </button>
+                  <div className="row-inline" style={{ justifyContent: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={storageUnavailable || applying}
+                      onClick={() => {
+                        if (mutationGuardRef.current.isApplying()) return;
+                        setEditorMode({ kind: 'create-concept' });
+                        setEditorKey((k) => k + 1);
+                      }}
+                    >
+                      {t('lexicon.b03.createFirstConcept')}
+                    </button>
+                    {globalSearch && editorMode.kind === 'idle' && ([
+                      ['/extraction', locale === 'tr' ? 'Metinden terim bul' : 'Find terms in text'],
+                      ['/exchange', locale === 'tr' ? 'Örnek liste içe aktar' : 'Import a test list'],
+                    ] as const).map(([route, label]) => (
+                      <button key={route} className="btn" type="button"
+                        disabled={storageUnavailable || applying}
+                        onClick={event => globalSearch.navigateFromShell({
+                          kind: 'workspace-route', route, label,
+                        }, event.currentTarget)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               ) : (
                 <div className="stack-md">
@@ -1172,19 +1192,18 @@ export function LibraryWorkspace() {
             </section>
 
             {snapshot && (
-              <CurationPanel
-                snapshot={snapshot}
-                disabled={storageUnavailable || applying}
-                onPropose={handlePropose}
-              />
+              <details open={snapshot.concepts.length > 0} data-testid="lexicon-record-tools">
+                <summary>{t('curation.title')} · {t('curation.memory')}</summary>
+                <CurationPanel
+                  snapshot={snapshot}
+                  disabled={storageUnavailable || applying}
+                  onPropose={handlePropose}
+                />
+              </details>
             )}
           </div>
 
-          {!(
-            viewMode === 'ai-review' &&
-            !selectedConceptDetails &&
-            editorMode.kind === 'idle'
-          ) && (
+          {showInspector && (
             <div className="stack-md lexicon-inspector-column" data-editor-open={editorMode.kind !== 'idle'}>
           {snapshot && (editorMode.kind !== 'idle' || !selectedConceptDetails) ? (
             <ConceptEditor

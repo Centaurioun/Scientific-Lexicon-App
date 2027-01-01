@@ -142,6 +142,7 @@ test('supports keyboard-only tablist navigation, Escape modal dismissal with foc
 
   await expect(page.getByTestId('review-group-card').first()).toBeVisible();
 
+  await page.locator('.occurrence-filters > summary').click();
   // Keyboard navigation across candidate filter tablist
   const allTab = page.getByRole('tab', { name: /^All/ });
   await allTab.focus();
@@ -263,3 +264,78 @@ test('reconciles a concurrent IndexedDB revision commit when an open approval se
 });
 
 
+
+test('unreadable replacement files preserve the source, review and selection', async ({ page }) => {
+  await page.goto('/extraction');
+  const source = page.locator('#source-text-area');
+  await source.fill('SYM1+. SYM2+.');
+  await page.getByRole('button', { name: 'Analyze locally' }).click();
+  await page.getByTestId('bulk-select-all-btn').click();
+  await page.getByTestId('discover-toggle-source-setup').click();
+  const input = page.locator('#txt-file-input');
+  for (const [buffer, error] of [[Buffer.alloc(0), /empty/i], [Buffer.from([0xff]), /UTF-8/i]] as const) {
+    await input.setInputFiles({ name: 'broken.md', mimeType: 'text/markdown', buffer });
+    await expect(page.getByRole('alert').filter({ hasText: error })).toBeVisible();
+    await expect(source).toHaveValue('SYM1+. SYM2+.');
+    await expect(page.getByTestId('bulk-selected-count')).toHaveText('2 selected');
+  }
+  await input.setInputFiles({ name: 'valid.md', mimeType: 'text/markdown', buffer: Buffer.from('SYM3+.') });
+  await expect(source).toHaveValue('SYM3+.');
+  await expect(page.getByTestId('grouped-candidate-list')).toHaveCount(0);
+});
+
+test('Turkish analysis waits for the initial Lexicon read before accepting a run', async ({page}) => {
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    const held: IDBOpenDBRequest[] = [];
+    let released = false;
+    IDBFactory.prototype.open = function (...args: Parameters<IDBFactory['open']>) {
+      const request = open.apply(this, args);
+      request.addEventListener('success', event => {
+        if (!released) {
+          event.stopImmediatePropagation();
+          held.push(request);
+        }
+      }, { capture: true, once: true });
+      return request;
+    };
+    window.addEventListener('release-library', () => {
+      released = true;
+      held.forEach(request => request.dispatchEvent(new Event('success')));
+    }, {once: true});
+  });
+  await page.goto('/turkish');
+  await page.getByTestId('tr-text-input').fill('Sentetik CD4+ yanıtı incelendi.');
+  const run = page.getByTestId('tr-run-btn');
+  await expect(run).toBeDisabled({timeout: 1500});
+  await page.evaluate(() => window.dispatchEvent(new Event('release-library')));
+  await expect(run).toBeEnabled();
+  await run.click();
+  await expect(page.getByTestId('tr-results-section')).toBeVisible();
+});
+
+test('approval guards page unload only while a library write is in flight', async ({page}) => {
+  await page.goto('/extraction');
+  await page.locator('#source-text-area').fill('SYM1+.');
+  await page.getByRole('button', {name:'Analyze locally'}).click();
+  await page.getByTestId('bulk-select-all-btn').click();
+  await page.getByTestId('bulk-create-concepts-btn').click();
+  const approve = page.getByRole('dialog').getByRole('button', {name:'Approve and save'});
+  await approve.evaluate(button => {
+    const observer = new MutationObserver(() => {
+      if (!button.hasAttribute('disabled')) return;
+      observer.disconnect();
+      const probe = new Event('beforeunload', {cancelable:true});
+      window.dispatchEvent(probe);
+      document.body.dataset.saveGuard = String(probe.defaultPrevented);
+    });
+    observer.observe(button, {attributes:true, attributeFilter:['disabled']});
+  });
+  await approve.click();
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 1');
+  await expect(page.locator('body')).toHaveAttribute('data-save-guard','true');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload',{cancelable:true})))).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId('header-revision')).toHaveText('Rev 1');
+});
